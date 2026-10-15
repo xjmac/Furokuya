@@ -65,8 +65,6 @@ def main():
         if p.name in FORBIDDEN_NAMES or any(p.match(g) for g in FORBIDDEN_GLOBS):
             problems.append(f"{name}: forbidden personal/local file")
             continue
-        if p.name == "check_privacy.py":
-            continue
         try:
             data = git("show", f":{name}") if staged else open(name, "rb").read()
         except (OSError, subprocess.CalledProcessError):
@@ -75,6 +73,8 @@ def main():
             continue
         text = data.decode("utf-8", "replace")
         for n, line in enumerate(text.splitlines(), 1):
+            if p.name == "check_privacy.py" and not any(identity_hits(line)):
+                continue
             for m in HOME_RE.finditer(line):
                 if m.group(1).lower() not in ALLOWED_HOMES:
                     problems.append(f"{name}:{n}: real home path {m.group(0)!r}")
