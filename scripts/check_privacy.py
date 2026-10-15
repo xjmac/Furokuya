@@ -2,8 +2,10 @@
 """Fail if personal data is about to be committed.
 
 Usage: check_privacy.py            # scan all tracked files (CI)
+       check_privacy.py --message F  # check a commit message (commit-msg hook)
        check_privacy.py --staged   # scan staged files (pre-commit hook)
 """
+import hashlib
 import re
 import subprocess
 import sys
@@ -29,12 +31,29 @@ CONTENT_RES = [
     (re.compile(r"Payment Method|Purchase Date|Acquisition Method"), "Steam license dump text"),
 ]
 
+# Words and email addresses to look for, as SHA-256 of their lowercase form.
+IDENTITY_HASHES = set()
+WORD_RE = re.compile(r"[A-Za-z]+")
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+")
+
+
+def identity_hits(text):
+    for tok in set(WORD_RE.findall(text)) | set(EMAIL_RE.findall(text)):
+        if hashlib.sha256(tok.lower().encode()).hexdigest() in IDENTITY_HASHES:
+            yield tok
+
 
 def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
 def main():
+    if "--message" in sys.argv:
+        msg = open(sys.argv[sys.argv.index("--message") + 1], encoding="utf-8", errors="replace").read()
+        if any(identity_hits(msg)):
+            print("Privacy check failed: commit message contains a private name or email.", file=sys.stderr)
+            return 1
+        return 0
     staged = "--staged" in sys.argv
     if staged:
         files = git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
@@ -59,6 +78,8 @@ def main():
             for m in HOME_RE.finditer(line):
                 if m.group(1).lower() not in ALLOWED_HOMES:
                     problems.append(f"{name}:{n}: real home path {m.group(0)!r}")
+            if any(identity_hits(line)):
+                problems.append(f"{name}:{n}: private name or email")
             for rx, why in CONTENT_RES:
                 if rx.search(line):
                     problems.append(f"{name}:{n}: {why}")

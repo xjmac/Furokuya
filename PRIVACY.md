@@ -11,3 +11,5 @@ Commits use the GitHub noreply author address.
 `scripts/check_privacy.py` enforces this in CI. Enable the local hook with:
 
     git config core.hooksPath .githooks
+
+`.githooks/commit-msg` checks commit messages. Copyright lines use `xjmac`.
