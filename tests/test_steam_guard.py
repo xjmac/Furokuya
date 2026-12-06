@@ -611,7 +611,7 @@ def test_plugin_applies_queued_change_through_steam_client(luna_share, tmp_path)
         plugin = FakePlugin(client, ["luna_option", "unknown_kind"])
         results = plugin.sync()
         assert results == [{"id": entry["id"], "status": "applied"}]
-        assert plugin.calls == [("SetAppLaunchOptions", "900001", '"/home/user/luna-launch" -windowed')]
+        assert plugin.calls == [("SetAppLaunchOptions", "900001", '"/home/user/luna-launch" %command% -windowed')]
         assert steam_guard.plugin_capabilities() == ["luna_option"]
         # The kind the plugin cannot do stays pending for the Steam-closed path.
         status = client.steam_changes_status()

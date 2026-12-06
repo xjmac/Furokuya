@@ -10,7 +10,6 @@ import hashlib
 import logging
 import os
 import shutil
-import stat
 import subprocess
 import zipfile
 from pathlib import Path
@@ -346,12 +345,30 @@ def wrapper_is_full(share_dir: Optional[Path] = None) -> bool:
 
 
 def _write_wrapper_text(dest: Path, text: str) -> Path:
+    """Write the wrapper through a temp file and rename, so a running bash never sees a half-written script."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.is_symlink():
-        dest.unlink()
-    dest.write_text(text, encoding="utf-8")
-    dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    partial = dest.with_name(dest.name + ".vnpm-partial")
+    try:
+        partial.write_text(text, encoding="utf-8")
+        partial.chmod(0o755)
+        os.replace(partial, dest)  # replaces a symlink itself, never its target
+    finally:
+        if partial.exists():
+            try:
+                partial.unlink()
+            except OSError:
+                pass
     return dest
+
+
+def luna_is_running(share_dir: Optional[Path] = None) -> bool:
+    """True when a LunaTranslator process started from the managed install is running."""
+    exe = str(luna_exe_path(share_dir))
+    try:
+        result = subprocess.run(["pgrep", "-f", "--", exe], capture_output=True, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
 
 
 def _github_headers() -> Dict[str, str]:
@@ -503,7 +520,7 @@ def install_luna(
     *,
     share_dir: Optional[Path] = None,
     config: Optional[Dict[str, Any]] = None,
-    preserve_userconfig: bool = False,
+    preserve_userconfig: bool = True,
     log_callback: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
     """Download, verify, and extract the official x64 zip into the VNPM data dir."""
@@ -583,6 +600,8 @@ def remove_luna(
     """
     share = vnpm_share_dir(share_dir)
     install_dir = luna_install_dir(share)
+    if luna_is_running(share):
+        raise LunaError("LunaTranslator is running. Close it before removing it.")
     kept_userconfig = False
     if install_dir.exists():
         userconfig = install_dir / LUNA_USERCONFIG_RELATIVE

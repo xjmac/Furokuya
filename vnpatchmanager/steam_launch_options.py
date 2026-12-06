@@ -84,7 +84,9 @@ def insert_wrapper(text: str, wrapper_path: Path) -> str:
         return raw.replace(_WRAPPER_COMMAND, f"{token} {_WRAPPER_COMMAND}", 1)
     if not raw:
         return f"{token} {_WRAPPER_COMMAND}"
-    return f"{token} {raw}"
+    # Options without %command% are arguments for the game. Steam only runs the
+    # wrapper when %command% is present, so keep the arguments after it.
+    return f"{token} {_WRAPPER_COMMAND} {raw}"
 
 
 def strip_wrapper(text: str, wrapper_path: Path) -> str:
@@ -98,8 +100,9 @@ def strip_wrapper(text: str, wrapper_path: Path) -> str:
     ]
     result = raw
     for pattern in patterns:
-        result = re.sub(rf"\s*{pattern}\s*", " ", result)
-    result = re.sub(r"\s+", " ", result).strip()
+        # Drop the token and the spaces after it. The user's own text keeps its spacing.
+        result = re.sub(rf"{pattern}[ \t]*", "", result)
+    result = result.strip()
     if result in ("", _WRAPPER_COMMAND):
         return ""
     return result

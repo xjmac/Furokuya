@@ -1094,7 +1094,8 @@ class VNPatchManagerApp(
         The wrapper is always stripped from Steam launch options first, and a
         passthrough stub replaces it so any option Steam keeps still launches.
         """
-        from ..luna import luna_wrapper_path, remove_luna
+        from ..exceptions import LunaError
+        from ..luna import luna_is_running, luna_wrapper_path, remove_luna
         from ..steam_launch_options import clear_luna_launch_options
 
         if self._mutation_in_flight:
@@ -1106,6 +1107,8 @@ class VNPatchManagerApp(
 
         def _task(clear_now: bool):
             try:
+                if luna_is_running():
+                    raise LunaError("LunaTranslator is running. Close it before removing it.")
                 if not clear_now:
                     # Game Mode with Steam running: the clear is queued and the
                     # passthrough stub keeps every game launching meanwhile.

@@ -646,3 +646,57 @@ def test_launch_option_toggle_confirms_before_write(luna_share, tmp_path):
         page._accept_confirm()
         root.run_luna_steam_option.assert_called_once_with("900001", game_data, True)
     root.destroy()
+
+
+# ---- reinstall, launch-option text, wrapper write, running Luna
+
+def test_install_after_keep_settings_remove_keeps_userconfig(luna_share):
+    with _mock_github(_luna_zip_bytes(userconfig=b'{"keep": true}')):
+        install_luna(share_dir=luna_share)
+    remove_luna(share_dir=luna_share, config={}, wipe_userconfig=False)
+    assert not luna_exe_path(luna_share).exists()
+    kept = luna_userconfig_path(luna_share)
+    (kept / "apikeys.json").write_text('{"key": "placeholder"}', encoding="utf-8")
+    with _mock_github(_luna_zip_bytes(userconfig=b'{"keep": false}'), tag="v9.2.0"):
+        install_luna(share_dir=luna_share)
+    assert luna_exe_path(luna_share).is_file()
+    assert (kept / "apikeys.json").read_text(encoding="utf-8") == '{"key": "placeholder"}'
+
+
+def test_insert_wrapper_without_command_token_adds_it(tmp_path):
+    wrapper = tmp_path / "bin" / "luna-launch"
+    out = insert_wrapper("-windowed", wrapper)
+    assert out == f'"{wrapper}" %command% -windowed'
+    assert strip_wrapper(out, wrapper) == "%command% -windowed"
+
+
+def test_insert_wrapper_with_command_token_unchanged_behaviour(tmp_path):
+    wrapper = tmp_path / "bin" / "luna-launch"
+    out = insert_wrapper("PROTON_LOG=1 %command% -windowed", wrapper)
+    assert out == f'PROTON_LOG=1 "{wrapper}" %command% -windowed'
+    assert strip_wrapper(out, wrapper) == "PROTON_LOG=1 %command% -windowed"
+
+
+def test_strip_wrapper_keeps_user_whitespace(tmp_path):
+    wrapper = tmp_path / "bin" / "luna-launch"
+    original = f'"{wrapper}" %command% --title "Two  Spaces"'
+    assert strip_wrapper(original, wrapper) == '%command% --title "Two  Spaces"'
+    assert strip_wrapper(f'"{wrapper}" %command%', wrapper) == ""
+
+
+def test_write_wrapper_replaces_file_atomically(luna_share):
+    path = write_wrapper(luna_share)
+    before = path.stat().st_ino
+    write_wrapper(luna_share)
+    assert path.stat().st_ino != before  # renamed into place, not rewritten in place
+    assert not path.with_name(path.name + ".vnpm-partial").exists()
+    assert os.access(path, os.X_OK)
+
+
+def test_remove_refuses_while_luna_runs(luna_share):
+    with _mock_github(_luna_zip_bytes()):
+        install_luna(share_dir=luna_share)
+    with patch("vnpatchmanager.luna.luna_is_running", return_value=True):
+        with pytest.raises(LunaError):
+            remove_luna(share_dir=luna_share, wipe_userconfig=True)
+    assert luna_exe_path(luna_share).is_file()
