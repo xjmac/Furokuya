@@ -3,6 +3,13 @@ import pytest
 import vdf
 import vnpatchmanager
 
+# Autouse isolation from the real home, VNPM config, caches and Steam install.
+from tests._isolation import register_markers, vnpm_isolation  # noqa: F401
+
+
+def pytest_configure(config):
+    register_markers(config)
+
 
 @pytest.fixture
 def temp_config_dir(tmp_path, monkeypatch):

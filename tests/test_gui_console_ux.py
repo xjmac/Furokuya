@@ -30,7 +30,8 @@ from vnpatchmanager.gui.theme import (
 from vnpatchmanager.gui.views.poster_card import create_poster_card
 from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
 from vnpatchmanager.codec_fixer import CodecFixer
-from vnpatchmanager.install_lock import LOCK_DIR, install_lock
+from vnpatchmanager import install_lock as install_lock_module
+from vnpatchmanager.install_lock import install_lock
 from vnpatchmanager.ipc_service import VNPMService, IPCServer, VNPMClient
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 
@@ -416,7 +417,7 @@ def test_fix_codecs_calls_apply_video_fixes(tmp_path):
     mock_fix.assert_called_once_with(str(app_id))
 
 
-def test_install_lock_blocks_second_caller(tmp_path):
+def test_install_lock_blocks_second_caller(tmp_path, vnpm_isolation):
     """A second apply_patch for the same install waits until the first releases."""
     _steam_root, install, app_id, games, patch_data = _steam_library_game(tmp_path, app_id="333")
     first = _service_for_games(tmp_path, app_id, games, patch_data)
@@ -461,7 +462,9 @@ def test_install_lock_blocks_second_caller(tmp_path):
     assert len(results) == 2
     assert all(item["success"] is True for item in results)
 
-    digest_path = LOCK_DIR / f"{hashlib.sha256(str(Path(install).resolve()).encode()).hexdigest()}.lock"
+    lock_dir = install_lock_module.LOCK_DIR
+    assert lock_dir == vnpm_isolation.cache_dir / "locks"
+    digest_path = lock_dir / f"{hashlib.sha256(str(Path(install).resolve()).encode()).hexdigest()}.lock"
     assert digest_path.exists()
     assert os.stat(digest_path).st_mode & 0o777 == 0o600
 

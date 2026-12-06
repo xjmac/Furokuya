@@ -185,9 +185,14 @@ def test_cover_art_check_steam_grid(tmp_path):
     assert (cache_dir / "2348572834.jpg").read_bytes() == b"steam grid artwork bytes"
 
 
-def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path):
+def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch):
     cache_dir = tmp_path / "cache"
     mgr = CoverArtManager(cache_dir=cache_dir)
+    # download_cover takes no steam_root; the non-Steam branch below resolves
+    # one through SteamScanner, so point it at a fake root under tmp_path.
+    steam_root, grid = _fake_steam_grid(tmp_path)
+    from vnpatchmanager.steam_scanner import SteamScanner
+    monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(lambda: steam_root))
 
     # 1. Test fetch_vndb_cover API
     mock_post_resp = MagicMock()
@@ -229,6 +234,9 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path):
         assert success is True
         assert (cache_dir / "2348572834.jpg").exists()
         assert (cache_dir / "2348572834.jpg").read_bytes() == b"vndb cover image bytes"
+    # The fake bytes do not decode as an image, so no grid art is written;
+    # either way nothing may land outside the fake Steam root.
+    assert list(grid.iterdir()) == []
 
 
 def test_set_specific_grid_asset(tmp_path):
@@ -491,9 +499,18 @@ def test_get_hero_image_cached_and_fallback(tmp_path):
     assert cached_hero._size == (640, 220)
 
 
+def _fake_steam_grid(tmp_path):
+    """A Steam root under tmp_path with one account (10001) and its grid dir."""
+    steam_root = tmp_path / "Steam"
+    grid = steam_root / "userdata" / "10001" / "config" / "grid"
+    grid.mkdir(parents=True)
+    return steam_root, grid
+
+
 def test_set_specific_grid_asset_hero_updates_cache(tmp_path):
     cache_dir = tmp_path / "cache"
     mgr = CoverArtManager(cache_dir=cache_dir)
+    steam_root, grid = _fake_steam_grid(tmp_path)
 
     import io
     im = Image.new("RGB", (1920, 620), color="yellow")
@@ -501,8 +518,9 @@ def test_set_specific_grid_asset_hero_updates_cache(tmp_path):
     im.save(buf, format="JPEG")
     raw_bytes = buf.getvalue()
 
-    assert mgr.set_specific_grid_asset("333333", "hero", raw_bytes) is True
-    assert (cache_dir / "333333_hero.jpg").exists()
+    assert mgr.set_specific_grid_asset("900001", "hero", raw_bytes, steam_root=steam_root) is True
+    assert (cache_dir / "900001_hero.jpg").exists()
+    assert sorted(p.name for p in grid.iterdir()) == ["900001_hero.jpg"]
 
 
 def test_get_hero_image_local_steam_discovery(tmp_path):
@@ -569,9 +587,13 @@ def test_download_image_bytes_and_set_specific_asset(tmp_path):
     im.save(buf, format="JPEG")
     valid_bytes = buf.getvalue()
 
+    steam_root, grid = _fake_steam_grid(tmp_path)
     with patch.object(mgr, "download_image_bytes", return_value=valid_bytes):
-        assert mgr.download_and_set_specific_asset("121212", "hero", "https://example.com/hero.jpg") is True
-        assert (tmp_path / "121212_hero.jpg").exists()
+        assert mgr.download_and_set_specific_asset(
+            "900002", "hero", "https://example.com/hero.jpg", steam_root=steam_root
+        ) is True
+        assert (tmp_path / "900002_hero.jpg").exists()
+        assert sorted(p.name for p in grid.iterdir()) == ["900002_hero.jpg"]
 
 
 

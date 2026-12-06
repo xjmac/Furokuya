@@ -1,9 +1,11 @@
 from pathlib import Path
 from unittest.mock import patch, MagicMock
+import pytest
 import vdf
 from vnpatchmanager import SteamScanner
 
 
+@pytest.mark.steam_root_lookup
 def test_get_steam_root_paths(tmp_path, monkeypatch):
     fake_home = tmp_path / "home_user"
     fake_home.mkdir()
@@ -213,6 +215,7 @@ def test_is_dlc_or_addon_filtering(mock_steam_structure):
     assert "900018" not in owned
 
 
+@pytest.mark.steam_root_lookup
 def test_get_steam_root_flatpak_darwin_and_windows(tmp_path, monkeypatch):
     fake_home = tmp_path / "home_user"
     fake_home.mkdir()

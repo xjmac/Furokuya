@@ -137,19 +137,29 @@ def test_gui_patch_failure_logging(temp_config_dir, mock_steam_structure, mock_p
     app.destroy()
 
 
-def test_gui_run_remove_non_steam_threaded():
-    """Verifies that run_remove_non_steam executes via background worker (H9)."""
-    with patch.object(VNPatchManagerApp, "refresh_data"):
+def test_gui_run_remove_non_steam_threaded(temp_config_dir):
+    """Verifies that run_remove_non_steam executes via background worker (H9).
+
+    refresh_data stays patched for the whole test: the success callback calls
+    it, and the real one would start a library scan (audit A5-H1).
+    """
+    with patch.object(VNPatchManagerApp, "refresh_data") as mock_refresh:
         app = VNPatchManagerApp()
-    app.withdraw()
+        app.withdraw()
+        try:
+            mock_game = {"name": "Sample VN", "is_installed": True, "is_non_steam": True}
 
-    mock_game = {"name": "Test VN", "is_installed": True, "is_non_steam": True}
+            with patch("tkinter.messagebox.askyesno", return_value=True), \
+                 patch.object(app.non_steam_manager, "remove_non_steam_game", return_value=(True, "Shortcut removed")) as mock_remove:
+                mock_refresh.reset_mock()
+                app.run_remove_non_steam("900001", mock_game)
+                deadline = time.monotonic() + 5
+                while "Shortcut removed" not in app.lbl_status.cget("text") and time.monotonic() < deadline:
+                    app.update()
+                    time.sleep(0.02)
+                mock_remove.assert_called_once_with(app_name="Sample VN", appid_32=900001)
 
-    with patch("tkinter.messagebox.askyesno", return_value=True), \
-         patch.object(app.non_steam_manager, "remove_non_steam_game", return_value=(True, "Shortcut removed")) as mock_remove:
-        app.run_remove_non_steam("99999", mock_game)
-        time.sleep(0.1)
-        app.update()
-        mock_remove.assert_called_once_with(app_name="Test VN", appid_32=99999)
-
-    app.destroy()
+            assert "Shortcut removed" in app.lbl_status.cget("text")
+            assert mock_refresh.called
+        finally:
+            app.destroy()
