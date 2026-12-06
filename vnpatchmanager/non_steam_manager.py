@@ -11,6 +11,7 @@ try:
 except ImportError:
     vdf = None
 
+from . import steam_guard
 from .shortcuts_vdf import ShortcutsVdfError, load_shortcuts_vdf, write_shortcuts_vdf
 from .steam_scanner import SteamScanner
 from .vndb_scanner import VNDBScanner
@@ -237,6 +238,9 @@ class NonSteamManager:
         if not self.steam_root:
             return False, "Steam installation directory not found", None
 
+        if steam_guard.is_steam_running(steam_root=self.steam_root):
+            return False, steam_guard.STEAM_RUNNING_MESSAGE, None
+
         userdata_dir = self.steam_root / "userdata"
         if not userdata_dir.exists():
             return False, f"Steam userdata directory not found at {userdata_dir}", None
@@ -358,6 +362,9 @@ class NonSteamManager:
 
         if not self.steam_root:
             return False, "Steam installation directory not found"
+
+        if steam_guard.is_steam_running(steam_root=self.steam_root):
+            return False, steam_guard.STEAM_RUNNING_MESSAGE
 
         userdata_dir = self.steam_root / "userdata"
         if not userdata_dir.exists():

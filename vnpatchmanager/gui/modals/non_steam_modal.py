@@ -27,6 +27,8 @@ from ..constants import (
     COLOR_TEXT_WHITE,
     COLOR_TEXT_MUTED,
 )
+from ..steam_gate import gate_steam_write, queued_message
+from ..theme import COLOR_STATUS_PATCHED
 
 logger = logging.getLogger(__name__)
 
@@ -184,9 +186,6 @@ def show_add_non_steam_modal(app: Any):
             lbl_matched_meta.configure(text=f"❌ Error: Path does not exist:\n{path_str}", text_color="#f87171")
             return
 
-        lbl_matched_meta.configure(text="Registering shortcut and deploying artwork...", text_color="#60a5fa")
-        modal.update_idletasks()
-
         def _worker():
             try:
                 success, msg, _ = app.non_steam_manager.register_non_steam_game(
@@ -205,7 +204,25 @@ def show_add_non_steam_modal(app: Any):
                     lambda err=e: lbl_matched_meta.configure(text=f"❌ Registration Failed: {err}", text_color="#f87171")
                 )
 
-        threading.Thread(target=_worker, daemon=True).start()
+        def _start():
+            lbl_matched_meta.configure(text="Registering shortcut and deploying artwork...", text_color="#60a5fa")
+            modal.update_idletasks()
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _queued(entry):
+            _close_add_modal()
+            app.lbl_status.configure(text=queued_message(entry), text_color=COLOR_STATUS_PATCHED)
+
+        gate_steam_write(
+            app,
+            {"kind": "add_shortcut", "game_path": str(game_path), "app_name": title_str},
+            _start,
+            action="Adding this shortcut",
+            on_queued=_queued,
+            on_cancel=lambda: lbl_matched_meta.configure(
+                text="Steam is running, so the shortcut was not added.", text_color="#f87171"
+            ),
+        )
 
     # 4. Action Buttons Frame
     btn_actions_frame = ctk.CTkFrame(modal, fg_color="transparent")

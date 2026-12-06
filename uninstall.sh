@@ -48,14 +48,29 @@ if [ -e "${LUNA_WRAPPER}" ] || [ -L "${LUNA_WRAPPER}" ]; then
     HAD_LUNA_WRAPPER=true
 fi
 
+# Steam rewrites shortcuts.vdf and localconfig.vdf when it exits, so the Steam
+# steps are skipped while it runs.
+STEAM_RUNNING=false
+if [ -n "${HELPER_PYTHON}" ] && "${HELPER_PYTHON}" "${STEAM_HELPER}" --steam-running; then
+    STEAM_RUNNING=true
+    echo "⚠️  Steam is running, so the Steam steps are skipped."
+    echo "    Steam rewrites its config files when it exits and would undo them."
+    echo "    To include them, stop here (Ctrl+C), exit Steam and run ./uninstall.sh again."
+    echo "    Otherwise remove the 'VN Patch Manager' shortcut from your Steam library by hand."
+    echo "    Any LunaTranslator launch option keeps working through a passthrough stub."
+    if [ -t 0 ]; then
+        read -r -p "Press Enter to continue without the Steam steps: " _
+    fi
+fi
+
 # 1. Remove Steam shortcut and artwork
-echo "🎮 Checking and removing Steam Game Mode shortcuts..."
-if [ -n "${HELPER_PYTHON}" ]; then
+if [ -n "${HELPER_PYTHON}" ] && [ "$STEAM_RUNNING" = false ]; then
+    echo "🎮 Checking and removing Steam Game Mode shortcuts..."
     "${HELPER_PYTHON}" "${STEAM_HELPER}" --remove || true
 fi
 
 # 1b. Strip the LunaTranslator wrapper from Steam launch options
-if [ "$HAD_LUNA_WRAPPER" = true ]; then
+if [ "$HAD_LUNA_WRAPPER" = true ] && [ "$STEAM_RUNNING" = false ]; then
     echo "🎮 Removing the LunaTranslator wrapper from Steam launch options..."
     if [ -n "${HELPER_PYTHON}" ]; then
         "${HELPER_PYTHON}" "${STEAM_HELPER}" --clear-luna "${LUNA_WRAPPER}" || \

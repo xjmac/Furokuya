@@ -21,6 +21,7 @@ try:
 except ImportError:
     vdf = None
 
+from . import steam_guard
 from .exceptions import LunaError, ShortcutsVdfError
 from .shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 
@@ -309,9 +310,17 @@ def apply_luna_launch_option(
     """Write or strip the VNPM Luna wrapper on an existing Steam app or shortcut.
 
     Call this only after the user confirms. It never adds a library entry.
+    Nothing is written while Steam runs (``steam_running`` is set instead).
     """
     if not str(app_id).isdigit():
         return {"success": False, "message": "App id is missing.", "backups": []}
+    if steam_guard.is_steam_running(steam_root=steam_root):
+        return {
+            "success": False,
+            "steam_running": True,
+            "message": steam_guard.STEAM_RUNNING_MESSAGE,
+            "backups": [],
+        }
     profiles = resolve_userdata_dirs(steam_root, userdata_dirs)
     if not profiles:
         return {"success": False, "message": "No Steam profile was found.", "backups": []}
@@ -428,8 +437,17 @@ def clear_luna_launch_options(
 
     Returns ``success`` False with one entry in ``errors`` per Steam file that
     could not be read, parsed, backed up or written. A file that still names
-    the wrapper is listed in ``errors`` and left unchanged.
+    the wrapper is listed in ``errors`` and left unchanged. Nothing is
+    written while Steam runs (``steam_running`` is set instead).
     """
+    if steam_guard.is_steam_running(steam_root=steam_root):
+        return {
+            "success": False,
+            "steam_running": True,
+            "changed": 0,
+            "backups": [],
+            "errors": [steam_guard.STEAM_RUNNING_MESSAGE],
+        }
     profiles = resolve_userdata_dirs(steam_root, userdata_dirs)
     backups: List[str] = []
     errors: List[str] = []

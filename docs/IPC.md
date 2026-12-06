@@ -85,6 +85,7 @@ without waiting:
 | `restore_backup` | `{ "app_id": "<steam app id>" }` |
 | `restore_via_steam` | `{ "app_id": "<steam app id>" }` |
 | `fix_codecs` | `{ "app_id": "<steam app id>" }` |
+| `steam_changes_apply` | none (see "Steam changes") |
 
 IPC callers pass only `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
@@ -92,6 +93,81 @@ resolved game or patch record in-process; that is not on the wire.
 Waiting jobs are capped at 64. A running job does not take a slot. The next
 long call raises `job queue is full` and stores nothing. That message does not
 contain `socket` or `connection`. Finished jobs are capped at 64.
+
+## Steam changes (Decky plugin)
+
+Steam keeps `localconfig.vdf` and `shortcuts.vdf` in memory and writes them
+back when it exits, so VNPM never writes those files while Steam runs:
+
+- **Desktop Mode:** the window refuses the write and offers
+  "Exit Steam and apply" (`steam -shutdown`, wait for Steam to exit, then write).
+  `install.sh` and `uninstall.sh` print the same advice and skip their Steam step.
+- **Game Mode:** Steam always runs. The change goes into a pending queue
+  (`$VNPM_SHARE_DIR/steam-pending.json`, default `~/.local/share/vnpm`). The
+  plugin applies it through `SteamClient` when it is connected and said it can.
+  Anything else stays *pending until Steam is closed* and is applied the next time
+  the window or the daemon starts (or `steam_changes_apply` runs) with Steam closed.
+
+### Change kinds
+
+Each pending change has `id`, `kind`, `queued_at`, `plugin_failed` and:
+
+| `kind` | Fields | SteamClient call the plugin makes |
+|---|---|---|
+| `luna_option` | `app_id`, `enabled`, `is_non_steam`, `wrapper_path` | read the app's current launch options, ask `steam_launch_options_compute`, then `SteamClient.Apps.SetAppLaunchOptions(app_id, launch_options)` |
+| `clear_luna` | `wrapper_path` | for every app whose options contain `wrapper_path`: compute with `enabled: false`, then `SetAppLaunchOptions` |
+| `add_shortcut` | `game_path`, `app_name` | `SteamClient.Apps.AddShortcut(...)` |
+| `remove_shortcut` | `app_name`, `appid_32` (or null) | `SteamClient.Apps.RemoveShortcut(...)` |
+
+A newer change for the same target (same app for `luna_option`, same
+`app_name` for shortcuts) replaces the older one.
+
+### Flow
+
+1. `steam_client_hello` with the kinds the plugin can apply. Send it when the
+   plugin loads and at least every 120 seconds; after 120 seconds without a hello
+   or `steam_changes_list` the plugin counts as disconnected, and the window shows
+   new changes as pending until Steam is closed.
+2. `steam_changes_list` returns the pending changes of those kinds that the
+   plugin has not failed yet.
+3. For each change: apply it through `SteamClient`, then `steam_change_done`.
+4. On any error, or when `SteamClient` is missing, report `ok: false`. The
+   change stays pending until Steam is closed and is not offered to the plugin again.
+
+### `steam_client_hello` (immediate)
+
+Params: `{ "capabilities": ["luna_option", "remove_shortcut"], "plugin_version": "1.0.0" }`.
+`capabilities` must be a list; unknown kinds are dropped. Result:
+`{ "protocol": 1, "accepted": ["luna_option", "remove_shortcut"], "pending": 2 }`.
+
+### `steam_changes_list` (immediate)
+
+No params. Result: `{ "changes": [ { "id": "<id>", "kind": "luna_option", ... } ], "label": "pending until Steam is closed" }`.
+
+### `steam_launch_options_compute` (immediate)
+
+Params: `{ "current": "<options now>", "wrapper_path": "<path>", "enabled": true }`.
+Result: `{ "launch_options": "<options to set>" }`. This is the same insert or
+strip VNPM uses for the files, so both routes produce the same text.
+
+### `steam_change_done` (immediate)
+
+Params: `{ "change_id": "<id>", "ok": true }` or
+`{ "change_id": "<id>", "ok": false, "error": "<why>" }`. Result:
+`{ "id": "<id>", "status": "applied" }` (removed from the queue),
+`{ ..., "status": "pending", "label": "pending until Steam is closed" }` (failed,
+kept for the Steam-closed path), or `{ ..., "status": "missing" }`.
+
+### `steam_changes_status` (immediate)
+
+No params. Result: `{ "steam_running": bool, "plugin_capabilities": [...], "label": "...", "changes": [ { ..., "description": "..." } ] }`.
+
+### `steam_changes_apply` (job)
+
+No params. Returns a job ticket. The job result is
+`{ "applied": [...], "failed": [...], "pending": n, "steam_running": bool, "busy": bool }`.
+While Steam runs nothing is applied (`steam_running: true`). The daemon also
+queues this job when it starts and the queue is not empty.
 
 ## Start
 

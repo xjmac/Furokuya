@@ -21,9 +21,25 @@ if getattr(vdf, "binary_dumps", None) is None:
     print("Warning: 'vdf' package not installed. Skipping Steam shortcut registration.")
     sys.exit(0)
 
+from vnpatchmanager import steam_guard
 from vnpatchmanager.shortcuts_vdf import ShortcutsVdfError, load_shortcuts_vdf, write_shortcuts_vdf
 
 APP_NAME = "VN Patch Manager"
+
+
+def steam_running_skip(step: str, rerun: str) -> bool:
+    """Print the Steam-running advice and return True when the Steam step must be skipped."""
+    if not steam_guard.is_steam_running():
+        return False
+    print(f"⚠️  Steam is running, so {step} was skipped.")
+    print("    Steam rewrites its config files when it exits and would undo the change.")
+    print(f"    Exit Steam, then run: {rerun}")
+    return True
+
+
+def _rerun_command(*args: str) -> str:
+    quoted = " ".join(f'"{arg}"' for arg in args)
+    return f'"{sys.executable}" "{Path(__file__).resolve()}" {quoted}'.rstrip()
 
 
 def calculate_shortcut_appid(exe_path: str, app_name: str) -> tuple[int, str]:
@@ -74,6 +90,9 @@ def register_shortcut(
 
     if not userdata_dirs:
         print("ℹ️ No active Steam profiles found in userdata. (Steam will register on next launch).")
+        return 0
+
+    if steam_running_skip("adding VN Patch Manager to Steam", _rerun_command(str(exe_path), str(assets_dir))):
         return 0
 
     signed_appid, appid_32 = calculate_shortcut_appid(str(exe_path), APP_NAME)
@@ -159,6 +178,8 @@ def register_shortcut(
 def remove_shortcut(app_name: str = APP_NAME) -> int:
     """Removes shortcuts matching app_name from all Steam profiles and removes matching grid artwork."""
     removed_count = 0
+    if steam_running_skip(f"removing '{app_name}' from Steam", _rerun_command("--remove", app_name)):
+        return 0
     for user_dir in find_steam_userdata_dirs():
         config_dir = user_dir / "config"
         shortcuts_file = config_dir / "shortcuts.vdf"
@@ -217,6 +238,11 @@ def clear_luna_launch_option(wrapper_path: Path, userdata_dirs: Optional[List[Pa
     """
     from vnpatchmanager.steam_launch_options import clear_luna_launch_options
 
+    if steam_running_skip(
+        "clearing the LunaTranslator launch option",
+        _rerun_command("--clear-luna", str(wrapper_path)),
+    ):
+        return False
     if userdata_dirs is None:
         userdata_dirs = find_steam_userdata_dirs()
     result = clear_luna_launch_options(wrapper_path=Path(wrapper_path), userdata_dirs=userdata_dirs)
@@ -229,6 +255,10 @@ def clear_luna_launch_option(wrapper_path: Path, userdata_dirs: Optional[List[Pa
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--steam-running":
+        # Exit 0 when Steam is running, 1 when it is not (for the shell scripts).
+        sys.exit(0 if steam_guard.is_steam_running() else 1)
+
     if len(sys.argv) > 1 and sys.argv[1] == "--clear-luna":
         if len(sys.argv) < 3:
             print("Usage: python3 add_to_steam.py --clear-luna <path_to_luna-launch>")
@@ -245,6 +275,7 @@ def main():
         print("Usage: python3 add_to_steam.py <path_to_vnpm_executable> <path_to_assets_dir>")
         print("       python3 add_to_steam.py --remove [app_name]")
         print("       python3 add_to_steam.py --clear-luna <path_to_luna-launch>")
+        print("       python3 add_to_steam.py --steam-running")
         sys.exit(1)
 
     exe_path = Path(sys.argv[1]).resolve()

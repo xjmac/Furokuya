@@ -453,7 +453,9 @@ class SettingsTabMixin(MixinHost):
             "Delete the VNPM-managed LunaTranslator install? This does not uninstall VNPM.\n\n"
             "VNPM also removes its LunaTranslator wrapper from your Steam launch options "
             "(other launch-option text stays, and each Steam file is copied first). "
-            "A small stub stays behind so games keep launching even if Steam restores an old option.",
+            "A small stub stays behind so games keep launching even if Steam restores an old option.\n\n"
+            "Steam must be closed to change launch options. If it is running, VNPM asks to exit it "
+            "first (in Game Mode the change waits until Steam is closed).",
             parent=self,
         ):
             return

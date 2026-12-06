@@ -40,6 +40,11 @@ from ..theme import (
 
 logger = logging.getLogger(__name__)
 
+_STEAM_CLOSED_NOTE = (
+    "Steam must be closed for this: if it is running, VNPM asks to exit it first "
+    "(in Game Mode the change waits until Steam is closed)."
+)
+
 
 def _vndb_url(status_info: LibraryStatusInfo) -> Optional[str]:
     vn_info: VNInfo = status_info.get("vn_info") or {}
@@ -296,6 +301,20 @@ class GamePage(ctk.CTkFrame):
         except Exception:
             return False
 
+    def _luna_switch_text(self) -> str:
+        """Switch label, with the pending state when a Game Mode change waits for Steam to close."""
+        base = "Use LunaTranslator in Steam"
+        try:
+            from ... import steam_guard
+
+            pending = steam_guard.pending_for_app(str(self.app_id))
+        except Exception:
+            return base
+        if not pending:
+            return base
+        wanted = "on" if pending[-1].get("enabled") else "off"
+        return f"{base} ({wanted}: {steam_guard.PENDING_LABEL})"
+
     def _build_luna_actions(self, parent):
         can_launch = self._luna_can_launch()
         self._btn_luna_launch = self._row_button(
@@ -307,7 +326,7 @@ class GamePage(ctk.CTkFrame):
         self._luna_toggle_guard = True
         self.switch_luna_steam = ctk.CTkSwitch(
             parent,
-            text="Use LunaTranslator in Steam",
+            text=self._luna_switch_text(),
             font=ctk.CTkFont(size=15),
             text_color=COLOR_TEXT_PRIMARY,
             progress_color=COLOR_PRIMARY_BLUE,
@@ -350,14 +369,15 @@ class GamePage(ctk.CTkFrame):
             self._open_confirm(
                 "Write launch option",
                 "This writes a Steam launch option so Steam starts LunaTranslator with this game. "
-                "VNPM will copy the Steam config to a timestamped backup first. It will not add a game to the library.",
+                "VNPM will copy the Steam config to a timestamped backup first. It will not add a game to the library. "
+                + _STEAM_CLOSED_NOTE,
                 lambda: self._apply_luna_option(True),
             )
             return
         self._open_confirm(
             "Remove launch option",
             "This removes only the VNPM LunaTranslator wrapper from this game's Steam launch options. "
-            "Other launch-option text stays.",
+            "Other launch-option text stays. " + _STEAM_CLOSED_NOTE,
             lambda: self._apply_luna_option(False),
         )
 

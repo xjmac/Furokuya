@@ -23,6 +23,7 @@ from .backup_manager import BackupManager
 from .patch_execution import PatchExecutionEngine
 from .codec_fixer import CodecFixer
 from .install_lock import install_lock
+from . import steam_guard
 from .vndb_scanner import VNDBScanner
 from .types import GameData, PatchData, ScanGameSummary
 from .utils import ensure_private_cache_dir
@@ -37,6 +38,15 @@ _JOB_METHODS = frozenset({
     "restore_backup",
     "restore_via_steam",
     "fix_codecs",
+    "steam_changes_apply",
+})
+# Decky plugin side of the Steam change queue (docs/IPC.md, "Steam changes").
+_STEAM_CLIENT_METHODS = frozenset({
+    "steam_client_hello",
+    "steam_changes_list",
+    "steam_launch_options_compute",
+    "steam_change_done",
+    "steam_changes_status",
 })
 _FINISHED_JOB_CAP = 64
 _INCOMING_JOB_CAP = 64
@@ -367,6 +377,33 @@ class VNPMService:
         message = outcome["message"]
         return {"success": success, "message": message, "error": None if success else message, "logs": result.get("logs", [])}
 
+    def _steam_root_path(self) -> Optional[Path]:
+        root = self.steam_scanner.get_steam_root()
+        return Path(root) if isinstance(root, (str, Path)) and str(root) else None
+
+    def apply_pending_steam_changes(
+        self,
+        log_callback: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Apply queued Steam changes. Does nothing while Steam runs."""
+        steam_root = self._steam_root_path()
+
+        def _manager() -> Any:
+            from .non_steam_manager import NonSteamManager
+
+            return NonSteamManager(steam_root=steam_root, vndb_scanner=self.vndb_scanner)
+
+        summary = steam_guard.apply_pending_changes(
+            steam_root=steam_root,
+            handlers=steam_guard.default_handlers(steam_root, _manager),
+        )
+        if log_callback is not None:
+            for item in summary.get("applied") or []:
+                log_callback(f"Applied: {item.get('change')}")
+            for item in summary.get("failed") or []:
+                log_callback(f"Failed: {item.get('change')}: {item.get('error')}")
+        return summary
+
 
 class IPCServer:
     """UNIX Domain Socket JSON-RPC 2.0 Server for VNPM."""
@@ -408,6 +445,7 @@ class IPCServer:
         self._worker.start()
         self.running = True
         logger.info(f"VNPM IPC server listening on {self.socket_path}")
+        self._queue_pending_steam_changes()
 
         if background:
             thread = threading.Thread(target=self._accept_loop, daemon=True)
@@ -437,6 +475,14 @@ class IPCServer:
                 self.socket_path.unlink()
             except OSError:
                 pass
+
+    def _queue_pending_steam_changes(self) -> None:
+        """On start, apply Steam changes left pending (they wait while Steam runs)."""
+        try:
+            if steam_guard.load_pending():
+                self._enqueue("steam_changes_apply", {})
+        except Exception as exc:
+            logger.error("Could not queue pending Steam changes: %s", exc)
 
     def _accept_loop(self):
         while self.running:
@@ -487,6 +533,8 @@ class IPCServer:
             elif method == "stop":
                 threading.Thread(target=self.stop, daemon=True).start()
                 res = {"status": "stopping"}
+            elif method in _STEAM_CLIENT_METHODS:
+                res = self._steam_client_rpc(method, params)
             else:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method '{method}' not found"}}
 
@@ -494,6 +542,43 @@ class IPCServer:
         except Exception as e:
             logger.error(f"Error handling RPC method {method}: {e}")
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(e)}}
+
+    def _steam_client_rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        if method == "steam_client_hello":
+            capabilities = params.get("capabilities")
+            if not isinstance(capabilities, list):
+                raise ValueError("capabilities must be a list of change kinds")
+            version = params.get("plugin_version")
+            return steam_guard.record_plugin_hello(
+                capabilities,
+                plugin_version=str(version) if version is not None else None,
+            )
+        if method == "steam_changes_list":
+            return {"changes": steam_guard.changes_for_plugin(), "label": steam_guard.PENDING_LABEL}
+        if method == "steam_launch_options_compute":
+            wrapper = params.get("wrapper_path")
+            if not isinstance(wrapper, str) or not wrapper:
+                raise ValueError("wrapper_path is required")
+            current = params.get("current")
+            return {
+                "launch_options": steam_guard.compute_launch_options(
+                    current if isinstance(current, str) else "",
+                    wrapper,
+                    bool(params.get("enabled")),
+                )
+            }
+        if method == "steam_change_done":
+            error = params.get("error")
+            change_id = params.get("change_id")
+            return steam_guard.finish_plugin_change(
+                change_id if isinstance(change_id, str) else "",
+                params.get("ok") is True,
+                error=str(error) if error is not None else None,
+            )
+        scanner = getattr(self.service, "steam_scanner", None)
+        root = scanner.get_steam_root() if scanner is not None else None
+        steam_root = Path(root) if isinstance(root, (str, Path)) and str(root) else None
+        return steam_guard.pending_status(steam_root=steam_root)
 
     def _enqueue(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """Record a job and hand it to the single worker. The caller returns now."""
@@ -580,6 +665,8 @@ class IPCServer:
             return self.service.restore_via_steam(app_id, log_callback=log)
         if method == "fix_codecs":
             return self.service.fix_codecs(app_id, log_callback=log)
+        if method == "steam_changes_apply":
+            return self.service.apply_pending_steam_changes(log_callback=log)
         raise RuntimeError(f"Method '{method}' is not a job")
 
     def _public_locked(self, record: Dict[str, Any]) -> Dict[str, Any]:
@@ -699,6 +786,35 @@ class VNPMClient:
 
     def fix_codecs(self, app_id: str) -> Dict[str, Any]:
         return self.submit("fix_codecs", {"app_id": str(app_id)})
+
+    # Steam change queue (the Decky plugin speaks these over the socket).
+
+    def steam_client_hello(self, capabilities: list, plugin_version: Optional[str] = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"capabilities": list(capabilities)}
+        if plugin_version is not None:
+            params["plugin_version"] = plugin_version
+        return self.call("steam_client_hello", params)
+
+    def steam_changes_list(self) -> Dict[str, Any]:
+        return self.call("steam_changes_list")
+
+    def steam_launch_options_compute(self, current: str, wrapper_path: str, enabled: bool) -> Dict[str, Any]:
+        return self.call(
+            "steam_launch_options_compute",
+            {"current": current, "wrapper_path": wrapper_path, "enabled": bool(enabled)},
+        )
+
+    def steam_change_done(self, change_id: str, ok: bool, error: Optional[str] = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"change_id": change_id, "ok": bool(ok)}
+        if error is not None:
+            params["error"] = error
+        return self.call("steam_change_done", params)
+
+    def steam_changes_status(self) -> Dict[str, Any]:
+        return self.call("steam_changes_status")
+
+    def steam_changes_apply(self) -> Dict[str, Any]:
+        return self.submit("steam_changes_apply")
 
 
 def run_ipc_server():

@@ -56,6 +56,7 @@ from .modals.artwork_browser import show_artwork_browser_modal
 from .modals.non_steam_modal import show_add_non_steam_modal
 from .navigation import NavigationMixin
 from .settings_tab import SettingsTabMixin
+from .steam_gate import gate_steam_write, queued_message
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,7 @@ class VNPatchManagerApp(
         # Initial Scan & SteamOS Game Mode Window Focus
         self.after(200, self.refresh_data)
         self.after(500, self._ensure_game_mode_focus)
+        self.after(800, self._apply_pending_steam_changes)
 
     def _setup_window_icon(self):
         """Sets high-resolution window titlebar and taskbar icon for Linux/Steam Deck."""
@@ -916,20 +918,43 @@ class VNPatchManagerApp(
                 return
             write_wrapper()
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
-        result = apply_luna_launch_option(
-            str(app_id),
-            enabled,
-            wrapper_path=luna_wrapper_path(),
-            is_non_steam=bool(game_data.get("is_non_steam")),
-            steam_root=steam_root,
-        )
-        if result.get("success"):
-            self.lbl_status.configure(text=str(result.get("message") or "Launch option updated."), text_color=COLOR_STATUS_PATCHED)
+        wrapper = luna_wrapper_path()
+        is_non_steam = bool(game_data.get("is_non_steam"))
+
+        def _apply() -> None:
+            result = apply_luna_launch_option(
+                str(app_id),
+                enabled,
+                wrapper_path=wrapper,
+                is_non_steam=is_non_steam,
+                steam_root=steam_root,
+            )
+            if result.get("success"):
+                self.lbl_status.configure(text=str(result.get("message") or "Launch option updated."), text_color=COLOR_STATUS_PATCHED)
+                if hasattr(self, "_remount_game_page"):
+                    self._remount_game_page()
+                return
+            messagebox.showerror("Steam launch option", str(result.get("message") or "Launch option was not changed."), parent=self)
+            self.lbl_status.configure(text=str(result.get("message") or "Launch option was not changed."), text_color=COLOR_STATUS_RED)
+
+        def _queued(entry) -> None:
+            self.lbl_status.configure(text=queued_message(entry), text_color=COLOR_STATUS_PATCHED)
             if hasattr(self, "_remount_game_page"):
                 self._remount_game_page()
-            return
-        messagebox.showerror("Steam launch option", str(result.get("message") or "Launch option was not changed."), parent=self)
-        self.lbl_status.configure(text=str(result.get("message") or "Launch option was not changed."), text_color=COLOR_STATUS_RED)
+
+        gate_steam_write(
+            self,
+            {
+                "kind": "luna_option",
+                "app_id": str(app_id),
+                "enabled": enabled,
+                "is_non_steam": is_non_steam,
+                "wrapper_path": str(wrapper),
+            },
+            _apply,
+            action="Changing this game's launch option",
+            on_queued=_queued,
+        )
 
     def run_luna_install(self):
         """Download the official LunaTranslator x64 zip after the user asks in Settings."""
@@ -990,19 +1015,22 @@ class VNPatchManagerApp(
 
         if self._mutation_in_flight:
             return
-        self.lbl_status.configure(text="Removing LunaTranslator…", text_color="gray")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
         wrapper = luna_wrapper_path()
+        queued: Dict[str, Any] = {}
 
-        def _task():
+        def _task(clear_now: bool):
             try:
-                try:
-                    cleared = clear_luna_launch_options(wrapper_path=wrapper, steam_root=steam_root)
-                except Exception as exc:
-                    logger.error("Clearing LunaTranslator launch options failed: %s", exc, exc_info=True)
-                    cleared = {"success": False, "changed": 0, "errors": [str(exc)]}
+                if not clear_now:
+                    # Game Mode with Steam running: the clear is queued and the
+                    # passthrough stub keeps every game launching meanwhile.
+                    cleared: Dict[str, Any] = {"success": True, "changed": 0, "errors": [], "queued": True}
+                else:
+                    try:
+                        cleared = clear_luna_launch_options(wrapper_path=wrapper, steam_root=steam_root)
+                    except Exception as exc:
+                        logger.error("Clearing LunaTranslator launch options failed: %s", exc, exc_info=True)
+                        cleared = {"success": False, "changed": 0, "errors": [str(exc)]}
                 remove_luna(
                     config=self.config_manager.config,
                     wipe_userconfig=wipe_userconfig,
@@ -1025,6 +1053,11 @@ class VNPatchManagerApp(
                             summary + "\n\n" + "\n".join(errors),
                             parent=self,
                         )
+                    elif "entry" in queued:
+                        self.lbl_status.configure(
+                            text="LunaTranslator removed. " + queued_message(queued["entry"]),
+                            text_color=COLOR_STATUS_PATCHED,
+                        )
                     else:
                         files = f"{changed} Steam file(s)" if changed else "no Steam files"
                         self.lbl_status.configure(
@@ -1046,6 +1079,73 @@ class VNPatchManagerApp(
 
                 self.run_on_main_thread(_fail)
 
+        def _start(clear_now: bool) -> None:
+            self.lbl_status.configure(text="Removing LunaTranslator…", text_color="gray")
+            self.progress_bar.configure(mode="indeterminate")
+            self.progress_bar.start()
+            self._start_mutation(lambda: _task(clear_now))
+
+        def _queue(entry) -> None:
+            queued["entry"] = entry
+            _start(False)
+
+        gate_steam_write(
+            self,
+            {"kind": "clear_luna", "wrapper_path": str(wrapper)},
+            lambda: _start(True),
+            action="Removing LunaTranslator",
+            on_queued=_queue,
+        )
+
+    def _apply_pending_steam_changes(self) -> None:
+        """Apply Steam changes queued in Game Mode, once VNPM runs with Steam closed."""
+        from .. import steam_guard
+
+        try:
+            pending = steam_guard.load_pending()
+        except Exception as exc:
+            logger.error("Could not read pending Steam changes: %s", exc, exc_info=True)
+            return
+        if not pending:
+            return
+        steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
+        if steam_guard.is_steam_running(steam_root=steam_root):
+            self.lbl_status.configure(
+                text=f"{len(pending)} Steam change(s) {steam_guard.PENDING_LABEL}.",
+                text_color="gray",
+            )
+            return
+        manager = getattr(self, "non_steam_manager", None)
+        handlers = steam_guard.default_handlers(
+            steam_root,
+            (lambda: manager) if manager is not None else None,
+        )
+
+        def _task() -> None:
+            try:
+                summary = steam_guard.apply_pending_changes(steam_root=steam_root, handlers=handlers)
+            except Exception as exc:
+                logger.error("Applying pending Steam changes failed: %s", exc, exc_info=True)
+                summary = {"applied": [], "failed": [{"change": "pending Steam changes", "error": str(exc)}], "pending": 0}
+
+            def _done() -> None:
+                applied = summary.get("applied") or []
+                failed = summary.get("failed") or []
+                if failed:
+                    lines = [f"{item.get('change')}: {item.get('error')}" for item in failed]
+                    text = f"Applied {len(applied)} pending Steam change(s); {len(failed)} failed."
+                    self.lbl_status.configure(text=text, text_color=COLOR_STATUS_RED)
+                    messagebox.showerror("Pending Steam changes", text + "\n\n" + "\n".join(lines), parent=self)
+                elif applied:
+                    self.lbl_status.configure(
+                        text=f"Applied {len(applied)} pending Steam change(s).",
+                        text_color=COLOR_STATUS_PATCHED,
+                    )
+                if applied and hasattr(self, "_remount_game_page"):
+                    self._remount_game_page()
+
+            self.run_on_main_thread(_done)
+
         self._start_mutation(_task)
 
     def run_remove_non_steam(self, app_id: str, game_data: LibraryGame):
@@ -1053,16 +1153,15 @@ class VNPatchManagerApp(
         name = game_data.get("name", "")
         confirmed = messagebox.askyesno(
             "Remove Non-Steam Shortcut?",
-            f"Are you sure you want to remove '{name}' from Steam and VNPM?\n\n(This will remove the Steam shortcut and artwork, but will not delete your game files.)",
+            f"Are you sure you want to remove '{name}' from Steam and VNPM?\n\n(This will remove the Steam shortcut and artwork, but will not delete your game files.)\n\n"
+            "Steam must be closed for this. If it is running, VNPM asks to exit it first "
+            "(in Game Mode the change waits until Steam is closed).",
             parent=self,
         )
         if not confirmed:
             return
 
         aid_32 = int(app_id) if str(app_id).isdigit() else None
-        self.lbl_status.configure(text=f"Removing non-Steam game '{name}'...", text_color="gray")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
 
         def _worker():
             try:
@@ -1086,7 +1185,18 @@ class VNPatchManagerApp(
                     self.lbl_status.configure(text=f"❌ Failed to remove game: {err}", text_color=COLOR_STATUS_RED)
                 self.run_on_main_thread(_fail)
 
-        threading.Thread(target=_worker, daemon=True).start()
+        def _start() -> None:
+            self.lbl_status.configure(text=f"Removing non-Steam game '{name}'...", text_color="gray")
+            self.progress_bar.configure(mode="indeterminate")
+            self.progress_bar.start()
+            threading.Thread(target=_worker, daemon=True).start()
+
+        gate_steam_write(
+            self,
+            {"kind": "remove_shortcut", "app_name": str(name), "appid_32": aid_32},
+            _start,
+            action="Removing this shortcut",
+        )
 
     def run_custom_artwork(self, app_id: str, game_data: LibraryGame):
         """Opens the visual artwork browser modal for this game."""

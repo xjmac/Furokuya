@@ -305,7 +305,9 @@ if [ -d "${DESKTOP_DIR}" ]; then
     chmod +x "${DESKTOP_DIR}/vnpm.desktop"
 fi
 
-# 7. Add to Steam Game Mode with Custom Artwork
+# 7. Add to Steam Game Mode with Custom Artwork. add_to_steam.py skips this
+#    step while Steam runs (Steam would undo it on exit) and prints how to
+#    rerun it once Steam is closed.
 echo "🎮 Registering VN Patch Manager into Steam Game Mode..."
 if [ -f "${INSTALL_DIR}/scripts/add_to_steam.py" ]; then
     PYTHONPATH="${INSTALL_DIR}${PYTHONPATH:+:$PYTHONPATH}" \
