@@ -675,10 +675,16 @@ class PatchExecutionEngine:
         return candidates[0][1]
 
     @staticmethod
-    def rollback_patch(game_data: GameData, log_callback=None):
-        """Rolls back applied patches and restores original game files."""
+    def rollback_patch(game_data: GameData, log_callback=None, allow_build_mismatch: bool = False):
+        """Rolls back applied patches and restores original game files.
+
+        A backup from an older Steam build is refused unless the user confirmed
+        (``allow_build_mismatch``); see ``BackupManager.restore_backup``.
+        """
         install_dir = Path(game_data['path'])
-        return BackupManager.restore_backup(install_dir, log_callback)
+        return BackupManager.restore_backup(
+            install_dir, log_callback, allow_build_mismatch=allow_build_mismatch
+        )
 
     @staticmethod
     def _spawn_steam_validate(app_id: str) -> bool:
@@ -1314,6 +1320,41 @@ class PatchExecutionEngine:
             err.seek(0)
             return subprocess.CompletedProcess(cmd, returncode, out.read(), err.read())
 
+    # A patch source copy older than this was left by a crashed or killed run.
+    STALE_SOURCE_COPY_SECONDS = 6 * 60 * 60
+
+    @staticmethod
+    def sweep_stale_source_copies(root: Optional[Path] = None, now: Optional[float] = None) -> None:
+        """Remove ``vnpatch_*`` source copies a crashed run left in the cache.
+
+        Copies for every game are swept, not only the one being patched. Only
+        copies older than ``STALE_SOURCE_COPY_SECONDS`` go, so a run still in
+        progress keeps its copy. Symlinks are unlinked and not followed.
+        """
+        root = PATCH_SOURCE_ROOT if root is None else Path(root)
+        current = time.time() if now is None else now
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if not entry.name.startswith("vnpatch_"):
+                continue
+            try:
+                age = current - entry.lstat().st_mtime
+            except OSError:
+                continue
+            if age < PatchExecutionEngine.STALE_SOURCE_COPY_SECONDS:
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_dir():
+                    entry.unlink()
+                else:
+                    shutil.rmtree(entry)
+                logger.info("Removed stale patch source copy %s", entry.name)
+            except OSError as exc:
+                logger.warning("Failed to remove stale patch source copy %s: %s", entry.name, exc)
+
     @staticmethod
     def apply_patch(
         game_data: GameData,
@@ -1374,6 +1415,7 @@ class PatchExecutionEngine:
             ensure_private_cache_dir(PATCH_SOURCE_ROOT.parent)
             PATCH_SOURCE_ROOT.mkdir(parents=True, exist_ok=True)
             os.chmod(PATCH_SOURCE_ROOT, 0o700)
+            PatchExecutionEngine.sweep_stale_source_copies(PATCH_SOURCE_ROOT)
             temp_dir = tempfile.mkdtemp(prefix=f"vnpatch_{app_id}_", dir=PATCH_SOURCE_ROOT)
             working_source = Path(temp_dir)
 

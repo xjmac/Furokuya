@@ -439,7 +439,24 @@ def test_replace_stage_backup_drops_planted_manifest_without_a_live_backup(tmp_p
     assert manifest["files"]["story.txt"]["sha256"] == hashlib.sha256(b"ORIGINAL").hexdigest()
 
 
-def test_recover_interrupted_swap_drops_a_leftover_old_tree(tmp_path):
+def test_recover_interrupted_swap_drops_old_tree_only_after_a_finished_swap(tmp_path):
+    install = tmp_path / "Game"
+    install.mkdir()
+    (install / "live.txt").write_text("live")
+    (install / BackupManager.SWAP_MARKER_NAME).write_text("")
+    old = install.parent / ".Game.vnpm-old"
+    old.mkdir()
+    (old / "stale.txt").write_text("stale")
+
+    BackupManager.recover_interrupted_swap(install)
+
+    assert (install / "live.txt").read_text() == "live"
+    assert not old.exists()
+    assert not (install / BackupManager.SWAP_MARKER_NAME).exists()
+
+
+def test_recover_interrupted_swap_keeps_old_tree_when_the_swap_is_unproven(tmp_path):
+    """Without the marker it cannot tell which copy is right, so nothing is deleted."""
     install = tmp_path / "Game"
     install.mkdir()
     (install / "live.txt").write_text("live")
@@ -451,6 +468,9 @@ def test_recover_interrupted_swap_drops_a_leftover_old_tree(tmp_path):
 
     assert (install / "live.txt").read_text() == "live"
     assert not old.exists()
+    kept = BackupManager.kept_old_tree_paths(install)
+    assert len(kept) == 1
+    assert (kept[0] / "stale.txt").read_text() == "stale"
 
 
 def test_commit_directory_swap_requires_install_and_staging(tmp_path):
@@ -472,6 +492,8 @@ def test_commit_directory_swap_removes_an_old_tree_recover_could_not_delete(tmp_
     install = tmp_path / "Game"
     install.mkdir()
     (install / "live.txt").write_text("live")
+    # The last swap finished, so the leftover may go.
+    (install / BackupManager.SWAP_MARKER_NAME).write_text("")
     old = install.parent / ".Game.vnpm-old"
     old.mkdir()
     (old / "stale.txt").write_text("stale")
@@ -495,6 +517,8 @@ def test_commit_directory_swap_removes_an_old_tree_recover_could_not_delete(tmp_
     assert (install / "next.txt").read_text() == "next"
     assert not (install / "live.txt").exists()
     assert not old.exists()
+    assert not (install / BackupManager.SWAP_MARKER_NAME).exists()
+    assert BackupManager.kept_old_tree_paths(install) == []
 
 
 def test_replace_stage_backup_unlinks_a_planted_file(tmp_path):

@@ -18,6 +18,18 @@ class BackupError(VNPatchError):
     """Raised when backup creation, verification, or restoration fails."""
     pass
 
+class BackupBuildMismatchError(BackupError):
+    """The backup was taken from an older Steam build than the one installed.
+
+    Restoring it would put old files over the updated game. ``backup_build`` and
+    ``installed_build`` hold the two Steam build ids.
+    """
+
+    def __init__(self, message: str, backup_build: str, installed_build: str) -> None:
+        super().__init__(message)
+        self.backup_build = backup_build
+        self.installed_build = installed_build
+
 class ConfigError(VNPatchError):
     """Raised when loading or saving configuration fails."""
     pass

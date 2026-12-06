@@ -726,6 +726,69 @@ def test_run_rollback_failure(app_instance, mock_steam_structure):
         assert "See ~/.local/share/vnpm/vnpm.log." in status
 
 
+def _sync_thread(target, daemon=None):
+    target()
+    return MagicMock()
+
+
+def _mismatch(*_args, **kwargs):
+    from vnpatchmanager.exceptions import BackupBuildMismatchError
+
+    if kwargs.get("allow_build_mismatch"):
+        return True
+    raise BackupBuildMismatchError("Steam updated this game", "111", "222")
+
+
+def test_run_rollback_build_mismatch_offers_restore_via_steam(app_instance, mock_steam_structure):
+    game_data = {
+        "name": "Sample VN",
+        "path": mock_steam_structure["game1"]["path"],
+        "library_path": mock_steam_structure["game1"]["library_path"],
+        "steam_app_id": "900001",
+    }
+    with patch("threading.Thread", side_effect=_sync_thread), \
+         patch.object(PatchExecutionEngine, "rollback_patch", side_effect=_mismatch) as rollback, \
+         patch("vnpatchmanager.gui.app_window.messagebox.askyesno", return_value=True) as ask, \
+         patch.object(app_instance, "run_steam_restore") as steam_restore:
+        app_instance.run_rollback(game_data)
+
+    assert rollback.call_count == 1
+    assert rollback.call_args.kwargs["allow_build_mismatch"] is False
+    assert ask.call_count == 1
+    assert "backup build 111, installed build 222" in ask.call_args.args[1]
+    steam_restore.assert_called_once_with(game_data)
+    assert app_instance._mutation_in_flight is False
+
+
+def test_run_rollback_build_mismatch_restores_only_after_explicit_confirm(app_instance, mock_steam_structure):
+    game_data = {
+        "name": "Sample VN",
+        "path": mock_steam_structure["game1"]["path"],
+        "library_path": mock_steam_structure["game1"]["library_path"],
+        "steam_app_id": "900001",
+    }
+    # Declined Steam, then confirmed restoring the older backup.
+    with patch("threading.Thread", side_effect=_sync_thread), \
+         patch.object(PatchExecutionEngine, "rollback_patch", side_effect=_mismatch) as rollback, \
+         patch("vnpatchmanager.gui.app_window.messagebox.askyesno", side_effect=[False, True]), \
+         patch.object(app_instance, "run_steam_restore") as steam_restore:
+        app_instance.run_rollback(game_data)
+
+    steam_restore.assert_not_called()
+    assert [c.kwargs["allow_build_mismatch"] for c in rollback.call_args_list] == [False, True]
+
+    # Declined both: nothing else runs.
+    with patch("threading.Thread", side_effect=_sync_thread), \
+         patch.object(PatchExecutionEngine, "rollback_patch", side_effect=_mismatch) as rollback, \
+         patch("vnpatchmanager.gui.app_window.messagebox.askyesno", side_effect=[False, False]), \
+         patch.object(app_instance, "run_steam_restore") as steam_restore:
+        app_instance.run_rollback(game_data)
+
+    steam_restore.assert_not_called()
+    assert rollback.call_count == 1
+    assert "older Steam build" in app_instance.lbl_status.cget("text")
+
+
 def test_run_steam_restore_success(app_instance, mock_steam_structure):
     game_data = {
         "name": "Synthetic VN Alpha",

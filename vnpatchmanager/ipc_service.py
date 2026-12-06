@@ -23,6 +23,7 @@ from .backup_manager import BackupManager
 from .patch_execution import PatchExecutionEngine
 from .codec_fixer import CodecFixer
 from .install_lock import install_lock
+from .exceptions import BackupBuildMismatchError
 from . import steam_guard
 from .vndb_scanner import VNDBScanner
 from .types import GameData, PatchData, ScanGameSummary
@@ -30,6 +31,8 @@ from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
 
+# ``error_code`` of a restore refused because Steam updated the game after the backup.
+BUILD_MISMATCH_ERROR_CODE = "backup_build_mismatch"
 DEFAULT_SOCKET_PATH = Path.home() / ".cache" / "vnpatchmanager" / "vnpm.sock"
 
 _JOB_METHODS = frozenset({
@@ -255,6 +258,17 @@ class VNPMService:
         try:
             with install_lock(Path(install_path)):
                 success = operation(_log)
+        except BackupBuildMismatchError as exc:
+            # Not a crash: the caller offers Restore via Steam or a confirmed retry.
+            logger.warning("Restore refused: %s", exc)
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_code": BUILD_MISMATCH_ERROR_CODE,
+                "backup_build": exc.backup_build,
+                "installed_build": exc.installed_build,
+                "logs": logs,
+            }
         except Exception as exc:
             logger.error("VNPMService mutation failed: %s", exc, exc_info=True)
             return {"success": False, "error": str(exc), "logs": logs}
@@ -304,8 +318,14 @@ class VNPMService:
         app_id: str,
         game_data: Optional[GameData] = None,
         log_callback: Optional[Callable[[str], None]] = None,
+        allow_build_mismatch: bool = False,
     ) -> Dict[str, Any]:
-        """Rolls back a game to its clean pre-patch backup state."""
+        """Rolls back a game to its clean pre-patch backup state.
+
+        A backup from an older Steam build is refused with ``error_code``
+        ``backup_build_mismatch`` unless ``allow_build_mismatch`` is True, which
+        a caller passes only after the user confirmed.
+        """
         if game_data is None:
             game_data = self._scanned_game(app_id)
             if game_data is None:
@@ -317,7 +337,9 @@ class VNPMService:
         return self._run_mutation(
             install_path,
             log_callback,
-            lambda _log: PatchExecutionEngine.rollback_patch(game_data, log_callback=_log),
+            lambda _log: PatchExecutionEngine.rollback_patch(
+                game_data, log_callback=_log, allow_build_mismatch=allow_build_mismatch
+            ),
         )
 
     def restore_via_steam(
@@ -660,6 +682,8 @@ class IPCServer:
         if method == "apply_patch":
             return self.service.apply_patch(app_id, log_callback=log)
         if method == "restore_backup":
+            if params.get("allow_build_mismatch") is True:
+                return self.service.restore_backup(app_id, log_callback=log, allow_build_mismatch=True)
             return self.service.restore_backup(app_id, log_callback=log)
         if method == "restore_via_steam":
             return self.service.restore_via_steam(app_id, log_callback=log)
@@ -778,8 +802,11 @@ class VNPMClient:
     def apply_patch(self, app_id: str) -> Dict[str, Any]:
         return self.submit("apply_patch", {"app_id": str(app_id)})
 
-    def restore_backup(self, app_id: str) -> Dict[str, Any]:
-        return self.submit("restore_backup", {"app_id": str(app_id)})
+    def restore_backup(self, app_id: str, allow_build_mismatch: bool = False) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"app_id": str(app_id)}
+        if allow_build_mismatch:
+            params["allow_build_mismatch"] = True
+        return self.submit("restore_backup", params)
 
     def restore_via_steam(self, app_id: str) -> Dict[str, Any]:
         return self.submit("restore_via_steam", {"app_id": str(app_id)})

@@ -82,13 +82,21 @@ without waiting:
 |---|---|
 | `scan_games` | none |
 | `apply_patch` | `{ "app_id": "<steam app id>" }` |
-| `restore_backup` | `{ "app_id": "<steam app id>" }` |
+| `restore_backup` | `{ "app_id": "<steam app id>" }`, optional `"allow_build_mismatch": true` |
 | `restore_via_steam` | `{ "app_id": "<steam app id>" }` |
 | `fix_codecs` | `{ "app_id": "<steam app id>" }` |
 | `steam_changes_apply` | none (see "Steam changes") |
 
-IPC callers pass only `app_id` as a string. The desktop window may pass a
+IPC callers pass `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
+
+Each backup records the Steam build id of the game it was taken from. If
+Steam updated the game since, `restore_backup` changes nothing and its result
+has `"success": false`, `"error_code": "backup_build_mismatch"`,
+`"backup_build"` and `"installed_build"`. Offer Restore via Steam instead, or
+repeat the call with `"allow_build_mismatch": true` only after the user
+confirmed restoring the older files. Applying a patch in that state takes a
+fresh backup instead of reusing the old one.
 
 Waiting jobs are capped at 64. A running job does not take a slot. The next
 long call raises `job queue is full` and stores nothing. That message does not

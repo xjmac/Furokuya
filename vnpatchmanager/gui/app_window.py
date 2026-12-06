@@ -28,7 +28,7 @@ else:
 from ..config_manager import ConfigManager
 from ..controller_manager import GamepadControllerManager
 from ..cover_art_manager import CoverArtManager
-from ..ipc_service import VNPMService
+from ..ipc_service import BUILD_MISMATCH_ERROR_CODE, VNPMService
 from ..non_steam_manager import NonSteamManager
 from ..steamgriddb_client import SteamGridDBClient
 from ..steamos_helper import SteamOSHelper
@@ -780,8 +780,12 @@ class VNPatchManagerApp(
 
         self._start_mutation(_patch_task)
 
-    def run_rollback(self, game_data: LibraryGame):
-        """Restores a game from local backup on a background worker thread."""
+    def run_rollback(self, game_data: LibraryGame, allow_build_mismatch: bool = False):
+        """Restores a game from local backup on a background worker thread.
+
+        If Steam updated the game after the backup was taken, the service
+        refuses and ``_offer_build_mismatch_choice`` asks what to do.
+        """
         if self._mutation_in_flight:
             return
         name = game_data.get("name", "")
@@ -802,7 +806,16 @@ class VNPatchManagerApp(
                     app_id,
                     game_data=cast(GameData, game_data),
                     log_callback=self._status_log,
+                    allow_build_mismatch=allow_build_mismatch,
                 )
+                if result.get("error_code") == BUILD_MISMATCH_ERROR_CODE and not allow_build_mismatch:
+                    # Nothing changed and this task is done, so the choice below
+                    # may start the next mutation.
+                    self._mutation_in_flight = False
+                    self.run_on_main_thread(
+                        lambda: self._offer_build_mismatch_choice(game_data, result)
+                    )
+                    return
                 if not result.get("success"):
                     raise RuntimeError(self._mutation_detail(result, "Rollback failed"))
                 self.run_on_main_thread(lambda: self.after(2000, self.refresh_data))
@@ -814,6 +827,40 @@ class VNPatchManagerApp(
                 )
 
         self._start_mutation(_rollback_task)
+
+    def _offer_build_mismatch_choice(self, game_data: LibraryGame, result: Dict[str, Any]) -> None:
+        """Steam updated the game after the backup: offer Restore via Steam, or
+        restore the older backup only after a second, explicit confirm."""
+        self._stop_progress()
+        name = game_data.get("name", "")
+        backup_build = result.get("backup_build") or "?"
+        installed_build = result.get("installed_build") or "?"
+        self.lbl_status.configure(
+            text=f"Restore of {name} stopped: the backup is from an older Steam build.",
+            text_color=COLOR_STATUS_RED,
+        )
+        use_steam = messagebox.askyesno(
+            "Backup Is From an Older Version",
+            f"Steam updated '{name}' after this backup was taken "
+            f"(backup build {backup_build}, installed build {installed_build}).\n\n"
+            "Restoring the backup would put old files over the new version, and the "
+            "game may not start.\n\n"
+            "Restore via Steam instead? Steam re-downloads the original files of the "
+            "current version.",
+            parent=self,
+        )
+        if use_steam:
+            self.run_steam_restore(game_data)
+            return
+        restore_anyway = messagebox.askyesno(
+            "Restore Older Backup Anyway?",
+            f"Restore the backup of '{name}' from build {backup_build} over build "
+            f"{installed_build} anyway?\n\nOnly do this if you know the older files work.",
+            icon="warning",
+            parent=self,
+        )
+        if restore_anyway:
+            self.run_rollback(game_data, allow_build_mismatch=True)
 
     def run_steam_restore(
         self,
