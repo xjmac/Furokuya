@@ -2151,22 +2151,26 @@ def _stage_siblings(directory: Path) -> list:
     return [path.name for path in directory.iterdir() if ".vnpm-stage-" in path.name or path.name.endswith(".vnpm-old")]
 
 
-def test_restore_via_steam_popen_failure_leaves_the_install(tmp_path):
+def test_restore_via_steam_popen_failure_keeps_the_purge_and_says_to_verify(tmp_path):
+    # A3-M5: the purge is swapped in before Steam starts, so a launcher failure
+    # comes after the commit. The result is a failure that tells the user to
+    # verify the files in Steam; the vanilla files and no stage are left.
     game_dir = tmp_path / "SyntheticVN"
     game_dir.mkdir()
     (game_dir / "game.exe").write_text("vanilla")
+    (game_dir / "adult.xp3").write_bytes(b"patch")
     (game_dir / ".patch_applied.json").write_text('{"status": "success"}')
-    backup = game_dir / ".backup" / "backup_1"
-    backup.mkdir(parents=True)
-    (backup / "keep.txt").write_text("dirty")
-    game_data = {"name": "Synthetic VN", "path": game_dir, "steam_app_id": "900001"}
+    game_data = {"name": "Sample VN", "path": game_dir, "steam_app_id": "900001"}
+    logs = []
 
     with patch("subprocess.Popen", side_effect=OSError("No launcher")):
-        assert PatchExecutionEngine.restore_via_steam(game_data, None, lambda m: None) is False
+        assert PatchExecutionEngine.restore_via_steam(game_data, None, logs.append) is False
 
     assert (game_dir / "game.exe").read_text() == "vanilla"
-    assert (game_dir / ".patch_applied.json").read_text() == '{"status": "success"}'
-    assert (backup / "keep.txt").read_text() == "dirty"
+    assert not (game_dir / "adult.xp3").exists()
+    assert not (game_dir / ".patch_applied.json").exists()
+    assert any("Steam could not be started" in line and "Sample VN" in line for line in logs)
+    assert not any("Steam verification initiated" in line for line in logs)
     assert _stage_siblings(tmp_path) == []
 
 
@@ -2284,30 +2288,56 @@ def test_restore_via_steam_aborts_when_the_live_tree_changes(tmp_path):
     assert _stage_siblings(tmp_path) == []
 
 
-def test_restore_via_steam_does_not_commit_when_the_tree_changes_after_launch(tmp_path):
+def test_restore_via_steam_swaps_before_steam_validate_starts(tmp_path):
+    # A3-M5 / A4-M4(1): Steam's repair writes must land in the final tree. The
+    # old order launched validate first and then swapped the stage over it.
     game_dir = tmp_path / "SyntheticVN"
     game_dir.mkdir()
-    (game_dir / "patch.rpa").write_bytes(b"patch")
-    game_data = {"name": "Synthetic VN", "path": game_dir, "steam_app_id": "900001"}
-    baseline = PatchExecutionEngine._fingerprint_install(game_dir)
-    calls = {"n": 0}
-    logs = []
+    (game_dir / "game.exe").write_text("patched exe")
+    (game_dir / ".patch_applied.json").write_text("{}")
+    game_data = {"name": "Sample VN", "path": game_dir, "steam_app_id": "900001"}
+    order = []
+    real_swap = BackupManager.commit_directory_swap
 
-    def changing(path):
-        calls["n"] += 1
-        if calls["n"] < 3:
-            return baseline
-        return {**baseline, "touched.txt": (0, 0, 1, 1)}
+    def swap(stage, install):
+        order.append("swap")
+        return real_swap(stage, install)
 
-    with patch.object(PatchExecutionEngine, "_fingerprint_install", side_effect=changing), \
-         patch("subprocess.Popen") as popen:
-        assert PatchExecutionEngine.restore_via_steam(game_data, None, logs.append) is False
-        popen.assert_called_once_with(["steam", "steam://validate/900001"])
+    def steam_validates(cmd, *args, **kwargs):
+        order.append("validate")
+        assert cmd == ["steam", "steam://validate/900001"]
+        # Steam rewrites a modified depot file as soon as it starts.
+        (game_dir / "game.exe").write_text("vanilla exe from Steam")
+        return MagicMock()
 
-    assert (game_dir / "patch.rpa").read_bytes() == b"patch"
-    assert any("not committed" in line for line in logs)
-    assert not any("Steam verification initiated" in line for line in logs)
+    with patch.object(BackupManager, "commit_directory_swap", side_effect=swap), \
+         patch("subprocess.Popen", side_effect=steam_validates):
+        assert PatchExecutionEngine.restore_via_steam(game_data, None, lambda m: None) is True
+
+    assert order == ["swap", "validate"]
+    # Steam's repair survived: the swap did not replace it with the staged tree.
+    assert (game_dir / "game.exe").read_text() == "vanilla exe from Steam"
+    assert not (game_dir / ".patch_applied.json").exists()
     assert _stage_siblings(tmp_path) == []
+
+
+def test_steam_restore_space_counts_regular_files_and_reads_free_space(tmp_path):
+    game_dir = tmp_path / "SampleVN"
+    (game_dir / "data").mkdir(parents=True)
+    (game_dir / "game.exe").write_bytes(b"x" * 1000)
+    (game_dir / "data" / "pack.xp3").write_bytes(b"y" * 24)
+    outside = tmp_path / "big.bin"
+    outside.write_bytes(b"z" * 5000)
+    (game_dir / "link.bin").symlink_to(outside)
+    (game_dir / "linkdir").symlink_to(tmp_path, target_is_directory=True)
+
+    needed, free = PatchExecutionEngine.steam_restore_space(game_dir)
+
+    assert needed == 1024
+    assert isinstance(free, int) and free >= 0
+
+    with patch("shutil.disk_usage", side_effect=OSError("no statvfs")):
+        assert PatchExecutionEngine.steam_restore_space(game_dir) == (1024, None)
 
 
 def test_restore_via_steam_unlinks_a_backup_symlink_without_following_it(tmp_path):

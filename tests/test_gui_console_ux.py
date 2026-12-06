@@ -209,6 +209,10 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
     steam_btn = next((b for b in modal._action_buttons if "Restore via Steam" in b.cget("text")), None)
     assert steam_btn is not None
     steam_btn._command()
+    # The press only opens the confirm; nothing runs until it is accepted.
+    assert modal.confirming is True
+    root.run_steam_restore.assert_not_called()
+    modal._accept_confirm()
     root.run_steam_restore.assert_called_once_with(
         game_data,
         patch_data={"steam_app_id": "900020", "actions": []},
@@ -239,6 +243,8 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
     assert steam_btn3 is not None
     root.run_steam_restore.reset_mock()
     steam_btn3._command()
+    root.run_steam_restore.assert_not_called()
+    modal3._accept_confirm()
     root.run_steam_restore.assert_called_once_with(
         game_data,
         patch_data=None,

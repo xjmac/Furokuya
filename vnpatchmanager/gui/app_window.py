@@ -796,7 +796,11 @@ class VNPatchManagerApp(
         patch_data: Optional[PatchData] = None,
         app_id: Optional[str] = None,
     ):
-        """Restores original vanilla game files via Steam depot redownload."""
+        """Restores original vanilla game files via Steam depot redownload.
+
+        The game page asks for confirmation before it calls this. ``game_data``
+        is not changed: the resolved app id goes into a copy.
+        """
         if self._mutation_in_flight:
             return
         install_path = game_data.get("path")
@@ -811,8 +815,9 @@ class VNPatchManagerApp(
                     resolved_app_id = aid
                     break
 
+        restore_data = cast(GameData, dict(game_data))
         if resolved_app_id:
-            game_data["steam_app_id"] = str(resolved_app_id)
+            restore_data["steam_app_id"] = str(resolved_app_id)
             if patch_data is None and hasattr(self, "repo") and self.repo.available_patches:
                 patch_data = self.repo.available_patches.get(str(resolved_app_id))
 
@@ -824,7 +829,7 @@ class VNPatchManagerApp(
             try:
                 result = self.service.restore_via_steam(
                     str(resolved_app_id or ""),
-                    game_data=cast(GameData, game_data),
+                    game_data=restore_data,
                     patch_data=patch_data,
                     log_callback=self._status_log,
                 )

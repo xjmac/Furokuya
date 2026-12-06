@@ -8,7 +8,7 @@ import time
 import subprocess
 from pathlib import Path
 import logging
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
@@ -868,8 +868,13 @@ class PatchExecutionEngine:
         log_callback: Optional[Callable[[str], None]] = None,
     ) -> bool:
         """
-        Purge patch files on a sibling of the install, spawn Steam file validation,
-        and swap that sibling into place only after the Steam process has started.
+        Purge patch files on a sibling of the install, swap that sibling into
+        place, then start Steam file validation.
+
+        The swap comes first so Steam's repair writes land in the final tree, not
+        in the old one that the swap deletes. If Steam cannot be started after
+        the swap, the purge stays committed and the user is told to verify the
+        files in Steam.
         """
         install_dir = Path(game_data["path"])
         app_id = str(game_data.get("steam_app_id") or "")
@@ -909,27 +914,48 @@ class PatchExecutionEngine:
                 emit("Live install was modified during staging; aborting Steam restore.")
                 return False
 
-            emit(f"Launching Steam verification (AppID {app_id})...")
-            if not PatchExecutionEngine._spawn_steam_validate(app_id):
-                emit(f"Please verify {game_data['name']} files in the Steam client properties.")
-                return False
-            if PatchExecutionEngine._fingerprint_install(install_dir) != live_baseline:
-                logger.warning(
-                    "Steam validate started for %s but the install changed before commit.", app_id
-                )
-                emit(
-                    "Steam was started, but the install changed during staging. "
-                    "The local purge was not committed."
-                )
-                return False
-
             BackupManager.commit_directory_swap(stage, install_dir)
             swapped = True
-            emit("Steam verification initiated! Steam will validate & restore original files.")
-            return True
         finally:
             if stage is not None and not swapped and Path(stage).exists():
                 shutil.rmtree(stage, ignore_errors=True)
+
+        emit(f"Launching Steam verification (AppID {app_id})...")
+        if not PatchExecutionEngine._spawn_steam_validate(app_id):
+            emit(
+                f"Patch files were removed, but Steam could not be started. "
+                f"Verify the files of {game_data['name']} in Steam (Properties > Installed Files) "
+                f"to restore the original files."
+            )
+            return False
+        emit("Steam verification initiated! Steam will validate & restore original files.")
+        return True
+
+    @staticmethod
+    def steam_restore_space(install_dir: Union[str, Path]) -> Tuple[int, Optional[int]]:
+        """Return (install size, free bytes on its drive) for the Steam restore confirm.
+
+        The restore stages a clone of the whole install next to it. Where the drive
+        cannot hardlink (exFAT, FAT) that clone is a full copy, so the install size
+        is the most free space the restore can need. Free space is ``None`` when it
+        cannot be read. Symlinks are not followed.
+        """
+        install_dir = Path(install_dir)
+        total = 0
+        for root, _dirs, files in os.walk(install_dir, followlinks=False):
+            for name in files:
+                try:
+                    st = os.lstat(os.path.join(root, name))
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    total += st.st_size
+        free: Optional[int]
+        try:
+            free = shutil.disk_usage(install_dir.parent).free
+        except OSError:
+            free = None
+        return total, free
 
     @staticmethod
     def _fingerprint_install(install_dir: Path) -> Dict[str, tuple]:

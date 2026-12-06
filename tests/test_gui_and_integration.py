@@ -791,7 +791,9 @@ def test_run_steam_restore_single_argument_and_codec_fix(app_instance, mock_stea
     with patch("threading.Thread", side_effect=sync_thread), \
          patch.object(PatchExecutionEngine, "restore_via_steam", return_value=True) as mock_steam_restore:
         app_instance.run_steam_restore(game_data_no_id)
-        assert game_data_no_id.get("steam_app_id") == "900001"
+        # The resolved id reaches the engine in a copy; the caller's dict is untouched.
+        assert mock_steam_restore.call_args.args[0]["steam_app_id"] == "900001"
+        assert "steam_app_id" not in game_data_no_id
 
     # Test run_codec_fix convenience alias delegates to run_fix_video
     with patch.object(app_instance, "run_fix_video") as mock_fix_video:

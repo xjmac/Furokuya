@@ -46,6 +46,43 @@ _STEAM_CLOSED_NOTE = (
 )
 
 
+def _format_bytes(size: int) -> str:
+    """Short size text for dialogs: ``512 B``, ``3.4 MB``, ``12.0 GB``."""
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
+
+
+def _steam_restore_body(name: str, install_path: Any) -> str:
+    """Confirm text for Restore via Steam, with the free space the stage can need."""
+    body = (
+        f"This removes the patch files from {name}, then starts a Steam file check "
+        "that downloads the original files again. The patch will be gone."
+    )
+    if not install_path:
+        return body
+    from ...patch_execution import PatchExecutionEngine
+
+    try:
+        needed, free = PatchExecutionEngine.steam_restore_space(install_path)
+    except OSError:
+        logger.warning("Could not measure the install for the Steam restore confirm", exc_info=True)
+        return body
+    space = (
+        f"\n\nVNPM first stages a copy of the install. This can need up to "
+        f"{_format_bytes(needed)} free on the game's drive"
+    )
+    if free is None:
+        return body + space + "."
+    space += f" ({_format_bytes(free)} free now)."
+    if free < needed:
+        space += " That may not be enough if the drive cannot hardlink files (exFAT, FAT)."
+    return body + space
+
+
 def _vndb_url(status_info: LibraryStatusInfo) -> Optional[str]:
     vn_info: VNInfo = status_info.get("vn_info") or {}
     url = vn_info.get("vndb_url")
@@ -434,6 +471,14 @@ class GamePage(ctk.CTkFrame):
             runner(self.app_id, self.game_data)
 
     def _steam_restore(self):
+        name = self.game_data.get("name", "this game")
+        self._open_confirm(
+            "Restore via Steam",
+            _steam_restore_body(name, self.game_data.get("path")),
+            self._do_steam_restore,
+        )
+
+    def _do_steam_restore(self):
         runner = getattr(self.parent, "run_steam_restore", None)
         if runner:
             runner(self.game_data, patch_data=self._patch_data(), app_id=self.app_id)
