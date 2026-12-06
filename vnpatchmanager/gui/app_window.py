@@ -135,6 +135,8 @@ class VNPatchManagerApp(
         # Set after a game action succeeds until the rescan that follows it lands,
         # so the old page cannot start a second action on stale state.
         self._rescan_pending = False
+        self._scan_running = False
+        self._scan_requested = False
         self._pending_success_message: Optional[Tuple[str, str]] = None
         self.steam_scanner = self.service.steam_scanner
         self.repo = self.service.repo
@@ -586,6 +588,10 @@ class VNPatchManagerApp(
 
     def refresh_data(self):
         """Scans Steam installations, updates patches from local/SMB, and populates the library."""
+        if self._scan_running:
+            # Single flight: remember that one more scan is wanted once this ends.
+            self._scan_requested = True
+            return
         if self._folder_missing():
             self._show_empty_folder()
             self._stop_progress()
@@ -688,10 +694,20 @@ class VNPatchManagerApp(
                 )
             finally:
                 self.run_on_main_thread(self._stop_progress)
-                # Never leave game actions blocked if the scan result could not be shown.
-                self.run_on_main_thread(lambda: setattr(self, "_rescan_pending", False))
+                self.run_on_main_thread(self._scan_worker_done)
 
+        self._scan_running = True
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _scan_worker_done(self) -> None:
+        """Main thread: the scan worker ended. Run one queued rescan, or unblock actions."""
+        self._scan_running = False
+        if self._scan_requested:
+            self._scan_requested = False
+            self.refresh_data()
+            return
+        # Never leave game actions blocked if the scan result could not be shown.
+        self._rescan_pending = False
 
     def _stop_progress(self):
         """Stops progress bar activity."""

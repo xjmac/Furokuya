@@ -2,6 +2,7 @@ import os
 import json
 import re
 import logging
+import threading
 from pathlib import Path
 from typing import Dict, Optional, cast
 
@@ -29,6 +30,8 @@ class PatchRepository:
         self.cm = config_manager
         self.bundled_db_path = bundled_db_path or self.find_database_file()
         self.available_patches: Dict[str, PatchData] = {}
+        self._building_patches: Optional[Dict[str, PatchData]] = None
+        self._refresh_lock = threading.Lock()
         self._title_map: Optional[Dict[str, tuple[str, str]]] = None
         self._blank_local_logged = False
 
@@ -177,13 +180,21 @@ class PatchRepository:
 
     def refresh_patches(self):
         """Scans the repository (Local or SMB) recursively and builds a map of available patches."""
-        self.available_patches = {}
-        mode = self.cm.config.get("mode")
+        # Build the new map on the side and swap it in whole, so readers never
+        # see an empty or half-built map while a scan runs.
+        with self._refresh_lock:
+            building: Dict[str, PatchData] = {}
+            self._building_patches = building
+            mode = self.cm.config.get("mode")
 
-        if mode == "local":
-            self._scan_local()
-        elif mode == "smb":
-            self._scan_smb()
+            try:
+                if mode == "local":
+                    self._scan_local()
+                elif mode == "smb":
+                    self._scan_smb()
+            finally:
+                self._building_patches = None
+            self.available_patches = building
 
     def _extract_readme_candidates(self, files: list[str], read_func) -> list[str]:
         """
@@ -230,9 +241,10 @@ class PatchRepository:
     def _store_first(self, app_id, record: dict) -> None:
         """Keep the first record for an app id. A later folder does not replace it."""
         key = str(app_id)
-        if key in self.available_patches:
+        target = self._building_patches if self._building_patches is not None else self.available_patches
+        if key in target:
             return
-        self.available_patches[key] = cast(PatchData, record)
+        target[key] = cast(PatchData, record)
 
     def _match_readme_or_name(self, readme_candidates, fallback: str):
         for cand in readme_candidates:
