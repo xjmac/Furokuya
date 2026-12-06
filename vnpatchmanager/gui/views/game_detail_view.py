@@ -238,7 +238,7 @@ class GamePage(ctk.CTkFrame):
         if word == "Ready":
             return ("Apply patch", self._apply)
         if word == "Patched":
-            return ("Re-apply", self._apply)
+            return ("Re-apply", self._reapply)
         if word == "Missing":
             return ("Get the patch", self._open_vndb)
         return None
@@ -460,7 +460,24 @@ class GamePage(ctk.CTkFrame):
         if runner:
             runner(self.game_data, self._patch_data())
 
+    def _reapply(self):
+        name = self.game_data.get("name", "this game")
+        self._open_confirm(
+            "Re-apply patch",
+            f"This applies the patch to {name} again over the files that are already patched.",
+            self._apply,
+        )
+
     def _fix_video(self):
+        name = self.game_data.get("name", "this game")
+        self._open_confirm(
+            "Fix video",
+            f"This edits the Wine registry in the Proton prefix for {name} to set video codec overrides. "
+            "VNPM keeps a one-time backup of user.reg first. Close the game before you continue.",
+            self._do_fix_video,
+        )
+
+    def _do_fix_video(self):
         runner = getattr(self.parent, "run_fix_video", None)
         if runner:
             runner(self.app_id, self.game_data)

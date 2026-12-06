@@ -130,3 +130,120 @@ def test_apply_video_fixes_atomic_replace_failure(tmp_path):
         success, msg = CodecFixer.apply_video_fixes("44444")
         assert success is False
         assert "Failed to apply fixes" in msg
+
+
+# Wine writes "[key] <unix seconds>" and a "#time=" line under each key.
+TIMESTAMPED_REG = (
+    "WINE REGISTRY Version 2\n"
+    ";; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000\n"
+    "\n"
+    "#arch=win64\n"
+    "\n"
+    "[Software\\\\Wine\\\\DllOverrides] 1700000000\n"
+    "#time=1da0000000000000\n"
+    '"d3d11"="native,builtin"\n'
+    "\n"
+    "[Software\\\\Wine\\\\Fonts] 1700000000\n"
+    "#time=1da0000000000000\n"
+)
+
+
+def _prefix(tmp_path, text):
+    pfx = tmp_path / "compatdata" / "900001" / "pfx"
+    pfx.mkdir(parents=True)
+    (pfx / "user.reg").write_text(text, encoding="utf-8")
+    return pfx
+
+
+def test_timestamped_header_gets_overrides_inside_its_section(tmp_path):
+    pfx = _prefix(tmp_path, TIMESTAMPED_REG)
+    with patch.object(CodecFixer, "find_game_prefix", return_value=pfx):
+        ok, message = CodecFixer.apply_video_fixes("900001")
+    after = (pfx / "user.reg").read_text(encoding="utf-8")
+
+    assert ok is True
+    assert "Successfully applied" in message
+    for dll, mode in CodecFixer.DLL_OVERRIDES.items():
+        assert after.count(f'"{dll}"="{mode}"') == 1
+    # Existing keys and the Fonts section are untouched, and no second section is added.
+    assert '"d3d11"="native,builtin"' in after
+    assert after.count("DllOverrides]") == 1
+    assert after.index('"wmp"=') < after.index("[Software\\\\Wine\\\\Fonts]")
+    assert (pfx / "user.reg.vnpm_bak").read_text(encoding="utf-8") == TIMESTAMPED_REG
+
+
+def test_second_run_reports_no_change_and_leaves_file_alone(tmp_path):
+    pfx = _prefix(tmp_path, TIMESTAMPED_REG)
+    with patch.object(CodecFixer, "find_game_prefix", return_value=pfx):
+        CodecFixer.apply_video_fixes("900001")
+        first = (pfx / "user.reg").read_text(encoding="utf-8")
+        with patch("vnpatchmanager.codec_fixer.atomic_write_text") as writer:
+            ok, message = CodecFixer.apply_video_fixes("900001")
+    assert ok is True
+    assert "No change" in message
+    assert "Successfully" not in message
+    writer.assert_not_called()
+    assert (pfx / "user.reg").read_text(encoding="utf-8") == first
+
+
+def test_wrong_value_is_corrected_in_place(tmp_path):
+    text = TIMESTAMPED_REG.replace('"d3d11"=', '"quartz"="builtin"\n"d3d11"=')
+    pfx = _prefix(tmp_path, text)
+    with patch.object(CodecFixer, "find_game_prefix", return_value=pfx):
+        ok, _ = CodecFixer.apply_video_fixes("900001")
+    after = (pfx / "user.reg").read_text(encoding="utf-8")
+    assert ok is True
+    assert '"quartz"="builtin"' not in after
+    assert after.count('"quartz"=') == 1
+
+
+def _fake_proc(tmp_path, pid, comm, prefix):
+    proc = tmp_path / "proc"
+    entry = proc / str(pid)
+    entry.mkdir(parents=True)
+    (entry / "comm").write_text(comm + "\n")
+    (entry / "environ").write_bytes(b"HOME=/home/user\0WINEPREFIX=" + str(prefix).encode() + b"\0")
+    return proc
+
+
+def test_prefix_in_use_matches_wineserver_for_that_prefix(tmp_path):
+    pfx = _prefix(tmp_path, TIMESTAMPED_REG)
+    proc = _fake_proc(tmp_path, 4242, "wineserver", pfx)
+    assert CodecFixer.prefix_in_use(pfx, proc_root=proc) is True
+    other = tmp_path / "other" / "pfx"
+    other.mkdir(parents=True)
+    assert CodecFixer.prefix_in_use(other, proc_root=proc) is False
+
+
+def test_prefix_in_use_ignores_other_processes(tmp_path):
+    pfx = _prefix(tmp_path, TIMESTAMPED_REG)
+    proc = _fake_proc(tmp_path, 4243, "python3", pfx)
+    assert CodecFixer.prefix_in_use(pfx, proc_root=proc) is False
+
+
+def test_apply_refuses_while_prefix_wineserver_runs(tmp_path):
+    pfx = _prefix(tmp_path, TIMESTAMPED_REG)
+    with patch.object(CodecFixer, "find_game_prefix", return_value=pfx), \
+         patch.object(CodecFixer, "prefix_in_use", return_value=True):
+        ok, message = CodecFixer.apply_video_fixes("900001")
+    assert ok is False
+    assert "still running" in message
+    assert (pfx / "user.reg").read_text(encoding="utf-8") == TIMESTAMPED_REG
+    assert not (pfx / "user.reg.vnpm_bak").exists()
+
+
+def test_apply_locks_the_prefix(tmp_path):
+    from contextlib import contextmanager
+
+    pfx = _prefix(tmp_path, TIMESTAMPED_REG)
+    taken = []
+
+    @contextmanager
+    def fake_lock(path):
+        taken.append(path)
+        yield
+
+    with patch.object(CodecFixer, "find_game_prefix", return_value=pfx), \
+         patch("vnpatchmanager.codec_fixer.install_lock", fake_lock):
+        CodecFixer.apply_video_fixes("900001")
+    assert taken == [pfx]

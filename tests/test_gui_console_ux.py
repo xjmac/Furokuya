@@ -229,6 +229,10 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
     codec_btn = next((b for b in modal2._action_buttons if "Fix video" in b.cget("text")), None)
     assert codec_btn is not None
     codec_btn._command()
+    # The press only opens the confirm; nothing runs until it is accepted.
+    assert modal2.confirming is True
+    root.run_fix_video.assert_not_called()
+    modal2._accept_confirm()
     root.run_fix_video.assert_called_once_with("900020", game_data)
 
     # Test when game has no patch manifest in repo (patch_data=None)
@@ -970,4 +974,38 @@ def test_ipc_server_stop_ignores_close_and_unlink_errors(tmp_path):
         server.stop()
     assert server.running is False
     assert sock.exists()
+
+
+def test_fix_video_and_reapply_ask_before_running():
+    from types import SimpleNamespace
+
+    from vnpatchmanager.gui.views.game_detail_view import GamePage
+
+    calls = []
+    confirms = []
+    parent = SimpleNamespace(
+        run_fix_video=lambda *a, **k: calls.append("fix_video"),
+        run_patch=lambda *a, **k: calls.append("patch"),
+        repo=SimpleNamespace(available_patches={}),
+    )
+    page = SimpleNamespace(
+        app_id="900001", game_data={"name": "Sample VN"}, parent=parent,
+        _open_confirm=lambda title, body, yes: confirms.append((title, yes)),
+    )
+    page._patch_data = lambda: GamePage._patch_data(page)
+    page._apply = lambda: GamePage._apply(page)
+    page._do_fix_video = lambda: GamePage._do_fix_video(page)
+
+    GamePage._fix_video(page)
+    GamePage._reapply(page)
+    assert calls == []
+    assert [title for title, _ in confirms] == ["Fix video", "Re-apply patch"]
+    for _title, yes in confirms:
+        yes()
+    assert calls == ["fix_video", "patch"]
+
+    # First Apply from the game page stays a single press.
+    GamePage._apply(page)
+    assert calls[-1] == "patch"
+    assert len(confirms) == 2
 
