@@ -1,17 +1,17 @@
 """Edit Steam LaunchOptions on games and shortcuts that already exist.
 
 This module never registers a Steam game or creates a shortcut. Writes are
-atomic. A timestamped backup is taken of any file that is about to be replaced,
-and a file that will not parse is left unchanged.
+atomic (a unique temp file per writer). A timestamped backup is taken of any
+file that is about to be replaced, and only the newest ``BACKUP_KEEP`` stay. A
+file that will not parse is left unchanged and gets no backup. Edits go to the
+profiles of the one Steam root ``steam_paths`` resolves; clearing the wrapper
+covers every Steam tree.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import re
-import shutil
-import time
 from io import StringIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -21,49 +21,37 @@ try:
 except ImportError:
     vdf = None
 
-from . import steam_guard
+from . import steam_guard, steam_paths
 from .exceptions import LunaError, ShortcutsVdfError
+from .safe_write import atomic_write_text, bounded_backup
 from .shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 
 logger = logging.getLogger(__name__)
 
 _WRAPPER_COMMAND = "%command%"
 
+# localconfig.vdf can be several MB; keep only this many backups per file.
+BACKUP_KEEP = 5
 
-def find_steam_userdata_dirs(steam_root: Optional[Path] = None) -> List[Path]:
-    """Discover Steam profile directories (native and Flatpak), matching add_to_steam."""
-    home = Path.home()
-    roots: List[Path] = []
-    if steam_root is not None:
-        roots.append(Path(steam_root) / "userdata")
-    roots.extend(
-        [
-            home / ".steam" / "steam" / "userdata",
-            home / ".steam" / "root" / "userdata",
-            home / ".local" / "share" / "Steam" / "userdata",
-            home / ".var" / "app" / "com.valvesoftware.Steam" / ".steam" / "steam" / "userdata",
-            home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam" / "userdata",
-        ]
-    )
-    found: List[Path] = []
-    for userdata in roots:
-        if not userdata.is_dir():
-            continue
-        for user_dir in userdata.iterdir():
-            if not user_dir.is_dir() or not user_dir.name.isdigit() or user_dir.name == "0":
-                continue
-            if user_dir not in found:
-                found.append(user_dir)
-    return found
+
+def find_steam_userdata_dirs(steam_root: Optional[Path] = None, *, all_roots: bool = False) -> List[Path]:
+    """Steam profile folders of ``steam_root`` (or of the one resolved Steam root).
+
+    ``all_roots`` also takes every other native or Flatpak tree; only the
+    clear step uses it, so no copy of the wrapper is missed.
+    """
+    return steam_paths.userdata_dirs(steam_root, all_roots=all_roots)
 
 
 def resolve_userdata_dirs(
     steam_root: Optional[Path] = None,
     userdata_dirs: Optional[Sequence[Path]] = None,
+    *,
+    all_roots: bool = False,
 ) -> List[Path]:
     if userdata_dirs is not None:
         return [Path(path) for path in userdata_dirs]
-    return find_steam_userdata_dirs(steam_root)
+    return find_steam_userdata_dirs(steam_root, all_roots=all_roots)
 
 
 def wrapper_token(wrapper_path: Path) -> str:
@@ -108,36 +96,17 @@ def strip_wrapper(text: str, wrapper_path: Path) -> str:
     return result
 
 
-def backup_steam_file(path: Path) -> Path:
-    """Copy ``path`` to a timestamped sibling ``*.vnpm-<stamp>.bak``."""
-    path = Path(path)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = path.with_name(f"{path.name}.vnpm-{stamp}.bak")
-    extra = 1
-    while backup.exists():
-        backup = path.with_name(f"{path.name}.vnpm-{stamp}-{extra}.bak")
-        extra += 1
-    shutil.copy2(path, backup)
+def backup_steam_file(path: Path, *, keep: int = BACKUP_KEEP) -> Path:
+    """Copy ``path`` to a timestamped sibling ``*.vnpm-<stamp>.bak``; only the newest ``keep`` stay."""
+    backup = bounded_backup(Path(path), keep=keep)
+    if backup is None:
+        raise FileNotFoundError(f"{path} is not a file")
     return backup
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(path.name + ".vnpm-partial")
-    try:
-        handle_fd = os.open(partial, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
-        with os.fdopen(handle_fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(partial, path)
-    finally:
-        if partial.exists():
-            try:
-                partial.unlink()
-            except OSError:
-                pass
+    """Replace ``path`` through a unique temp file, keeping the file's mode."""
+    atomic_write_text(Path(path), text)
 
 
 def _parse_localconfig(raw: bytes) -> Dict[str, Any]:
@@ -241,13 +210,12 @@ def _apply_localconfig(
     enabled: bool,
     wrapper_path: Path,
 ) -> Tuple[bool, Optional[Path], Optional[str]]:
-    """Return (changed, backup_path, error). A parse error leaves original bytes."""
+    """Return (changed, backup_path, error). A parse error leaves the file alone (no backup either)."""
     original = path.read_bytes()
     try:
         data = _parse_localconfig(original)
     except LunaError as exc:
-        backup = backup_steam_file(path)
-        return False, backup, str(exc)
+        return False, None, str(exc)
     apps = _steam_apps(data)
     entry = _app_entry(apps, app_id) if apps is not None else None
     if entry is None:
@@ -272,15 +240,10 @@ def _apply_shortcuts(
     enabled: bool,
     wrapper_path: Path,
 ) -> Tuple[bool, Optional[Path], Optional[str]]:
-    original = path.read_bytes() if path.exists() else b""
     try:
         data = load_shortcuts_vdf(path)
     except ShortcutsVdfError as exc:
-        if path.exists() and original:
-            backup = backup_steam_file(path)
-        else:
-            backup = None
-        return False, backup, str(exc)
+        return False, None, str(exc)
     shortcuts = data.get("shortcuts")
     if not isinstance(shortcuts, dict):
         return False, None, None
@@ -451,7 +414,8 @@ def clear_luna_launch_options(
             "backups": [],
             "errors": [steam_guard.STEAM_RUNNING_MESSAGE],
         }
-    profiles = resolve_userdata_dirs(steam_root, userdata_dirs)
+    # Every Steam tree: a wrapper left in an unused tree breaks launches if Steam moves back to it.
+    profiles = resolve_userdata_dirs(steam_root, userdata_dirs, all_roots=True)
     backups: List[str] = []
     errors: List[str] = []
     changed = 0

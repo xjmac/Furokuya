@@ -1,8 +1,10 @@
+import io
 import requests
 import logging
 from pathlib import Path
 from typing import Optional, Any
 from PIL import Image, ImageDraw, ImageOps
+from .safe_write import atomic_write_bytes, bounded_backup
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -485,49 +487,132 @@ class CoverArtManager:
                 if k[0] in (aid_str, hero_aid_str):
                     del self._fallback_cache[k]
 
-    def set_custom_artwork(self, app_id: str, image_path: Path, steam_root: Path = None) -> bool:
+    # ------------------------------------------------------------ Steam grid files
+    #
+    # Grid art goes only to the most recently logged-in Steam account
+    # (steam_paths.active_userdata_dir); other people's profiles on the same
+    # machine are never touched. Automatic art (download_cover) only fills
+    # empty slots. A manual pick in the artwork browser replaces a slot and
+    # moves the old file to $VNPM_SHARE_DIR/grid-backups/<account>/ first.
+    # Grid writes are not gated on a running Steam: Steam does not rewrite
+    # grid files when it exits (owner decision).
+
+    GRID_SLOT_PATTERNS = {
+        "capsule": ("{app_id}p.*",),
+        "wide": ("{app_id}.jpg", "{app_id}.png", "{app_id}.jpeg", "{app_id}.webp"),
+        "hero": ("{app_id}_hero.*",),
+        "logo": ("{app_id}_logo.*",),
+        "icon": ("{app_id}_icon.*",),
+    }
+    GRID_BACKUP_KEEP = 3
+
+    @staticmethod
+    def _valid_app_id(app_id: Any) -> Optional[str]:
+        text = str(app_id)
+        return text if text.isdigit() else None
+
+    @staticmethod
+    def _resolve_steam_root(steam_root: Optional[Path]) -> Optional[Path]:
+        if steam_root:
+            return Path(steam_root)
+        from .steam_scanner import SteamScanner
+        return SteamScanner.get_steam_root()
+
+    def active_grid_dir(self, steam_root: Optional[Path] = None) -> Optional[Path]:
+        """``userdata/<active account>/config/grid`` of the resolved Steam root, or None."""
+        from .steam_paths import active_userdata_dir
+
+        user_dir = active_userdata_dir(self._resolve_steam_root(steam_root))
+        if user_dir is None:
+            return None
+        return user_dir / "config" / "grid"
+
+    def _slot_files(self, grid_dir: Path, app_id: str, slot: str) -> list[Path]:
+        found: list[Path] = []
+        for pattern in self.GRID_SLOT_PATTERNS[slot]:
+            for path in grid_dir.glob(pattern.format(app_id=app_id)):
+                if path.is_file() and path not in found:
+                    found.append(path)
+        return found
+
+    @staticmethod
+    def _grid_backup_dir(grid_dir: Path) -> Path:
+        from .luna import vnpm_share_dir
+
+        account = grid_dir.parent.parent.name
+        return vnpm_share_dir() / "grid-backups" / account
+
+    def _replace_slot(self, grid_dir: Path, app_id: str, slot: str, target: Path, data: bytes, replace: bool) -> bool:
+        """Write ``data`` to ``target`` for one grid slot. Returns False when the slot was kept.
+
+        An occupied slot is kept unless ``replace``; then each existing file of
+        the slot is moved to the backup folder (newest ``GRID_BACKUP_KEEP`` per
+        name are kept) before the new file is written atomically.
         """
-        Sets a custom cover artwork for an app, updating the local cache and Steam grid files.
+        existing = self._slot_files(grid_dir, app_id, slot)
+        if existing and not replace:
+            logger.info("Kept existing Steam %s art for app %s", slot, app_id)
+            return False
+        backup_dir = self._grid_backup_dir(grid_dir)
+        for old in existing:
+            # The file being replaced is copied (the atomic write swaps it);
+            # other formats of the same slot are moved out so Steam sees one.
+            bounded_backup(old, keep=self.GRID_BACKUP_KEEP, backup_dir=backup_dir, move=(old != target))
+        atomic_write_bytes(target, data)
+        return True
+
+    @staticmethod
+    def _encode(img: "Image.Image", fmt: str) -> bytes:
+        buffer = io.BytesIO()
+        if fmt == "PNG":
+            img.save(buffer, format="PNG")
+        else:
+            img.save(buffer, format="JPEG", quality=95)
+        return buffer.getvalue()
+
+    def set_custom_artwork(
+        self,
+        app_id: str,
+        image_path: Path,
+        steam_root: Path = None,
+        *,
+        replace: bool = False,
+    ) -> bool:
+        """
+        Sets a cover artwork for an app: the local cache plus the active
+        account's empty Steam grid slots (landscape, portrait, hero, icon).
+        Occupied slots are kept unless ``replace`` (an explicit user choice),
+        which backs the old files up first.
         """
         if not image_path or not image_path.exists():
+            return False
+        aid = self._valid_app_id(app_id)
+        if aid is None:
+            logger.error("Refused artwork for a non-numeric app id: %r", app_id)
             return False
 
         try:
             pil_img = Image.open(image_path).convert("RGB")
             # 1. Save to local VNPM cache
-            cache_path = self.get_cached_path(str(app_id))
-            pil_img.save(cache_path, quality=95)
+            cache_path = self.get_cached_path(aid)
+            atomic_write_bytes(cache_path, self._encode(pil_img, "JPEG"))
 
-            # 2. Deploy to Steam userdata grid directories if steam_root exists
-            if not steam_root:
-                from .steam_scanner import SteamScanner
-                steam_root = SteamScanner.get_steam_root()
+            # 2. Fill the active account's grid slots
+            grid_dir = self.active_grid_dir(steam_root)
+            if grid_dir is not None:
+                grid_dir.mkdir(parents=True, exist_ok=True)
+                for slot, name, size in (
+                    ("wide", f"{aid}.jpg", (920, 430)),
+                    ("capsule", f"{aid}p.jpg", (600, 900)),
+                    ("hero", f"{aid}_hero.jpg", (1920, 620)),
+                    ("icon", f"{aid}_icon.jpg", (32, 32)),
+                ):
+                    if self._slot_files(grid_dir, aid, slot) and not replace:
+                        continue
+                    fitted = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
+                    self._replace_slot(grid_dir, aid, slot, grid_dir / name, self._encode(fitted, "JPEG"), replace)
 
-            if steam_root:
-                userdata_dir = steam_root / "userdata"
-                if userdata_dir.exists():
-                    for udir in userdata_dir.iterdir():
-                        if udir.is_dir() and udir.name.isdigit():
-                            grid_dir = udir / "config" / "grid"
-                            grid_dir.mkdir(parents=True, exist_ok=True)
-
-                            # Landscape (920x430)
-                            landscape = ImageOps.fit(pil_img, (920, 430), method=Image.Resampling.BICUBIC)
-                            landscape.save(grid_dir / f"{app_id}.jpg", quality=95)
-
-                            # Portrait (600x900)
-                            portrait = ImageOps.fit(pil_img, (600, 900), method=Image.Resampling.BICUBIC)
-                            portrait.save(grid_dir / f"{app_id}p.jpg", quality=95)
-
-                            # Hero (1920x620)
-                            hero = ImageOps.fit(pil_img, (1920, 620), method=Image.Resampling.BICUBIC)
-                            hero.save(grid_dir / f"{app_id}_hero.jpg", quality=95)
-
-                            # Icon (32x32)
-                            icon = ImageOps.fit(pil_img, (32, 32), method=Image.Resampling.BICUBIC)
-                            icon.save(grid_dir / f"{app_id}_icon.jpg", quality=95)
-
-            self.invalidate_memory_cache(str(app_id))
+            self.invalidate_memory_cache(aid)
             return True
         except Exception as e:
             logger.error(f"Failed to apply custom artwork for app {app_id}: {e}")
@@ -538,15 +623,25 @@ class CoverArtManager:
         app_id: str,
         asset_type: str,
         image_bytes: bytes,
-        steam_root: Path = None
+        steam_root: Path = None,
+        *,
+        replace: bool = True,
     ) -> bool:
         """
         Sets a specific Steam grid asset (capsule, wide, hero, logo, or icon) from raw image bytes.
+
+        This is the artwork browser's explicit choice, so by default it
+        replaces the slot in the active account's grid after backing up the
+        old file. ``replace=False`` only fills an empty slot.
         """
         if not image_bytes:
             return False
+        aid = self._valid_app_id(app_id)
+        if aid is None or asset_type not in self.GRID_SLOT_PATTERNS:
+            logger.error("Refused %r artwork for app id %r", asset_type, app_id)
+            return False
+        app_id = aid
 
-        import io
         try:
             pil_img = Image.open(io.BytesIO(image_bytes))
         except Exception as e:
@@ -556,74 +651,47 @@ class CoverArtManager:
         try:
             # 1. If capsule or hero/wide, update local VNPM cache
             if asset_type == "capsule":
-                cache_path = self.get_cached_path(str(app_id))
-                pil_img.convert("RGB").save(cache_path, quality=95)
-                self.invalidate_memory_cache(str(app_id))
+                cache_path = self.get_cached_path(app_id)
+                atomic_write_bytes(cache_path, self._encode(pil_img.convert("RGB"), "JPEG"))
+                self.invalidate_memory_cache(app_id)
             elif asset_type in ("hero", "wide"):
-                hero_path = self.get_cached_hero_path(str(app_id))
-                pil_img.convert("RGB").save(hero_path, quality=95)
-                self.invalidate_memory_cache(str(app_id))
-
-            # 2. Save into Steam userdata grid directories
-            if not steam_root:
-                from .steam_scanner import SteamScanner
-                steam_root = SteamScanner.get_steam_root()
+                hero_path = self.get_cached_hero_path(app_id)
+                atomic_write_bytes(hero_path, self._encode(pil_img.convert("RGB"), "JPEG"))
+                self.invalidate_memory_cache(app_id)
 
             # Check if image is animated (multi-frame)
             is_animated = getattr(pil_img, "is_animated", False) or getattr(pil_img, "n_frames", 1) > 1
 
-            if steam_root:
-                userdata_dir = steam_root / "userdata"
-                if userdata_dir.exists():
-                    for udir in userdata_dir.iterdir():
-                        if udir.is_dir() and udir.name.isdigit():
-                            grid_dir = udir / "config" / "grid"
-                            grid_dir.mkdir(parents=True, exist_ok=True)
+            # 2. Save into the active account's Steam grid folder only
+            grid_dir = self.active_grid_dir(steam_root)
+            if grid_dir is None:
+                return True
+            grid_dir.mkdir(parents=True, exist_ok=True)
 
-                            def _clean_slot(patterns):
-                                for pat in patterns:
-                                    for f in grid_dir.glob(pat):
-                                        try:
-                                            f.unlink(missing_ok=True)
-                                        except Exception:
-                                            pass
+            if asset_type == "capsule":
+                name_still, size = f"{app_id}p.jpg", (600, 900)
+                name_anim = f"{app_id}p.png"
+            elif asset_type == "wide":
+                name_still, size = f"{app_id}.jpg", (920, 430)
+                name_anim = f"{app_id}.png"
+            elif asset_type == "hero":
+                name_still, size = f"{app_id}_hero.jpg", (1920, 620)
+                name_anim = f"{app_id}_hero.png"
+            elif asset_type == "logo":
+                name_still, size = f"{app_id}_logo.png", None
+                name_anim = f"{app_id}_logo.png"
+            else:  # icon
+                name_still, size = f"{app_id}_icon.jpg", (32, 32)
+                name_anim = f"{app_id}_icon.png"
 
-                            if asset_type == "capsule":
-                                _clean_slot([f"{app_id}p.*"])
-                                if is_animated:
-                                    (grid_dir / f"{app_id}p.png").write_bytes(image_bytes)
-                                else:
-                                    portrait = ImageOps.fit(pil_img.convert("RGB"), (600, 900), method=Image.Resampling.BICUBIC)
-                                    portrait.save(grid_dir / f"{app_id}p.jpg", quality=95)
-                            elif asset_type == "wide":
-                                _clean_slot([f"{app_id}.jpg", f"{app_id}.png", f"{app_id}.jpeg", f"{app_id}.webp"])
-                                if is_animated:
-                                    (grid_dir / f"{app_id}.png").write_bytes(image_bytes)
-                                else:
-                                    landscape = ImageOps.fit(pil_img.convert("RGB"), (920, 430), method=Image.Resampling.BICUBIC)
-                                    landscape.save(grid_dir / f"{app_id}.jpg", quality=95)
-                            elif asset_type == "hero":
-                                _clean_slot([f"{app_id}_hero.*"])
-                                if is_animated:
-                                    (grid_dir / f"{app_id}_hero.png").write_bytes(image_bytes)
-                                else:
-                                    hero = ImageOps.fit(pil_img.convert("RGB"), (1920, 620), method=Image.Resampling.BICUBIC)
-                                    hero.save(grid_dir / f"{app_id}_hero.jpg", quality=95)
-                            elif asset_type == "logo":
-                                _clean_slot([f"{app_id}_logo.*"])
-                                if is_animated:
-                                    (grid_dir / f"{app_id}_logo.png").write_bytes(image_bytes)
-                                else:
-                                    logo = pil_img.convert("RGBA")
-                                    logo.save(grid_dir / f"{app_id}_logo.png", format="PNG")
-                            elif asset_type == "icon":
-                                _clean_slot([f"{app_id}_icon.*"])
-                                if is_animated:
-                                    (grid_dir / f"{app_id}_icon.png").write_bytes(image_bytes)
-                                else:
-                                    icon = ImageOps.fit(pil_img.convert("RGB"), (32, 32), method=Image.Resampling.BICUBIC)
-                                    icon.save(grid_dir / f"{app_id}_icon.jpg", quality=95)
-
+            if is_animated:
+                target, data = grid_dir / name_anim, image_bytes
+            elif size is None:
+                target, data = grid_dir / name_still, self._encode(pil_img.convert("RGBA"), "PNG")
+            else:
+                fitted = ImageOps.fit(pil_img.convert("RGB"), size, method=Image.Resampling.BICUBIC)
+                target, data = grid_dir / name_still, self._encode(fitted, "JPEG")
+            self._replace_slot(grid_dir, app_id, asset_type, target, data, replace)
             return True
         except Exception as e:
             logger.error(f"Failed to set {asset_type} for app {app_id}: {e}")

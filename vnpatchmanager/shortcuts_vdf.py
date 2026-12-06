@@ -17,10 +17,8 @@ window, the daemon and ``scripts/add_to_steam.py``):
 
 import fcntl
 import os
-import shutil
 import threading
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
@@ -30,6 +28,7 @@ except ImportError:
     vdf = None
 
 from .exceptions import ShortcutsVdfError
+from .safe_write import atomic_write_bytes, bounded_backup
 
 __all__ = [
     "OWNED_FIELDS",
@@ -167,19 +166,7 @@ def backup_shortcuts_vdf(path: Path, *, keep: int = BACKUP_KEEP) -> Optional[Pat
     Returns the backup path, or None when there is nothing to back up.
     Raises OSError when the copy fails, so the caller can skip the write.
     """
-    path = Path(path)
-    if not path.is_file():
-        return None
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    backup = path.with_name(f"{path.name}.vnpm-{stamp}.bak")
-    shutil.copy2(path, backup)
-    olds = sorted(path.parent.glob(f"{path.name}.vnpm-*.bak"))
-    for old in olds[:-keep] if keep > 0 else []:
-        try:
-            old.unlink()
-        except OSError:
-            pass
-    return backup
+    return bounded_backup(Path(path), keep=keep)
 
 
 def _lock_dir() -> Path:
@@ -248,23 +235,8 @@ def load_shortcuts_vdf(path: Path) -> dict:
 
 
 def write_shortcuts_vdf(path: Path, data: dict) -> None:
-    """Replace ``path`` with a binary dump of ``data`` via a same-directory temp file."""
+    """Replace ``path`` with a binary dump of ``data`` via a unique same-directory temp file."""
     if vdf is None:
         raise ShortcutsVdfError("vdf module not available")
 
-    path = Path(path)
-    payload = vdf.binary_dumps(data)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(path.name + ".vnpm-partial")
-    try:
-        with open(partial, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(partial, path)
-    finally:
-        if partial.exists():
-            try:
-                partial.unlink()
-            except OSError:
-                pass
+    atomic_write_bytes(Path(path), vdf.binary_dumps(data))

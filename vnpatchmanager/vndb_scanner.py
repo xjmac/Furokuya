@@ -1,10 +1,14 @@
+import fcntl
 import json
 import logging
 import os
 import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator, Optional
 import requests
+from .safe_write import atomic_write_text
 from .utils import ensure_private_cache_dir, extract_part_numbers, find_database_file as _find_db
 
 logger = logging.getLogger(__name__)
@@ -96,24 +100,62 @@ class VNDBScanner:
                 logger.error(f"Error loading bundled VNDB database: {e}")
         return {}
 
+    def _read_cache_file(self) -> Optional[dict]:
+        """The on-disk cache when it is a JSON object of the current schema, else None."""
+        if not self.cache_file.exists():
+            return None
+        try:
+            with open(self.cache_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (ValueError, OSError) as e:
+            logger.warning(f"Failed to load cache: {e}")
+            return None
+        if not isinstance(data, dict):
+            logger.warning("Ignoring VNDB cache %s: not a JSON object", self.cache_file)
+            return None
+        if data.get("_schema_version") != self.SCHEMA_VERSION:
+            return None
+        return data
+
     def _load_cache(self) -> dict:
-        if self.cache_file.exists():
-            try:
-                with open(self.cache_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    if data.get("_schema_version") == self.SCHEMA_VERSION:
-                        return data
-            except (json.JSONDecodeError, OSError) as e:
-                logger.warning(f"Failed to load cache: {e}")
+        data = self._read_cache_file()
+        if data is not None:
+            return data
         return {"_schema_version": self.SCHEMA_VERSION}
 
-    def _save_cache(self):
+    @contextmanager
+    def _cache_file_lock(self) -> Iterator[None]:
+        """One cache write at a time across VNPM processes (window and daemon)."""
+        lock_path = self.cache_file.with_name(self.cache_file.name + ".lock")
         try:
-            self.cache["_schema_version"] = self.SCHEMA_VERSION
-            temp_file = self.cache_file.with_suffix('.tmp')
-            with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(self.cache, f, indent=2)
-            os.replace(temp_file, self.cache_file)
+            fd: Optional[int] = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            fd = None
+        try:
+            if fd is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            if fd is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+
+    def _save_cache(self):
+        """Write the cache through a unique temp file under a cross-process lock.
+
+        Entries another process saved meanwhile (keys this process does not
+        have) are kept, so two scanners no longer drop each other's results.
+        """
+        try:
+            with self._cache_file_lock():
+                on_disk = self._read_cache_file()
+                if on_disk:
+                    for key, value in on_disk.items():
+                        self.cache.setdefault(key, value)
+                self.cache["_schema_version"] = self.SCHEMA_VERSION
+                atomic_write_text(self.cache_file, json.dumps(self.cache), mode=0o600)
         except Exception as e:
             logger.error(f"Failed to save cache: {e}")
 

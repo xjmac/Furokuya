@@ -421,8 +421,9 @@ def test_corrupt_localconfig_is_left_unchanged(tmp_path):
     )
     assert result["success"] is False
     assert localconfig.read_bytes() == original
-    assert result["backups"]
-    assert Path(result["backups"][0]).read_bytes() == original
+    # Nothing is written, so no MB-sized backup piles up in Steam's config folder.
+    assert result["backups"] == []
+    assert list(localconfig.parent.glob("localconfig.vdf.vnpm-*.bak")) == []
 
 
 def test_write_launch_option_updates_existing_shortcut(tmp_path):

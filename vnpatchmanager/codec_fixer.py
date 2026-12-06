@@ -1,9 +1,9 @@
 import logging
-import os
 import shutil
 from pathlib import Path
 from typing import Optional
 
+from .safe_write import atomic_write_text
 from .steam_scanner import SteamScanner
 
 logger = logging.getLogger(__name__)
@@ -121,10 +121,8 @@ class CodecFixer:
             if not bak_path.exists():
                 shutil.copy2(user_reg, bak_path)
 
-            # Atomically write updated user.reg using temporary file and os.replace
-            tmp_path = user_reg.with_suffix(".reg.tmp")
-            tmp_path.write_text(content, encoding="utf-8")
-            os.replace(tmp_path, user_reg)
+            # Atomic replace through a unique, fsynced temp file (keeps the file's mode)
+            atomic_write_text(user_reg, content)
             return True, f"Successfully applied video playback and Media Foundation fixes to Proton prefix (App #{app_id})."
 
         except Exception as e:

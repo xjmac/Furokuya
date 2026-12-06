@@ -11,6 +11,8 @@ class SteamScanner:
 
     @staticmethod
     def get_steam_root() -> Optional[Path]:
+        """The Steam root VNPM uses. On Linux this is ``steam_paths.resolve_steam_root``,
+        the same resolver the launch-option and grid-art writers use."""
         paths = []
         if sys.platform == "win32":
             import winreg
@@ -23,12 +25,9 @@ class SteamScanner:
         elif sys.platform == "darwin":
             paths.append(Path.home() / "Library/Application Support/Steam")
         else:
-            paths.extend([
-                Path.home() / ".var/app/com.valvesoftware.Steam/.local/share/Steam",
-                Path.home() / ".local/share/Steam",
-                Path.home() / ".steam/steam",
-                Path.home() / ".steam/root"
-            ])
+            from .steam_paths import resolve_steam_root
+
+            return resolve_steam_root()
 
         for p in paths:
             if p.exists() and (p / "steamapps").exists():

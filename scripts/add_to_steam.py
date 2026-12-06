@@ -21,7 +21,7 @@ if getattr(vdf, "binary_dumps", None) is None:
     print("Warning: 'vdf' package not installed. Skipping Steam shortcut registration.")
     sys.exit(0)
 
-from vnpatchmanager import steam_guard
+from vnpatchmanager import steam_guard, steam_paths
 from vnpatchmanager.shortcuts_vdf import (
     ShortcutsVdfError,
     backup_shortcuts_vdf,
@@ -73,24 +73,13 @@ def calculate_shortcut_appid(exe_path: str, app_name: str) -> tuple[int, str]:
     return signed_crc, appid_32
 
 
-def find_steam_userdata_dirs() -> List[Path]:
-    """Discovers all Steam userdata directories across Native and Flatpak installations."""
-    home = Path.home()
-    candidates = [
-        home / ".steam" / "steam" / "userdata",
-        home / ".steam" / "root" / "userdata",
-        home / ".local" / "share" / "Steam" / "userdata",
-        home / ".var" / "app" / "com.valvesoftware.Steam" / ".steam" / "steam" / "userdata",
-        home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam" / "userdata",
-    ]
-    found = []
-    for cand in candidates:
-        if cand.exists() and cand.is_dir():
-            for user_dir in cand.iterdir():
-                if user_dir.is_dir() and user_dir.name.isdigit() and user_dir.name != "0":
-                    if user_dir not in found:
-                        found.append(user_dir)
-    return found
+def find_steam_userdata_dirs(all_roots: bool = False) -> List[Path]:
+    """Steam profile folders of the Steam root VNPM uses (the same resolver as the app).
+
+    ``all_roots`` takes every native and Flatpak tree; removal and the
+    LunaTranslator clear use it so no copy is missed.
+    """
+    return steam_paths.userdata_dirs(all_roots=all_roots)
 
 
 def register_shortcut(
@@ -223,7 +212,7 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
     removed_count = 0
     if steam_running_skip(f"removing '{APP_NAME}' from Steam", _rerun_command("--remove", str(exe))):
         return 0
-    for user_dir in (userdata_dirs if userdata_dirs is not None else find_steam_userdata_dirs()):
+    for user_dir in (userdata_dirs if userdata_dirs is not None else find_steam_userdata_dirs(all_roots=True)):
         config_dir = user_dir / "config"
         shortcuts_file = config_dir / "shortcuts.vdf"
         grid_dir = config_dir / "grid"
@@ -287,7 +276,7 @@ def clear_luna_launch_option(wrapper_path: Path, userdata_dirs: Optional[List[Pa
     ):
         return False
     if userdata_dirs is None:
-        userdata_dirs = find_steam_userdata_dirs()
+        userdata_dirs = find_steam_userdata_dirs(all_roots=True)
     result = clear_luna_launch_options(wrapper_path=Path(wrapper_path), userdata_dirs=userdata_dirs)
     changed = int(result.get("changed") or 0)
     if changed:
