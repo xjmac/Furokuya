@@ -892,18 +892,29 @@ class VNPatchManagerApp(
             self.lbl_status.configure(text=str(exc), text_color=COLOR_STATUS_RED)
 
     def run_luna_steam_option(self, app_id: str, game_data: LibraryGame, enabled: bool):
-        """Write or strip the VNPM Luna wrapper on an existing Steam launch option."""
+        """Write or strip the VNPM Luna wrapper on an existing Steam launch option.
+
+        Stripping works without LunaTranslator installed, so an option left
+        behind by an earlier removal can still be cleared here.
+        """
         from ..luna import luna_is_installed, luna_wrapper_path, write_wrapper
         from ..steam_launch_options import apply_luna_launch_option
 
-        if not luna_is_installed():
-            messagebox.showinfo(
-                "LunaTranslator",
-                "Install LunaTranslator in Settings before writing a Steam launch option.",
-                parent=self,
+        if getattr(self, "_mutation_in_flight", False):
+            self.lbl_status.configure(
+                text="Another task is running. Try the launch option again when it finishes.",
+                text_color=COLOR_STATUS_RED,
             )
             return
-        write_wrapper()
+        if enabled:
+            if not luna_is_installed():
+                messagebox.showinfo(
+                    "LunaTranslator",
+                    "Install LunaTranslator in Settings before writing a Steam launch option.",
+                    parent=self,
+                )
+                return
+            write_wrapper()
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
         result = apply_luna_launch_option(
             str(app_id),
@@ -968,8 +979,12 @@ class VNPatchManagerApp(
 
         self._start_mutation(_task)
 
-    def run_luna_remove(self, *, wipe_userconfig: bool, clear_launch_options: bool):
-        """Remove the managed LunaTranslator install after Settings confirms."""
+    def run_luna_remove(self, *, wipe_userconfig: bool):
+        """Remove the managed LunaTranslator install after Settings confirms.
+
+        The wrapper is always stripped from Steam launch options first, and a
+        passthrough stub replaces it so any option Steam keeps still launches.
+        """
         from ..luna import luna_wrapper_path, remove_luna
         from ..steam_launch_options import clear_luna_launch_options
 
@@ -983,18 +998,39 @@ class VNPatchManagerApp(
 
         def _task():
             try:
-                if clear_launch_options:
-                    clear_luna_launch_options(wrapper_path=wrapper, steam_root=steam_root)
+                try:
+                    cleared = clear_luna_launch_options(wrapper_path=wrapper, steam_root=steam_root)
+                except Exception as exc:
+                    logger.error("Clearing LunaTranslator launch options failed: %s", exc, exc_info=True)
+                    cleared = {"success": False, "changed": 0, "errors": [str(exc)]}
                 remove_luna(
                     config=self.config_manager.config,
                     wipe_userconfig=wipe_userconfig,
                 )
                 self.config_manager.save_config()
+                changed = int(cleared.get("changed") or 0)
+                errors = [str(item) for item in cleared.get("errors") or []]
 
                 def _done():
                     self._stop_progress()
                     self._refresh_luna_settings()
-                    self.lbl_status.configure(text="LunaTranslator removed.", text_color=COLOR_STATUS_PATCHED)
+                    if errors:
+                        summary = (
+                            f"LunaTranslator removed, but {len(errors)} Steam file(s) could not be cleared. "
+                            "A passthrough stub keeps those games launching."
+                        )
+                        self.lbl_status.configure(text=summary, text_color=COLOR_STATUS_RED)
+                        messagebox.showerror(
+                            "Steam launch options",
+                            summary + "\n\n" + "\n".join(errors),
+                            parent=self,
+                        )
+                    else:
+                        files = f"{changed} Steam file(s)" if changed else "no Steam files"
+                        self.lbl_status.configure(
+                            text=f"LunaTranslator removed. Cleared its launch option from {files}.",
+                            text_color=COLOR_STATUS_PATCHED,
+                        )
                     if hasattr(self, "_remount_game_page"):
                         self._remount_game_page()
 

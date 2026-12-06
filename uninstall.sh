@@ -33,17 +33,55 @@ echo "  🗑️ Visual Novel Patch Manager (VNPM) Uninstaller"
 echo "========================================================"
 echo ""
 
+STEAM_HELPER="${INSTALL_DIR}/scripts/add_to_steam.py"
+HELPER_PYTHON=""
+if [ -f "${STEAM_HELPER}" ] && [ -x "${INSTALL_DIR}/venv/bin/python3" ]; then
+    HELPER_PYTHON="${INSTALL_DIR}/venv/bin/python3"
+elif command -v python3 >/dev/null 2>&1 && [ -f "${STEAM_HELPER}" ]; then
+    HELPER_PYTHON="python3"
+fi
+
+# LunaTranslator wrapper named in Steam launch options ("<wrapper>" %command%).
+LUNA_WRAPPER="${INSTALL_DIR}/bin/luna-launch"
+HAD_LUNA_WRAPPER=false
+if [ -e "${LUNA_WRAPPER}" ] || [ -L "${LUNA_WRAPPER}" ]; then
+    HAD_LUNA_WRAPPER=true
+fi
+
 # 1. Remove Steam shortcut and artwork
 echo "🎮 Checking and removing Steam Game Mode shortcuts..."
-if [ -f "${INSTALL_DIR}/scripts/add_to_steam.py" ] && [ -x "${INSTALL_DIR}/venv/bin/python3" ]; then
-    "${INSTALL_DIR}/venv/bin/python3" "${INSTALL_DIR}/scripts/add_to_steam.py" --remove || true
-elif command -v python3 >/dev/null 2>&1 && [ -f "${INSTALL_DIR}/scripts/add_to_steam.py" ]; then
-    python3 "${INSTALL_DIR}/scripts/add_to_steam.py" --remove || true
+if [ -n "${HELPER_PYTHON}" ]; then
+    "${HELPER_PYTHON}" "${STEAM_HELPER}" --remove || true
+fi
+
+# 1b. Strip the LunaTranslator wrapper from Steam launch options
+if [ "$HAD_LUNA_WRAPPER" = true ]; then
+    echo "🎮 Removing the LunaTranslator wrapper from Steam launch options..."
+    if [ -n "${HELPER_PYTHON}" ]; then
+        "${HELPER_PYTHON}" "${STEAM_HELPER}" --clear-luna "${LUNA_WRAPPER}" || \
+            echo "⚠️  Some launch options could not be cleared; a passthrough stub keeps those games launching."
+    fi
 fi
 
 # 2. Remove application files
 echo "Removing application files from ${INSTALL_DIR}..."
 rm -rf "${INSTALL_DIR}"
+
+# 2b. Leave a passthrough stub where the LunaTranslator wrapper was, so any
+#     launch option Steam still holds keeps starting the game.
+if [ "$HAD_LUNA_WRAPPER" = true ]; then
+    mkdir -p "$(dirname "${LUNA_WRAPPER}")"
+    printf '%s\n' \
+        '#!/bin/sh' \
+        '# luna-launch: passthrough stub left by VNPM after LunaTranslator was removed.' \
+        '# Steam launch options that still name this file just run the game.' \
+        'if [ "$#" -eq 0 ]; then' \
+        '    exit 0' \
+        'fi' \
+        'exec "$@"' > "${LUNA_WRAPPER}"
+    chmod 755 "${LUNA_WRAPPER}"
+    echo "ℹ️  Left a passthrough stub at ${LUNA_WRAPPER} (safe to delete once no Steam launch option names it)."
+fi
 
 # 3. Remove executable symlink
 echo "Removing executable symlink..."

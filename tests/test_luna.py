@@ -219,7 +219,9 @@ def test_remove_keeps_userconfig_until_asked(luna_share):
     assert result["kept_userconfig"] is True
     assert luna_userconfig_path(luna_share).is_dir()
     assert not luna_exe_path(luna_share).exists()
-    assert not luna_wrapper_path(luna_share).exists()
+    # The wrapper is replaced by a passthrough stub, not deleted (A1-H1).
+    assert luna_wrapper_path(luna_share).read_text(encoding="utf-8").endswith('exec "$@"\n')
+    assert os.access(luna_wrapper_path(luna_share), os.X_OK)
     remove_luna(share_dir=luna_share, wipe_userconfig=True)
     assert not luna_userconfig_path(luna_share).exists()
     assert not luna_install_dir(luna_share).exists()

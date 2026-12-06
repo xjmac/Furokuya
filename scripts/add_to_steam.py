@@ -210,7 +210,32 @@ def remove_shortcut(app_name: str = APP_NAME) -> int:
     return removed_count
 
 
+def clear_luna_launch_option(wrapper_path: Path, userdata_dirs: Optional[List[Path]] = None) -> bool:
+    """Strip the VNPM LunaTranslator wrapper from every Steam launch option.
+
+    Returns True when every Steam file that named the wrapper was cleared.
+    """
+    from vnpatchmanager.steam_launch_options import clear_luna_launch_options
+
+    if userdata_dirs is None:
+        userdata_dirs = find_steam_userdata_dirs()
+    result = clear_luna_launch_options(wrapper_path=Path(wrapper_path), userdata_dirs=userdata_dirs)
+    changed = int(result.get("changed") or 0)
+    if changed:
+        print(f"✅ Removed the LunaTranslator launch option from {changed} Steam file(s).")
+    for error in result.get("errors") or []:
+        print(f"Warning: {error}")
+    return bool(result.get("success"))
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--clear-luna":
+        if len(sys.argv) < 3:
+            print("Usage: python3 add_to_steam.py --clear-luna <path_to_luna-launch>")
+            sys.exit(1)
+        ok = clear_luna_launch_option(Path(sys.argv[2]))
+        sys.exit(0 if ok else 1)
+
     if len(sys.argv) > 1 and sys.argv[1] == "--remove":
         app_name = sys.argv[2] if len(sys.argv) > 2 else APP_NAME
         remove_shortcut(app_name)
@@ -219,6 +244,7 @@ def main():
     if len(sys.argv) < 3:
         print("Usage: python3 add_to_steam.py <path_to_vnpm_executable> <path_to_assets_dir>")
         print("       python3 add_to_steam.py --remove [app_name]")
+        print("       python3 add_to_steam.py --clear-luna <path_to_luna-launch>")
         sys.exit(1)
 
     exe_path = Path(sys.argv[1]).resolve()

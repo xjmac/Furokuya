@@ -14,7 +14,7 @@ import shutil
 import time
 from io import StringIO
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 try:
     import vdf
@@ -424,62 +424,89 @@ def clear_luna_launch_options(
     steam_root: Optional[Path] = None,
     userdata_dirs: Optional[Sequence[Path]] = None,
 ) -> Dict[str, Any]:
-    """Strip the VNPM wrapper from every existing app and shortcut that has it."""
+    """Strip the VNPM wrapper from every existing app and shortcut that has it.
+
+    Returns ``success`` False with one entry in ``errors`` per Steam file that
+    could not be read, parsed, backed up or written. A file that still names
+    the wrapper is listed in ``errors`` and left unchanged.
+    """
     profiles = resolve_userdata_dirs(steam_root, userdata_dirs)
     backups: List[str] = []
+    errors: List[str] = []
     changed = 0
     for user_dir in profiles:
-        localconfig = Path(user_dir) / "config" / "localconfig.vdf"
-        if localconfig.is_file():
-            original = localconfig.read_bytes()
-            try:
-                data = _parse_localconfig(original)
-            except LunaError:
-                backups.append(str(backup_steam_file(localconfig)))
+        config_dir = Path(user_dir) / "config"
+        for path, loader, writer in (
+            (config_dir / "localconfig.vdf", _load_localconfig_entries, _write_localconfig),
+            (config_dir / "shortcuts.vdf", _load_shortcut_entries, write_shortcuts_vdf),
+        ):
+            if not path.is_file():
                 continue
-            apps = _steam_apps(data)
-            file_changed = False
-            if isinstance(apps, dict):
-                for entry in apps.values():
-                    if not isinstance(entry, dict):
-                        continue
-                    current = str(entry.get("LaunchOptions") or "")
-                    updated = strip_wrapper(current, wrapper_path)
-                    if updated != current:
-                        entry["LaunchOptions"] = updated
-                        file_changed = True
-            if file_changed:
-                backups.append(str(backup_steam_file(localconfig)))
-                try:
-                    _atomic_write_text(localconfig, _dump_localconfig(data))
-                    changed += 1
-                except Exception as exc:
-                    logger.error("Failed to write %s: %s", localconfig, exc)
+            outcome = _clear_file(path, wrapper_path, loader, writer, backups)
+            if outcome is True:
+                changed += 1
+            elif isinstance(outcome, str):
+                errors.append(outcome)
+    result: Dict[str, Any] = {
+        "success": not errors,
+        "changed": changed,
+        "backups": backups,
+        "errors": errors,
+    }
+    return result
 
-        shortcuts_path = Path(user_dir) / "config" / "shortcuts.vdf"
-        if shortcuts_path.exists():
-            try:
-                data = load_shortcuts_vdf(shortcuts_path)
-            except ShortcutsVdfError:
-                if shortcuts_path.stat().st_size:
-                    backups.append(str(backup_steam_file(shortcuts_path)))
-                continue
-            shortcuts = data.get("shortcuts")
-            file_changed = False
-            if isinstance(shortcuts, dict):
-                for entry in shortcuts.values():
-                    if not isinstance(entry, dict):
-                        continue
-                    current = str(entry.get("LaunchOptions") or "")
-                    updated = strip_wrapper(current, wrapper_path)
-                    if updated != current:
-                        entry["LaunchOptions"] = updated
-                        file_changed = True
-            if file_changed:
-                backups.append(str(backup_steam_file(shortcuts_path)))
-                try:
-                    write_shortcuts_vdf(shortcuts_path, data)
-                    changed += 1
-                except Exception as exc:
-                    logger.error("Failed to write %s: %s", shortcuts_path, exc)
-    return {"success": True, "changed": changed, "backups": backups}
+
+def _load_localconfig_entries(path: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    data = _parse_localconfig(path.read_bytes())
+    apps = _steam_apps(data)
+    entries = [entry for entry in (apps or {}).values() if isinstance(entry, dict)]
+    return data, entries
+
+
+def _load_shortcut_entries(path: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    data = load_shortcuts_vdf(path)
+    shortcuts = data.get("shortcuts")
+    entries = [entry for entry in (shortcuts or {}).values() if isinstance(entry, dict)] if isinstance(shortcuts, dict) else []
+    return data, entries
+
+
+def _write_localconfig(path: Path, data: Dict[str, Any]) -> None:
+    _atomic_write_text(path, _dump_localconfig(data))
+
+
+def _clear_file(
+    path: Path,
+    wrapper_path: Path,
+    loader: Callable[[Path], Tuple[Dict[str, Any], List[Dict[str, Any]]]],
+    writer: Callable[[Path, Dict[str, Any]], None],
+    backups: List[str],
+) -> Union[bool, str, None]:
+    """Strip the wrapper from one Steam file. True if written, None if nothing to do, else an error string."""
+    try:
+        data, entries = loader(path)
+    except (LunaError, ShortcutsVdfError, OSError) as exc:
+        logger.error("Could not read %s: %s", path, exc)
+        mentions = False
+        try:
+            mentions = str(wrapper_path).encode("utf-8") in path.read_bytes()
+        except OSError:
+            mentions = True
+        if not mentions:
+            return None
+        return f"{path}: could not read the file ({exc}). The LunaTranslator option was left in place."
+    file_changed = False
+    for entry in entries:
+        current = str(entry.get("LaunchOptions") or "")
+        updated = strip_wrapper(current, wrapper_path)
+        if updated != current:
+            entry["LaunchOptions"] = updated
+            file_changed = True
+    if not file_changed:
+        return None
+    try:
+        backups.append(str(backup_steam_file(path)))
+        writer(path, data)
+    except Exception as exc:
+        logger.error("Failed to write %s: %s", path, exc)
+        return f"{path}: could not write the file ({exc}). The LunaTranslator option was left in place."
+    return True

@@ -197,6 +197,17 @@ close_luna "$luna_pid"
 exit "$status"
 """
 
+# Left in place of the wrapper when LunaTranslator is removed. A Steam launch
+# option that still names the wrapper keeps working: it just runs the game.
+PASSTHROUGH_SCRIPT = """#!/bin/sh
+# luna-launch: passthrough stub left by VNPM after LunaTranslator was removed.
+# Steam launch options that still name this file just run the game.
+if [ "$#" -eq 0 ]; then
+    exit 0
+fi
+exec "$@"
+"""
+
 
 def vnpm_share_dir(share_dir: Optional[Path] = None) -> Path:
     """VNPM data directory. ``VNPM_SHARE_DIR`` overrides the default for tests."""
@@ -317,9 +328,28 @@ def installed_record(config: Optional[Mapping[str, Any]] = None, share_dir: Opti
 
 def write_wrapper(share_dir: Optional[Path] = None) -> Path:
     """Install the bash wrapper under the VNPM bin directory."""
-    dest = luna_wrapper_path(share_dir)
+    return _write_wrapper_text(luna_wrapper_path(share_dir), WRAPPER_SCRIPT)
+
+
+def write_passthrough_wrapper(share_dir: Optional[Path] = None) -> Path:
+    """Replace the wrapper with a stub that only runs ``"$@"``."""
+    return _write_wrapper_text(luna_wrapper_path(share_dir), PASSTHROUGH_SCRIPT)
+
+
+def wrapper_is_full(share_dir: Optional[Path] = None) -> bool:
+    """True when the wrapper on disk is the full Luna wrapper, not the stub."""
+    path = luna_wrapper_path(share_dir)
+    try:
+        return path.is_file() and path.read_text(encoding="utf-8") == WRAPPER_SCRIPT
+    except OSError:
+        return False
+
+
+def _write_wrapper_text(dest: Path, text: str) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(WRAPPER_SCRIPT, encoding="utf-8")
+    if dest.is_symlink():
+        dest.unlink()
+    dest.write_text(text, encoding="utf-8")
     dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return dest
 
@@ -546,10 +576,13 @@ def remove_luna(
     config: Optional[Dict[str, Any]] = None,
     wipe_userconfig: bool = False,
 ) -> Dict[str, Any]:
-    """Delete the managed install. ``userconfig`` is kept unless ``wipe_userconfig`` is true."""
+    """Delete the managed install. ``userconfig`` is kept unless ``wipe_userconfig`` is true.
+
+    The wrapper is replaced by a passthrough stub rather than deleted, so a
+    Steam launch option that still names it keeps launching the game.
+    """
     share = vnpm_share_dir(share_dir)
     install_dir = luna_install_dir(share)
-    wrapper = luna_wrapper_path(share)
     kept_userconfig = False
     if install_dir.exists():
         userconfig = install_dir / LUNA_USERCONFIG_RELATIVE
@@ -568,8 +601,7 @@ def remove_luna(
             shutil.rmtree(saved, ignore_errors=True)
         elif saved.exists():
             shutil.rmtree(saved, ignore_errors=True)
-    if wrapper.exists() or wrapper.is_symlink():
-        wrapper.unlink()
+    write_passthrough_wrapper(share)
     if config is not None:
         if wipe_userconfig or not kept_userconfig:
             config.pop("luna", None)
@@ -596,7 +628,7 @@ def launch_game_with_luna(
         raise LunaError("LunaTranslator is not installed")
     prefix = find_compatdata_path(str(app_id), game_data)
     wrapper = luna_wrapper_path(share_dir)
-    if not wrapper.is_file():
+    if not wrapper_is_full(share_dir):
         write_wrapper(share_dir)
     env = os.environ.copy()
     env["LUNA_EXE"] = str(luna_exe_path(share_dir))

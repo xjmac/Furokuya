@@ -277,7 +277,9 @@ class GamePage(ctk.CTkFrame):
             from ...steam_launch_options import read_luna_launch_option
             from ...steam_scanner import SteamScanner
 
-            if not str(self.app_id).isdigit() or not self._luna_is_installed():
+            # Read the real option even without Luna installed, so a leftover
+            # wrapper shows as On and can be switched off.
+            if not str(self.app_id).isdigit():
                 return False
             steam_root = None
             getter = getattr(self.parent, "steam_scanner", None)
@@ -311,11 +313,14 @@ class GamePage(ctk.CTkFrame):
             progress_color=COLOR_PRIMARY_BLUE,
             command=self._on_luna_option_toggle,
         )
-        if self._luna_option_enabled():
+        option_on = self._luna_option_enabled()
+        if option_on:
             self.switch_luna_steam.select()
         else:
             self.switch_luna_steam.deselect()
-        switch_state = "normal" if self._luna_is_installed() and str(self.app_id).isdigit() else "disabled"
+        # Without Luna the switch can only turn a leftover option off.
+        can_toggle = str(self.app_id).isdigit() and (option_on or self._luna_is_installed())
+        switch_state = "normal" if can_toggle else "disabled"
         self.switch_luna_steam.configure(state=switch_state)
         self.switch_luna_steam.pack(fill="x", pady=4)
         self._luna_toggle_guard = False

@@ -450,7 +450,10 @@ class SettingsTabMixin(MixinHost):
             return
         if not messagebox.askyesno(
             "Remove LunaTranslator?",
-            "Delete the VNPM-managed LunaTranslator install? This does not uninstall VNPM.",
+            "Delete the VNPM-managed LunaTranslator install? This does not uninstall VNPM.\n\n"
+            "VNPM also removes its LunaTranslator wrapper from your Steam launch options "
+            "(other launch-option text stays, and each Steam file is copied first). "
+            "A small stub stays behind so games keep launching even if Steam restores an old option.",
             parent=self,
         ):
             return
@@ -460,14 +463,7 @@ class SettingsTabMixin(MixinHost):
             parent=self,
             default=messagebox.NO,
         )
-        clear_options = messagebox.askyesno(
-            "Clear Steam launch options?",
-            "Remove the VNPM LunaTranslator wrapper from existing Steam launch options? "
-            "Other launch-option text stays. VNPM will copy each Steam file it edits.",
-            parent=self,
-            default=messagebox.NO,
-        )
-        self.run_luna_remove(wipe_userconfig=bool(wipe_userconfig), clear_launch_options=bool(clear_options))
+        self.run_luna_remove(wipe_userconfig=bool(wipe_userconfig))
 
     def save_settings(self):
         """Commits GUI inputs to the config manager and refreshes the library."""
