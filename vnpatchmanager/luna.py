@@ -74,22 +74,89 @@ appid_from_prefix() {
     fi
 }
 
+# Marks the LunaTranslator processes this wrapper starts, so closing them never
+# touches a LunaTranslator that belongs to another game.
+LUNA_TAG="vnpm-luna-$$-${RANDOM}${RANDOM}"
+
+# True when /proc/<pid>/environ holds one of the given NAME=value entries.
+proc_env_has() {
+    local pid="$1" entry want
+    shift
+    while IFS= read -r -d '' entry || [[ -n "$entry" ]]; do
+        for want in "$@"; do
+            [[ "$entry" == "$want" ]] && return 0
+        done
+    done 2>/dev/null <"/proc/$pid/environ"
+    return 1
+}
+
+# True when an argument of the process contains the given text.
+proc_cmdline_has() {
+    local pid="$1" text="$2" arg
+    while IFS= read -r -d '' arg || [[ -n "$arg" ]]; do
+        [[ "$arg" == *"$text"* ]] && return 0
+    done 2>/dev/null <"/proc/$pid/cmdline"
+    return 1
+}
+
+# True when the process runs in the given Proton prefix (compatdata/<appid>).
+# Proton passes the prefix in the environment, not on the command line.
+in_prefix() {
+    local pid="$1" p="${2%/}"
+    [[ -n "$p" ]] || return 1
+    proc_env_has "$pid" \
+        "STEAM_COMPAT_DATA_PATH=$p" "STEAM_COMPAT_DATA_PATH=$p/" \
+        "WINEPREFIX=$p/pfx" "WINEPREFIX=$p/pfx/"
+}
+
+# Print the pid of the wineserver that serves the given prefix.
+find_prefix_wineserver() {
+    local p="${1%/}" pid
+    [[ -n "$p" ]] || return 1
+    for pid in $(pgrep wineserver 2>/dev/null); do
+        if in_prefix "$pid" "$p"; then
+            echo "$pid"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Print the pids of the LunaTranslator processes that belong to this wrapper:
+# the ones carrying its tag, and any LunaTranslator in the game's own prefix.
+luna_pids() {
+    local p="${1:-}" dir pid
+    for dir in /proc/[0-9]*; do
+        pid="${dir#/proc/}"
+        [[ "$pid" == "$$" || "$pid" == "$BASHPID" ]] && continue
+        if proc_env_has "$pid" "VNPM_LUNA_TAG=$LUNA_TAG"; then
+            echo "$pid"
+        elif [[ -n "$p" ]] && proc_cmdline_has "$pid" "LunaTranslator" && in_prefix "$pid" "$p"; then
+            echo "$pid"
+        fi
+    done
+}
+
 start_luna_later() {
     local game_pid="$1"
     local appid="$2"
     (
         sleep "$LUNA_DELAY"
         kill -0 "$game_pid" 2>/dev/null || exit 0
-        exec env -u LD_PRELOAD protontricks-launch --appid "$appid" "$LUNA_EXE"
+        exec env -u LD_PRELOAD VNPM_LUNA_TAG="$LUNA_TAG" protontricks-launch --appid "$appid" "$LUNA_EXE"
     ) >>"$LOG" 2>&1 &
     echo $!
 }
 
+# Close only the LunaTranslator this wrapper started for this game.
 close_luna() {
-    local luna_pid="$1"
+    local luna_pid="$1" prefix="${2:-}" pid
     if [[ -n "$luna_pid" ]]; then
+        pkill -P "$luna_pid" 2>/dev/null || true
         kill "$luna_pid" 2>/dev/null || true
-        pkill -f "LunaTranslator.*\.exe" 2>/dev/null || true
+        for pid in $(luna_pids "$prefix"); do
+            kill "$pid" 2>/dev/null || true
+        done
         log "LunaTranslator closed"
     fi
 }
@@ -126,8 +193,9 @@ if [[ "${1:-}" == "--steam-appid" ]]; then
     if [[ -n "$prefix" ]] && command -v pgrep >/dev/null; then
         n=0
         while [[ $n -lt 90 ]]; do
-            if pgrep -af wineserver 2>/dev/null | grep -F "$prefix" >/dev/null; then
-                game_pid=$(pgrep -n wineserver 2>/dev/null || true)
+            game_pid="$(find_prefix_wineserver "$prefix" || true)"
+            if [[ -n "$game_pid" ]]; then
+                log "game found (wineserver pid $game_pid)"
                 break
             fi
             sleep 1
@@ -147,18 +215,18 @@ if [[ "${1:-}" == "--steam-appid" ]]; then
         luna_pid="$(start_luna_later "$game_pid" "$appid")"
         log "LunaTranslator scheduled (pid $luna_pid)"
         if [[ -n "$prefix" ]] && command -v pgrep >/dev/null; then
-            while pgrep -af wineserver 2>/dev/null | grep -F "$prefix" >/dev/null; do
+            while [[ -n "$(find_prefix_wineserver "$prefix" || true)" ]]; do
                 sleep 2
             done
         else
             wait "$helper_pid" || true
         fi
         log "game exited"
-        close_luna "$luna_pid"
+        close_luna "$luna_pid" "$prefix"
         exit 0
     fi
     wait "$helper_pid" || true
-    close_luna "$luna_pid"
+    close_luna "$luna_pid" "$prefix"
     exit 0
 fi
 
@@ -192,7 +260,7 @@ fi
 wait "$game_pid"
 status=$?
 log "game exited ($status)"
-close_luna "$luna_pid"
+close_luna "$luna_pid" "${STEAM_COMPAT_DATA_PATH:-}"
 exit "$status"
 """
 
