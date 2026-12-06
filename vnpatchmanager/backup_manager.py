@@ -169,11 +169,17 @@ class BackupManager:
         src: Path,
         dest: Path,
         skip_dir_names: Optional[Iterable[str]] = None,
+        link_files: bool = True,
     ) -> None:
         """Reproduce ``src`` at ``dest``, hardlinking files when the filesystem allows.
 
         Directory symlinks are not followed. File symlinks are recreated. ``OSError``
         from ``os.link`` (exFAT, FAT, cross-device) falls back to ``_place_file``.
+
+        With ``link_files=False`` every regular file is a real copy. Use it when a
+        third-party program (a Proton installer) will write into ``dest``: such a
+        program may rewrite a file in place, which would change a hardlinked
+        source file too.
         """
         src = Path(src)
         dest = Path(dest)
@@ -213,6 +219,9 @@ class BackupManager:
                     continue
                 if src_file.is_symlink():
                     dest_file.symlink_to(os.readlink(src_file))
+                    continue
+                if not link_files:
+                    BackupManager._place_file(src_file, dest_file)
                     continue
                 try:
                     os.link(src_file, dest_file, follow_symlinks=False)

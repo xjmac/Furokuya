@@ -1,6 +1,7 @@
 import os
 import json
 import shutil
+import signal
 import stat
 import tempfile
 import time
@@ -58,6 +59,9 @@ class PatchExecutionEngine:
 
     _SEVEN_ZIP_LIST_TIMEOUT = 300
     _SEVEN_ZIP_EXTRACT_TIMEOUT = 900
+    _PROTON_TIMEOUT = 900
+    _WINESERVER_KILL_TIMEOUT = 30
+    _PROTON_REAP_TIMEOUT = 10
 
     @staticmethod
     def _reject_slip_name(name: str, extract_dir: Path, label: str) -> None:
@@ -1010,6 +1014,112 @@ class PatchExecutionEngine:
         return hashes
 
     @staticmethod
+    def _format_timeout(seconds: int) -> str:
+        if seconds >= 60 and seconds % 60 == 0:
+            minutes = seconds // 60
+            return f"{minutes} minute{'s' if minutes != 1 else ''}"
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+
+    @staticmethod
+    def _proton_wineserver(proton_bin: Path) -> Optional[Path]:
+        """Return the ``wineserver`` shipped with this Proton build, if any.
+
+        Only Proton's own copy is used: a system wineserver of another version
+        cannot talk to Proton's server.
+        """
+        for candidate in (
+            proton_bin.parent / "files" / "bin" / "wineserver",
+            proton_bin.parent / "dist" / "bin" / "wineserver",
+        ):
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return candidate
+        return None
+
+    @staticmethod
+    def _stop_proton(
+        process: "subprocess.Popen[str]",
+        env: Dict[str, str],
+        proton_bin: Path,
+    ) -> None:
+        """Stop an installer run: its prefix's wine processes and its process group.
+
+        ``wineserver -k`` ends every wine process in the prefix, including ones
+        that left the process group. The group kill ends Proton's own scripts
+        and anything else the run started.
+        """
+        wineserver = PatchExecutionEngine._proton_wineserver(proton_bin)
+        if wineserver is not None:
+            try:
+                subprocess.run(
+                    [str(wineserver), "-k"],
+                    env=env,
+                    capture_output=True,
+                    timeout=PatchExecutionEngine._WINESERVER_KILL_TIMEOUT,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                logger.warning("wineserver -k failed: %s", exc)
+        else:
+            logger.warning("No wineserver found next to %s; killing the process group only", proton_bin)
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            process.wait(timeout=PatchExecutionEngine._PROTON_REAP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            logger.error("Proton process %s did not exit after SIGKILL", process.pid)
+
+    @staticmethod
+    def _run_proton(
+        cmd: list,
+        env: Dict[str, str],
+        cwd: Path,
+        proton_bin: Path,
+    ) -> "subprocess.CompletedProcess[str]":
+        """Run a Proton command in its own session; stop the whole run on timeout.
+
+        Output goes to temp files, not pipes, so a leftover process that keeps a
+        pipe open cannot block the wait.
+        """
+        timeout = PatchExecutionEngine._PROTON_TIMEOUT
+        with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+            process = subprocess.Popen(
+                cmd,
+                env=env,
+                cwd=cwd,
+                stdout=out,
+                stderr=err,
+                text=True,
+                start_new_session=True,
+            )
+            try:
+                returncode = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                PatchExecutionEngine._stop_proton(process, env, proton_bin)
+                raise ProtonExecutionError(
+                    "Proton executable timed out after "
+                    f"{PatchExecutionEngine._format_timeout(timeout)}; the installer was stopped."
+                )
+            except BaseException:
+                PatchExecutionEngine._stop_proton(process, env, proton_bin)
+                raise
+            # A helper the installer left behind must not keep writing into the
+            # stage after it is swapped in.
+            try:
+                os.killpg(process.pid, 0)
+            except (ProcessLookupError, PermissionError):
+                pass
+            else:
+                logger.warning("Proton run left processes behind; stopping them")
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            out.seek(0)
+            err.seek(0)
+            return subprocess.CompletedProcess(cmd, returncode, out.read(), err.read())
+
+    @staticmethod
     def apply_patch(
         game_data: GameData,
         patch_data: PatchData,
@@ -1044,10 +1154,19 @@ class PatchExecutionEngine:
             # Fingerprint the live tree before any staging so a leaked write aborts the commit.
             live_baseline = PatchExecutionEngine._fingerprint_install(install_dir)
             game_staging = BackupManager.make_staging_dir(install_dir)
+            # A Proton installer may rewrite files in place. Give it real copies,
+            # never hardlinks shared with the live install.
+            runs_proton = any(
+                isinstance(action, dict) and action.get("type") == "run_proton_executable"
+                for action in actions
+            )
+            if runs_proton:
+                log_callback("Copying the game to a staging folder for the installer...")
             BackupManager._clone_tree(
                 install_dir,
                 game_staging,
                 skip_dir_names={BackupManager.BACKUP_DIR_NAME},
+                link_files=not runs_proton,
             )
             stage_root = game_staging
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
@@ -1254,10 +1373,7 @@ class PatchExecutionEngine:
                     logger.debug(f"Running command: {cmd}")
 
                     exe_cwd = exe_file.parent
-                    try:
-                        process = subprocess.run(cmd, env=env, cwd=exe_cwd, capture_output=True, text=True, timeout=900)
-                    except subprocess.TimeoutExpired:
-                        raise ProtonExecutionError("Proton executable timed out after 15 minutes.")
+                    process = PatchExecutionEngine._run_proton(cmd, env, exe_cwd, proton_bin)
                     if process.returncode != 0:
                         logger.error(f"Proton Error Output:\n{process.stderr}")
                         raise ProtonExecutionError(f"Proton executable failed with code {process.returncode}")

@@ -338,23 +338,31 @@ def test_apply_patch_run_proton_executable_success(temp_config_dir, mock_steam_s
     patch_data["steam_app_id"] = 900001 # Set to installed game
     patch_data["patch_source_dir"] = str(mock_patch_repo["patch3_dir"])
 
-    executed_cmd = None
-    executed_env = None
-    executed_cwd = None
+    # The fake Proton is a real script that records what it was started with.
+    record = Path(mock_steam_structure["steam_root"]).parent / "proton-record"
+    record.mkdir()
+    recorder = (
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$0" "$@" > "{record}/args"\n'
+        f'printf "%s\\n" "$STEAM_COMPAT_APP_ID" "$STEAM_COMPAT_DATA_PATH" "$WINEPREFIX" > "{record}/env"\n'
+        f'pwd > "{record}/cwd"\n'
+        "exit 0\n"
+    )
+    for key in ("proton8_bin", "proton9_bin"):
+        mock_steam_structure[key].write_text(recorder)
 
-    def fake_subprocess_run(cmd, env=None, cwd=None, capture_output=True, text=True, **kwargs):
-        nonlocal executed_cmd, executed_env, executed_cwd
-        executed_cmd = cmd
-        executed_env = env
-        executed_cwd = cwd
-        res = MagicMock()
-        res.returncode = 0
-        return res
-
-    with patch("subprocess.run", side_effect=fake_subprocess_run), \
-         patch.object(SteamScanner, "get_steam_root", return_value=mock_steam_structure["steam_root"]):
+    with patch.object(SteamScanner, "get_steam_root", return_value=mock_steam_structure["steam_root"]):
         success = PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
         assert success is True
+
+    executed_cmd = (record / "args").read_text().splitlines()
+    app_id_env, data_path_env, wineprefix_env = (record / "env").read_text().splitlines()
+    executed_env = {
+        "STEAM_COMPAT_APP_ID": app_id_env,
+        "STEAM_COMPAT_DATA_PATH": data_path_env,
+        "WINEPREFIX": wineprefix_env,
+    }
+    executed_cwd = (record / "cwd").read_text().strip()
 
     # Assert correct proton binary used (Proton 9.0)
     assert "Proton 9.0/proton" in executed_cmd[0]
@@ -400,9 +408,9 @@ def test_apply_patch_run_proton_executable_failure_exit_code(temp_config_dir, mo
     patch_data["steam_app_id"] = 900001
     patch_data["patch_source_dir"] = str(mock_patch_repo["patch3_dir"])
 
-    mock_res = MagicMock(returncode=255, stderr="Wine crash")
-    with patch("subprocess.run", return_value=mock_res), \
-         patch.object(SteamScanner, "get_steam_root", return_value=mock_steam_structure["steam_root"]):
+    for key in ("proton8_bin", "proton9_bin"):
+        mock_steam_structure[key].write_text("#!/bin/sh\necho 'Wine crash' >&2\nexit 255\n")
+    with patch.object(SteamScanner, "get_steam_root", return_value=mock_steam_structure["steam_root"]):
         with pytest.raises(Exception) as exc_info:
             PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
         assert "Proton executable failed with code 255" in str(exc_info.value)
@@ -917,9 +925,8 @@ def test_apply_patch_tar_slip_prevention(temp_config_dir, tmp_path):
     assert not (tmp_path / "escaped_tar.txt").exists()
 
 
-def test_apply_patch_subprocess_timeouts(temp_config_dir, mock_steam_structure, mock_patch_repo):
+def test_apply_patch_subprocess_timeouts(temp_config_dir, mock_steam_structure, mock_patch_repo, monkeypatch):
     """Verifies that subprocess timeouts raise appropriate custom exceptions."""
-    import subprocess
     from vnpatchmanager.exceptions import ProtonExecutionError
 
     cm = ConfigManager()
@@ -934,8 +941,10 @@ def test_apply_patch_subprocess_timeouts(temp_config_dir, mock_steam_structure, 
     patch_data["steam_app_id"] = 900001
     patch_data["patch_source_dir"] = str(mock_patch_repo["patch3_dir"])
 
-    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="proton", timeout=900)), \
-         patch.object(SteamScanner, "get_steam_root", return_value=mock_steam_structure["steam_root"]):
+    for key in ("proton8_bin", "proton9_bin"):
+        mock_steam_structure[key].write_text("#!/bin/sh\nexec sleep 30\n")
+    monkeypatch.setattr(PatchExecutionEngine, "_PROTON_TIMEOUT", 1)
+    with patch.object(SteamScanner, "get_steam_root", return_value=mock_steam_structure["steam_root"]):
         with pytest.raises(ProtonExecutionError, match="timed out"):
             PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
 
