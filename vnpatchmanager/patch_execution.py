@@ -8,7 +8,7 @@ import time
 import subprocess
 from pathlib import Path
 import logging
-from typing import Any, Callable, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
 from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
@@ -24,6 +24,14 @@ logger = logging.getLogger(__name__)
 PATCH_SOURCE_ROOT = Path.home() / ".cache" / "vnpatchmanager" / "patch-sources"
 
 _SUPPORTED_ARCHIVE_SUFFIXES = ".zip, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tar.xz, .txz, .7z, .rar"
+
+
+class _SteamPurge(NamedTuple):
+    """Outcome of purging a Steam restore stage."""
+
+    leftovers: List[str]  # files that could not be removed, or patch steps that could not be checked
+    moved: List[str]  # files moved to the moved-aside folder
+    aside_name: str  # dated folder under .vnpm-moved-aside
 
 
 def tool_bin_dir() -> Path:
@@ -688,140 +696,127 @@ class PatchExecutionEngine:
         return False
 
     @staticmethod
-    def _purge_copied_game_files(dest_path: Path, source_root: Path) -> None:
-        """Unlink files the patch source placed under ``dest_path``. Leave every other file."""
-        source_root = Path(source_root)
-        if source_root.is_symlink() or not source_root.is_dir():
-            return
-        dest_path = Path(dest_path)
+    def _source_file_paths(source_root: Optional[Path]) -> Optional[List[str]]:
+        """Relative paths of the files under a patch source folder, or None if unreadable."""
+        if source_root is None or source_root.is_symlink() or not source_root.is_dir():
+            return None
+        paths: List[str] = []
         for root, dirs, files in os.walk(source_root, followlinks=False):
             root_path = Path(root)
             dirs[:] = [directory for directory in dirs if not (root_path / directory).is_symlink()]
             for name in files:
-                rel = (root_path / name).relative_to(source_root)
-                if BackupManager.is_protected_save_path(rel):
-                    continue
-                target = dest_path / rel
-                try:
-                    target.relative_to(dest_path)
-                except ValueError:
-                    continue
-                if not (target.is_symlink() or (target.exists() and target.is_file())):
-                    continue
-                try:
-                    target.unlink()
-                except OSError as exc:
-                    logger.warning(f"Failed to unlink {target}: {exc}")
+                paths.append((root_path / name).relative_to(source_root).as_posix())
+        return paths
 
     @staticmethod
-    def _purge_steam_stage(stage_root: Path, patch_data: Optional[PatchData]) -> None:
-        """Delete patch-added files on a staging clone. The live install is not modified."""
-        stage_root = Path(stage_root)
-        stage_resolved = stage_root.resolve()
+    def _archive_member_paths(arc_path: Path) -> Optional[List[str]]:
+        """Relative paths of the regular files in a zip or tar archive.
 
-        tracking_file = stage_root / ".patch_applied.json"
-        if tracking_file.exists() or tracking_file.is_symlink():
-            try:
-                tracking_file.unlink()
-            except OSError as exc:
-                logger.warning(f"Failed to unlink tracking file: {exc}")
+        Returns None for a 7z or rar archive, or any archive that cannot be read:
+        its members cannot be listed here.
+        """
+        import tarfile
+        import zipfile
+        name = arc_path.name.lower()
+        try:
+            if name.endswith(".zip"):
+                with zipfile.ZipFile(arc_path, "r") as zf:
+                    return [member for member in zf.namelist() if not member.endswith("/")]
+            if name.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):
+                with tarfile.open(arc_path, "r:*") as tf:
+                    return [member.name for member in tf.getmembers() if member.isfile()]
+        except Exception as exc:
+            logger.warning("Error inspecting archive %s for cleanup: %s", arc_path.name, exc)
+        return None
 
-        if BackupManager.has_clean_backup(stage_root):
-            _, manifest = BackupManager.get_latest_backup(stage_root)
-            if manifest and "files" in manifest:
-                orig_files = set(manifest["files"].keys())
-                for root, dirs, files in os.walk(stage_root, topdown=False):
-                    dirs[:] = [directory for directory in dirs if directory != BackupManager.BACKUP_DIR_NAME]
-                    root_path = Path(root)
-                    if BackupManager.BACKUP_DIR_NAME in root_path.parts:
-                        continue
-                    for file_name in files:
-                        full_p = root_path / file_name
-                        rel_p = str(full_p.relative_to(stage_root))
-                        if rel_p in orig_files or file_name == ".patch_applied.json":
-                            continue
-                        if BackupManager.is_protected_save_path(rel_p):
-                            continue
-                        try:
-                            full_p.unlink()
-                            logger.info(f"Purged extraneous patch file: {rel_p}")
-                        except OSError as exc:
-                            logger.warning(f"Failed to unlink {full_p}: {exc}")
-                    if root_path.resolve() != stage_resolved and not any(root_path.iterdir()):
-                        try:
-                            root_path.rmdir()
-                        except OSError:
-                            pass
+    @staticmethod
+    def _legacy_patch_candidates(
+        stage_root: Path,
+        patch_data: Optional[PatchData],
+    ) -> Tuple[List[Path], List[str]]:
+        """Guess the files a patch without a recorded file list put in the stage.
 
+        Returns the paths found from the patch actions and known patch file names,
+        and a note for each action whose files could not be worked out.
+        """
+        stage_resolved = Path(stage_root).resolve()
+        candidates: List[Path] = []
+        notes: List[str] = []
         raw_source = (patch_data or {}).get("patch_source_dir") or ""
         patch_src_dir = Path(raw_source) if raw_source else None
+        if patch_src_dir is not None and (patch_src_dir.is_symlink() or not patch_src_dir.is_dir()):
+            patch_src_dir = None
+
+        def under(base: Path, relative: str) -> Optional[Path]:
+            entry = BackupManager.confined_entry(base, relative)
+            if entry is None:
+                return None
+            return entry if entry.is_relative_to(stage_resolved) else None
+
         for action in (patch_data or {}).get("actions", []):
+            if not isinstance(action, dict):
+                continue
             atype = action.get("type")
+            source_name = str(action.get("source") or "")
+            if atype in ("extract_inno_setup", "run_proton_executable"):
+                notes.append(f"files written by {source_name or atype}")
+                continue
             if atype not in ("copy_file", "copy_directory", "extract_archive"):
                 continue
             try:
                 dest_path = PatchExecutionEngine._resolve_action_destination(
-                    action.get("destination", ""), stage_root
+                    action.get("destination", ""), stage_resolved
                 )
             except PatchSecurityError as exc:
                 logger.warning("Skipping patch cleanup outside the install: %s", exc)
                 continue
+            source_root = None
+            if patch_src_dir is not None:
+                source_root = patch_src_dir if source_name in ("", ".") else patch_src_dir / source_name
+
+            if atype == "extract_archive":
+                if source_root is None or not source_root.is_file():
+                    notes.append(f"files from {source_name or 'an archive'}")
+                    continue
+                members = PatchExecutionEngine._archive_member_paths(source_root)
+                if members is None:
+                    notes.append(f"files from {source_name}")
+                    continue
+                for member in members:
+                    target = under(dest_path, member)
+                    if target is not None:
+                        candidates.append(target)
+                continue
+
+            source_files = PatchExecutionEngine._source_file_paths(source_root)
+            if source_files is not None:
+                for rel in source_files:
+                    target = under(dest_path, rel)
+                    if target is not None:
+                        candidates.append(target)
+                continue
+
             if atype == "copy_file":
-                if dest_path.is_symlink() or (dest_path.exists() and not dest_path.is_dir()):
-                    try:
-                        dest_path.unlink()
-                    except OSError as exc:
-                        logger.warning(f"Failed to unlink {dest_path}: {exc}")
+                if dest_path.is_dir() and not dest_path.is_symlink():
+                    copied = dest_path / Path(source_name).name if source_name else None
+                    if copied is not None and (copied.is_symlink() or copied.is_file()):
+                        candidates.append(copied)
+                    else:
+                        notes.append(f"files copied into {dest_path.relative_to(stage_resolved).as_posix() or 'the game folder'}")
+                elif dest_path != stage_resolved:
+                    candidates.append(dest_path)
                 continue
-            if atype == "copy_directory":
-                if dest_path == stage_resolved:
-                    continue
-                try:
-                    relative_dest = dest_path.relative_to(stage_resolved).as_posix()
-                except ValueError:
-                    logger.warning("Skipping patch cleanup outside the install: %s", dest_path)
-                    continue
-                if relative_dest == "game":
-                    source_name = action.get("source") or ""
-                    source_root = None
-                    if patch_src_dir is not None and patch_src_dir.exists() and not patch_src_dir.is_symlink():
-                        source_root = patch_src_dir if source_name in ("", ".") else patch_src_dir / source_name
-                    if source_root is not None:
-                        PatchExecutionEngine._purge_copied_game_files(dest_path, source_root)
-                    continue
-                if dest_path.exists():
-                    try:
-                        shutil.rmtree(dest_path, ignore_errors=True)
-                    except OSError as exc:
-                        logger.warning(f"Failed to remove directory {dest_path}: {exc}")
+
+            # copy_directory whose source folder is not available. A folder of its
+            # own is moved aside whole. The game root and game/ hold stock files too.
+            relative_dest = dest_path.relative_to(stage_resolved).as_posix()
+            if relative_dest in (".", "", "game"):
+                notes.append(f"files copied into {relative_dest if relative_dest == 'game' else 'the game folder'}")
                 continue
-            source_arc = action.get("source", "")
-            arc_path = patch_src_dir / source_arc if patch_src_dir is not None and patch_src_dir.exists() else None
-            if arc_path is None or not arc_path.exists():
-                continue
-            try:
-                if not source_arc.lower().endswith((".zip", ".tar.gz", ".tgz")):
-                    continue
-                import tarfile
-                import zipfile
-                member_names = []
-                if zipfile.is_zipfile(arc_path):
-                    with zipfile.ZipFile(arc_path, "r") as zf:
-                        member_names = [Path(member).name for member in zf.namelist() if not member.endswith("/")]
-                elif tarfile.is_tarfile(arc_path):
-                    with tarfile.open(arc_path, "r:*") as tf:
-                        member_names = [Path(member.name).name for member in tf.getmembers() if member.isfile()]
-                for member_name in member_names:
-                    target_m = dest_path / member_name
-                    if target_m.exists() and target_m.is_file():
-                        try:
-                            target_m.unlink()
-                        except OSError as exc:
-                            logger.warning(f"Failed to unlink {target_m}: {exc}")
-            except Exception as exc:
-                logger.warning(f"Error inspecting archive for cleanup: {exc}")
+            candidates.append(dest_path)
 
         # Steam depot validation never removes non-depot files dropped into the game folder.
+        stage_root = stage_resolved
         sig_files = [
             stage_root / "game" / "patch0x.rpa",
             stage_root / "game" / "r18.rpa",
@@ -845,12 +840,97 @@ class PatchExecutionEngine:
                 if pfs_file.is_file():
                     sig_files.append(pfs_file)
         for sfile in sig_files:
-            if sfile.is_symlink() or (sfile.exists() and sfile.is_file()):
+            if sfile.is_symlink() or sfile.is_file():
+                candidates.append(sfile)
+        return candidates, notes
+
+    @staticmethod
+    def _purge_steam_stage(stage_root: Path, patch_data: Optional[PatchData]) -> "_SteamPurge":
+        """Remove patch files from a staging clone. The live install is not modified.
+
+        With a file list recorded at apply time, exactly the files the patch added
+        are deleted. Files it replaced stay for Steam to repair. Without a list (a
+        patch applied by an older VNPM) the files are guessed from the patch
+        actions and known patch file names, and moved aside instead of deleted.
+        With a clean backup, any other file that is not an original game file is
+        moved aside too. Saves stay in place. Returns what could not be removed.
+        """
+        stage_root = Path(stage_root).resolve()
+        record = BackupManager.read_file_record(stage_root)
+        added: Set[str] = set(record["added"]) if record else set()
+        leftovers: List[str] = []
+        moved: List[str] = []
+        aside = BackupManager.new_moved_aside_dir(stage_root)
+
+        tracking_file = stage_root / BackupManager.TRACKING_FILE_NAME
+        if tracking_file.exists() or tracking_file.is_symlink():
+            try:
+                tracking_file.unlink()
+            except OSError as exc:
+                logger.warning(f"Failed to unlink tracking file: {exc}")
+
+        def move(rel: str) -> None:
+            if BackupManager.move_aside(stage_root, rel, aside):
+                moved.append(rel)
+            else:
+                leftovers.append(rel)
+
+        for rel in sorted(added):
+            if BackupManager.is_protected_save_path(rel) or BackupManager.is_vnpm_entry(rel):
+                continue
+            target = BackupManager.confined_entry(stage_root, rel)
+            if target is None:
+                leftovers.append(rel)
+                continue
+            if not target.is_symlink() and (not target.exists() or target.is_dir()):
+                continue
+            try:
+                target.unlink()
+            except OSError as exc:
+                logger.warning(f"Failed to unlink {target}: {exc}")
+                leftovers.append(rel)
+                continue
+            BackupManager.prune_empty_parents(stage_root, target)
+
+        if BackupManager.has_clean_backup(stage_root):
+            _, manifest = BackupManager.get_latest_backup(stage_root)
+            orig_files = set((manifest or {}).get("files", {}).keys())
+            unknown: List[str] = []
+            for root, dirs, files in os.walk(stage_root, followlinks=False):
+                root_path = Path(root)
+                if root_path == stage_root:
+                    dirs[:] = [d for d in dirs if not BackupManager.is_vnpm_entry(d)]
+                linked_dirs = [d for d in dirs if (root_path / d).is_symlink()]
+                for name in list(files) + linked_dirs:
+                    rel = (root_path / name).relative_to(stage_root).as_posix()
+                    if rel in orig_files or BackupManager.is_vnpm_entry(rel):
+                        continue
+                    if BackupManager.is_protected_save_path(rel):
+                        continue
+                    unknown.append(rel)
+            for rel in unknown:
+                move(rel)
+
+        if record is None or not record["complete"]:
+            candidates, notes = PatchExecutionEngine._legacy_patch_candidates(stage_root, patch_data)
+            leftovers.extend(notes)
+            guessed: Set[str] = set()
+            for candidate in candidates:
                 try:
-                    sfile.unlink()
-                    logger.info(f"Purged patch signature file: {sfile.name}")
-                except OSError as exc:
-                    logger.warning(f"Failed to unlink signature file {sfile}: {exc}")
+                    rel = candidate.relative_to(stage_root).as_posix()
+                except ValueError:
+                    continue
+                if rel in (".", ""):
+                    continue
+                if BackupManager.is_protected_save_path(rel) or BackupManager.is_vnpm_entry(rel):
+                    continue
+                guessed.add(rel)
+            # Sorted, a folder is moved before any file inside it.
+            for rel in sorted(guessed):
+                candidate = stage_root / rel
+                if not (candidate.is_symlink() or candidate.exists()):
+                    continue
+                move(rel)
 
         backup_root = stage_root / BackupManager.BACKUP_DIR_NAME
         try:
@@ -860,6 +940,8 @@ class PatchExecutionEngine:
                 shutil.rmtree(backup_root, ignore_errors=True)
         except OSError as exc:
             logger.warning(f"Failed to remove backup root: {exc}")
+
+        return _SteamPurge(leftovers=leftovers, moved=moved, aside_name=aside.name)
 
     @staticmethod
     def restore_via_steam(
@@ -909,7 +991,7 @@ class PatchExecutionEngine:
             live_baseline = PatchExecutionEngine._fingerprint_install(install_dir)
             stage = BackupManager.make_staging_dir(install_dir)
             BackupManager._clone_tree(install_dir, stage)
-            PatchExecutionEngine._purge_steam_stage(stage, patch_data)
+            purge = PatchExecutionEngine._purge_steam_stage(stage, patch_data)
             if PatchExecutionEngine._fingerprint_install(install_dir) != live_baseline:
                 emit("Live install was modified during staging; aborting Steam restore.")
                 return False
@@ -920,8 +1002,26 @@ class PatchExecutionEngine:
             if stage is not None and not swapped and Path(stage).exists():
                 shutil.rmtree(stage, ignore_errors=True)
 
+        if purge.moved:
+            emit(
+                f"Moved {len(purge.moved)} file(s) aside to "
+                f"{BackupManager.MOVED_ASIDE_DIR_NAME}/{purge.aside_name} in the game folder."
+            )
+        leftover_message = ""
+        if purge.leftovers:
+            shown = ", ".join(purge.leftovers[:5])
+            more = len(purge.leftovers) - 5
+            if more > 0:
+                shown += f" and {more} more"
+            leftover_message = (
+                f"Some patch files may still be in the game folder of {game_data['name']}: "
+                f"{shown}. Steam does not remove extra files; check the folder by hand."
+            )
+
         emit(f"Launching Steam verification (AppID {app_id})...")
         if not PatchExecutionEngine._spawn_steam_validate(app_id):
+            if leftover_message:
+                emit(leftover_message)
             emit(
                 f"Patch files were removed, but Steam could not be started. "
                 f"Verify the files of {game_data['name']} in Steam (Properties > Installed Files) "
@@ -929,6 +1029,10 @@ class PatchExecutionEngine:
             )
             return False
         emit("Steam verification initiated! Steam will validate & restore original files.")
+        if leftover_message:
+            # The last line is what the failure notice shows.
+            emit(leftover_message)
+            return False
         return True
 
     @staticmethod
@@ -984,6 +1088,71 @@ class PatchExecutionEngine:
         current = PatchExecutionEngine._fingerprint_install(install_dir)
         if current != baseline:
             raise PatchExtractionError("Live install was modified during staging; aborting commit.")
+
+    @staticmethod
+    def _stage_entry_differs(live_path: Path, stage_path: Path, base: tuple) -> bool:
+        """True when the staged file is not the live file it was cloned from.
+
+        A shared inode, or a copy with the same size and mtime, is unchanged.
+        Otherwise the contents are compared.
+        """
+        try:
+            st = stage_path.lstat()
+        except OSError:
+            return True
+        dev, ino, size, mtime = base
+        if (st.st_dev, st.st_ino) == (dev, ino):
+            return False
+        if st.st_size != size:
+            return True
+        if getattr(st, "st_mtime_ns", st.st_mtime) == mtime:
+            return False
+        try:
+            return BackupManager.compute_sha256(live_path) != BackupManager.compute_sha256(stage_path)
+        except OSError:
+            return True
+
+    @staticmethod
+    def _stage_changes(
+        install_dir: Path,
+        stage_root: Path,
+        baseline: Dict[str, tuple],
+    ) -> Tuple[Set[str], Set[str]]:
+        """Return (added, replaced) relative paths: what the patch actions changed.
+
+        ``baseline`` is ``_fingerprint_install`` of the live install taken before
+        the stage was cloned. VNPM's own top-level entries are ignored.
+        """
+        install_dir = Path(install_dir)
+        stage_root = Path(stage_root)
+        added: Set[str] = set()
+        replaced: Set[str] = set()
+        for root, dirs, files in os.walk(stage_root, followlinks=False):
+            root_path = Path(root)
+            if root_path == stage_root:
+                dirs[:] = [d for d in dirs if not BackupManager.is_vnpm_entry(d)]
+            linked_dirs = [d for d in dirs if (root_path / d).is_symlink()]
+            for name in list(files) + linked_dirs:
+                path = root_path / name
+                rel = path.relative_to(stage_root).as_posix()
+                if BackupManager.is_vnpm_entry(rel):
+                    continue
+                live = install_dir / rel
+                if path.is_symlink():
+                    if live.is_symlink():
+                        if os.readlink(live) != os.readlink(path):
+                            replaced.add(rel)
+                    elif live.exists():
+                        replaced.add(rel)
+                    else:
+                        added.add(rel)
+                    continue
+                base = baseline.get(rel)
+                if base is None:
+                    added.add(rel)
+                elif PatchExecutionEngine._stage_entry_differs(live, path, base):
+                    replaced.add(rel)
+        return added, replaced
 
     @staticmethod
     def _merge_tree(src_dir: Path, dest_dir: Path) -> None:
@@ -1408,6 +1577,21 @@ class PatchExecutionEngine:
 
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
 
+            # Record what this patch added and replaced, so a restore deletes only
+            # files the patch put there. Lists from an earlier VNPM patch carry over.
+            added_files, replaced_files = PatchExecutionEngine._stage_changes(
+                install_dir, stage_root, live_baseline
+            )
+            previous = BackupManager.read_file_record(install_dir)
+            if previous is not None:
+                added_files |= previous["added"]
+                replaced_files |= previous["replaced"]
+                file_list_complete = bool(previous["complete"])
+            else:
+                tracking_live = install_dir / BackupManager.TRACKING_FILE_NAME
+                file_list_complete = not (tracking_live.exists() or tracking_live.is_symlink())
+            replaced_files -= added_files
+
             # A patch action may have written .backup into the stage. Replace that
             # tree from the live backup, or create the backup only after it is gone.
             BackupManager.replace_stage_backup(
@@ -1433,6 +1617,9 @@ class PatchExecutionEngine:
                 "source_path": str(source_dir) if source_dir else "",
                 "actions": actions,
                 "source_files": source_files,
+                "added_files": sorted(added_files),
+                "replaced_files": sorted(replaced_files),
+                "file_list_complete": file_list_complete,
             }
             with open(tracking_file, 'w') as f:
                 json.dump(metadata, f)

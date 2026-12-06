@@ -17,6 +17,10 @@ class BackupManager:
 
     BACKUP_DIR_NAME = ".backup"
     MANIFEST_NAME = "manifest.json"
+    TRACKING_FILE_NAME = ".patch_applied.json"
+    # Files a restore cannot account for are moved here, under a dated folder,
+    # instead of being deleted.
+    MOVED_ASIDE_DIR_NAME = ".vnpm-moved-aside"
     _SAVE_DIR_NAMES = frozenset({"save", "saves", "savedata"})
     _OLD_SUFFIX = ".vnpm-old"
     _STAGE_PREFIX = ".vnpm-stage-"
@@ -27,7 +31,10 @@ class BackupManager:
 
     @staticmethod
     def is_protected_save_path(relative_path: Union[str, Path]) -> bool:
-        """Return True for user save files that rollback must not delete or overwrite.
+        """Return True for user save files that rollback keeps in place.
+
+        Rollback never deletes or overwrites these. Other files the patch did not
+        add are moved aside, not deleted.
 
         A path is protected when any component is ``save``, ``saves``, or ``savedata``,
         or when the filename ends with ``.save``. Matching is case-insensitive.
@@ -41,6 +48,138 @@ class BackupManager:
     @staticmethod
     def _old_tree_path(install_dir: Path) -> Path:
         return install_dir.parent / f".{install_dir.name}{BackupManager._OLD_SUFFIX}"
+
+    @staticmethod
+    def is_vnpm_entry(relative_path: Union[str, Path]) -> bool:
+        """True for VNPM's own top-level entries: the backup store, the tracking
+        file, and the moved-aside folder. These are never patch or game files."""
+        parts = Path(str(relative_path).replace("\\", "/")).parts
+        if not parts:
+            return False
+        if len(parts) == 1 and parts[0] == BackupManager.TRACKING_FILE_NAME:
+            return True
+        return parts[0] in (BackupManager.BACKUP_DIR_NAME, BackupManager.MOVED_ASIDE_DIR_NAME)
+
+    @staticmethod
+    def read_file_record(install_dir: Union[str, Path]) -> Optional[Dict[str, Any]]:
+        """Return the files the applied patch added and replaced, or None.
+
+        The lists come from ``.patch_applied.json``. A patch applied by an older
+        VNPM has no lists, and None is returned. ``complete`` is False when the
+        lists were started on top of such an older patch, so they may miss files.
+        """
+        tracking = Path(install_dir) / BackupManager.TRACKING_FILE_NAME
+        if tracking.is_symlink() or not tracking.is_file():
+            return None
+        try:
+            data = json.loads(tracking.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        added = data.get("added_files")
+        if not isinstance(added, list) or not all(isinstance(item, str) for item in added):
+            return None
+        replaced = data.get("replaced_files")
+        if not isinstance(replaced, list) or not all(isinstance(item, str) for item in replaced):
+            replaced = []
+        return {
+            "added": set(added),
+            "replaced": set(replaced),
+            "complete": data.get("file_list_complete", True) is not False,
+        }
+
+    @staticmethod
+    def confined_entry(root: Union[str, Path], relative: object) -> Optional[Path]:
+        """Return ``relative`` under ``root``, or None if it could leave ``root``.
+
+        Unlike ``_manifest_destination`` the last component is not resolved, so a
+        symlink can be removed or moved without following it.
+        """
+        if not isinstance(relative, str) or not relative.strip():
+            return None
+        normalized = relative.replace("\\", "/").strip()
+        drive_prefix = len(normalized) >= 2 and normalized[0].isalpha() and normalized[1] == ":"
+        if normalized.startswith("/") or drive_prefix:
+            return None
+        parts = [part for part in normalized.split("/") if part not in ("", ".")]
+        if not parts or any(part == ".." for part in parts):
+            return None
+        root = Path(root)
+        entry = root.joinpath(*parts)
+        try:
+            if not entry.parent.resolve().is_relative_to(root.resolve()):
+                return None
+        except OSError:
+            return None
+        return entry
+
+    @staticmethod
+    def new_moved_aside_dir(root: Union[str, Path]) -> Path:
+        """Return an unused dated folder under ``root/.vnpm-moved-aside``. Not created."""
+        base = Path(root) / BackupManager.MOVED_ASIDE_DIR_NAME
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        candidate = base / stamp
+        counter = 1
+        while candidate.exists() or candidate.is_symlink():
+            candidate = base / f"{stamp}_{counter}"
+            counter += 1
+        return candidate
+
+    @staticmethod
+    def _prepare_moved_aside_parent(aside_dir: Path, relative: str) -> Path:
+        """Create the parent of ``aside_dir/relative`` without writing through a symlink."""
+        top = aside_dir.parent
+        if top.is_symlink():
+            top.unlink()
+        elif top.exists() and not top.is_dir():
+            raise OSError(f"{top.name} is not a directory")
+        dest = aside_dir / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        return dest
+
+    @staticmethod
+    def move_aside(root: Union[str, Path], relative: str, aside_dir: Path) -> bool:
+        """Rename ``root/relative`` to ``aside_dir/relative``. False when it fails.
+
+        The entry is renamed, never copied or deleted. A symlink is moved as a link.
+        """
+        root = Path(root)
+        source = BackupManager.confined_entry(root, relative)
+        if source is None:
+            return False
+        try:
+            dest = BackupManager._prepare_moved_aside_parent(aside_dir, relative)
+            os.rename(source, dest)
+        except OSError as exc:
+            logger.warning("Could not move %s aside: %s", relative, exc)
+            return False
+        BackupManager.prune_empty_parents(root, source)
+        return True
+
+    @staticmethod
+    def prune_empty_parents(root: Path, removed: Path) -> None:
+        """Remove now-empty directories above ``removed``, stopping at ``root``."""
+        root = Path(root)
+        current = Path(removed).parent
+        while current != root and current.is_relative_to(root):
+            try:
+                current.rmdir()
+            except OSError:
+                return
+            current = current.parent
+
+    @staticmethod
+    def _carry_entry(src: Path, dest: Path) -> None:
+        """Put ``src`` at ``dest``: a symlink as a link, a file hardlinked or copied."""
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_symlink():
+            dest.symlink_to(os.readlink(src))
+            return
+        try:
+            os.link(src, dest, follow_symlinks=False)
+        except OSError:
+            BackupManager._place_file(src, dest)
 
     @staticmethod
     def recover_interrupted_swap(install_dir: Union[str, Path]) -> None:
@@ -343,8 +482,12 @@ class BackupManager:
         # Recursively scan original files
         for root, dirs, files in os.walk(install_dir):
             # Prune .backup directory so os.walk does not descend into it
-            dirs[:] = [d for d in dirs if d != BackupManager.BACKUP_DIR_NAME]
             root_path = Path(root)
+            dirs[:] = [
+                d for d in dirs
+                if d != BackupManager.BACKUP_DIR_NAME
+                and not (root_path == install_dir and d == BackupManager.MOVED_ASIDE_DIR_NAME)
+            ]
             if BackupManager.BACKUP_DIR_NAME in root_path.parts:
                 continue
 
@@ -478,6 +621,45 @@ class BackupManager:
                 BackupManager._place_file(full_path, staging / rel)
 
     @staticmethod
+    def _carry_unknown_files(
+        install_dir: Path,
+        staging: Path,
+        manifest_paths: set,
+        added: set,
+    ) -> Tuple[int, Optional[Path]]:
+        """Move live files that are neither original nor patch-added aside in the stage.
+
+        A file the patch added (from ``added``) is left out, so the swap removes it.
+        A protected save is skipped here because ``_overlay_live_saves`` keeps it in
+        place. Every other file outside the backup manifest is hardlinked (or copied)
+        into a dated ``.vnpm-moved-aside`` folder of the stage, never deleted.
+        Returns the number of entries moved and the folder used.
+        """
+        aside: Optional[Path] = None
+        moved = 0
+        for root, dirs, files in os.walk(install_dir, followlinks=False):
+            root_path = Path(root)
+            if root_path == install_dir:
+                dirs[:] = [
+                    d for d in dirs
+                    if d not in (BackupManager.BACKUP_DIR_NAME, BackupManager.MOVED_ASIDE_DIR_NAME)
+                ]
+            linked_dirs = [d for d in dirs if (root_path / d).is_symlink()]
+            for name in list(files) + linked_dirs:
+                full_path = root_path / name
+                rel = full_path.relative_to(install_dir).as_posix()
+                if rel in manifest_paths or rel in added:
+                    continue
+                if BackupManager.is_vnpm_entry(rel) or BackupManager.is_protected_save_path(rel):
+                    continue
+                if aside is None:
+                    aside = BackupManager.new_moved_aside_dir(staging)
+                dest = BackupManager._prepare_moved_aside_parent(aside, rel)
+                BackupManager._carry_entry(full_path, dest)
+                moved += 1
+        return moved, aside
+
+    @staticmethod
     def restore_backup(
         game_install_path: Union[str, Path],
         log_callback: Optional[Callable[[str], None]] = None,
@@ -488,6 +670,11 @@ class BackupManager:
         The next tree is built in a sibling directory, checked, then swapped in
         with two renames. Save files are copied from the live tree and are not
         replaced by backup bytes or resurrected if the user deleted them.
+
+        Files the patch replaced come back from the backup. Files the patch added
+        (recorded in ``.patch_applied.json`` at apply time) are removed. Any other
+        file outside the backup is moved to a dated ``.vnpm-moved-aside`` folder in
+        the install, never deleted.
         """
         install_dir = Path(game_install_path)
         BackupManager.recover_interrupted_swap(install_dir)
@@ -538,6 +725,22 @@ class BackupManager:
             backup_root = install_dir / BackupManager.BACKUP_DIR_NAME
             if backup_root.exists():
                 BackupManager._clone_tree(backup_root, staging / BackupManager.BACKUP_DIR_NAME)
+            moved_root = install_dir / BackupManager.MOVED_ASIDE_DIR_NAME
+            if moved_root.is_dir() and not moved_root.is_symlink():
+                BackupManager._clone_tree(moved_root, staging / BackupManager.MOVED_ASIDE_DIR_NAME)
+
+            # Only files the patch recorded as added are dropped. Without a record
+            # (a patch applied by an older VNPM) nothing unknown is dropped.
+            record = BackupManager.read_file_record(install_dir)
+            added = record["added"] if record else set()
+            moved, aside = BackupManager._carry_unknown_files(
+                install_dir, staging, set(manifest_files), added
+            )
+            if moved and aside is not None and log_callback:
+                log_callback(
+                    f"Moved {moved} file(s) that were not part of the patch or the original "
+                    f"game to {BackupManager.MOVED_ASIDE_DIR_NAME}/{aside.name}."
+                )
 
             BackupManager.commit_directory_swap(staging, install_dir)
             swapped = True

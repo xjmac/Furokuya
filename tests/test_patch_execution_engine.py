@@ -2240,8 +2240,13 @@ def test_restore_via_steam_keeps_the_game_directory(tmp_path):
             "destination": "{game_dir}/game",
         }],
     }
-    with patch("subprocess.Popen"):
-        assert PatchExecutionEngine.restore_via_steam(bare_data, bare_patch, lambda m: None) is True
+    bare_logs = []
+    with patch("subprocess.Popen") as bare_popen:
+        # The copied files cannot be listed without the patch folder, so the
+        # restore reports that some may remain instead of claiming success.
+        assert PatchExecutionEngine.restore_via_steam(bare_data, bare_patch, bare_logs.append) is False
+        bare_popen.assert_called_once_with(["steam", "steam://validate/900001"])
+    assert "files copied into game" in bare_logs[-1]
     assert bare_game.is_dir()
     assert (bare_game / "script.rpy").read_text() == "vanilla"
 
@@ -2743,7 +2748,6 @@ def test_apply_patch_innoextract_chmod_then_timeout(temp_config_dir, tmp_path):
 def test_restore_via_steam_removes_archive_members_and_an_added_directory(tmp_path):
     import io
     import os
-    import shutil
     import tarfile
     import zipfile
 
@@ -2781,19 +2785,12 @@ def test_restore_via_steam_removes_archive_members_and_an_added_directory(tmp_pa
                 raise OSError("unreadable central directory")
             return super().namelist()
 
-    real_unlink = Path.unlink
+    real_rename = os.rename
 
-    def selective_unlink(self, *args, **kwargs):
-        if self.name in {"stuck.bin", "locked.rpa"}:
+    def selective_rename(src, dst, *args, **kwargs):
+        if Path(src).name in {"stuck.bin", "locked.rpa", "locked-dir"}:
             raise OSError("busy")
-        return real_unlink(self, *args, **kwargs)
-
-    real_rmtree = shutil.rmtree
-
-    def selective_rmtree(path, *args, **kwargs):
-        if Path(path).name == "locked-dir":
-            raise OSError("busy")
-        return real_rmtree(path, *args, **kwargs)
+        return real_rename(src, dst, *args, **kwargs)
 
     game_data = {"name": "Game", "path": game_dir, "steam_app_id": 900001}
     patch_data = {
@@ -2808,19 +2805,32 @@ def test_restore_via_steam_removes_archive_members_and_an_added_directory(tmp_pa
             {"type": "extract_archive", "source": "broken.zip", "destination": "{game_dir}"},
         ],
     }
-    with patch.object(Path, "unlink", selective_unlink), \
-         patch("vnpatchmanager.patch_execution.shutil.rmtree", side_effect=selective_rmtree), \
+    logs = []
+    with patch("os.rename", side_effect=selective_rename), \
          patch("zipfile.ZipFile", RaisingZip), \
          patch("subprocess.Popen") as popen:
-        assert PatchExecutionEngine.restore_via_steam(game_data, patch_data, lambda m: None) is True
+        # Files that could not be moved, and an archive that could not be read,
+        # are reported: the restore does not claim success.
+        assert PatchExecutionEngine.restore_via_steam(game_data, patch_data, logs.append) is False
         popen.assert_called_once_with(["steam", "steam://validate/900001"])
 
+    leftover_line = logs[-1]
+    for name in ("stuck.bin", "locked.rpa", "locked-dir", "broken.zip"):
+        assert name in leftover_line
     assert not added.exists()
     assert (locked_dir / "keep.txt").read_text() == "keep"
     assert (game_dir / "stuck.bin").read_bytes() == b"stuck"
     assert (game_dir / "locked.rpa").read_bytes() == b"locked"
     assert not (game_dir / "from_zip.rpa").exists()
     assert not (game_dir / "from_tar.rpa").exists()
+    # A patch applied without a recorded file list: guessed files are moved
+    # aside, never deleted.
+    aside_dirs = list((game_dir / ".vnpm-moved-aside").iterdir())
+    assert len(aside_dirs) == 1
+    aside = aside_dirs[0]
+    assert (aside / "added" / "extra.txt").read_text() == "extra"
+    assert (aside / "from_zip.rpa").read_bytes() == b"zip-member"
+    assert (aside / "from_tar.rpa").read_bytes() == b"tar-member"
     assert os.listdir(game_dir)  # the install itself was not removed
 
 
