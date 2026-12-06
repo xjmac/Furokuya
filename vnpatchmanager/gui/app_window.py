@@ -9,7 +9,7 @@ import sys
 import threading
 from pathlib import Path
 from tkinter import messagebox
-from typing import Any, Callable, Dict, Optional, TYPE_CHECKING, cast
+from typing import Any, Callable, Dict, Optional, TYPE_CHECKING, Tuple, cast
 from PIL import Image, ImageTk
 
 from ..types import GameData, LibraryGame, LibraryStatusInfo, PatchData, VNInfo
@@ -48,8 +48,16 @@ from .constants import (
     COMPACT_GEOMETRY,
     DEFAULT_GEOMETRY,
 )
+from .action_state import BUSY_MESSAGE, game_action_blocked, show_busy, steam_validate_started
 from .icons import icon
-from .theme import COLOR_BORDER_2, COLOR_ELEVATION_1, COLOR_ELEVATION_2, COLOR_STATUS_PATCHED, MIN_TOUCH_TARGET
+from .theme import (
+    COLOR_BORDER_2,
+    COLOR_ELEVATION_1,
+    COLOR_ELEVATION_2,
+    COLOR_STATUS_PATCHED,
+    COLOR_STATUS_READY,
+    MIN_TOUCH_TARGET,
+)
 from .views.game_detail_view import GamePage
 from .game_card import GameCardMixin
 from .games_tab import GamesTabMixin
@@ -124,6 +132,10 @@ class VNPatchManagerApp(
         self.config_manager = ConfigManager()
         self.service = VNPMService(config_manager=self.config_manager)
         self._mutation_in_flight = False
+        # Set after a game action succeeds until the rescan that follows it lands,
+        # so the old page cannot start a second action on stale state.
+        self._rescan_pending = False
+        self._pending_success_message: Optional[Tuple[str, str]] = None
         self.steam_scanner = self.service.steam_scanner
         self.repo = self.service.repo
         self.cover_manager = CoverArtManager()
@@ -578,6 +590,7 @@ class VNPatchManagerApp(
             self._show_empty_folder()
             self._stop_progress()
             self._sync_layout()
+            self._rescan_finished(refreshed=False)
             return
         self._hide_empty_folder()
         self._sync_layout()
@@ -669,11 +682,14 @@ class VNPatchManagerApp(
             except Exception as e:
                 err_msg = str(e)
                 logger.error(f"Error during refresh: {err_msg}", exc_info=True)
+                self.run_on_main_thread(lambda: self._rescan_finished(refreshed=False, show_message=False))
                 self.run_on_main_thread(
                     lambda err=err_msg: self.lbl_status.configure(text=f"Error: {err}", text_color=COLOR_STATUS_RED)
                 )
             finally:
                 self.run_on_main_thread(self._stop_progress)
+                # Never leave game actions blocked if the scan result could not be shown.
+                self.run_on_main_thread(lambda: setattr(self, "_rescan_pending", False))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -724,9 +740,56 @@ class VNPatchManagerApp(
             text_color=COLOR_STATUS_RED,
         )
 
+    def _mutation_succeeded(self, message: str, warning: bool = False) -> None:
+        """Show the result of a game action, then rescan and rebuild the open page.
+
+        Game actions stay blocked until that rescan lands, so a second press
+        cannot act on the old state. The message is shown again afterwards
+        because the rescan writes its own footer line.
+        """
+        self._stop_progress()
+        color = COLOR_STATUS_READY if warning else COLOR_STATUS_PATCHED
+        self.lbl_status.configure(text=message, text_color=color)
+        self._pending_success_message = (message, color)
+        self._rescan_pending = True
+        self.after(2000, self.refresh_data)
+
+    def _rescan_finished(self, refreshed: bool = True, show_message: bool = True) -> None:
+        """A library scan ended: unblock game actions and refresh the open page."""
+        self._rescan_pending = False
+        pending = getattr(self, "_pending_success_message", None)
+        self._pending_success_message = None
+        if refreshed:
+            self._refresh_open_game_page()
+        if pending and show_message:
+            text, color = pending
+            self.lbl_status.configure(text=text, text_color=color)
+
+    def _refresh_open_game_page(self) -> None:
+        """Rebuild the open game page from the latest scan so it shows the new state."""
+        page = getattr(self, "_game_page", None)
+        app_id = getattr(self, "_selected_app_id", None)
+        if page is None or not app_id or getattr(page, "confirming", False):
+            return
+        games = getattr(self, "_all_supported_games", None) or {}
+        game = games.get(app_id)
+        if game is None:
+            game = next((g for key, g in games.items() if str(key) == str(app_id)), None)
+        if game is None:
+            return
+        focused = getattr(page, "_focused_btn_idx", 0)
+        self._selected_game = game
+        self._selected_status = self._get_game_status_info(app_id, game)
+        self._mount_game_page()
+        new_page = self._game_page
+        if new_page is not None and new_page._action_buttons:
+            new_page._focused_btn_idx = min(focused, len(new_page._action_buttons) - 1)
+            new_page._paint_button_focus()
+
     def _start_mutation(self, task: Callable[[], None]) -> None:
-        """Run one install mutation. A second click while it runs is ignored."""
+        """Run one install mutation. A second click while it runs is refused with a note."""
         if self._mutation_in_flight:
+            show_busy(self, BUSY_MESSAGE)
             return
         self._mutation_in_flight = True
 
@@ -744,7 +807,7 @@ class VNPatchManagerApp(
 
     def run_patch(self, game_data: LibraryGame, patch_data: Optional[PatchData]):
         """Executes patch installation on a background worker thread."""
-        if self._mutation_in_flight:
+        if game_action_blocked(self):
             return
         name = game_data.get("name", "")
         install_path = game_data.get("path")
@@ -772,7 +835,7 @@ class VNPatchManagerApp(
                 )
                 if not result.get("success"):
                     raise RuntimeError(self._mutation_detail(result, "Patch failed"))
-                self.run_on_main_thread(lambda: self.after(2000, self.refresh_data))
+                self.run_on_main_thread(lambda: self._mutation_succeeded(f"Patched {name}."))
             except Exception as exc:
                 logger.error("Patch task failed", exc_info=True)
                 detail = str(exc)
@@ -786,7 +849,7 @@ class VNPatchManagerApp(
         If Steam updated the game after the backup was taken, the service
         refuses and ``_offer_build_mismatch_choice`` asks what to do.
         """
-        if self._mutation_in_flight:
+        if game_action_blocked(self):
             return
         name = game_data.get("name", "")
         install_path = game_data.get("path")
@@ -818,7 +881,9 @@ class VNPatchManagerApp(
                     return
                 if not result.get("success"):
                     raise RuntimeError(self._mutation_detail(result, "Rollback failed"))
-                self.run_on_main_thread(lambda: self.after(2000, self.refresh_data))
+                self.run_on_main_thread(
+                    lambda: self._mutation_succeeded(f"Restored the original files of {name} from the backup.")
+                )
             except Exception as exc:
                 logger.error(f"ROLLBACK ERROR: {exc}", exc_info=True)
                 detail = str(exc)
@@ -873,7 +938,7 @@ class VNPatchManagerApp(
         The game page asks for confirmation before it calls this. ``game_data``
         is not changed: the resolved app id goes into a copy.
         """
-        if self._mutation_in_flight:
+        if game_action_blocked(self):
             return
         install_path = game_data.get("path")
         if not game_data.get("is_installed", True) or not install_path or not Path(install_path).exists():
@@ -897,6 +962,8 @@ class VNPatchManagerApp(
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
 
+        name = game_data.get("name", "Game")
+
         def _steam_task():
             try:
                 result = self.service.restore_via_steam(
@@ -906,8 +973,20 @@ class VNPatchManagerApp(
                     log_callback=self._status_log,
                 )
                 if not result.get("success"):
+                    if steam_validate_started(result):
+                        # Steam is repairing the game; only some patch files
+                        # could not be removed. That is a warning, not a failure.
+                        detail = self._mutation_detail(result, "some patch files may be left in the game folder")
+                        self.run_on_main_thread(
+                            lambda d=detail: self._mutation_succeeded(
+                                f"Steam is restoring {name}, with a warning: {d}", warning=True
+                            )
+                        )
+                        return
                     raise RuntimeError(self._mutation_detail(result, "Steam restore failed"))
-                self.run_on_main_thread(lambda: self.after(2000, self.refresh_data))
+                self.run_on_main_thread(
+                    lambda: self._mutation_succeeded(f"Steam is restoring the original files of {name}.")
+                )
             except Exception as exc:
                 logger.error(f"STEAM RESTORE ERROR: {exc}", exc_info=True)
                 detail = str(exc)
@@ -924,7 +1003,7 @@ class VNPatchManagerApp(
 
     def run_fix_video(self, app_id: str, game_data: LibraryGame):
         """Applies video codec / Media Foundation / Quartz fixes to the game's Proton prefix."""
-        if self._mutation_in_flight:
+        if game_action_blocked(self):
             return
         self.lbl_status.configure(text=f"Applying video fixes for {game_data.get('name', '')} (App #{app_id})...", text_color="gray")
         self.progress_bar.configure(mode="indeterminate")

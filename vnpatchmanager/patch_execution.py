@@ -18,6 +18,10 @@ from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
 
+# Logged once Steam validation was started; callers use it to tell a restore
+# that started with leftovers (a warning) from one that never reached Steam.
+STEAM_VALIDATE_STARTED_MESSAGE = "Steam verification initiated! Steam will validate & restore original files."
+
 # Patch sources are copied here so Proton does not mmap a NAS mount and so
 # extraction does not fill the small /tmp tmpfs used on SteamOS. The game
 # clone stays a sibling of the install; this directory is not that clone.
@@ -987,7 +991,7 @@ class PatchExecutionEngine:
             if not PatchExecutionEngine._spawn_steam_validate(app_id):
                 emit(f"Please verify {game_data['name']} files in the Steam client properties.")
                 return False
-            emit("Steam verification initiated! Steam will validate & restore original files.")
+            emit(STEAM_VALIDATE_STARTED_MESSAGE)
             return True
 
         stage = None
@@ -1034,7 +1038,7 @@ class PatchExecutionEngine:
                 f"to restore the original files."
             )
             return False
-        emit("Steam verification initiated! Steam will validate & restore original files.")
+        emit(STEAM_VALIDATE_STARTED_MESSAGE)
         if leftover_message:
             # The last line is what the failure notice shows.
             emit(leftover_message)

@@ -14,6 +14,7 @@ from .constants import (
     FILTER_ORDER,
     SORT_ORDER,
 )
+from .action_state import game_action_blocked
 from .mixin_host import MixinHost
 from .status import status_word
 from .theme import (
@@ -341,6 +342,10 @@ class GamesTabMixin(MixinHost):
         self._all_supported_games = supported_games
         self._hide_empty_folder()
         self._apply_filters_and_render()
+        finished = getattr(self, "_rescan_finished", None)
+        if finished is not None:
+            # Rebuilds an open game page from the new state and unblocks game actions.
+            finished(refreshed=True)
 
     def _filter_matches(self, status_info: LibraryStatusInfo, active: str) -> bool:
         if active in ("all", "All", ""):
@@ -542,11 +547,19 @@ class GamesTabMixin(MixinHost):
         render_batch(0)
 
     def _run_card_primary(self, app_id: str, game_data: LibraryGame):
-        """X on a card: apply, re-apply, or open VNDB. Clean cards do nothing noisy."""
+        """X on a card: apply, re-apply, or open VNDB. Clean cards do nothing noisy.
+
+        Apply and re-apply never run straight from the card: the game page opens
+        with a confirm, on desktop (x key) and on a controller alike.
+        """
         status_info = self._get_game_status_info(app_id, game_data)
         word = status_info.get("status_word") or status_word(status_info)
         if word in ("Ready", "Patched"):
-            self.run_patch(game_data, self.repo.available_patches.get(app_id))
+            if game_action_blocked(self):
+                return
+            page = self._open_game_page(app_id, game_data, status_info)
+            if page is not None:
+                page.confirm_primary()
         elif word == "Missing":
             vn_info = status_info.get("vn_info") or {}
             url = vn_info.get("vndb_url") or (f"https://vndb.org/{vn_info['vn_id']}" if vn_info.get("vn_id") else None)

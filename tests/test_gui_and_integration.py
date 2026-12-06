@@ -776,6 +776,9 @@ def test_run_rollback_build_mismatch_restores_only_after_explicit_confirm(app_in
 
     steam_restore.assert_not_called()
     assert [c.kwargs["allow_build_mismatch"] for c in rollback.call_args_list] == [False, True]
+    # Game actions wait for the rescan that follows a finished restore.
+    assert app_instance._rescan_pending is True
+    app_instance._rescan_finished(refreshed=False)
 
     # Declined both: nothing else runs.
     with patch("threading.Thread", side_effect=_sync_thread), \
@@ -856,6 +859,9 @@ def test_run_steam_restore_single_argument_and_codec_fix(app_instance, mock_stea
         "library_path": mock_steam_structure["game1"]["library_path"],
     }
     app_instance._all_supported_games = {"900001": game_data_no_id}
+    # Game actions wait for the rescan that follows a finished restore.
+    assert app_instance._rescan_pending is True
+    app_instance._rescan_finished(refreshed=False)
     with patch("threading.Thread", side_effect=sync_thread), \
          patch.object(PatchExecutionEngine, "restore_via_steam", return_value=True) as mock_steam_restore:
         app_instance.run_steam_restore(game_data_no_id)
@@ -1134,7 +1140,7 @@ def test_controller_bumper_tab_switching(app_instance):
 
 
 def test_controller_quick_action_x_button(app_instance, mock_steam_structure, mock_patch_repo):
-    from vnpatchmanager.controller_manager import ACTION_QUICK_ACTION
+    from vnpatchmanager.controller_manager import ACTION_QUICK_ACTION, ACTION_RIGHT, ACTION_SELECT
 
     app_instance.repo.available_patches = {"900001": mock_patch_repo["patch1_manifest"]}
     games = {
@@ -1151,6 +1157,13 @@ def test_controller_quick_action_x_button(app_instance, mock_steam_structure, mo
 
     with patch.object(app_instance, "run_patch") as mock_run:
         app_instance._handle_controller_action(ACTION_QUICK_ACTION)
+        # X opens the game page with a confirm; nothing is applied yet.
+        mock_run.assert_not_called()
+        assert app_instance._game_page is not None
+        assert app_instance._game_page.confirming
+        assert app_instance._focused_zone == "CONFIRM"
+        app_instance._handle_controller_action(ACTION_RIGHT)
+        app_instance._handle_controller_action(ACTION_SELECT)
         mock_run.assert_called_once()
 
 
@@ -1177,6 +1190,8 @@ def test_gui_run_patch_uninstalled_and_execution_flows(app_instance, mock_steam_
         time.sleep(0.1)
         app_instance.update()
         mock_apply.assert_called_once()
+    # Game actions wait for the rescan that follows a finished apply.
+    app_instance._rescan_finished(refreshed=False)
 
     # 3. Installed Game -> Background Thread Exception
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=RuntimeError("Disk full")):
@@ -1209,6 +1224,8 @@ def test_gui_run_rollback_uninstalled_and_execution_flows(app_instance, mock_ste
         time.sleep(0.1)
         app_instance.update()
         mock_rb.assert_called_once()
+    # Game actions wait for the rescan that follows a finished restore.
+    app_instance._rescan_finished(refreshed=False)
 
     # 3. Installed Game -> Exception
     with patch.object(PatchExecutionEngine, "rollback_patch", side_effect=RuntimeError("Rollback error")):
@@ -1241,6 +1258,8 @@ def test_gui_run_steam_restore_uninstalled_and_execution_flows(app_instance, moc
         time.sleep(0.1)
         app_instance.update()
         mock_sr.assert_called_once()
+    # Game actions wait for the rescan that follows a finished restore.
+    app_instance._rescan_finished(refreshed=False)
 
     # 3. Installed Game -> Exception
     with patch.object(PatchExecutionEngine, "restore_via_steam", side_effect=RuntimeError("Steam API failed")):
@@ -1317,7 +1336,13 @@ def test_gui_controller_toolbar_and_button_navigation(app_instance, mock_steam_s
     with patch.object(app_instance, "run_patch") as mock_p:
         from vnpatchmanager.controller_manager import ACTION_QUICK_ACTION
         app_instance._handle_controller_action(ACTION_QUICK_ACTION)
-        mock_p.assert_called_once()
+        # X asks first on the game page; B cancels without applying.
+        assert app_instance._focused_zone == "CONFIRM"
+        app_instance._handle_controller_action(ACTION_BACK)
+        assert app_instance._focused_zone == "DETAIL"
+        mock_p.assert_not_called()
+    app_instance._handle_controller_action(ACTION_BACK)
+    assert app_instance._focused_zone == "LIBRARY"
 
     app_instance._handle_controller_action(ACTION_SELECT)
     assert app_instance._focused_zone == "DETAIL"

@@ -1,0 +1,44 @@
+"""Busy feedback and result checks shared by the game actions.
+
+The helpers take the app as an argument and read its flags with ``getattr`` so
+they also work on the small stand-in objects the tests use.
+"""
+
+from typing import Any, Dict
+
+from ..patch_execution import STEAM_VALIDATE_STARTED_MESSAGE
+from .theme import COLOR_STATUS_READY
+
+BUSY_MESSAGE = "Another job is still running. Try again when it finishes."
+RESCAN_BUSY_MESSAGE = "Updating the library after the last change. Try again in a moment."
+
+
+def show_busy(app: Any, message: str) -> None:
+    """Say in the footer why a press did nothing."""
+    label = getattr(app, "lbl_status", None)
+    if label is None:
+        return
+    try:
+        label.configure(text=message, text_color=COLOR_STATUS_READY)
+    except Exception:
+        pass
+
+
+def game_action_blocked(app: Any) -> bool:
+    """True while a job, or the rescan after a finished job, is running.
+
+    The footer then says why the press was refused instead of ignoring it.
+    """
+    if getattr(app, "_mutation_in_flight", False):
+        show_busy(app, BUSY_MESSAGE)
+        return True
+    if getattr(app, "_rescan_pending", False):
+        show_busy(app, RESCAN_BUSY_MESSAGE)
+        return True
+    return False
+
+
+def steam_validate_started(result: Dict[str, Any]) -> bool:
+    """True when a Steam restore got as far as starting Steam validation."""
+    logs = result.get("logs") or []
+    return any(str(line).strip() == STEAM_VALIDATE_STARTED_MESSAGE for line in logs)

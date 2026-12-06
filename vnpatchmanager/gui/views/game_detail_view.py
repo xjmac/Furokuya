@@ -460,6 +460,24 @@ class GamePage(ctk.CTkFrame):
         if runner:
             runner(self.game_data, self._patch_data())
 
+    def confirm_primary(self):
+        """Ask before the card quick action (x key or controller X) applies a patch.
+
+        The game page's own Apply button stays one press; Re-apply always asks.
+        """
+        word = status_word(self.status_info)
+        if word == "Patched":
+            self._reapply()
+            return
+        if word != "Ready":
+            return
+        name = self.game_data.get("name", "this game")
+        self._open_confirm(
+            "Apply patch",
+            f"This applies the patch to {name} and changes its game files.",
+            self._apply,
+        )
+
     def _reapply(self):
         name = self.game_data.get("name", "this game")
         self._open_confirm(
