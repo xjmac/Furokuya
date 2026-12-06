@@ -1,12 +1,11 @@
 import pytest
 from pathlib import Path
 from typing import Dict, List, get_type_hints
-from unittest.mock import MagicMock
 import vnpatchmanager
 from vnpatchmanager.ipc_service import VNPMService
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 from vnpatchmanager.types import GameData, PatchAction, PatchData, ScanGameSummary
-from vnpatchmanager.utils import find_database_file, is_mocked
+from vnpatchmanager.utils import find_database_file
 from vnpatchmanager.exceptions import (
     VNPatchError,
     PatchSecurityError,
@@ -34,12 +33,26 @@ def test_find_database_file_fallback(tmp_path):
     assert isinstance(found, Path)
 
 
-def test_is_mocked():
-    def real_func():
-        pass
-    assert not is_mocked(real_func)
-    mock_func = MagicMock()
-    assert is_mocked(mock_func)
+def test_shipped_package_never_imports_unittest():
+    """Production code has no test-only branches such as is_mocked (A4-M1)."""
+    import ast
+
+    import vnpatchmanager.utils as utils
+
+    assert not hasattr(utils, "is_mocked")
+    package_dir = Path(vnpatchmanager.__file__).resolve().parent
+    offenders = []
+    for source in sorted(package_dir.rglob("*.py")):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                names = [node.module]
+            if any(n == "unittest" or n.startswith("unittest.") for n in names):
+                offenders.append(f"{source.relative_to(package_dir)}:{node.lineno}")
+    assert offenders == []
 
 
 def test_exception_hierarchy():

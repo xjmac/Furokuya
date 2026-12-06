@@ -6,7 +6,6 @@ import logging
 import os
 from pathlib import Path
 from typing import Optional
-from unittest.mock import Mock
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +40,6 @@ def ensure_private_cache_dir(path: Path) -> None:
     if path.name != "vnpatchmanager":
         return
     os.chmod(path, 0o700)
-
-
-def is_mocked(func) -> bool:
-    """Returns True if the target function or method has been mocked by unittest.mock."""
-    return isinstance(func, Mock)
 
 
 def extract_part_numbers(title: str) -> set[int]:

@@ -21,7 +21,6 @@ import requests
 from .codec_fixer import CodecFixer
 from .exceptions import LunaError, PatchSecurityError
 from .patch_execution import PatchExecutionEngine
-from .utils import is_mocked
 from .version import APP_VERSION
 
 logger = logging.getLogger(__name__)
@@ -334,8 +333,7 @@ def _github_headers() -> Dict[str, str]:
 
 
 def _http_get(url: str, *, stream: bool = False, timeout: int = LUNA_HTTP_TIMEOUT) -> Any:
-    client = requests if is_mocked(requests.get) else requests
-    return client.get(url, headers=_github_headers(), timeout=timeout, stream=stream)
+    return requests.get(url, headers=_github_headers(), timeout=timeout, stream=stream)
 
 
 def parse_asset_digest(digest: Any) -> str:

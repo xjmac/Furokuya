@@ -9,13 +9,26 @@ Tests that exercise the Steam root lookup itself opt in with
 ``@pytest.mark.steam_root_lookup``. The real lookup then runs, but it still
 only searches the fake home.
 
-Audit findings: A4-H1, A5-H1, A4-M2, A4-M3, A5-M5.
+The suite also never reaches the network, the gamepad or a missing display:
+
+- Any connect on a non-Unix socket, and any DNS lookup, raises
+  ``NetworkBlockedError``. The attempt is recorded and the test fails at
+  teardown even when production code swallowed the error.
+- ``GamepadControllerManager`` looks for joysticks inside the fake home, so a
+  connected controller never sends actions to a test window.
+- Building a Tk root with neither ``DISPLAY`` nor ``WAYLAND_DISPLAY`` set skips
+  the test instead of erroring.
+
+Audit findings: A4-H1, A5-H1, A4-M2, A4-M3, A5-M5, A4-H2, A5-H2, A5-M7.
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import socket
+import tkinter
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -41,10 +54,61 @@ class Isolation:
     config_file: Path
     cache_dir: Path
     share_dir: Path
+    # Network attempts blocked during this test; non-empty fails the test.
+    blocked_network: list[str] = field(default_factory=list)
+
+
+class NetworkBlockedError(OSError):
+    """Raised for any network access attempted by a test."""
 
 
 def _no_steam_root():
     return None
+
+
+def has_display() -> bool:
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _install_network_guard(monkeypatch, blocked: list[str]) -> None:
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def _block(what: str):
+        blocked.append(what)
+        raise NetworkBlockedError(f"network access blocked in tests: {what}")
+
+    def guarded_connect(self, address):
+        if self.family == socket.AF_UNIX:
+            return real_connect(self, address)
+        _block(f"connect {address!r}")
+
+    def guarded_connect_ex(self, address):
+        if self.family == socket.AF_UNIX:
+            return real_connect_ex(self, address)
+        _block(f"connect_ex {address!r}")
+
+    def guarded_getaddrinfo(host, *args, **kwargs):
+        _block(f"getaddrinfo {host!r}")
+
+    def guarded_create_connection(address, *args, **kwargs):
+        _block(f"create_connection {address!r}")
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+    monkeypatch.setattr(socket, "create_connection", guarded_create_connection)
+
+
+def _install_display_guard(monkeypatch) -> None:
+    real_init = tkinter.Tk.__init__
+
+    def guarded_init(self, *args, **kwargs):
+        if not has_display():
+            pytest.skip("no DISPLAY or WAYLAND_DISPLAY; GUI test needs a (virtual) display")
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(tkinter.Tk, "__init__", guarded_init)
 
 
 def register_markers(config: pytest.Config) -> None:
@@ -56,7 +120,7 @@ def register_markers(config: pytest.Config) -> None:
 
 
 @pytest.fixture(autouse=True)
-def vnpm_isolation(request, tmp_path_factory, monkeypatch) -> Isolation:
+def vnpm_isolation(request, tmp_path_factory, monkeypatch) -> Iterator[Isolation]:
     home = tmp_path_factory.mktemp("vnpm-home")
     config_dir = home / ".config" / "vnpatchmanager"
     cache_dir = home / ".cache" / "vnpatchmanager"
@@ -88,10 +152,25 @@ def vnpm_isolation(request, tmp_path_factory, monkeypatch) -> Isolation:
     if request.node.get_closest_marker(STEAM_ROOT_LOOKUP_MARKER) is None:
         monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(_no_steam_root))
 
-    return Isolation(
+    from vnpatchmanager.controller_manager import GamepadControllerManager
+
+    monkeypatch.setattr(GamepadControllerManager, "JOYSTICK_GLOB", str(home / "dev" / "input" / "js*"))
+
+    blocked: list[str] = []
+    _install_network_guard(monkeypatch, blocked)
+    _install_display_guard(monkeypatch)
+
+    isolation = Isolation(
         home=home,
         config_dir=config_dir,
         config_file=config_file,
         cache_dir=cache_dir,
         share_dir=share_dir,
+        blocked_network=blocked,
     )
+    yield isolation
+
+    if blocked:
+        attempts = list(blocked)
+        blocked.clear()
+        pytest.fail(f"test attempted network access: {attempts}", pytrace=False)

@@ -44,6 +44,9 @@ class GamepadControllerManager:
     and hotplugged controllers).
     """
 
+    # Device pattern; tests point it at a temp dir so a real pad never reaches them.
+    JOYSTICK_GLOB = "/dev/input/js*"
+
     def __init__(self, action_callback: Optional[Callable[[str], None]] = None):
         self.action_callback = action_callback
         self._thread: Optional[threading.Thread] = None
@@ -109,7 +112,7 @@ class GamepadControllerManager:
 
     def _find_all_joystick_devices(self) -> list[str]:
         """Finds all accessible joystick device files in /dev/input."""
-        js_devs = sorted(glob.glob("/dev/input/js*"))
+        js_devs = sorted(glob.glob(self.JOYSTICK_GLOB))
         accessible = []
         for dev in js_devs:
             try:

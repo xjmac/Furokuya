@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 from typing import Optional, Any
 from PIL import Image, ImageDraw, ImageOps
-from .utils import ensure_private_cache_dir, is_mocked
+from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
 
@@ -30,12 +30,10 @@ class CoverArtManager:
         self.steamgriddb_client = steamgriddb_client
 
     def _get(self, url: str, headers: Optional[dict] = None, timeout: int = 5):
-        client = requests if is_mocked(requests.get) else self._session
-        return client.get(url, headers=headers, timeout=timeout)
+        return self._session.get(url, headers=headers, timeout=timeout)
 
     def _post(self, url: str, json: Optional[dict] = None, headers: Optional[dict] = None, timeout: int = 5):
-        client = requests if is_mocked(requests.post) else self._session
-        return client.post(url, json=json, headers=headers, timeout=timeout)
+        return self._session.post(url, json=json, headers=headers, timeout=timeout)
 
     def download_image_bytes(self, url: str, timeout: int = 12) -> Optional[bytes]:
         """Downloads raw image bytes from URL using connection pool."""

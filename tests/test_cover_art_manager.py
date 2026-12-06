@@ -43,34 +43,63 @@ def test_get_cached_path(tmp_path):
 
 
 def test_download_cover_already_cached(tmp_path):
-    mgr = CoverArtManager(cache_dir=tmp_path)
+    session = MagicMock()
+    mgr = CoverArtManager(cache_dir=tmp_path, session=session)
     cache_file = tmp_path / "900001.jpg"
     cache_file.write_bytes(b"dummy image data")
 
-    with patch("requests.get") as mock_get:
-        result = mgr.download_cover("900001")
-        assert result is True
-        mock_get.assert_not_called()
+    result = mgr.download_cover("900001")
+    assert result is True
+    session.get.assert_not_called()
 
 
 def test_download_cover_success_remote(tmp_path):
-    mgr = CoverArtManager(cache_dir=tmp_path)
+    session = MagicMock()
+    mgr = CoverArtManager(cache_dir=tmp_path, session=session)
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.content = b"fake jpeg bytes from steam"
+    session.get.return_value = mock_resp
 
-    with patch("requests.get", return_value=mock_resp):
-        result = mgr.download_cover("900002")
-        assert result is True
-        assert (tmp_path / "900002.jpg").read_bytes() == b"fake jpeg bytes from steam"
+    result = mgr.download_cover("900002")
+    assert result is True
+    assert (tmp_path / "900002.jpg").read_bytes() == b"fake jpeg bytes from steam"
 
 
 def test_download_cover_http_error_graceful(tmp_path):
+    session = MagicMock()
+    session.get.side_effect = Exception("HTTP 404 Not Found")
+    mgr = CoverArtManager(cache_dir=tmp_path, session=session)
+    result = mgr.download_cover("999999")
+    assert result is False
+    assert not (tmp_path / "999999.jpg").exists()
+
+
+def test_http_calls_use_injected_session_even_when_requests_is_patched(tmp_path):
+    """Production always talks through the session; a patched module function is ignored (A4-M1)."""
+    session = MagicMock()
+    get_resp = MagicMock(status_code=200, content=b"bytes via session")
+    post_resp = MagicMock(status_code=200)
+    session.get.return_value = get_resp
+    session.post.return_value = post_resp
+    mgr = CoverArtManager(cache_dir=tmp_path, session=session)
+
+    with patch("requests.get", side_effect=AssertionError("module requests.get used")) as mod_get, \
+         patch("requests.post", side_effect=AssertionError("module requests.post used")) as mod_post:
+        assert mgr._get("https://example.invalid/a.jpg") is get_resp
+        assert mgr._post("https://example.invalid/kana", json={"q": 1}) is post_resp
+
+    mod_get.assert_not_called()
+    mod_post.assert_not_called()
+    session.get.assert_called_once()
+    session.post.assert_called_once()
+
+
+def test_default_session_is_a_real_requests_session(tmp_path):
+    import requests
+
     mgr = CoverArtManager(cache_dir=tmp_path)
-    with patch("requests.get", side_effect=Exception("HTTP 404 Not Found")):
-        result = mgr.download_cover("999999")
-        assert result is False
-        assert not (tmp_path / "999999.jpg").exists()
+    assert isinstance(mgr._session, requests.Session)
 
 
 def test_get_cover_image_returns_ctk_image_cached_and_fallback(tmp_path):
@@ -99,7 +128,8 @@ def test_get_cover_image_returns_ctk_image_cached_and_fallback(tmp_path):
 
 
 def test_download_cover_store_item_assets_fallback(tmp_path):
-    mgr = CoverArtManager(cache_dir=tmp_path)
+    session = MagicMock()
+    mgr = CoverArtManager(cache_dir=tmp_path, session=session)
 
     # Store API payload
     store_api_data = {
@@ -130,10 +160,10 @@ def test_download_cover_store_item_assets_fallback(tmp_path):
         else:
             return mock_404
 
-    with patch("requests.get", side_effect=mock_requests_get):
-        result = mgr.download_cover("900099")
-        assert result is True
-        assert (tmp_path / "900099.jpg").read_bytes() == b"modern header bytes"
+    session.get.side_effect = mock_requests_get
+    result = mgr.download_cover("900099")
+    assert result is True
+    assert (tmp_path / "900099.jpg").read_bytes() == b"modern header bytes"
 
 
 def test_invalidate_memory_cache_and_corrupt_disk_image(tmp_path):
@@ -187,7 +217,8 @@ def test_cover_art_check_steam_grid(tmp_path):
 
 def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch):
     cache_dir = tmp_path / "cache"
-    mgr = CoverArtManager(cache_dir=cache_dir)
+    session = MagicMock()
+    mgr = CoverArtManager(cache_dir=cache_dir, session=session)
     # download_cover takes no steam_root; the non-Steam branch below resolves
     # one through SteamScanner, so point it at a fake root under tmp_path.
     steam_root, grid = _fake_steam_grid(tmp_path)
@@ -207,9 +238,9 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch)
         ]
     }
 
-    with patch("requests.post", return_value=mock_post_resp):
-        url = mgr.fetch_vndb_cover(vn_id="v14887")
-        assert url == "https://t.vndb.org/cv/87/27187.jpg"
+    session.post.return_value = mock_post_resp
+    url = mgr.fetch_vndb_cover(vn_id="v14887")
+    assert url == "https://t.vndb.org/cv/87/27187.jpg"
 
     # 2. Test download_cover with game_data fallback
     mock_get_img_resp = MagicMock()
@@ -223,17 +254,16 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch)
         m404.status_code = 404
         return m404
 
-    with patch("requests.post", return_value=mock_post_resp), \
-         patch("requests.get", side_effect=mock_get):
-        game_data = {
-            "name": "Synthetic Novel",
-            "is_non_steam": True,
-            "vndb": {"vn_id": "v14887"}
-        }
-        success = mgr.download_cover("2348572834", game_data=game_data)
-        assert success is True
-        assert (cache_dir / "2348572834.jpg").exists()
-        assert (cache_dir / "2348572834.jpg").read_bytes() == b"vndb cover image bytes"
+    session.get.side_effect = mock_get
+    game_data = {
+        "name": "Synthetic Novel",
+        "is_non_steam": True,
+        "vndb": {"vn_id": "v14887"}
+    }
+    success = mgr.download_cover("2348572834", game_data=game_data)
+    assert success is True
+    assert (cache_dir / "2348572834.jpg").exists()
+    assert (cache_dir / "2348572834.jpg").read_bytes() == b"vndb cover image bytes"
     # The fake bytes do not decode as an image, so no grid art is written;
     # either way nothing may land outside the fake Steam root.
     assert list(grid.iterdir()) == []

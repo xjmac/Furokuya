@@ -41,10 +41,15 @@ class NonSteamManager:
 
     EXECUTABLE_EXTENSIONS = (".exe", ".sh", ".x86_64", ".bin", ".py")
 
-    def __init__(self, steam_root: Optional[Path] = None, vndb_scanner: Optional[VNDBScanner] = None):
+    def __init__(
+        self,
+        steam_root: Optional[Path] = None,
+        vndb_scanner: Optional[VNDBScanner] = None,
+        cover_manager: Optional[CoverArtManager] = None,
+    ):
         self.steam_root = steam_root or SteamScanner.get_steam_root()
         self.vndb_scanner = vndb_scanner or VNDBScanner()
-        self.cover_manager = CoverArtManager()
+        self.cover_manager = cover_manager or CoverArtManager()
         self._title_index: dict[str, tuple[str, dict]] = {}
         self._title_list: list[tuple[str, str, dict]] = []
         self._index_built = False
@@ -324,8 +329,7 @@ class NonSteamManager:
         # Auto-fetch VNDB/Steam cover artwork if no custom artwork provided
         if not custom_artwork and appid_32:
             try:
-                from .cover_art_manager import CoverArtManager
-                cam = CoverArtManager()
+                cam = self.cover_manager
                 meta = self.match_vn_metadata(app_name)
                 mock_game_data = {
                     "name": app_name,

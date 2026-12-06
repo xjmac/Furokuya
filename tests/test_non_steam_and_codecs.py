@@ -243,15 +243,28 @@ def _novel_exe(tmp_path):
     return game_dir
 
 
+def _offline_cover_manager(tmp_path):
+    """Real cover manager whose HTTP session answers 404 to everything."""
+    from vnpatchmanager.cover_art_manager import CoverArtManager
+
+    session = MagicMock()
+    session.get.return_value = MagicMock(status_code=404, content=b"")
+    session.post.return_value = MagicMock(status_code=404, content=b"")
+    return CoverArtManager(cache_dir=tmp_path / "covers", session=session), session
+
+
 def test_register_preserves_existing_shortcut(mock_steam_userdata, tmp_path):
     shortcuts_file = mock_steam_userdata["config_dir"] / "shortcuts.vdf"
     shortcuts_file.write_bytes(_other_game_shortcuts())
-    mgr = NonSteamManager(steam_root=mock_steam_userdata["steam_root"])
+    cover_manager, session = _offline_cover_manager(tmp_path)
+    mgr = NonSteamManager(steam_root=mock_steam_userdata["steam_root"], cover_manager=cover_manager)
     success, _, _ = mgr.register_non_steam_game(
         game_path=_novel_exe(tmp_path),
         app_name="Synthetic Novel Game",
     )
     assert success is True
+    # The cover auto-fetch went through the injected manager's session.
+    assert session.get.called
 
     with open(shortcuts_file, "rb") as handle:
         shortcuts = vdf.binary_loads(handle.read())["shortcuts"]
@@ -334,7 +347,8 @@ def test_remove_non_steam_game(mock_steam_userdata, tmp_path):
     game_exe = game_dir / "SyntheticNovelGame.exe"
     game_exe.write_text("binary")
 
-    mgr = NonSteamManager(steam_root=steam_root)
+    cover_manager, _session = _offline_cover_manager(tmp_path)
+    mgr = NonSteamManager(steam_root=steam_root, cover_manager=cover_manager)
     success, _, appid_32 = mgr.register_non_steam_game(
         game_path=game_dir,
         app_name="Synthetic Novel Game"

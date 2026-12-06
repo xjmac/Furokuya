@@ -155,6 +155,8 @@ def test_refresh_data_filtering(app_instance, mock_steam_structure, mock_patch_r
     app_instance.repo.refresh_patches = MagicMock()
     app_instance.repo.available_patches = available_patches
     app_instance.cover_manager.download_cover = MagicMock(return_value=True)
+    # Hero art would otherwise go to the Steam CDN and the cover cache (A5-H2).
+    app_instance.cover_manager.download_hero = MagicMock(return_value=False)
     mock_vndb_data = {
         "900001": {"is_vn": True, "vn_id": "v90001", "vn_title": "Synthetic VN Alpha", "has_18plus_en_patch": False},
         "900002": {"is_vn": True, "vn_id": "v90002", "vn_title": "Synthetic VN Beta", "has_18plus_en_patch": False},
@@ -189,6 +191,9 @@ def test_refresh_data_filtering(app_instance, mock_steam_structure, mock_patch_r
         assert "907777" not in filtered
         assert "909999" not in filtered
         assert "900003" not in filtered
+
+    hero_ids = [c.args[0] for c in app_instance.cover_manager.download_hero.call_args_list]
+    assert "905555" in hero_ids
 
 
 def test_refresh_data_matches_scan_games(app_instance, tmp_path):

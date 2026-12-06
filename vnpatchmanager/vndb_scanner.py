@@ -5,7 +5,7 @@ import re
 import time
 from pathlib import Path
 import requests
-from .utils import ensure_private_cache_dir, extract_part_numbers, find_database_file as _find_db, is_mocked
+from .utils import ensure_private_cache_dir, extract_part_numbers, find_database_file as _find_db
 
 logger = logging.getLogger(__name__)
 
@@ -261,8 +261,7 @@ class VNDBScanner:
             params = {"sql": VNDB_SNAPSHOT_SQL, "export": "json"}
             headers = {"User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"}
 
-            client = requests if is_mocked(requests.get) else self._session
-            response = client.get(url, params=params, headers=headers, timeout=timeout_sec)
+            response = self._session.get(url, params=params, headers=headers, timeout=timeout_sec)
             response.raise_for_status()
             raw_data = response.json()
 
@@ -364,8 +363,7 @@ class VNDBScanner:
                     "Content-Type": "application/json",
                     "User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"
                 }
-                client = requests if is_mocked(requests.post) else self._session
-                response = client.post(self.API_URL, json=payload, headers=headers, timeout=8)
+                response = self._session.post(self.API_URL, json=payload, headers=headers, timeout=8)
                 if response.status_code == 429:
                     wait_seconds = 2 ** (attempt + 1)
                     time.sleep(wait_seconds)

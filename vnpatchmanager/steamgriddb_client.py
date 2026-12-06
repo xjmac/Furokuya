@@ -1,7 +1,6 @@
 import logging
 import requests
 from typing import Optional, List, Dict, Any
-from .utils import is_mocked
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +29,7 @@ class SteamGridDBClient:
         return headers
 
     def _get(self, url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 5):
-        client = requests if is_mocked(requests.get) else self._session
-        return client.get(url, headers=headers, timeout=timeout)
+        return self._session.get(url, headers=headers, timeout=timeout)
 
     def download_image_bytes(self, url: str, timeout: int = 12) -> Optional[bytes]:
         """Downloads raw image bytes from a URL using connection pool."""
@@ -143,11 +141,15 @@ class SteamGridDBClient:
         app_id: str,
         game_name: str,
         asset_type: str,
-        vndb_meta: Optional[Dict[str, Any]] = None
+        vndb_meta: Optional[Dict[str, Any]] = None,
+        cover_manager: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """
         Provides fallback visual assets directly from VNDB and Steam CDN
         when SteamGridDB API key is missing or yields no results.
+
+        The VNDB cover lookup uses `cover_manager` when given; otherwise a
+        CoverArtManager that shares this client's HTTP session.
         """
         assets = []
         vndb_meta = vndb_meta or {}
@@ -199,8 +201,10 @@ class SteamGridDBClient:
         vn_id = vndb_meta.get("vn_id")
         if (asset_type in ("capsule", "wide")) and (vn_id or game_name):
             try:
-                from .cover_art_manager import CoverArtManager
-                cam = CoverArtManager()
+                cam = cover_manager
+                if cam is None:
+                    from .cover_art_manager import CoverArtManager
+                    cam = CoverArtManager(session=self._session)
                 vndb_url = cam.fetch_vndb_cover(vn_id=vn_id, title=game_name)
                 if vndb_url:
                     assets.append({

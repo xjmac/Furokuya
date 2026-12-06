@@ -132,6 +132,95 @@ def test_steam_root_lookup_marker_searches_only_the_fake_home(tmp_path_factory):
     assert SteamScanner.get_steam_root().resolve() == steam.resolve()
 
 
+def test_inet_connect_is_blocked_and_recorded(vnpm_isolation):
+    import socket
+
+    from tests._isolation import NetworkBlockedError
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        with pytest.raises(NetworkBlockedError):
+            sock.connect(("192.0.2.1", 80))
+        with pytest.raises(NetworkBlockedError):
+            sock.connect_ex(("192.0.2.1", 80))
+    finally:
+        sock.close()
+    with pytest.raises(NetworkBlockedError):
+        socket.getaddrinfo("example.invalid", 443)
+    with pytest.raises(NetworkBlockedError):
+        socket.create_connection(("192.0.2.1", 80), timeout=1)
+
+    assert len(vnpm_isolation.blocked_network) == 4
+    # Expected here; anything left in the list fails the test at teardown.
+    vnpm_isolation.blocked_network.clear()
+
+
+def test_real_requests_session_is_blocked_before_any_lookup(vnpm_isolation):
+    import requests
+
+    with pytest.raises(requests.exceptions.ConnectionError):
+        requests.Session().get("https://example.invalid/", timeout=1)
+    assert vnpm_isolation.blocked_network
+    vnpm_isolation.blocked_network.clear()
+
+
+def test_swallowed_network_error_is_still_recorded(vnpm_isolation, tmp_path):
+    """A client with a real session and a broad except still shows up in the record."""
+    from vnpatchmanager.cover_art_manager import CoverArtManager
+
+    mgr = CoverArtManager(cache_dir=tmp_path / "covers")
+    assert mgr.fetch_vndb_cover(vn_id="v1") is None
+    assert vnpm_isolation.blocked_network
+    vnpm_isolation.blocked_network.clear()
+
+
+def test_unix_sockets_still_work(tmp_path):
+    import socket
+
+    path = str(tmp_path / "s.sock")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        server.bind(path)
+        server.listen(1)
+        client.connect(path)
+    finally:
+        client.close()
+        server.close()
+
+
+def test_joystick_lookup_stays_inside_fake_home(tmp_path_factory):
+    home = _fake_home(tmp_path_factory)
+    from vnpatchmanager.controller_manager import GamepadControllerManager
+
+    mgr = GamepadControllerManager()
+    assert Path(mgr.JOYSTICK_GLOB).parent.resolve().is_relative_to(home)
+    assert mgr._find_all_joystick_devices() == []
+
+    fake = home / "dev" / "input" / "js0"
+    fake.parent.mkdir(parents=True)
+    fake.write_bytes(b"")
+    assert mgr._find_all_joystick_devices() == [str(fake)]
+
+
+def test_tk_root_without_display_skips(monkeypatch):
+    import tkinter
+
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        tkinter.Tk()
+
+
+def test_app_without_display_skips(monkeypatch):
+    from vnpatchmanager import VNPatchManagerApp
+
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        VNPatchManagerApp()
+
+
 def _module_paths():
     """Every Path held by a vnpatchmanager module or one of its classes."""
     for info in pkgutil.walk_packages(vnpatchmanager.__path__, prefix="vnpatchmanager."):

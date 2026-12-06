@@ -192,26 +192,29 @@ def test_check_app_ids_api_error_handling(tmp_path):
 
 
 def test_post_query_requests_success(tmp_path):
-    scanner = VNDBScanner(cache_file=tmp_path / "cache.json")
+    session = MagicMock()
+    scanner = VNDBScanner(cache_file=tmp_path / "cache.json", session=session)
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.json.return_value = {"results": [{"id": "v1"}]}
+    session.post.return_value = mock_resp
 
-    with patch("requests.post", return_value=mock_resp):
-        res = scanner._post_query({"test": 123})
-        assert res == {"results": [{"id": "v1"}]}
+    res = scanner._post_query({"test": 123})
+    assert res == {"results": [{"id": "v1"}]}
 
 
 def test_post_query_requests_http_error(tmp_path):
-    scanner = VNDBScanner(cache_file=tmp_path / "cache.json")
+    session = MagicMock()
+    session.post.side_effect = Exception("Network error")
+    scanner = VNDBScanner(cache_file=tmp_path / "cache.json", session=session)
 
-    with patch("requests.post", side_effect=Exception("Network error")):
-        res = scanner._post_query({"test": 123})
-        assert res is None
+    res = scanner._post_query({"test": 123})
+    assert res is None
 
 
 def test_post_query_requests_429_retry(tmp_path):
-    scanner = VNDBScanner(cache_file=tmp_path / "cache.json")
+    session = MagicMock()
+    scanner = VNDBScanner(cache_file=tmp_path / "cache.json", session=session)
 
     mock_429 = MagicMock()
     mock_429.status_code = 429
@@ -221,11 +224,41 @@ def test_post_query_requests_429_retry(tmp_path):
     mock_200.json.return_value = {"results": [{"id": "v1"}]}
 
     # First call 429, second call success
-    with patch("requests.post", side_effect=[mock_429, mock_200]), \
-         patch("time.sleep") as mock_sleep:
+    session.post.side_effect = [mock_429, mock_200]
+    with patch("time.sleep") as mock_sleep:
         res = scanner._post_query({"test": 123}, max_retries=2)
         assert res == {"results": [{"id": "v1"}]}
         assert mock_sleep.called
+
+
+def test_http_calls_use_injected_session_even_when_requests_is_patched(tmp_path):
+    """Production always talks through the session; patched module functions are ignored (A4-M1)."""
+    session = MagicMock()
+    post_resp = MagicMock(status_code=200)
+    post_resp.json.return_value = {"results": [{"id": "v1"}]}
+    get_resp = MagicMock(status_code=200)
+    get_resp.json.return_value = []
+    session.post.return_value = post_resp
+    session.get.return_value = get_resp
+    scanner = VNDBScanner(cache_file=tmp_path / "cache.json", session=session)
+
+    with patch("requests.post", side_effect=AssertionError("module requests.post used")) as mod_post, \
+         patch("requests.get", side_effect=AssertionError("module requests.get used")) as mod_get, \
+         patch("time.sleep"):
+        assert scanner._post_query({"test": 123}) == {"results": [{"id": "v1"}]}
+        assert scanner.sync_vndb_snapshot(timeout_sec=5, force=True) is True
+
+    mod_post.assert_not_called()
+    mod_get.assert_not_called()
+    session.post.assert_called_once()
+    session.get.assert_called_once()
+
+
+def test_default_session_is_a_real_requests_session(tmp_path):
+    import requests
+
+    scanner = VNDBScanner(cache_file=tmp_path / "cache.json")
+    assert isinstance(scanner._session, requests.Session)
 
 
 def test_check_app_ids_multi_vn_patch_and_ratings(tmp_path):
@@ -326,7 +359,8 @@ def test_vndb_scanner_bundled_db_instant_lookup(tmp_path):
 
 def test_sync_vndb_snapshot_success(tmp_path):
     cache_file = tmp_path / "vndb_cache.json"
-    scanner = VNDBScanner(cache_file=cache_file)
+    session = MagicMock()
+    scanner = VNDBScanner(cache_file=cache_file, session=session)
 
     mock_rows = [
         {
@@ -349,40 +383,42 @@ def test_sync_vndb_snapshot_success(tmp_path):
     mock_resp.status_code = 200
     mock_resp.json.return_value = mock_rows
 
-    with patch("requests.get", return_value=mock_resp):
-        success = scanner.sync_vndb_snapshot(timeout_sec=5)
-        assert success is True
-        assert "900022" in scanner.cache
-        assert scanner.cache["900022"]["rating"] == 5.6
-        assert scanner.cache["900022"]["has_18plus_en_patch"] is True
-        assert "_last_snapshot_sync" in scanner.cache
+    session.get.return_value = mock_resp
+    success = scanner.sync_vndb_snapshot(timeout_sec=5)
+    assert success is True
+    assert "900022" in scanner.cache
+    assert scanner.cache["900022"]["rating"] == 5.6
+    assert scanner.cache["900022"]["has_18plus_en_patch"] is True
+    assert "_last_snapshot_sync" in scanner.cache
 
 
 def test_sync_vndb_snapshot_cooldown(tmp_path):
     cache_file = tmp_path / "vndb_cache.json"
-    scanner = VNDBScanner(cache_file=cache_file)
+    session = MagicMock()
+    mock_get = session.get
+    scanner = VNDBScanner(cache_file=cache_file, session=session)
     scanner.cache["_last_snapshot_sync"] = int(time.time()) # Just synced
 
-    with patch("requests.get") as mock_get:
-        # Without force: should skip network request
-        success = scanner.sync_vndb_snapshot(timeout_sec=5, force=False)
-        assert success is False
-        mock_get.assert_not_called()
+    # Without force: should skip network request
+    success = scanner.sync_vndb_snapshot(timeout_sec=5, force=False)
+    assert success is False
+    mock_get.assert_not_called()
 
-        # With force=True: should query network
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = []
-        mock_get.return_value = mock_resp
+    # With force=True: should query network
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = []
+    mock_get.return_value = mock_resp
 
-        success_force = scanner.sync_vndb_snapshot(timeout_sec=5, force=True)
-        assert success_force is True
-        mock_get.assert_called_once()
+    success_force = scanner.sync_vndb_snapshot(timeout_sec=5, force=True)
+    assert success_force is True
+    mock_get.assert_called_once()
 
 
 def test_sync_vndb_snapshot_outlier_filtering(tmp_path):
     cache_file = tmp_path / "vndb_cache.json"
-    scanner = VNDBScanner(cache_file=cache_file)
+    session = MagicMock()
+    scanner = VNDBScanner(cache_file=cache_file, session=session)
 
     mock_rows = [
         # Native 18+ game -> Should NOT have 18+ patch
@@ -421,19 +457,20 @@ def test_sync_vndb_snapshot_outlier_filtering(tmp_path):
     mock_resp.status_code = 200
     mock_resp.json.return_value = mock_rows
 
-    with patch("requests.get", return_value=mock_resp):
-        success = scanner.sync_vndb_snapshot(timeout_sec=5, force=True)
-        assert success is True
-        assert "900071" in scanner.cache
-        assert scanner.cache["900071"]["has_18plus_en_patch"] is False
-        assert "900072" in scanner.cache
-        assert scanner.cache["900072"]["has_18plus_en_patch"] is False
+    session.get.return_value = mock_resp
+    success = scanner.sync_vndb_snapshot(timeout_sec=5, force=True)
+    assert success is True
+    assert "900071" in scanner.cache
+    assert scanner.cache["900071"]["has_18plus_en_patch"] is False
+    assert "900072" in scanner.cache
+    assert scanner.cache["900072"]["has_18plus_en_patch"] is False
 
 
 def test_sync_vndb_snapshot_network_failure(tmp_path):
     cache_file = tmp_path / "vndb_cache.json"
-    scanner = VNDBScanner(cache_file=cache_file)
+    session = MagicMock()
+    session.get.side_effect = Exception("Connection timed out")
+    scanner = VNDBScanner(cache_file=cache_file, session=session)
 
-    with patch("requests.get", side_effect=Exception("Connection timed out")):
-        success = scanner.sync_vndb_snapshot(timeout_sec=1, force=True)
-        assert success is False
+    success = scanner.sync_vndb_snapshot(timeout_sec=1, force=True)
+    assert success is False
