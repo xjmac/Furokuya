@@ -1528,16 +1528,16 @@ def test_ensure_game_mode_focus(app_instance):
         mock_focus.assert_called_once()
 
 
-def test_liminal_border_uninstalled_name_resolution(app_instance):
+def test_sample_vn_uninstalled_name_resolution(app_instance):
     synthetic_game = {
-        "name": "Steam App #3094040",
+        "name": "Steam App #900003",
         "path": "",
         "library_path": "",
         "is_installed": False,
         "vndb": {
-            "vn_id": "v37116",
-            "vn_title": "Criminal Border",
-            "steam_title": "Liminal Border Part III",
+            "vn_id": "v90003",
+            "vn_title": "Sample VN Original",
+            "steam_title": "Sample VN Part III",
             "is_vn": True,
             "has_18plus_en_patch": True,
             "rating": 7.4,
@@ -1545,11 +1545,11 @@ def test_liminal_border_uninstalled_name_resolution(app_instance):
     }
 
     # Verify status info resolves to steam_title over vn_title
-    status_info = app_instance._compute_status_info("3094040", synthetic_game)
-    assert synthetic_game["name"] == "Liminal Border Part III"
-    assert "liminal border part iii" in status_info["search_haystack"]
+    status_info = app_instance._compute_status_info("900003", synthetic_game)
+    assert synthetic_game["name"] == "Sample VN Part III"
+    assert "sample vn part iii" in status_info["search_haystack"]
     # vn_title should still be present in the search haystack for easy searchability
-    assert "criminal border" in status_info["search_haystack"]
+    assert "sample vn original" in status_info["search_haystack"]
 
 
 

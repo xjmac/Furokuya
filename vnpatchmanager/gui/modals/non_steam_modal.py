@@ -316,6 +316,7 @@ def show_add_non_steam_modal(app: Any):
     modal._entry_path = entry_path
     modal._entry_title = entry_title
     modal._lbl_matched_meta = lbl_matched_meta
+    modal._update_match_for_title = _update_match_for_title
     modal._btn_browse = btn_browse
     modal._btn_create = btn_create
     modal._btn_cancel = btn_cancel

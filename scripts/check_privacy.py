@@ -25,10 +25,44 @@ FORBIDDEN_GLOBS = ("*.dump", "*licenses*dump*", "*steam*games*.txt")
 # Real home directories. Generic placeholders used by tests/docs stay allowed.
 ALLOWED_HOMES = {"deck", "user", "runner", "username", "you", "example", "test", "<user>"}
 HOME_RE = re.compile(r"(?:/home/|/Users/|C:\\\\?Users\\\\?)([A-Za-z0-9_.-]+)")
+# Placeholder LAN addresses used by tests and the settings form hint.
+ALLOWED_IPS = (
+    r"192\.168\.1\.(?:20|50|100|200)",
+    r"192\.168\.99\.1",
+    r"10\.0\.0\.50",
+)
 # Steam account data (userdata/<steamid>) and license-dump signatures.
 CONTENT_RES = [
     (re.compile(r"userdata[/\\][0-9]{5,}"), "Steam userdata/<account id> path"),
     (re.compile(r"Payment Method|Purchase Date|Acquisition Method"), "Steam license dump text"),
+    # Credentials: long literal values assigned to key/secret/token names,
+    # SMB/CIFS passwords, and user:password@host URLs.
+    (
+        re.compile(
+            r"""(?ix)\b[\w-]*(?:api[_-]?key|secret|token|apikey)[\w-]*["']?\s*[:=]\s*
+            ["'](?!(?:fake|dummy|test|example|placeholder|your|xxx|<|\{|\$))[A-Za-z0-9_\-+/=]{16,}["']"""
+        ),
+        "API key or token literal",
+    ),
+    (
+        re.compile(
+            r"""(?ix)\b[\w-]*(?:smb|cifs|samba|share)[_-]?(?:pass(?:word)?|pwd)[\w-]*["']?\s*[:=]\s*
+            ["']?(?!(?:fake|dummy|test|example|placeholder|secret|password|<|\{|\$|["']))[^\s"',;]{3,}"""
+        ),
+        "SMB/share password",
+    ),
+    (
+        re.compile(r"(?i)\b(?:smb|cifs|ftp|sftp|https?)://[^/\s:@]+:[^/\s@]+@"),
+        "URL with embedded credentials",
+    ),
+    (re.compile(r"/mnt/(?!(?:user|deck|data|test|example)\b)[A-Za-z0-9_.-]+"), "real mount path"),
+    (
+        re.compile(
+            r"(?<![\d.])(?!(?:" + "|".join(ALLOWED_IPS) + r")(?![\d.]*\d))"
+            r"(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d.]*\d)"
+        ),
+        "private IP address",
+    ),
 ]
 
 # Words and email addresses to look for, as SHA-256 of their lowercase form.

@@ -55,10 +55,10 @@ def test_find_game_executable_subfolder(tmp_path):
 
 
 def test_clean_folder_name():
-    assert NonSteamManager.clean_folder_name("PRIMAL HEARTS [JP-EN-CH]") == "PRIMAL HEARTS"
+    assert NonSteamManager.clean_folder_name("SAMPLE HEARTS [JP-EN-CH]") == "SAMPLE HEARTS"
     assert NonSteamManager.clean_folder_name("[RJ123456] Synthetic Story [English] [v1.02]") == "Synthetic Story"
-    assert NonSteamManager.clean_folder_name("Clannad_HD_Edition") == "Clannad"
-    assert NonSteamManager.clean_folder_name("Fate_Stay_Night_(18+)") == "Fate Stay Night"
+    assert NonSteamManager.clean_folder_name("Sample_VN_HD_Edition") == "Sample VN"
+    assert NonSteamManager.clean_folder_name("Sample_Night_Story_(18+)") == "Sample Night Story"
 
 
 def test_match_vn_metadata_bundled():
@@ -71,10 +71,10 @@ def test_match_vn_metadata_bundled():
             "vndb_url": "https://vndb.org/v99999"
         },
         "888888": {
-            "vn_id": "v14887",
-            "vn_title": "Primal Hearts",
+            "vn_id": "v88888",
+            "vn_title": "Sample Hearts",
             "rating": 7.6,
-            "vndb_url": "https://vndb.org/v14887"
+            "vndb_url": "https://vndb.org/v88888"
         }
     }
     mgr = NonSteamManager(steam_root=None, vndb_scanner=mock_vndb)
@@ -84,9 +84,9 @@ def test_match_vn_metadata_bundled():
     assert meta["rating"] == 8.7
 
     # Test folder with bracketed tags matches cleanly
-    meta_bracketed = mgr.match_vn_metadata("PRIMAL HEARTS [JP-EN-CH]")
-    assert meta_bracketed["vndb_id"] == "v14887"
-    assert meta_bracketed["title"] == "Primal Hearts"
+    meta_bracketed = mgr.match_vn_metadata("SAMPLE HEARTS [JP-EN-CH]")
+    assert meta_bracketed["vndb_id"] == "v88888"
+    assert meta_bracketed["title"] == "Sample Hearts"
 
 
 def test_match_vn_metadata_fallback():

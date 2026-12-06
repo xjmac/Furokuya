@@ -43,7 +43,7 @@ def test_show_add_non_steam_modal_lifecycle(mock_app, tmp_path):
     lbl_matched_meta = modal._lbl_matched_meta
 
     # Test path setting via browse
-    test_exe = tmp_path / "Clannad" / "Clannad.exe"
+    test_exe = tmp_path / "Sample VN" / "Sample VN.exe"
     test_exe.parent.mkdir(parents=True)
     test_exe.write_text("binary")
 
@@ -51,22 +51,24 @@ def test_show_add_non_steam_modal_lifecycle(mock_app, tmp_path):
          patch("tkinter.filedialog.askopenfilename", return_value=str(test_exe)):
         modal._on_browse()
         assert entry_path.get() == str(test_exe)
-        assert entry_title.get().lower() == "clannad"
+        assert entry_title.get().lower() == "sample vn"
 
     # Test typing new title
     entry_title.delete(0, "end")
-    entry_title.insert(0, "Clannad HD")
+    entry_title.insert(0, "Sample VN HD")
     mock_vn = {
-        "vn_id": "v4",
-        "title": "CLANNAD",
-        "developer": "Key",
+        "vndb_id": "v900001",
+        "title": "SAMPLE VN",
+        "developer": "Sample Studio",
         "rating": 8.7,
-        "image_url": "https://example.com/clannad.jpg",
+        "image_url": "https://example.com/sample_vn.jpg",
     }
     with patch.object(mock_app.non_steam_manager, "match_vn_metadata", return_value=mock_vn):
-        entry_title.event_generate("<KeyRelease>")
+        # Synthetic key events are not delivered without a window manager,
+        # so call the same handler the <KeyRelease> binding uses.
+        modal._update_match_for_title(entry_title.get())
         mock_app.update()
-        assert "CLANNAD" in lbl_matched_meta.cget("text")
+        assert "SAMPLE VN" in lbl_matched_meta.cget("text")
 
     # Test controller navigation in modal
     handler = modal._controller_handler
@@ -94,8 +96,8 @@ def test_show_add_non_steam_modal_lifecycle(mock_app, tmp_path):
 def test_show_artwork_browser_modal_lifecycle(mock_app, tmp_path):
     """Tests opening the Artwork Browser Modal, tab switching, and asset downloading."""
     game_data = {
-        "name": "Fate/Stay Night",
-        "path": "/games/fate",
+        "name": "Sample VN",
+        "path": "/games/sample_vn",
         "is_installed": True,
         "is_non_steam": False,
     }
@@ -109,7 +111,7 @@ def test_show_artwork_browser_modal_lifecycle(mock_app, tmp_path):
     mock_client = mock_app.steamgriddb_client
     with patch.object(mock_client, "has_api_key", return_value=True), \
          patch.object(mock_client, "get_game_by_steam_appid", return_value=100), \
-         patch.object(mock_client, "search_games", return_value=[{"id": 100, "name": "Fate/Stay Night"}]), \
+         patch.object(mock_client, "search_games", return_value=[{"id": 100, "name": "Sample VN"}]), \
          patch.object(mock_client, "get_assets", return_value=[{"id": 1, "url": "https://example.com/thumb1.jpg", "thumb": "https://example.com/thumb1.jpg", "width": 600, "height": 900}]), \
          patch.object(mock_client, "get_fallback_assets", return_value=[]), \
          patch.object(mock_client, "download_image_bytes", return_value=real_png_bytes):

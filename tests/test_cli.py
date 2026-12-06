@@ -42,12 +42,12 @@ def test_cli_help_flag(capsys):
 
 def test_cli_cmd_list_games(capsys):
     mock_owned = {
-        "900001": {"name": "Clannad", "path": "/fake/clannad", "is_installed": True},
-        "900002": {"name": "Steins;Gate", "path": "", "is_installed": False},
+        "900001": {"name": "Sample VN", "path": "/fake/sample_vn", "is_installed": True},
+        "900002": {"name": "Sample VN Two", "path": "", "is_installed": False},
     }
     mock_vndb = {
-        "900001": {"vn_title": "Clannad", "rating": 8.5, "is_vn": True, "has_18plus_en_patch": False},
-        "900002": {"vn_title": "Steins;Gate", "rating": 9.0, "is_vn": True, "has_18plus_en_patch": True},
+        "900001": {"vn_title": "Sample VN", "rating": 8.5, "is_vn": True, "has_18plus_en_patch": False},
+        "900002": {"vn_title": "Sample VN Two", "rating": 9.0, "is_vn": True, "has_18plus_en_patch": True},
     }
 
     with patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value=mock_owned), \
@@ -59,7 +59,7 @@ def test_cli_cmd_list_games(capsys):
     captured = capsys.readouterr()
     assert "Visual Novel Library Scan" in captured.out
     assert "900001" in captured.out
-    assert "Clannad" in captured.out
+    assert "Sample VN" in captured.out
     assert "900002" in captured.out
     assert "Total visual novels found: 2" in captured.out
 
@@ -78,13 +78,13 @@ def test_cli_cmd_export_licenses(tmp_path):
     raw_file.write_text("123456\n")
     out_file = tmp_path / "exported.txt"
 
-    mock_owned = {"123456": {"name": "Fate/Stay Night"}}
+    mock_owned = {"123456": {"name": "Sample VN"}}
 
     with patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value=mock_owned):
         cli_main(["--export-licenses", str(raw_file), "-o", str(out_file)])
 
     assert out_file.exists()
-    assert "Fate/Stay Night" in out_file.read_text()
+    assert "Sample VN" in out_file.read_text()
 
 
 def test_package_main_delegates_to_cli():

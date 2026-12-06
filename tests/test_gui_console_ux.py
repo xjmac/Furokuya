@@ -135,7 +135,7 @@ def test_game_detail_modal_lifecycle_and_controller(tmp_path):
         "has_local_patch": True,
         "has_clean_backup": True,
         "has_backup": True,
-        "vn_info": {"rating": 8.2, "developer": "Key", "released": "2004-04-28", "description": "A story of town and people."},
+        "vn_info": {"rating": 8.2, "developer": "Sample Studio", "released": "2000-01-01", "description": "A story of town and people."},
     }
 
     modal = show_game_detail_modal(
@@ -296,9 +296,9 @@ def test_scan_games_lists_visual_novels_not_the_steam_cache(tmp_path):
     service.steam_scanner.get_installed_games = MagicMock(return_value={})
     service.steam_scanner.get_owned_games = MagicMock(return_value={
         "0": {"name": "Steam App #0", "path": "", "is_installed": False},
-        "10": {"name": "Hades", "path": "", "is_installed": False},
-        "8930": {"name": "Sid Meier's Civilization V", "path": "/games/civ5", "is_installed": True},
-        "22000": {"name": "World of Goo", "path": "/games/goo", "is_installed": True},
+        "900011": {"name": "Sample Game A", "path": "", "is_installed": False},
+        "900012": {"name": "Sample Game B", "path": "/games/sample_b", "is_installed": True},
+        "900013": {"name": "Sample Game C", "path": "/games/sample_c", "is_installed": True},
         "42": {"name": "Steam App #42", "path": "", "is_installed": False},
         "77": {"name": "Steam App #77", "path": "", "is_installed": False},
         "88": {
@@ -322,7 +322,7 @@ def test_scan_games_lists_visual_novels_not_the_steam_cache(tmp_path):
     })
     service.vndb_scanner.bundled_db = {
         "77": {"is_vn": True, "has_18plus_en_patch": True, "vn_title": "Catalog VN"},
-        "10": {"is_vn": False},
+        "900011": {"is_vn": False},
     }
     service.vndb_scanner.cache = {}
 
