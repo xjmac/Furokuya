@@ -46,6 +46,8 @@ def test_load_corrupted_config(temp_config_dir, caplog):
     # Should not crash, keeps defaults
     assert cm.config["mode"] == "local"
     assert "Failed to load config" in caplog.text
+    # The damaged file is moved aside, not left to be overwritten.
+    assert [p.read_text() for p in cfg_dir.glob("config.json.corrupt-*")] == ["{invalid json content"]
 
 
 def test_save_config(temp_config_dir):
@@ -53,7 +55,7 @@ def test_save_config(temp_config_dir):
     cm = ConfigManager()
     cm.config["mode"] = "smb"
     cm.config["smb_server"] = "192.168.1.200"
-    cm.save_config()
+    assert cm.save_config() is True
 
     assert cfg_file.exists()
     assert (cfg_file.stat().st_mode & 0o777) == 0o600
@@ -61,7 +63,11 @@ def test_save_config(temp_config_dir):
         saved = json.load(f)
     assert saved["mode"] == "smb"
     assert saved["smb_server"] == "192.168.1.200"
-    assert not (cfg_dir / "config.json.vnpm-partial").exists()
+    # Each successful save also refreshes the last-good backup.
+    backup = cfg_dir / "config.json.bak"
+    assert backup.read_text(encoding="utf-8") == cfg_file.read_text(encoding="utf-8")
+    assert (backup.stat().st_mode & 0o777) == 0o600
+    assert list(cfg_dir.glob("*.vnpm-partial")) == []
 
 
 def test_torn_config_save_leaves_the_previous_json(temp_config_dir):
@@ -73,22 +79,22 @@ def test_torn_config_save_leaves_the_previous_json(temp_config_dir):
     cm.config["mode"] = "smb"
     cm.config["local_path"] = "changed"
     with patch("vnpatchmanager.config_manager.os.replace", side_effect=OSError("crash")):
-        cm.save_config()
+        assert cm.save_config() is False
     assert cfg_file.read_text() == original
-    assert not (cfg_dir / "config.json.vnpm-partial").exists()
+    assert list(cfg_dir.glob("*.vnpm-partial")) == []
 
 
-def test_config_save_dump_failure_leaves_the_previous_json(temp_config_dir):
+def test_config_save_write_failure_leaves_the_previous_json(temp_config_dir):
     cfg_dir, cfg_file = temp_config_dir
     cfg_dir.mkdir(parents=True, exist_ok=True)
     original = '{"mode": "local", "local_path": "keep"}\n'
     cfg_file.write_text(original)
     cm = ConfigManager()
     cm.config["local_path"] = "changed"
-    with patch("vnpatchmanager.config_manager.json.dump", side_effect=OSError("disk full")):
-        cm.save_config()
+    with patch("vnpatchmanager.config_manager.os.fsync", side_effect=OSError("disk full")):
+        assert cm.save_config() is False
     assert cfg_file.read_text() == original
-    assert not (cfg_dir / "config.json.vnpm-partial").exists()
+    assert list(cfg_dir.glob("*.vnpm-partial")) == []
 
 
 def test_save_config_exception_handling(temp_config_dir, caplog):
@@ -99,6 +105,6 @@ def test_save_config_exception_handling(temp_config_dir, caplog):
     cm = ConfigManager()
     cm.config["mode"] = "smb"
     with patch("os.open", side_effect=PermissionError("Mock Permission Denied")):
-        cm.save_config()
+        assert cm.save_config() is False
     assert "Failed to save config" in caplog.text
     assert cfg_file.read_text() == original

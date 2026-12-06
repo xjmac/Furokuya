@@ -2,6 +2,7 @@
 Main application window shell and service lifecycle coordinator for VNPM.
 """
 
+import copy
 import logging
 import queue
 import sys
@@ -59,6 +60,20 @@ from .settings_tab import SettingsTabMixin
 from .steam_gate import gate_steam_write, queued_message
 
 logger = logging.getLogger(__name__)
+
+CONFIG_NOT_SAVED_NOTE = " VNPM's settings could not be saved; see ~/.local/share/vnpm/vnpm.log."
+
+
+def _luna_scratch(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy of the ``luna`` record a worker thread may change instead of the live config."""
+    return {"luna": copy.deepcopy(config["luna"])} if "luna" in config else {}
+
+
+def _commit_luna_record(config_manager: Any, scratch: Dict[str, Any]) -> bool:
+    """Main thread: copy a worker's ``luna`` record into the live config and save it."""
+    if "luna" in scratch:
+        return bool(config_manager.update_and_save({"luna": scratch["luna"]}))
+    return bool(config_manager.update_and_save({}, remove=("luna",)))
 
 
 class VNPatchManagerApp(
@@ -189,6 +204,16 @@ class VNPatchManagerApp(
         self.after(200, self.refresh_data)
         self.after(500, self._ensure_game_mode_focus)
         self.after(800, self._apply_pending_steam_changes)
+        if getattr(self.config_manager, "load_warning", None):
+            self.after(300, self._show_config_load_warning)
+
+    def _show_config_load_warning(self):
+        """Tell the user their settings file was damaged and what was loaded instead."""
+        warning = getattr(self.config_manager, "load_warning", None)
+        if not warning:
+            return
+        self.lbl_status.configure(text="Settings file was damaged. " + warning, text_color=COLOR_STATUS_RED)
+        messagebox.showwarning("VNPM settings", warning, parent=self)
 
     def _setup_window_icon(self):
         """Sets high-resolution window titlebar and taskbar icon for Linux/Steam Deck."""
@@ -980,19 +1005,26 @@ class VNPatchManagerApp(
         )
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
+        # The worker writes its record into a scratch dict; the main thread
+        # copies it into the live config and saves (no off-thread mutation).
+        scratch = _luna_scratch(self.config_manager.config)
 
         def _task():
             try:
                 worker = update_luna if update else install_luna
-                info = worker(config=self.config_manager.config, log_callback=self._status_log)
-                self.config_manager.save_config()
+                info = worker(config=scratch, log_callback=self._status_log)
                 version = info.get("version") or info.get("tag") or ""
 
                 def _done():
+                    saved = _commit_luna_record(self.config_manager, scratch)
                     self._stop_progress()
                     self._refresh_luna_settings()
                     label = f"LunaTranslator {version} installed." if version else "LunaTranslator installed."
-                    self.lbl_status.configure(text=label, text_color=COLOR_STATUS_PATCHED)
+                    if not saved:
+                        label += CONFIG_NOT_SAVED_NOTE
+                    self.lbl_status.configure(
+                        text=label, text_color=COLOR_STATUS_PATCHED if saved else COLOR_STATUS_RED
+                    )
 
                 self.run_on_main_thread(_done)
             except Exception as exc:
@@ -1023,6 +1055,7 @@ class VNPatchManagerApp(
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
         wrapper = luna_wrapper_path()
         queued: Dict[str, Any] = {}
+        scratch = _luna_scratch(self.config_manager.config)
 
         def _task(clear_now: bool):
             try:
@@ -1037,14 +1070,14 @@ class VNPatchManagerApp(
                         logger.error("Clearing LunaTranslator launch options failed: %s", exc, exc_info=True)
                         cleared = {"success": False, "changed": 0, "errors": [str(exc)]}
                 remove_luna(
-                    config=self.config_manager.config,
+                    config=scratch,
                     wipe_userconfig=wipe_userconfig,
                 )
-                self.config_manager.save_config()
                 changed = int(cleared.get("changed") or 0)
                 errors = [str(item) for item in cleared.get("errors") or []]
 
                 def _done():
+                    saved = _commit_luna_record(self.config_manager, scratch)
                     self._stop_progress()
                     self._refresh_luna_settings()
                     if errors:
@@ -1068,6 +1101,11 @@ class VNPatchManagerApp(
                         self.lbl_status.configure(
                             text=f"LunaTranslator removed. Cleared its launch option from {files}.",
                             text_color=COLOR_STATUS_PATCHED,
+                        )
+                    if not saved:
+                        self.lbl_status.configure(
+                            text="LunaTranslator removed." + CONFIG_NOT_SAVED_NOTE,
+                            text_color=COLOR_STATUS_RED,
                         )
                     if hasattr(self, "_remount_game_page"):
                         self._remount_game_page()

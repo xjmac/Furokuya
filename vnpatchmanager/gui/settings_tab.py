@@ -10,7 +10,7 @@ from typing import Any
 import customtkinter as ctk
 
 from ..version import APP_NAME, APP_VERSION
-from .constants import MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
+from .constants import COLOR_STATUS_RED, MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
 from .mixin_host import MixinHost
 from .theme import (
     COLOR_BORDER_2,
@@ -478,5 +478,12 @@ class SettingsTabMixin(MixinHost):
         self.steamgriddb_client.set_api_key(self.entry_sgdb_key.get().strip())
         for key, entry in self.smb_entries.items():
             self.config_manager.config[key] = entry.get()
-        self.config_manager.save_config()
+        # An explicit Settings save may replace a settings file that failed to load.
+        if not self.config_manager.save_config(user_confirmed=True):
+            message = (
+                "Settings could not be saved. They are used until VNPM closes. "
+                "See ~/.local/share/vnpm/vnpm.log for the reason."
+            )
+            self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
+            messagebox.showerror("Settings", message, parent=self)
         self.refresh_data()

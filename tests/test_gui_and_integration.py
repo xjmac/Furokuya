@@ -98,7 +98,7 @@ def test_save_settings(app_instance, temp_config_dir):
     app_instance.entry_local_path.insert(0, "/custom/local/path")
 
     app_instance.smb_entries["smb_server"].delete(0, "end")
-    app_instance.smb_entries["smb_server"].insert(0, "192.168.99.1")
+    app_instance.smb_entries["smb_server"].insert(0, "nas.example")
 
     with patch.object(app_instance, "refresh_data") as mock_refresh:
         app_instance.save_settings()
@@ -106,7 +106,12 @@ def test_save_settings(app_instance, temp_config_dir):
 
     assert app_instance.config_manager.config["mode"] == "smb"
     assert app_instance.config_manager.config["local_path"] == "/custom/local/path"
-    assert app_instance.config_manager.config["smb_server"] == "192.168.99.1"
+    assert app_instance.config_manager.config["smb_server"] == "nas.example"
+    import json
+    saved = json.loads(cfg_file.read_text(encoding="utf-8"))
+    assert saved["mode"] == "smb"
+    assert saved["local_path"] == "/custom/local/path"
+    assert saved["smb_server"] == "nas.example"
     from vnpatchmanager.version import __version__
     assert f"v{__version__}" in app_instance.lbl_version.cget("text")
 

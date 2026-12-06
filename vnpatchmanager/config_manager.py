@@ -2,13 +2,20 @@ import json
 import os
 import sys
 import logging
+import tempfile
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
 CONFIG_DIR = Path.home() / ".config" / "vnpatchmanager"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+
+# A save that races a writer on another thread is retried this many times.
+_SNAPSHOT_ATTEMPTS = 5
+
 
 def _get_config_dir() -> Path:
     pkg = sys.modules.get("vnpatchmanager")
@@ -22,10 +29,53 @@ def _get_config_file() -> Path:
         return pkg.CONFIG_FILE
     return CONFIG_FILE
 
+
+def _backup_path(cfg_file: Path) -> Path:
+    return cfg_file.with_name(cfg_file.name + ".bak")
+
+
+def _read_config_object(path: Path) -> Dict[str, Any]:
+    """Parse ``path`` as a JSON object. Raises ``ValueError`` for anything else."""
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"expected a JSON object, found {type(data).__name__}")
+    return data
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Replace ``path`` through a unique same-directory temp file (mode ``0600``)."""
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".vnpm-partial", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
 class ConfigManager:
-    """Handles saving and loading the user's settings, including NAS configurations."""
+    """Handles saving and loading the user's settings, including NAS configurations.
+
+    Saves are serialised by one lock and write a snapshot of the dict, so a
+    save never fails because another thread changed it. Each successful save
+    also refreshes ``config.json.bak``. A ``config.json`` that cannot be parsed
+    is moved aside to ``config.json.corrupt-<stamp>``; the backup is loaded if
+    it is valid, otherwise defaults are used and background saves are refused
+    until the user saves Settings (``save_config(user_confirmed=True)``).
+    ``load_warning`` holds a message for the user after such a recovery.
+    """
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._load_failed = False
+        self.load_warning: Optional[str] = None
         self.config: Dict[str, Any] = {
             "mode": "local", # 'local' or 'smb'
             "local_path": "",
@@ -41,38 +91,118 @@ class ConfigManager:
         self.load_config()
 
     def load_config(self) -> None:
-        cfg_file = _get_config_file()
-        if cfg_file.exists():
+        cfg_file = Path(_get_config_file())
+        with self._lock:
+            if not cfg_file.exists():
+                return
             try:
-                with open(cfg_file, 'r', encoding='utf-8') as f:
-                    loaded_config = json.load(f)
-                    self.config.update(loaded_config)
-            except Exception as e:
+                loaded_config = _read_config_object(cfg_file)
+            except ValueError as e:
                 logger.warning(f"Failed to load config: {e}")
+                self._recover_damaged_config(cfg_file, e)
+                return
+            except Exception as e:
+                # Unreadable but maybe intact (permissions, I/O): leave it alone
+                # and never save defaults over it.
+                logger.warning(f"Failed to load config: {e}")
+                self._load_failed = True
+                self.load_warning = (
+                    f"VNPM could not read its settings file ({e}). Default settings are in use "
+                    "and will not be saved over it unless you save Settings."
+                )
+                return
+            self.config.update(loaded_config)
 
-    def save_config(self) -> None:
-        """Replace ``config.json`` via a same-directory temp file.
+    def _recover_damaged_config(self, cfg_file: Path, error: Exception) -> None:
+        """Move a damaged ``config.json`` aside, then load the last good backup if any."""
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        quarantine = cfg_file.with_name(f"{cfg_file.name}.corrupt-{stamp}")
+        n = 1
+        while quarantine.exists():
+            quarantine = cfg_file.with_name(f"{cfg_file.name}.corrupt-{stamp}-{n}")
+            n += 1
+        moved = False
+        try:
+            os.replace(cfg_file, quarantine)
+            moved = True
+            logger.warning("Moved the damaged config to %s", quarantine)
+        except OSError as exc:
+            logger.error("Could not move the damaged config aside: %s", exc)
+        kept = f"It was moved to {quarantine.name}." if moved else "It was left in place."
 
+        backup: Optional[Dict[str, Any]] = None
+        bak = _backup_path(cfg_file)
+        if bak.exists():
+            try:
+                backup = _read_config_object(bak)
+            except Exception as exc:
+                logger.warning("The config backup %s is not usable either: %s", bak, exc)
+
+        if backup is not None:
+            self.config.update(backup)
+            self._load_failed = False
+            self.load_warning = (
+                f"VNPM's settings file was damaged ({error}). {kept} "
+                f"The last good settings were loaded from the backup {bak.name}."
+            )
+            # Put the recovered settings back so the next start reads them directly.
+            self.save_config()
+            return
+
+        self._load_failed = True
+        self.load_warning = (
+            f"VNPM's settings file was damaged ({error}). {kept} No usable backup was found, "
+            "so default settings are in use. Open Settings and save to keep new settings."
+        )
+
+    def _snapshot_text(self) -> str:
+        """Serialise the config, retrying if another thread changes it meanwhile."""
+        last_error: Optional[Exception] = None
+        for _ in range(_SNAPSHOT_ATTEMPTS):
+            try:
+                # The compact one-shot dump runs in C without releasing the GIL,
+                # so it reads one consistent state of the dict.
+                snapshot = json.loads(json.dumps(self.config))
+                return json.dumps(snapshot, indent=4)
+            except RuntimeError as exc:
+                last_error = exc
+        raise RuntimeError(f"config kept changing while it was saved: {last_error}")
+
+    def save_config(self, *, user_confirmed: bool = False) -> bool:
+        """Replace ``config.json`` via a unique same-directory temp file.
+
+        Returns True on success and False on failure (the reason is logged).
         A crash while the temp file is being written leaves the previous JSON.
-        The new file is mode ``0600``.
+        The new file is mode ``0600``. ``user_confirmed`` is set by the Settings
+        save; it is the only save allowed after a load fell back to defaults.
         """
         cfg_dir = _get_config_dir()
         cfg_file = Path(_get_config_file())
-        cfg_dir.mkdir(parents=True, exist_ok=True)
-        partial = cfg_file.with_name(cfg_file.name + ".vnpm-partial")
-        try:
-            fd = os.open(partial, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with self._lock:
+            if self._load_failed and not user_confirmed:
+                logger.warning(
+                    "Not saving config: the settings file failed to load and defaults are in use. "
+                    "Save Settings to replace it."
+                )
+                return False
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump(self.config, handle, indent=4)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(partial, cfg_file)
-            finally:
-                if partial.exists():
-                    try:
-                        partial.unlink()
-                    except OSError:
-                        pass
-        except Exception as e:
-            logger.error(f"Failed to save config: {e}")
+                text = self._snapshot_text()
+                cfg_dir.mkdir(parents=True, exist_ok=True)
+                _atomic_write_text(cfg_file, text)
+            except Exception as e:
+                logger.error(f"Failed to save config: {e}")
+                return False
+            self._load_failed = False
+            try:
+                _atomic_write_text(_backup_path(cfg_file), text)
+            except Exception as e:
+                logger.warning(f"Saved config, but could not update its backup: {e}")
+            return True
+
+    def update_and_save(self, changes: Dict[str, Any], remove: tuple = ()) -> bool:
+        """Apply ``changes`` and drop ``remove`` keys under the save lock, then save."""
+        with self._lock:
+            for key in remove:
+                self.config.pop(key, None)
+            self.config.update(changes)
+            return self.save_config()
