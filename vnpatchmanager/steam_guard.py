@@ -292,11 +292,21 @@ def validate_change(change: Mapping[str, Any]) -> Change:
             "kind": kind,
             "game_path": _required_text(change, "game_path"),
             "app_name": _required_text(change, "app_name"),
+            "replace_same_name": bool(change.get("replace_same_name")),
         }
     if kind == KIND_REMOVE_SHORTCUT:
         raw_id = change.get("appid_32")
         appid_32 = int(raw_id) if raw_id is not None and str(raw_id).isdigit() else None
-        return {"kind": kind, "app_name": _required_text(change, "app_name"), "appid_32": appid_32}
+        raw_exe = change.get("exe_path")
+        exe_path = raw_exe if isinstance(raw_exe, str) and raw_exe.strip() else None
+        if appid_32 is None and exe_path is None:
+            raise ValueError("remove_shortcut needs appid_32 or exe_path")
+        return {
+            "kind": kind,
+            "app_name": _required_text(change, "app_name"),
+            "appid_32": appid_32,
+            "exe_path": exe_path,
+        }
     raise ValueError(f"unknown Steam change kind: {kind!r}")
 
 
@@ -314,7 +324,10 @@ def _same_target(a: Change, b: Change) -> bool:
         return a["app_id"] == b["app_id"] and a["is_non_steam"] == b["is_non_steam"]
     if a["kind"] == KIND_CLEAR_LUNA:
         return a["wrapper_path"] == b["wrapper_path"]
-    return a.get("app_name") == b.get("app_name")
+    if a["kind"] == KIND_ADD_SHORTCUT:
+        return a.get("game_path") == b.get("game_path")
+    # remove_shortcut: the same stable key, never the name alone
+    return a.get("appid_32") == b.get("appid_32") and a.get("exe_path") == b.get("exe_path")
 
 
 def queue_change(
@@ -395,11 +408,17 @@ def default_handlers(
         return False, "; ".join(errors) or "The launch option was not cleared."
 
     def _add(change: Change) -> Tuple[bool, str]:
-        ok, message, _appid = _manager().register_non_steam_game(Path(change["game_path"]), change["app_name"])
+        ok, message, _appid = _manager().register_non_steam_game(
+            Path(change["game_path"]),
+            change["app_name"],
+            replace_same_name=bool(change.get("replace_same_name")),
+        )
         return bool(ok), str(message)
 
     def _remove(change: Change) -> Tuple[bool, str]:
-        ok, message = _manager().remove_non_steam_game(change["app_name"], appid_32=change.get("appid_32"))
+        ok, message = _manager().remove_non_steam_game(
+            change["app_name"], appid_32=change.get("appid_32"), exe_path=change.get("exe_path")
+        )
         return bool(ok), str(message)
 
     return {

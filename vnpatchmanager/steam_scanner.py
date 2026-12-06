@@ -125,6 +125,8 @@ class SteamScanner:
                             s_data = vdf.binary_loads(f.read())
                             shortcuts = s_data.get("shortcuts", {})
                             for s_entry in shortcuts.values():
+                                if not isinstance(s_entry, dict):
+                                    continue
                                 app_name = s_entry.get("AppName")
                                 exe = s_entry.get("Exe", "").strip('"')
                                 if app_name and exe:

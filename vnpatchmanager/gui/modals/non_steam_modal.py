@@ -3,9 +3,8 @@ Modal dialog for registering non-Steam visual novels into Steam with VNDB artwor
 """
 
 import logging
-import threading
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 from typing import Any
 import customtkinter as ctk
 
@@ -186,10 +185,39 @@ def show_add_non_steam_modal(app: Any):
             lbl_matched_meta.configure(text=f"❌ Error: Path does not exist:\n{path_str}", text_color="#f87171")
             return
 
+        if getattr(app, "_mutation_in_flight", False):
+            lbl_matched_meta.configure(
+                text="Another change is still running. Try again when it has finished.", text_color="#f87171"
+            )
+            return
+
+        # A different shortcut with the same name is never replaced without asking.
+        try:
+            conflicts = app.non_steam_manager.find_same_name_shortcuts(game_path, title_str)
+        except Exception as exc:
+            logger.warning("Could not check for same-name shortcuts: %s", exc)
+            conflicts = []
+        replace_same_name = False
+        if conflicts:
+            targets = "\n".join(f"  • {item['Exe'] or '(no executable)'}" for item in conflicts[:3])
+            replace_same_name = bool(messagebox.askyesno(
+                "Replace existing shortcut?",
+                f"Steam already has a shortcut named '{title_str}' that starts:\n{targets}\n\n"
+                f"Replace it with this game? Its launch options and play time are kept.\n"
+                f"No: nothing is changed (you can pick another title).",
+                parent=modal,
+            ))
+            if not replace_same_name:
+                lbl_matched_meta.configure(
+                    text=f"Nothing changed: a different shortcut is already named '{title_str}'.",
+                    text_color="#f87171",
+                )
+                return
+
         def _worker():
             try:
                 success, msg, _ = app.non_steam_manager.register_non_steam_game(
-                    game_path=game_path, app_name=title_str
+                    game_path=game_path, app_name=title_str, replace_same_name=replace_same_name
                 )
                 def _done():
                     if success:
@@ -205,9 +233,15 @@ def show_add_non_steam_modal(app: Any):
                 )
 
         def _start():
+            if getattr(app, "_mutation_in_flight", False):
+                lbl_matched_meta.configure(
+                    text="Another change is still running. Try again when it has finished.", text_color="#f87171"
+                )
+                return
             lbl_matched_meta.configure(text="Registering shortcut and deploying artwork...", text_color="#60a5fa")
             modal.update_idletasks()
-            threading.Thread(target=_worker, daemon=True).start()
+            # Through the app's mutation guard: one Steam write at a time, a second click is ignored.
+            app._start_mutation(_worker)
 
         def _queued(entry):
             _close_add_modal()
@@ -215,7 +249,12 @@ def show_add_non_steam_modal(app: Any):
 
         gate_steam_write(
             app,
-            {"kind": "add_shortcut", "game_path": str(game_path), "app_name": title_str},
+            {
+                "kind": "add_shortcut",
+                "game_path": str(game_path),
+                "app_name": title_str,
+                "replace_same_name": replace_same_name,
+            },
             _start,
             action="Adding this shortcut",
             on_queued=_queued,

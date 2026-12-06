@@ -1242,7 +1242,13 @@ class VNPatchManagerApp(
         self._start_mutation(_task)
 
     def run_remove_non_steam(self, app_id: str, game_data: LibraryGame):
-        """Confirms and removes a non-Steam visual novel shortcut from Steam and VNPM on background thread."""
+        """Confirms and removes a non-Steam visual novel shortcut from Steam and VNPM on background thread.
+
+        The shortcut is found by its app id (computed from its Exe), never by
+        name, so another shortcut with the same title stays.
+        """
+        if self._mutation_in_flight:
+            return
         name = game_data.get("name", "")
         confirmed = messagebox.askyesno(
             "Remove Non-Steam Shortcut?",
@@ -1279,10 +1285,12 @@ class VNPatchManagerApp(
                 self.run_on_main_thread(_fail)
 
         def _start() -> None:
+            if self._mutation_in_flight:
+                return
             self.lbl_status.configure(text=f"Removing non-Steam game '{name}'...", text_color="gray")
             self.progress_bar.configure(mode="indeterminate")
             self.progress_bar.start()
-            threading.Thread(target=_worker, daemon=True).start()
+            self._start_mutation(_worker)
 
         gate_steam_write(
             self,

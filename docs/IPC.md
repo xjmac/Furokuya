@@ -87,6 +87,11 @@ without waiting:
 | `fix_codecs` | `{ "app_id": "<steam app id>" }` |
 | `steam_changes_apply` | none (see "Steam changes") |
 
+The daemon asks no questions: `restore_via_steam` starts at once (it purges
+the patch files and starts a Steam validate). A client such as the Decky
+plugin must ask the user to confirm before it sends `restore_via_steam`,
+and the same goes for `restore_backup` with `allow_build_mismatch`.
+
 IPC callers pass `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
 
@@ -124,11 +129,26 @@ Each pending change has `id`, `kind`, `queued_at`, `plugin_failed` and:
 |---|---|---|
 | `luna_option` | `app_id`, `enabled`, `is_non_steam`, `wrapper_path` | read the app's current launch options, ask `steam_launch_options_compute`, then `SteamClient.Apps.SetAppLaunchOptions(app_id, launch_options)` |
 | `clear_luna` | `wrapper_path` | for every app whose options contain `wrapper_path`: compute with `enabled: false`, then `SetAppLaunchOptions` |
-| `add_shortcut` | `game_path`, `app_name` | `SteamClient.Apps.AddShortcut(...)` |
-| `remove_shortcut` | `app_name`, `appid_32` (or null) | `SteamClient.Apps.RemoveShortcut(...)` |
+| `add_shortcut` | `game_path`, `app_name`, `replace_same_name` | `SteamClient.Apps.AddShortcut(...)` |
+| `remove_shortcut` | `app_name`, `appid_32` and/or `exe_path` (at least one) | `SteamClient.Apps.RemoveShortcut(...)` |
 
 A newer change for the same target (same app for `luna_option`, same
-`app_name` for shortcuts) replaces the older one.
+`game_path` for `add_shortcut`, same `appid_32`/`exe_path` for
+`remove_shortcut`) replaces the older one.
+
+Shortcut rules (the same for the file writer and the plugin):
+
+- A shortcut is matched by its exact executable (`Exe`) or by the appid
+  computed from it, never by its name. `app_name` is only a label.
+- `add_shortcut` updates an existing shortcut for the same executable and keeps
+  its launch options, play time and tags. If only a *different* shortcut has the
+  same name, it is left alone and the change fails, unless
+  `replace_same_name` is true: the user was asked and agreed to replace it.
+  The plugin must not replace such a shortcut on its own; report `ok: false`.
+- `remove_shortcut` removes only the shortcut with that `appid_32` or
+  `exe_path`. Another shortcut with the same name stays.
+- VNPM copies `shortcuts.vdf` to `shortcuts.vdf.vnpm-<time>.bak` (newest five
+  kept) before each write.
 
 ### Flow
 

@@ -66,7 +66,8 @@ fi
 # 1. Remove Steam shortcut and artwork
 if [ -n "${HELPER_PYTHON}" ] && [ "$STEAM_RUNNING" = false ]; then
     echo "🎮 Checking and removing Steam Game Mode shortcuts..."
-    "${HELPER_PYTHON}" "${STEAM_HELPER}" --remove || true
+    # Only the shortcut that starts this install's launcher is removed.
+    "${HELPER_PYTHON}" "${STEAM_HELPER}" --remove "${INSTALL_DIR}/bin/vnpm" || true
 fi
 
 # 1b. Strip the LunaTranslator wrapper from Steam launch options

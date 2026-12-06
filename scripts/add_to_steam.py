@@ -22,7 +22,21 @@ if getattr(vdf, "binary_dumps", None) is None:
     sys.exit(0)
 
 from vnpatchmanager import steam_guard
-from vnpatchmanager.shortcuts_vdf import ShortcutsVdfError, load_shortcuts_vdf, write_shortcuts_vdf
+from vnpatchmanager.shortcuts_vdf import (
+    ShortcutsVdfError,
+    backup_shortcuts_vdf,
+    entry_appid32,
+    find_entry_by_exe,
+    find_same_name_entries,
+    load_shortcuts_vdf,
+    merge_vnpm_entry,
+    next_shortcut_index,
+    normalize_exe,
+    quote_path,
+    renumber_shortcuts,
+    shortcuts_write_lock,
+    write_shortcuts_vdf,
+)
 
 APP_NAME = "VN Patch Manager"
 
@@ -106,50 +120,59 @@ def register_shortcut(
         grid_dir.mkdir(parents=True, exist_ok=True)
 
         shortcuts_file = config_dir / "shortcuts.vdf"
-        try:
-            shortcuts_data = load_shortcuts_vdf(shortcuts_file)
-        except ShortcutsVdfError as e:
-            print(f"Warning: Failed to parse {shortcuts_file}: {e}")
-            continue
+        quoted_exe = quote_path(str(exe_path))
+        quoted_start_dir = quote_path(str(exe_path.parent) + "/")
 
-        shortcuts = shortcuts_data.setdefault("shortcuts", {})
+        with shortcuts_write_lock():
+            try:
+                shortcuts_data = load_shortcuts_vdf(shortcuts_file)
+            except ShortcutsVdfError as e:
+                print(f"Warning: Failed to parse {shortcuts_file}: {e}")
+                continue
 
-        # Check if already present
-        existing_idx = None
-        quoted_exe = f'"{exe_path}"' if not (str(exe_path).startswith('"') and str(exe_path).endswith('"')) else str(exe_path)
-        start_dir = str(exe_path.parent) + "/"
-        quoted_start_dir = f'"{start_dir}"' if not (start_dir.startswith('"') and start_dir.endswith('"')) else start_dir
+            shortcuts = shortcuts_data.setdefault("shortcuts", {})
 
-        for idx, entry in shortcuts.items():
-            if isinstance(entry, dict) and (entry.get("AppName") == APP_NAME or entry.get("Exe") in (str(exe_path), quoted_exe)):
-                existing_idx = idx
-                break
+            # Only VNPM's own entry (same launcher path) is updated. An older
+            # "VN Patch Manager" shortcut that points elsewhere is left alone.
+            existing_idx = find_entry_by_exe(shortcuts, str(exe_path), int(appid_32))
+            others = [] if existing_idx is not None else find_same_name_entries(shortcuts, APP_NAME, str(exe_path))
+            for idx in others:
+                print(
+                    f"ℹ️ Left another '{APP_NAME}' shortcut alone in profile {user_dir.name} "
+                    f"(it starts {normalize_exe(shortcuts[idx].get('Exe'))}). Remove it in Steam if it is not wanted."
+                )
 
-        target_idx = existing_idx if existing_idx is not None else str(len(shortcuts))
-        shortcuts[target_idx] = {
-            "appid": signed_appid,
-            "AppName": APP_NAME,
-            "Exe": quoted_exe,
-            "StartDir": quoted_start_dir,
-            "icon": str(icon_path) if icon_path.exists() else "",
-            "ShortcutPath": "",
-            "LaunchOptions": "",
-            "IsHidden": 0,
-            "AllowDesktopConfig": 0,
-            "AllowOverlay": 1,
-            "OpenVR": 0,
-            "Devkit": 0,
-            "DevkitGameID": "",
-            "DevkitOverrideAppID": 0,
-            "LastPlayTime": 0,
-            "tags": {}
-        }
+            target_idx = existing_idx if existing_idx is not None else next_shortcut_index(shortcuts)
+            shortcuts[target_idx] = merge_vnpm_entry(
+                shortcuts.get(target_idx) if existing_idx is not None else None,
+                {
+                    "appid": signed_appid,
+                    "AppName": APP_NAME,
+                    "Exe": quoted_exe,
+                    "StartDir": quoted_start_dir,
+                },
+                {
+                    "icon": str(icon_path) if icon_path.exists() else "",
+                    "ShortcutPath": "",
+                    "LaunchOptions": "",
+                    "IsHidden": 0,
+                    "AllowDesktopConfig": 0,
+                    "AllowOverlay": 1,
+                    "OpenVR": 0,
+                    "Devkit": 0,
+                    "DevkitGameID": "",
+                    "DevkitOverrideAppID": 0,
+                    "LastPlayTime": 0,
+                    "tags": {},
+                },
+            )
 
-        try:
-            write_shortcuts_vdf(shortcuts_file, shortcuts_data)
-        except OSError as e:
-            print(f"Error saving {shortcuts_file}: {e}")
-            continue
+            try:
+                backup_shortcuts_vdf(shortcuts_file)
+                write_shortcuts_vdf(shortcuts_file, shortcuts_data)
+            except OSError as e:
+                print(f"Error saving {shortcuts_file}: {e}")
+                continue
 
         # Deploy Grid Artwork
         portrait_src = assets_dir / "steam_grid_portrait.jpg"
@@ -175,12 +198,32 @@ def register_shortcut(
     return registered_count
 
 
-def remove_shortcut(app_name: str = APP_NAME) -> int:
-    """Removes shortcuts matching app_name from all Steam profiles and removes matching grid artwork."""
+def default_launcher_path() -> Path:
+    """The launcher install.sh registers: <install dir>/bin/vnpm next to this script's folder."""
+    return Path(__file__).resolve().parent.parent / "bin" / "vnpm"
+
+
+def _art_names(appid_32: str) -> List[str]:
+    return [f"{appid_32}p.jpg", f"{appid_32}.jpg", f"{appid_32}_hero.jpg", f"{appid_32}_logo.png", f"{appid_32}_icon.jpg"]
+
+
+def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[List[Path]] = None) -> int:
+    """Remove VNPM's own shortcut (exact launcher ``Exe`` or its appid) and its grid artwork.
+
+    Another shortcut named "VN Patch Manager" that starts something else is left alone.
+    """
+    exe = Path(exe_path) if exe_path is not None else default_launcher_path()
+    candidates = {str(exe)}
+    try:
+        candidates.add(str(exe.resolve()))
+    except OSError:
+        pass
+    appids = {int(calculate_shortcut_appid(path, APP_NAME)[1]) for path in candidates}
+
     removed_count = 0
-    if steam_running_skip(f"removing '{app_name}' from Steam", _rerun_command("--remove", app_name)):
+    if steam_running_skip(f"removing '{APP_NAME}' from Steam", _rerun_command("--remove", str(exe))):
         return 0
-    for user_dir in find_steam_userdata_dirs():
+    for user_dir in (userdata_dirs if userdata_dirs is not None else find_steam_userdata_dirs()):
         config_dir = user_dir / "config"
         shortcuts_file = config_dir / "shortcuts.vdf"
         grid_dir = config_dir / "grid"
@@ -188,45 +231,45 @@ def remove_shortcut(app_name: str = APP_NAME) -> int:
         if not shortcuts_file.exists():
             continue
 
-        try:
-            shortcuts_data = load_shortcuts_vdf(shortcuts_file)
-        except ShortcutsVdfError as e:
-            print(f"Error reading {shortcuts_file}: {e}")
-            continue
-
-        shortcuts = shortcuts_data.get("shortcuts", {})
-        new_shortcuts = {}
-        matched_appids = []
-        cur_idx = 0
-
-        for idx, entry in sorted(shortcuts.items(), key=lambda x: int(x[0]) if str(x[0]).isdigit() else 9999):
-            if entry.get("AppName") == app_name:
-                aid = entry.get("appid")
-                if aid is not None:
-                    matched_appids.append(aid)
-                continue
-            new_shortcuts[str(cur_idx)] = entry
-            cur_idx += 1
-
-        if len(new_shortcuts) != len(shortcuts):
-            shortcuts_data["shortcuts"] = new_shortcuts
+        with shortcuts_write_lock():
             try:
+                shortcuts_data = load_shortcuts_vdf(shortcuts_file)
+            except ShortcutsVdfError as e:
+                print(f"Error reading {shortcuts_file}: {e}")
+                continue
+
+            shortcuts = shortcuts_data.get("shortcuts", {})
+            drop = []
+            for idx, entry in shortcuts.items():
+                if not isinstance(entry, dict):
+                    continue
+                if normalize_exe(entry.get("Exe")) in candidates or entry_appid32(entry) in appids:
+                    drop.append(str(idx))
+            if not drop:
+                continue
+
+            shortcuts_data["shortcuts"] = renumber_shortcuts(shortcuts, drop)
+            try:
+                backup_shortcuts_vdf(shortcuts_file)
                 write_shortcuts_vdf(shortcuts_file, shortcuts_data)
             except OSError as e:
                 print(f"Error saving {shortcuts_file}: {e}")
                 continue
-            removed_count += 1
-            print(f"✅ Removed '{app_name}' from Steam profile {user_dir.name}.")
+        removed_count += 1
+        print(f"✅ Removed '{APP_NAME}' from Steam profile {user_dir.name}.")
 
-            if grid_dir.exists():
-                for art_file in grid_dir.iterdir():
-                    for aid in matched_appids:
-                        aid_32 = str(aid & 0xFFFFFFFF)
-                        if art_file.name.startswith(aid_32):
-                            try:
-                                art_file.unlink()
-                            except OSError:
-                                pass
+        art_ids = set(appids)
+        for idx in drop:
+            stored = entry_appid32(shortcuts[idx])
+            if stored is not None:
+                art_ids.add(stored)
+        if grid_dir.exists():
+            for art_id in art_ids:
+                for name in _art_names(str(art_id)):
+                    try:
+                        (grid_dir / name).unlink()
+                    except OSError:
+                        pass
 
     return removed_count
 
@@ -267,13 +310,13 @@ def main():
         sys.exit(0 if ok else 1)
 
     if len(sys.argv) > 1 and sys.argv[1] == "--remove":
-        app_name = sys.argv[2] if len(sys.argv) > 2 else APP_NAME
-        remove_shortcut(app_name)
+        launcher = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+        remove_shortcut(launcher)
         return
 
     if len(sys.argv) < 3:
         print("Usage: python3 add_to_steam.py <path_to_vnpm_executable> <path_to_assets_dir>")
-        print("       python3 add_to_steam.py --remove [app_name]")
+        print("       python3 add_to_steam.py --remove [path_to_vnpm_executable]")
         print("       python3 add_to_steam.py --clear-luna <path_to_luna-launch>")
         print("       python3 add_to_steam.py --steam-running")
         sys.exit(1)
