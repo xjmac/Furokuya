@@ -16,7 +16,7 @@ from .constants import (
 from .action_state import game_action_blocked
 from .links import open_link
 from .mixin_host import MixinHost
-from .status import status_word
+from .status import show_backup_mark, status_color, status_word
 from .theme import (
     COLOR_BORDER_2,
     COLOR_BORDER_FOCUSED,
@@ -380,8 +380,10 @@ class GamesTabMixin(MixinHost):
 
         anchor = self._focused_card_app_id()
         previous_order = list(getattr(self, "_card_order", []) or [])
-        for widget in self.scrollable_games.winfo_children():
-            widget.destroy()
+        # Cards that are still wanted (same game, same look, same view) are kept
+        # and only re-gridded; everything else is destroyed (see _sync_card_pool).
+        self._pending_card_view = "list" if "List" in self.view_var.get() else "poster"
+        self._sync_card_pool(None)
         self._card_entries.clear()
         self._prev_focused_card_idx = None
         self._paint_filter_chips()
@@ -397,6 +399,7 @@ class GamesTabMixin(MixinHost):
             self.lbl_status.configure(text="Scan complete. No patchable visual novels found.", text_color="gray")
             self.lbl_stats.configure(text="0 Patchable VNs Found")
             self._card_order = []
+            self._sync_card_pool({})
             return
 
         search_query = self.search_var.get().strip().lower()
@@ -438,6 +441,7 @@ class GamesTabMixin(MixinHost):
             ).pack(pady=40)
             self.lbl_status.configure(text="Filter active: 0 matches.", text_color="gray")
             self._card_order = []
+            self._sync_card_pool({})
             return
 
         sort_mode = self._canonical_sort()
@@ -478,7 +482,7 @@ class GamesTabMixin(MixinHost):
         order = [str(app_id) for app_id in sorted_games]
         moved_from = self._restore_card_focus(anchor, previous_order, order)
 
-        self._banner_widgets.clear()
+        self._sync_card_pool(sorted_games)
         if "List" in view_mode:
             self._render_list_view(sorted_games)
         else:
@@ -488,6 +492,83 @@ class GamesTabMixin(MixinHost):
             gone = (self._all_supported_games.get(moved_from) or {}).get("name") or moved_from
             status += f" {gone} is no longer in this view; focus moved to the next game."
         self.lbl_status.configure(text=status, text_color="gray")
+
+    def _card_signature(self, view: str, game_data: LibraryGame, status_info: LibraryStatusInfo) -> tuple:
+        """Everything a card draws; a card is reused only while this stays equal."""
+        return (
+            view,
+            id(game_data),
+            game_data.get("name", ""),
+            status_info.get("status_word") or status_word(status_info),
+            status_info.get("status_color") or status_color(status_info),
+            bool(status_info.get("show_backup_mark") or show_backup_mark(status_info)),
+            status_info.get("rating"),
+            bool(status_info.get("is_installed", True)),
+        )
+
+    def _sync_card_pool(self, wanted: Optional[Dict[str, LibraryGame]]) -> None:
+        """Keeps the cards a rebuild still needs and destroys the rest.
+
+        ``wanted=None`` is the start of a rebuild: pooled cards are taken off
+        the grid (they are placed again as the batches run) and every other
+        child (empty-state labels) is destroyed. With a dict, pooled cards for
+        games that are gone or whose look changed are destroyed.
+        """
+        pool = self.__dict__.setdefault("_card_pool", {})
+        if wanted is None:
+            pooled = {id(item[1]["card"]) for item in pool.values()}
+            for widget in self.scrollable_games.winfo_children():
+                if id(widget) not in pooled:
+                    widget.destroy()
+                else:
+                    widget.grid_remove()
+            return
+        view = self._pending_card_view
+        for app_id in list(pool):
+            signature, entry = pool[app_id]
+            game_data = wanted.get(app_id)
+            keep = False
+            if game_data is not None:
+                info = game_data.get("status_info") or self._compute_status_info(app_id, game_data)
+                keep = signature == self._card_signature(view, game_data, info)
+            if not keep:
+                del pool[app_id]
+                try:
+                    entry["card"].destroy()
+                except Exception:
+                    logger.debug("Could not destroy a library card", exc_info=True)
+        self._banner_widgets.clear()
+        for app_id, (_sig, entry) in pool.items():
+            name = (entry.get("game_data") or {}).get("name", "")
+            size = POSTER_CARD_SIZE if view == "poster" else (48, 72)
+            self._banner_widgets.setdefault(app_id, []).append((entry["banner_label"], name, size))
+
+    def _pooled_card(self, app_id: str, game_data: LibraryGame, create) -> tuple:
+        """Returns (entry, reused). New cards come from ``create`` and join the pool."""
+        pool = self.__dict__.setdefault("_card_pool", {})
+        key = str(app_id)
+        found = pool.get(key)
+        if found is not None:
+            return found[1], True
+        info = self._get_game_status_info(app_id, game_data)
+        entry = create()
+        pool[key] = (self._card_signature(self._pending_card_view, game_data, info), entry)
+        return entry, False
+
+    def _poster_geometry(self, width: int) -> Dict[str, int]:
+        """Column layout for a library width, worked out once per layout step.
+
+        A step is one poster column of width; widths inside the same step share
+        the cached result, so a resize only touches the grid when a column is
+        gained or lost.
+        """
+        cache = self.__dict__.setdefault("_geometry_cache", {})
+        step = int(width) // POSTER_COL_WIDTH
+        geometry = cache.get(step)
+        if geometry is None:
+            geometry = {"step": step, "col_count": max(POSTER_COLUMNS_MIN, step)}
+            cache[step] = geometry
+        return geometry
 
     def _focused_card_app_id(self) -> Optional[str]:
         """App id of the focused card (the shown one, else the one remembered while cards load)."""
@@ -534,10 +615,17 @@ class GamesTabMixin(MixinHost):
         except Exception:
             curr_w = 1060
         self._last_rendered_width = curr_w
-        col_count = max(POSTER_COLUMNS_MIN, curr_w // POSTER_COL_WIDTH)
+        geometry = self._poster_geometry(curr_w)
+        col_count = geometry["col_count"]
         self._poster_col_count = col_count
-        for column in range(col_count):
-            self.scrollable_games.grid_columnconfigure(column, weight=1)
+        # Column weights are set once per layout step, not on every pass.
+        if self.__dict__.get("_configured_columns") != col_count:
+            previous = self.__dict__.get("_configured_columns") or 0
+            for column in range(col_count):
+                self.scrollable_games.grid_columnconfigure(column, weight=1)
+            for column in range(col_count, previous):
+                self.scrollable_games.grid_columnconfigure(column, weight=0)
+            self._configured_columns = col_count
 
         items = list(games_dict.items())
 
@@ -549,22 +637,31 @@ class GamesTabMixin(MixinHost):
             for idx in range(start_idx, end_idx):
                 app_id, game_data = items[idx]
                 status_info = self._get_game_status_info(app_id, game_data)
-                entry = create_poster_card(
-                    self.scrollable_games,
+                entry, reused = self._pooled_card(
                     app_id,
                     game_data,
-                    status_info,
-                    self.cover_manager,
-                    on_select=self.open_game_detail,
-                    row_idx=idx // col_count,
-                    col_idx=idx % col_count,
+                    lambda: create_poster_card(
+                        self.scrollable_games,
+                        app_id,
+                        game_data,
+                        status_info,
+                        self.cover_manager,
+                        on_select=self.open_game_detail,
+                        row_idx=idx // col_count,
+                        col_idx=idx % col_count,
+                    ),
                 )
-                self._card_entries.append(entry)
-                self._attach_mouse_wheel(entry["card"])
-                if entry.get("banner_label"):
-                    self._banner_widgets.setdefault(str(app_id), []).append(
-                        (entry["banner_label"], game_data.get("name", ""), POSTER_CARD_SIZE)
+                if reused:
+                    entry["card"].grid(
+                        row=idx // col_count, column=idx % col_count, padx=8, pady=8, sticky="nsew"
                     )
+                self._card_entries.append(entry)
+                if not reused:
+                    self._attach_mouse_wheel(entry["card"])
+                    if entry.get("banner_label"):
+                        self._banner_widgets.setdefault(str(app_id), []).append(
+                            (entry["banner_label"], game_data.get("name", ""), POSTER_CARD_SIZE)
+                        )
             if end_idx < len(items):
                 self._active_render_job = self.after(16, lambda: render_batch(end_idx, batch_size))
             else:
@@ -588,9 +685,16 @@ class GamesTabMixin(MixinHost):
             end_idx = min(start_idx + batch_size, len(items))
             for row_idx in range(start_idx, end_idx):
                 app_id, game_data = items[row_idx]
-                entry = self._create_list_row(self.scrollable_games, app_id, game_data, row_idx)
+                entry, reused = self._pooled_card(
+                    app_id,
+                    game_data,
+                    lambda: self._create_list_row(self.scrollable_games, app_id, game_data, row_idx),
+                )
+                if reused:
+                    entry["card"].grid(row=row_idx, column=0, padx=8, pady=4, sticky="ew")
                 self._card_entries.append(entry)
-                self._attach_mouse_wheel(entry["card"])
+                if not reused:
+                    self._attach_mouse_wheel(entry["card"])
             if end_idx < len(items):
                 self._active_render_job = self.after(16, lambda: render_batch(end_idx, batch_size))
             else:

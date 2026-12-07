@@ -89,6 +89,7 @@ class LibraryStatusInfo(TypedDict, total=False):
     has_clean_backup: bool
     has_local_patch: bool
     has_vndb_18_patch: bool
+    checking: bool
     is_non_steam: bool
     rating: Optional[float]
     vn_info: VNInfo

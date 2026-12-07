@@ -17,13 +17,20 @@ _COLORS: Dict[str, str] = {
     "Missing": COLOR_STATUS_MISSING,
     "Backup": COLOR_STATUS_BACKUP,
     "Clean": COLOR_STATUS_MUTED,
+    "Checking": COLOR_STATUS_MUTED,
 }
 
 
 def status_word(status_info: LibraryStatusInfo) -> str:
-    """One word for a game: Patched, Ready, Missing, Backup, or Clean."""
+    """One word for a game: Patched, Ready, Missing, Backup, Clean, or Checking.
+
+    Checking is only the saved first view in SMB mode, before the share has
+    answered: the patch map is unknown, so no patch word is claimed.
+    """
     if not status_info:
         return "Clean"
+    if status_info.get("checking"):
+        return "Checking"
     if status_info.get("is_patched"):
         return "Patched"
     if status_info.get("has_local_patch"):

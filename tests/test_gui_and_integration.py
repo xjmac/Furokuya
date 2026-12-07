@@ -452,9 +452,13 @@ def test_library_sorting_modes(app_instance, mock_steam_structure):
     app_instance.view_var.set("List")
     app_instance._all_supported_games = games
 
-    # Helper to extract card titles in rendered order
+    # Helper to extract card titles in rendered (grid row) order. Cards that
+    # survive a rebuild are re-gridded, so creation order is not screen order.
     def get_rendered_titles():
-        cards = app_instance.scrollable_games.winfo_children()
+        cards = sorted(
+            app_instance.scrollable_games.winfo_children(),
+            key=lambda card: int(card.grid_info()["row"]),
+        )
         titles = []
         for card in cards:
             for child in card.winfo_children():

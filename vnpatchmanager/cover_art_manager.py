@@ -1,5 +1,6 @@
 import io
 import requests
+from collections import OrderedDict
 import logging
 from pathlib import Path
 from typing import Optional, Any
@@ -9,13 +10,68 @@ from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
 
+
+class _PerSizeLRU:
+    """In-memory image cache with one least-recently-used list per image size.
+
+    Keys are tuples whose last item is the size. Poster, list thumbnail and hero
+    images each get their own ``limit()`` entries, so filling one size never
+    pushes out another (one shared list made a big library evict the images a
+    rebuild was about to need again).
+    """
+
+    def __init__(self, limit):
+        self._limit = limit
+        self._buckets: dict[Any, OrderedDict] = {}
+
+    def _bucket(self, key):
+        return self._buckets.get(key[-1])
+
+    def __contains__(self, key) -> bool:
+        bucket = self._bucket(key)
+        return bucket is not None and key in bucket
+
+    def __getitem__(self, key):
+        bucket = self._bucket(key)
+        if bucket is None or key not in bucket:
+            raise KeyError(key)
+        bucket.move_to_end(key)
+        return bucket[key]
+
+    def __setitem__(self, key, value) -> None:
+        bucket = self._buckets.setdefault(key[-1], OrderedDict())
+        bucket[key] = value
+        bucket.move_to_end(key)
+        while len(bucket) > max(1, int(self._limit())):
+            bucket.popitem(last=False)
+
+    def __delitem__(self, key) -> None:
+        bucket = self._bucket(key)
+        if bucket is None or key not in bucket:
+            raise KeyError(key)
+        del bucket[key]
+
+    def __len__(self) -> int:
+        return sum(len(bucket) for bucket in self._buckets.values())
+
+    def keys(self) -> list:
+        return [key for bucket in self._buckets.values() for key in bucket]
+
+    def size_count(self, size) -> int:
+        bucket = self._buckets.get(size)
+        return len(bucket) if bucket else 0
+
+    def clear(self) -> None:
+        self._buckets.clear()
+
+
 class CoverArtManager:
     """Handles fetching, caching, and generating Steam game cover art banners."""
 
     CACHE_DIR = Path.home() / ".cache" / "vnpatchmanager" / "covers"
     STEAM_CAPSULE_URL = "https://cdn.akamai.steamstatic.com/steam/apps/{appid}/library_600x900_2x.jpg"
     STEAM_HEADER_URL = "https://cdn.akamai.steamstatic.com/steam/apps/{appid}/header.jpg"
-    MAX_CACHE_SIZE = 250
+    MAX_CACHE_SIZE = 400  # per image size (poster, list thumbnail, hero)
 
     def __init__(
         self,
@@ -26,8 +82,8 @@ class CoverArtManager:
         self.cache_dir = cache_dir or self.CACHE_DIR
         ensure_private_cache_dir(self.cache_dir.parent)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self._image_cache: dict[Any, Any] = {}
-        self._fallback_cache: dict[Any, Any] = {}
+        self._image_cache = _PerSizeLRU(lambda: self.MAX_CACHE_SIZE)
+        self._fallback_cache = _PerSizeLRU(lambda: self.MAX_CACHE_SIZE)
         # App ids whose Steam library cache search found no hero this session.
         self._hero_steam_misses: set[str] = set()
         self._session = session or requests.Session()
@@ -776,8 +832,6 @@ class CoverArtManager:
                 pil_img = Image.open(cache_path).convert("RGB")
                 pil_img = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
                 ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
-                if len(self._image_cache) >= self.MAX_CACHE_SIZE:
-                    self._image_cache.pop(next(iter(self._image_cache)))
                 self._image_cache[cache_key] = ctk_img
                 return ctk_img
             except Exception as e:
@@ -790,8 +844,6 @@ class CoverArtManager:
 
         pil_img = self.generate_fallback_image(title or str(app_id), size)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
-        if len(self._fallback_cache) >= self.MAX_CACHE_SIZE:
-            self._fallback_cache.pop(next(iter(self._fallback_cache)))
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img
 
@@ -823,8 +875,6 @@ class CoverArtManager:
                 pil_img = Image.open(hero_path).convert("RGB")
                 pil_img = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
                 ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
-                if len(self._image_cache) >= self.MAX_CACHE_SIZE:
-                    self._image_cache.pop(next(iter(self._image_cache)))
                 self._image_cache[cache_key] = ctk_img
                 return ctk_img
             except Exception as e:
@@ -837,8 +887,6 @@ class CoverArtManager:
                     pil_img = Image.open(hero_path).convert("RGB")
                     pil_img = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
                     ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
-                    if len(self._image_cache) >= self.MAX_CACHE_SIZE:
-                        self._image_cache.pop(next(iter(self._image_cache)))
                     self._image_cache[cache_key] = ctk_img
                     return ctk_img
                 except Exception as e:
@@ -851,8 +899,6 @@ class CoverArtManager:
 
         pil_img = self.generate_fallback_image(title or str(app_id), size)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
-        if len(self._fallback_cache) >= self.MAX_CACHE_SIZE:
-            self._fallback_cache.pop(next(iter(self._fallback_cache)))
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img
 

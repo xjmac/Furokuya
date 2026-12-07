@@ -80,6 +80,7 @@ from .modals.artwork_browser import show_artwork_browser_modal
 from .modals.non_steam_modal import show_add_non_steam_modal
 from .navigation import NavigationMixin
 from .settings_tab import SettingsTabMixin
+from .status import status_color, status_word
 from .steam_gate import gate_steam_write, queued_message, steam_wait_active
 
 logger = logging.getLogger(__name__)
@@ -694,6 +695,9 @@ class VNPatchManagerApp(
                         logger.warning("Could not build the saved library view: %s", exc, exc_info=True)
                         saved = {}
                     if saved:
+                        if self.config_manager.config.get("mode", "local") == "smb":
+                            # No patch map on disk: say "checking" instead of "no patch".
+                            self._mark_checking(saved)
                         self.run_on_main_thread(lambda s=saved: self._show_saved_library(s))
 
                 # 2. Refresh Patch Definitions from Local or SMB
@@ -739,6 +743,7 @@ class VNPatchManagerApp(
             except Exception as e:
                 err_msg = str(e)
                 logger.error(f"Error during refresh: {err_msg}", exc_info=True)
+                self.run_on_main_thread(self._clear_checking)
                 self.run_on_main_thread(lambda: self._rescan_finished(refreshed=False, show_message=False))
                 self.run_on_main_thread(
                     lambda err=err_msg: self.lbl_status.configure(text=f"Error: {err}", text_color=COLOR_STATUS_RED)
@@ -798,6 +803,34 @@ class VNPatchManagerApp(
         for aid, gdata in supported.items():
             gdata["status_info"] = self._compute_status_info(aid, gdata)
         return supported
+
+    @staticmethod
+    def _mark_checking(games: Dict[str, LibraryGame]) -> None:
+        """Gives each saved-view card the neutral "Checking" badge (patch share not answered yet)."""
+        for game_data in games.values():
+            info = game_data.get("status_info")
+            if info is None:
+                continue
+            info["checking"] = True
+            info["status_word"] = info["status_text"] = status_word(info)
+            info["status_color"] = status_color(info)
+            info["show_backup_mark"] = False
+            info["status_priority"] = 3
+
+    def _clear_checking(self) -> None:
+        """Main thread: replaces any left-over "Checking" badge with the real status.
+
+        Used when the scan ended without drawing a final library (an error), so
+        the cards fall back to the normal status from the patch map we have.
+        """
+        changed = False
+        for app_id, game_data in self._all_supported_games.items():
+            info = game_data.get("status_info")
+            if info and info.get("checking"):
+                game_data["status_info"] = self._compute_status_info(str(app_id), game_data)
+                changed = True
+        if changed:
+            self._apply_filters_and_render()
 
     def _show_saved_library(self, saved: Dict[str, LibraryGame]) -> None:
         """Main thread: draw the saved library while the network scan is still running."""
