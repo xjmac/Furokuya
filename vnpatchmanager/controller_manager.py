@@ -34,6 +34,10 @@ JS_EVENT_INIT = 0x80
 AXIS_DEADZONE = 16000
 REPEAT_DELAY = 0.25
 REPEAT_INTERVAL = 0.07
+# How often the listener looks for newly plugged pads. Between scans it sleeps
+# in select() until a pad sends input, a held direction is due to repeat, or
+# set_active()/stop() wakes it.
+HOTPLUG_INTERVAL = 2.0
 
 
 class GamepadControllerManager:
@@ -67,6 +71,13 @@ class GamepadControllerManager:
         self._last_emitted_action: Optional[str] = None
         self._last_emitted_time: float = 0.0
 
+        # Inactive = the window lost focus: no pad is held open and nothing is emitted.
+        self._active = True
+        self._rescan_now = False
+        # Self-pipe that wakes the listener out of select() (set_active, stop).
+        self._wake_r: Optional[int] = None
+        self._wake_w: Optional[int] = None
+
     @property
     def _fd(self) -> Optional[int]:
         """Backwards compatibility accessor for primary file descriptor."""
@@ -83,6 +94,14 @@ class GamepadControllerManager:
         """Starts background gamepad polling thread."""
         if self._running:
             return
+        if self._wake_r is None:
+            try:
+                self._wake_r, self._wake_w = os.pipe()
+                os.set_blocking(self._wake_r, False)
+                os.set_blocking(self._wake_w, False)
+            except OSError as e:
+                logger.debug(f"Could not create gamepad wake pipe: {e}")
+                self._wake_r = self._wake_w = None
         self._running = True
         self._thread = threading.Thread(target=self._run_loop, daemon=True, name="GamepadListener")
         self._thread.start()
@@ -90,6 +109,53 @@ class GamepadControllerManager:
     def has_device(self) -> bool:
         """True when at least one joystick is open."""
         return bool(self._open_devices)
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def set_active(self, active: bool):
+        """Opens the pads (True) or closes every pad and drops held input (False).
+
+        The window calls this when it gains or loses focus, so a pad used in
+        another window (or a game started from VNPM) never reaches VNPM.
+        """
+        active = bool(active)
+        with self._device_lock:
+            if self._active == active:
+                return
+            self._active = active
+            if active:
+                self._rescan_now = True
+            else:
+                for dev_path in list(self._open_devices.keys()):
+                    self._close_device_locked(dev_path)
+            # Start clean either way: nothing held from before the switch.
+            self._reset_input_state_locked()
+        logger.info("Gamepad input %s", "resumed" if active else "paused (window not focused)")
+        self._wake()
+
+    def _wake(self):
+        """Interrupts the listener's select() so it sees a state change at once."""
+        if self._wake_w is None:
+            return
+        try:
+            os.write(self._wake_w, b"\0")
+        except OSError:
+            pass
+
+    def _drain_wake(self):
+        if self._wake_r is None:
+            return
+        try:
+            while os.read(self._wake_r, 64):
+                pass
+        except OSError:
+            pass
+
+    def _reset_input_state_locked(self):
+        self._axis_values.clear()
+        self._held_direction = None
 
     def stop(self):
         """Stops background thread and releases all device descriptors."""
@@ -102,8 +168,18 @@ class GamepadControllerManager:
                     pass
             self._open_devices.clear()
             self._fd_to_path.clear()
+            self._reset_input_state_locked()
+        self._wake()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=0.5)
+        if self._thread is None or not self._thread.is_alive():
+            for fd in (self._wake_r, self._wake_w):
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            self._wake_r = self._wake_w = None
 
     def _find_joystick_device(self) -> Optional[str]:
         """Finds the first accessible joystick device file in /dev/input."""
@@ -139,6 +215,9 @@ class GamepadControllerManager:
         accessible_set = set(accessible_list)
 
         with self._device_lock:
+            if not self._active:
+                # The window lost focus while we were looking; keep every pad closed.
+                return
             # Close and remove devices no longer accessible
             for dev_path in list(self._open_devices.keys()):
                 if dev_path not in accessible_set:
@@ -163,6 +242,11 @@ class GamepadControllerManager:
 
     def _close_device_locked(self, dev_path: str):
         fd = self._open_devices.pop(dev_path, None)
+        # A direction held on a pad that drops (Bluetooth, suspend) must not
+        # keep repeating with nothing left to release it.
+        for key in [k for k in self._axis_values if k[0] == dev_path]:
+            del self._axis_values[key]
+        self._held_direction = None
         if fd is not None:
             self._fd_to_path.pop(fd, None)
             try:
@@ -174,6 +258,9 @@ class GamepadControllerManager:
     def _emit(self, action: str):
         """Dispatches an action to the registered callback with cross-device debouncing."""
         if not self.action_callback or not action:
+            return
+        if not self._active:
+            # Input read just before the window lost focus is dropped too.
             return
 
         now = time.time()
@@ -189,64 +276,102 @@ class GamepadControllerManager:
         except Exception as e:
             logger.error(f"Error in gamepad action callback: {e}")
 
+    def _wait_timeout(self, now: float, last_scan: float) -> Optional[float]:
+        """How long select() may sleep: until the next repeat or hot-plug scan.
+
+        None means "until woken" (inactive: nothing to scan or repeat).
+        """
+        if not self._active:
+            return None
+        deadline = last_scan + HOTPLUG_INTERVAL
+        if self._held_direction:
+            repeat_at = max(self._held_since + REPEAT_DELAY, self._last_repeat + REPEAT_INTERVAL)
+            deadline = min(deadline, repeat_at)
+        return max(0.0, deadline - now)
+
+    def _read_device_events(self, fd: int, dev_path: str) -> list[tuple[int, int, int]]:
+        """Reads pending events from one pad; closes it on EOF or a read error.
+
+        Runs under the device lock and re-checks the fd still belongs to the
+        pad, so a descriptor closed by set_active() (and maybe reused by
+        another open file) is never read.
+        """
+        events: list[tuple[int, int, int]] = []
+        with self._device_lock:
+            if self._fd_to_path.get(fd) != dev_path:
+                return events
+            try:
+                raw_data = os.read(fd, JS_EVENT_SIZE * 16)
+            except BlockingIOError:
+                return events
+            except OSError as e:
+                logger.debug(f"Device read error on {dev_path}: {e}")
+                self._close_device_locked(dev_path)
+                return events
+            if not raw_data:
+                self._close_device_locked(dev_path)
+                return events
+        for i in range(0, len(raw_data), JS_EVENT_SIZE):
+            chunk = raw_data[i:i + JS_EVENT_SIZE]
+            if len(chunk) < JS_EVENT_SIZE:
+                break
+            _, val, event_type, number = struct.unpack(JS_EVENT_FORMAT, chunk)
+            events.append((val, event_type, number))
+        return events
+
     def _run_loop(self):
-        """Main event polling loop monitoring all accessible controllers simultaneously."""
-        last_scan = 0.0
+        """Event loop for every open pad.
+
+        Sleeps in select() until a pad sends input, a held direction is due to
+        repeat, the next hot-plug scan is due, or set_active()/stop() writes to
+        the wake pipe. While inactive no pad is open and nothing is scanned.
+        """
+        last_scan: Optional[float] = None
 
         while self._running:
             now = time.time()
-            # Scan for newly plugged / created joystick devices periodically or if empty
-            with self._device_lock:
-                has_devices = bool(self._open_devices)
-            if now - last_scan >= 1.0 or not has_devices:
+            if self._active and (
+                self._rescan_now or last_scan is None or now - last_scan >= HOTPLUG_INTERVAL
+            ):
+                self._rescan_now = False
                 last_scan = now
                 self._refresh_devices()
 
-            # Process directional repeat if held
             self._process_repeat()
 
             with self._device_lock:
-                if not self._open_devices or not self._running:
-                    need_sleep = True
-                else:
-                    need_sleep = False
-                    fds = list(self._open_devices.values())
-                    fd_to_path_snapshot = dict(self._fd_to_path)
+                fd_to_path_snapshot = dict(self._fd_to_path)
+            if not self._running:
+                break
 
-            if need_sleep:
-                time.sleep(0.05)
+            wait_fds = list(fd_to_path_snapshot.keys())
+            wake_r = self._wake_r
+            if wake_r is not None:
+                wait_fds.append(wake_r)
+            timeout = self._wait_timeout(time.time(), last_scan if last_scan is not None else now)
+
+            if not wait_fds:
+                # No wake pipe and no pad: fall back to a plain sleep.
+                time.sleep(HOTPLUG_INTERVAL if timeout is None else min(timeout, HOTPLUG_INTERVAL))
                 continue
 
             try:
-                readable, _, _ = select.select(fds, [], [], 0.01)
-                if not readable or not self._running:
-                    continue
-
-                for fd in readable:
-                    dev_path = fd_to_path_snapshot.get(fd)
-                    if not dev_path:
-                        continue
-
-                    try:
-                        raw_data = os.read(fd, JS_EVENT_SIZE * 16)
-                        if not raw_data:
-                            self._close_device(dev_path)
-                            continue
-
-                        for i in range(0, len(raw_data), JS_EVENT_SIZE):
-                            chunk = raw_data[i:i + JS_EVENT_SIZE]
-                            if len(chunk) < JS_EVENT_SIZE:
-                                break
-                            _, val, event_type, number = struct.unpack(JS_EVENT_FORMAT, chunk)
-                            self._handle_raw_event(val, event_type, number, dev_path=dev_path)
-
-                    except (OSError, select.error) as e:
-                        logger.debug(f"Device read error on {dev_path}: {e}")
-                        self._close_device(dev_path)
-
-            except (OSError, select.error) as e:
+                readable, _, _ = select.select(wait_fds, [], [], timeout)
+            except (OSError, ValueError) as e:
+                # A pad closed by set_active() while select() waited on it.
                 logger.debug(f"Gamepad select error: {e}")
                 time.sleep(0.05)
+                continue
+
+            for fd in readable:
+                if fd == wake_r:
+                    self._drain_wake()
+                    continue
+                dev_path = fd_to_path_snapshot.get(fd)
+                if not dev_path or not self._running:
+                    continue
+                for val, event_type, number in self._read_device_events(fd, dev_path):
+                    self._handle_raw_event(val, event_type, number, dev_path=dev_path)
 
     def _process_repeat(self):
         """Emits repeated directional actions when D-pad or stick is held."""
@@ -268,6 +393,9 @@ class GamepadControllerManager:
 
     def _handle_raw_event(self, val: int, event_type: int, number: int, dev_path: str = "default"):
         """Parses raw Linux joystick events into high-level gamepad actions."""
+        if not self._active:
+            # Read just before the window lost focus; must not leave a held direction.
+            return
         # Ignore initial configuration snapshot events
         if event_type & JS_EVENT_INIT:
             if event_type & ~JS_EVENT_INIT == JS_EVENT_AXIS:

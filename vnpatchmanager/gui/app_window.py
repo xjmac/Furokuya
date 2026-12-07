@@ -204,11 +204,13 @@ class VNPatchManagerApp(
 
         # Bind controller navigation & keyboard shortcuts
         self._bind_controller_and_keyboard_events()
+        self._bind_window_focus_tracking()
 
-        # Start Background Gamepad Controller Listener
+        # Start Background Gamepad Controller Listener. Pad actions only act
+        # while a VNPM window has focus (_handle_pad_action).
         try:
             self.controller_manager = GamepadControllerManager(
-                action_callback=lambda act: self.run_on_main_thread(lambda a=act: self._handle_controller_action(a))
+                action_callback=lambda act: self.run_on_main_thread(lambda a=act: self._handle_pad_action(a))
             )
             self.controller_manager.start()
         except Exception as e:
@@ -218,6 +220,8 @@ class VNPatchManagerApp(
         # Initial Scan & SteamOS Game Mode Window Focus
         self.after(200, self.refresh_data)
         self.after(500, self._ensure_game_mode_focus)
+        # Match the pads to the real focus once the window has had its chance to get it.
+        self.after(900, self._schedule_pad_focus_sync)
         self.after(800, self._apply_pending_steam_changes)
         if getattr(self.config_manager, "load_warning", None):
             self.after(300, self._show_config_load_warning)
@@ -549,6 +553,13 @@ class VNPatchManagerApp(
 
     def destroy(self):
         """Cleanly stops background controller listener before closing."""
+        try:
+            job = getattr(self, "_pad_focus_job", None)
+            if job is not None:
+                self.after_cancel(job)
+                self._pad_focus_job = None
+        except Exception:
+            pass
         try:
             if hasattr(self, "controller_manager") and self.controller_manager:
                 self.controller_manager.stop()

@@ -60,6 +60,65 @@ class NavigationMixin(MixinHost):
         except Exception:
             pass
 
+    # Pad input follows window focus: when focus leaves every VNPM window (another
+    # app, or a game started from VNPM, takes it) the pads are closed and pad
+    # actions dropped; they are reopened when a VNPM window gets focus back.
+    _PAD_FOCUS_SETTLE_MS = 100
+
+    def _bind_window_focus_tracking(self):
+        self._app_focused = True
+        self._pad_focus_job = None
+        self.bind_all("<FocusIn>", self._on_app_focus_in, add="+")
+        self.bind_all("<FocusOut>", self._on_app_focus_out, add="+")
+
+    def _on_app_focus_in(self, event=None):
+        self._app_focused = True
+        self._schedule_pad_focus_sync()
+
+    def _on_app_focus_out(self, event=None):
+        # Moving focus between VNPM's own widgets or windows sends FocusOut and
+        # then FocusIn back to back; the settle check below sorts out which.
+        self._app_focused = False
+        self._schedule_pad_focus_sync()
+
+    def _schedule_pad_focus_sync(self):
+        job = getattr(self, "_pad_focus_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        try:
+            self._pad_focus_job = self.after(self._PAD_FOCUS_SETTLE_MS, self._sync_pad_focus)
+        except Exception:
+            self._pad_focus_job = None
+
+    def _app_has_focus(self) -> bool:
+        """True when a VNPM window (main window, modal or dialog) holds keyboard focus."""
+        try:
+            return bool(self.tk.call("focus"))
+        except Exception:
+            return False
+
+    def _sync_pad_focus(self):
+        """Opens or closes the pads to match whether VNPM has focus."""
+        self._pad_focus_job = None
+        focused = self._app_has_focus()
+        self._app_focused = focused
+        manager = getattr(self, "controller_manager", None)
+        if manager is not None:
+            try:
+                manager.set_active(focused)
+            except Exception as ex:
+                logger.warning(f"Could not switch gamepad input: {ex}")
+
+    def _handle_pad_action(self, action: str):
+        """Entry point for gamepad actions: dropped unless VNPM has focus."""
+        if not getattr(self, "_app_focused", True):
+            logger.debug("Dropped gamepad action %s: VNPM window not focused", action)
+            return
+        self._handle_controller_action(action)
+
     def _is_entry_widget(self, widget) -> bool:
         """Determines if a widget (or its master) is a text entry."""
         if widget is None:
