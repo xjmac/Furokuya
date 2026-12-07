@@ -88,5 +88,9 @@ def test_ipc_contract_methods_and_job_tickets(tmp_path):
         missing = client.get_job("missing-id")
         assert missing["status"] == "missing"
         assert missing["job_id"] == "missing-id"
+
+        # Cancelling a finished job changes nothing and reports its status.
+        assert client.cancel_job(ticket["job_id"]) == {"job_id": ticket["job_id"], "status": "succeeded"}
+        assert client.cancel_job("missing-id") == {"job_id": "missing-id", "status": "missing"}
     finally:
         server.stop()

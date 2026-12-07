@@ -143,7 +143,9 @@ def main(argv: Optional[List[str]] = None):
 
     if args.daemon:
         from .ipc_service import run_ipc_server
-        run_ipc_server()
+        code = run_ipc_server()
+        if code:
+            sys.exit(code)
     elif args.list:
         cmd_list_games(args)
     elif args.sync_vndb:

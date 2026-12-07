@@ -7,13 +7,14 @@ and local automation without requiring a GUI.
 import os
 import json
 import queue
+import signal
 import socket
 import logging
 import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, cast
+from typing import Any, Callable, Dict, List, Optional, cast
 
 from .version import APP_NAME, APP_VERSION
 from .config_manager import ConfigManager
@@ -22,7 +23,7 @@ from .patch_repository import PatchRepository
 from .backup_manager import BackupManager
 from .patch_execution import PatchExecutionEngine
 from .codec_fixer import CodecFixer
-from .install_lock import install_lock
+from .install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
 from .exceptions import BackupBuildMismatchError
 from . import steam_guard
 from .vndb_scanner import VNDBScanner
@@ -53,6 +54,43 @@ _STEAM_CLIENT_METHODS = frozenset({
 })
 _FINISHED_JOB_CAP = 64
 _INCOMING_JOB_CAP = 64
+_TERMINAL_JOB_STATUSES = ("succeeded", "failed", "cancelled")
+
+# ``error_code`` values of a mutation that never reached the engine.
+CANCELLED_ERROR_CODE = "cancelled"
+INSTALL_BUSY_ERROR_CODE = "install_busy"
+# How long a mutation waits for another action on the same game.
+_LOCK_WAIT_SECONDS = 900.0
+_LOCK_WAIT_MESSAGE = "Waiting for another VNPM action on this game to finish..."
+
+# Per-method time limit of one job, in seconds. A job past its limit is marked
+# failed and the queue moves on; its thread cannot be killed and finishes on its
+# own (the install lock still keeps a second action off the same game).
+DEFAULT_JOB_TIMEOUTS: Dict[str, Optional[float]] = {
+    "scan_games": 900.0,
+    "apply_patch": 4 * 3600.0,
+    "restore_backup": 4 * 3600.0,
+    "restore_via_steam": 4 * 3600.0,
+    "fix_codecs": 300.0,
+    "steam_changes_apply": 600.0,
+}
+# How long stop() waits for jobs that ran past their time limit.
+DEFAULT_STOP_GRACE_SECONDS = 30.0
+DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024
+DEFAULT_CLIENT_IDLE_TIMEOUT = 60.0
+DEFAULT_MAX_CLIENTS = 16
+
+# The job thread's cancel flag, read by VNPMService._run_mutation.
+_JOB_CONTEXT = threading.local()
+
+
+def _job_cancel_requested() -> bool:
+    event = getattr(_JOB_CONTEXT, "cancel_event", None)
+    return bool(event is not None and event.is_set())
+
+
+class DaemonAlreadyRunningError(RuntimeError):
+    """Another live daemon answers on the socket path."""
 
 
 class VNPMService:
@@ -244,7 +282,13 @@ class VNPMService:
         log_callback: Optional[Callable[[str], None]],
         operation: Callable[[Callable[[str], None]], Any],
     ) -> Dict[str, Any]:
-        """Hold the per-install lock around one engine call and collect logs."""
+        """Hold the per-install lock around one engine call and collect logs.
+
+        A busy lock is polled: the wait is logged, ends with ``error_code``
+        ``install_busy`` after ``_LOCK_WAIT_SECONDS``, and a daemon job whose
+        cancel was requested gives up with ``error_code`` ``cancelled``. The
+        engine is not called in either case.
+        """
         if not install_path:
             return {"success": False, "error": "Game install path is missing", "logs": []}
 
@@ -256,8 +300,29 @@ class VNPMService:
                 log_callback(message)
 
         try:
-            with install_lock(Path(install_path)):
+            with install_lock(
+                Path(install_path),
+                timeout=_LOCK_WAIT_SECONDS,
+                on_wait=lambda: _log(_LOCK_WAIT_MESSAGE),
+                should_cancel=_job_cancel_requested,
+            ):
                 success = operation(_log)
+        except InstallLockCancelled:
+            _log("Cancelled before the action started.")
+            return {
+                "success": False,
+                "error": "Cancelled while waiting for another action on this game",
+                "error_code": CANCELLED_ERROR_CODE,
+                "logs": logs,
+            }
+        except InstallLockTimeout:
+            _log("Gave up: another action on this game is still running.")
+            return {
+                "success": False,
+                "error": "Another VNPM action on this game is still running; try again later",
+                "error_code": INSTALL_BUSY_ERROR_CODE,
+                "logs": logs,
+            }
         except BackupBuildMismatchError as exc:
             # Not a crash: the caller offers Restore via Steam or a confirmed retry.
             logger.warning("Restore refused: %s", exc)
@@ -442,11 +507,47 @@ class IPCServer:
         self._jobs_lock = threading.Lock()
         self._work: queue.Queue = queue.Queue()
         self._worker: Optional[threading.Thread] = None
+        self._cancel_events: Dict[str, threading.Event] = {}
+        self._abandoned: List[threading.Thread] = []
+        self._owns_socket = False
+        self._stop_lock = threading.Lock()
+        self._stop_started = False
+        self._stopped = threading.Event()
+        self._clients_lock = threading.Lock()
+        self._client_count = 0
+        self.job_timeouts: Dict[str, Optional[float]] = dict(DEFAULT_JOB_TIMEOUTS)
+        self.stop_grace = DEFAULT_STOP_GRACE_SECONDS
+        self.max_request_bytes = DEFAULT_MAX_REQUEST_BYTES
+        self.client_idle_timeout = DEFAULT_CLIENT_IDLE_TIMEOUT
+        self.max_clients = DEFAULT_MAX_CLIENTS
+
+    def _socket_is_live(self) -> bool:
+        """True when something accepts connections on ``socket_path``."""
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.settimeout(1.0)
+        try:
+            probe.connect(str(self.socket_path))
+        except socket.timeout:
+            # Connected end is alive but its backlog is full.
+            return True
+        except OSError:
+            return False
+        finally:
+            probe.close()
+        return True
 
     def start(self, background: bool = False):
-        """Starts the socket server listening for connections."""
+        """Starts the socket server listening for connections.
+
+        Raises ``DaemonAlreadyRunningError`` when another daemon answers on
+        the socket; a stale socket file is replaced.
+        """
         ensure_private_cache_dir(self.socket_path.parent)
-        if self.socket_path.exists():
+        if self.socket_path.exists() or self.socket_path.is_socket():
+            if self._socket_is_live():
+                raise DaemonAlreadyRunningError(
+                    f"Another VNPM daemon is already listening on {self.socket_path}"
+                )
             try:
                 self.socket_path.unlink()
             except OSError:
@@ -454,7 +555,10 @@ class IPCServer:
 
         server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server_sock.bind(str(self.socket_path))
-        server_sock.listen(5)
+        self._owns_socket = True
+        server_sock.listen(16)
+        # Short accept timeout so the loop notices stop() without a wake-up call.
+        server_sock.settimeout(0.2)
         self._server_sock = server_sock
         # 0o600 permissions so only the local user can invoke.
         try:
@@ -477,26 +581,62 @@ class IPCServer:
             self._accept_loop()
 
     def stop(self):
-        """Stops the IPC server and cleans up the socket.
+        """Stop the server after the running job is done.
 
-        Queued work is left behind. The job already inside the engine is not
-        cancelled. One sentinel asks the worker to exit once that job returns.
+        New work is refused at once and queued jobs are cancelled. The socket
+        stays up (so clients can read job results) until the running job
+        returns or reaches its time limit; jobs already past their limit get
+        ``stop_grace`` more seconds. Then the socket is closed and removed.
+        A second call waits for the first to finish.
         """
-        self._accepting = False
-        self.running = False
-        if self._worker is not None:
-            self._work.put(None)
-            self._worker = None
+        with self._stop_lock:
+            first = not self._stop_started
+            self._stop_started = True
+        if not first:
+            self._stopped.wait()
+            return
+        try:
+            self._accepting = False
+            self._cancel_queued_jobs("Cancelled: the daemon is stopping")
+            worker = self._worker
+            if worker is not None:
+                self._work.put(None)
+                if worker is not threading.current_thread():
+                    worker.join()
+                self._worker = None
+            self._wait_for_abandoned_jobs()
+        finally:
+            self.running = False
+            self._close_socket()
+            self._stopped.set()
+
+    def _close_socket(self) -> None:
+        if self._owns_socket:
+            try:
+                self.socket_path.unlink()
+            except OSError:
+                pass
+            self._owns_socket = False
         if self._server_sock:
             try:
                 self._server_sock.close()
             except Exception:
                 pass
-        if self.socket_path.exists():
-            try:
-                self.socket_path.unlink()
-            except OSError:
-                pass
+
+    def _cancel_queued_jobs(self, reason: str) -> None:
+        with self._jobs_lock:
+            for record in self._jobs.values():
+                if record["status"] == "queued":
+                    record["status"] = "cancelled"
+                    record["error"] = reason
+            self._trim_finished_locked()
+
+    def _wait_for_abandoned_jobs(self) -> None:
+        deadline = time.monotonic() + max(0.0, float(self.stop_grace))
+        for thread in list(self._abandoned):
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                logger.warning("Stopping with %s still running past its time limit", thread.name)
 
     def _queue_pending_steam_changes(self) -> None:
         """On start, apply Steam changes left pending (they wait while Steam runs)."""
@@ -507,34 +647,102 @@ class IPCServer:
             logger.error("Could not queue pending Steam changes: %s", exc)
 
     def _accept_loop(self):
-        while self.running:
+        server_sock = self._server_sock
+        while self.running and server_sock is not None:
             try:
-                conn, _ = self._server_sock.accept()
-                threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
-            except (OSError, socket.error):
+                conn, _ = server_sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
                 break
+            with self._clients_lock:
+                full = self._client_count >= self.max_clients
+                if not full:
+                    self._client_count += 1
+            target = self._reject_client if full else self._handle_client
+            threading.Thread(target=target, args=(conn,), daemon=True).start()
+
+    @staticmethod
+    def _error_line(code: int, message: str) -> bytes:
+        response = {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}
+        return (json.dumps(response) + "\n").encode("utf-8")
+
+    def _close_after_reply(self, conn: socket.socket) -> None:
+        """Read what the client already sent, so closing does not reset its read."""
+        conn.settimeout(0.1)
+        drained = 0
+        try:
+            while drained < 4 * self.max_request_bytes:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                drained += len(chunk)
+        except OSError:
+            pass
+
+    def _reject_client(self, conn: socket.socket) -> None:
+        """Answer one request with "too many clients" and hang up."""
+        with conn:
+            try:
+                conn.settimeout(1.0)
+                try:
+                    conn.recv(4096)
+                except OSError:
+                    pass
+                conn.sendall(self._error_line(-32000, "too many clients connected; try again later"))
+                self._close_after_reply(conn)
+            except OSError:
+                pass
 
     def _handle_client(self, conn: socket.socket):
-        with conn:
-            buffer = ""
-            while self.running:
+        try:
+            with conn:
+                self._serve_client(conn)
+        except OSError:
+            pass
+        finally:
+            with self._clients_lock:
+                self._client_count -= 1
+
+    def _serve_client(self, conn: socket.socket) -> None:
+        """One request per line; idle, oversized or unparsable clients are dropped."""
+        conn.settimeout(self.client_idle_timeout)
+        buffer = b""
+        while self.running:
+            try:
                 data = conn.recv(4096)
-                if not data:
-                    break
-                buffer += data.decode("utf-8", errors="replace")
-                while "\n" in buffer:
-                    line, buffer = buffer.split("\n", 1)
-                    line = line.strip()
-                    if not line:
-                        continue
-                    response = self._dispatch_rpc(line)
-                    conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
+            except socket.timeout:
+                return
+            if not data:
+                return
+            buffer += data
+            while b"\n" in buffer:
+                raw, buffer = buffer.split(b"\n", 1)
+                if len(raw) > self.max_request_bytes:
+                    conn.sendall(self._error_line(-32600, "Invalid Request: request too large"))
+                    self._close_after_reply(conn)
+                    return
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                response = self._dispatch_rpc(line)
+                conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
+                if response.get("error", {}).get("code") == -32700:
+                    # The line framing can no longer be trusted.
+                    self._close_after_reply(conn)
+                    return
+            if len(buffer) > self.max_request_bytes:
+                conn.sendall(self._error_line(-32600, "Invalid Request: request too large"))
+                self._close_after_reply(conn)
+                return
 
     def _dispatch_rpc(self, raw_line: str) -> Dict[str, Any]:
         try:
             req = json.loads(raw_line)
         except Exception as e:
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {e}"}}
+        if not isinstance(req, dict):
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected a JSON object"}}
 
         req_id = req.get("id")
         method = req.get("method")
@@ -552,6 +760,8 @@ class IPCServer:
                 res = self._get_job(params.get("job_id"))
             elif method == "list_jobs":
                 res = self._list_jobs()
+            elif method == "cancel_job":
+                res = self._cancel_job(params.get("job_id"))
             elif method == "stop":
                 threading.Thread(target=self.stop, daemon=True).start()
                 res = {"status": "stopping"}
@@ -636,13 +846,16 @@ class IPCServer:
                 logger.error("Job %s crashed outside the service call: %s", job_id, exc, exc_info=True)
 
     def _execute_job(self, job_id: str) -> None:
+        """Run one job in its own thread and wait for it up to its time limit."""
         with self._jobs_lock:
             record = self._jobs.get(job_id)
-            if record is None:
+            if record is None or record["status"] != "queued":
                 return
             record["status"] = "running"
             method = record["method"]
             params = dict(record["params"])
+            cancel_event = threading.Event()
+            self._cancel_events[job_id] = cancel_event
 
         def _log(message: str) -> None:
             with self._jobs_lock:
@@ -650,24 +863,74 @@ class IPCServer:
                 if current is not None:
                     current["logs"].append(str(message))
 
-        try:
-            result = self._call_service(method, params, _log)
-        except Exception as exc:
-            logger.error("Job %s (%s) failed: %s", job_id, method, exc)
-            with self._jobs_lock:
-                current = self._jobs.get(job_id)
-                if current is not None:
-                    current["status"] = "failed"
-                    current["error"] = str(exc)
-                self._trim_finished_locked()
+        def _run() -> None:
+            _JOB_CONTEXT.cancel_event = cancel_event
+            try:
+                result = self._call_service(method, params, _log)
+            except Exception as exc:
+                logger.error("Job %s (%s) failed: %s", job_id, method, exc)
+                self._finish_job(job_id, "failed", error=str(exc))
+                return
+            cancelled = isinstance(result, dict) and result.get("error_code") == CANCELLED_ERROR_CODE
+            self._finish_job(job_id, "cancelled" if cancelled else "succeeded", result=result)
+
+        thread = threading.Thread(target=_run, name=f"VNPMJob-{method}-{job_id[:8]}", daemon=True)
+        thread.start()
+        limit = self.job_timeouts.get(method)
+        thread.join(limit)
+        if not thread.is_alive() or limit is None:
             return
 
+        message = f"Job ran past its time limit of {limit:g} seconds and timed out"
         with self._jobs_lock:
             current = self._jobs.get(job_id)
-            if current is not None:
-                current["status"] = "succeeded"
-                current["result"] = result
+            if current is not None and current["status"] == "running":
+                current["status"] = "failed"
+                current["error"] = f"timed out after {limit:g} seconds"
+                current["logs"].append(message)
+                self._cancel_events.pop(job_id, None)
+                self._trim_finished_locked()
+        cancel_event.set()
+        logger.error("Job %s (%s): %s", job_id, method, message)
+        self._abandoned = [t for t in self._abandoned if t.is_alive()]
+        self._abandoned.append(thread)
+
+    def _finish_job(self, job_id: str, status: str, result: Any = None, error: Optional[str] = None) -> None:
+        with self._jobs_lock:
+            self._cancel_events.pop(job_id, None)
+            current = self._jobs.get(job_id)
+            if current is None:
+                return
+            if current["status"] != "running":
+                # Timed out earlier: keep the failure, note the late finish.
+                current["logs"].append(f"Finished after its time limit ({status}); the result was dropped")
+                return
+            current["status"] = status
+            current["result"] = result
+            if error is not None:
+                current["error"] = error
             self._trim_finished_locked()
+
+    def _cancel_job(self, job_id: Any) -> Dict[str, Any]:
+        """Cancel a queued job, or ask a running one to give up while it waits for its game."""
+        if not isinstance(job_id, str) or not job_id:
+            return {"job_id": job_id if isinstance(job_id, str) else None, "status": "missing"}
+        with self._jobs_lock:
+            record = self._jobs.get(job_id)
+            if record is None:
+                return {"job_id": job_id, "status": "missing"}
+            if record["status"] == "queued":
+                record["status"] = "cancelled"
+                record["error"] = "Cancelled before it started"
+                self._trim_finished_locked()
+                return {"job_id": job_id, "status": "cancelled"}
+            if record["status"] == "running":
+                event = self._cancel_events.get(job_id)
+                if event is not None:
+                    event.set()
+                record["logs"].append("Cancel requested")
+                return {"job_id": job_id, "status": "running", "cancel_requested": True}
+            return {"job_id": job_id, "status": record["status"]}
 
     def _call_service(self, method: str, params: Dict[str, Any], log: Callable[[str], None]) -> Any:
         raw_app_id = params.get("app_id")
@@ -720,7 +983,7 @@ class IPCServer:
     def _trim_finished_locked(self) -> None:
         finished = [
             job_id for job_id in self._job_order
-            if self._jobs[job_id]["status"] in ("succeeded", "failed")
+            if self._jobs[job_id]["status"] in _TERMINAL_JOB_STATUSES
         ]
         extra = len(finished) - _FINISHED_JOB_CAP
         if extra <= 0:
@@ -780,13 +1043,16 @@ class VNPMClient:
     def list_jobs(self, timeout: float = 30.0) -> list:
         return self.call("list_jobs", timeout=timeout)
 
+    def cancel_job(self, job_id: str, timeout: float = 30.0) -> Dict[str, Any]:
+        return self.call("cancel_job", {"job_id": job_id}, timeout=timeout)
+
     def wait_job(self, job_id: str, timeout: float, poll_interval: float = 0.25) -> Dict[str, Any]:
         """Poll until the job is terminal. The Decky plugin does not call this."""
         deadline = time.monotonic() + timeout
         while True:
             record = self.get_job(job_id)
             status = record.get("status") if isinstance(record, dict) else None
-            if status in ("succeeded", "failed", "missing"):
+            if status in _TERMINAL_JOB_STATUSES or status == "missing":
                 return record
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -844,13 +1110,37 @@ class VNPMClient:
         return self.submit("steam_changes_apply")
 
 
-def run_ipc_server():
-    """Starts the VNPM IPC server in foreground mode."""
+def run_ipc_server(server: Optional[IPCServer] = None) -> int:
+    """Run the IPC server in the foreground until ``stop``, SIGTERM or SIGINT.
+
+    A signal starts the same drain as the ``stop`` method: queued jobs are
+    cancelled and the running job is allowed to finish before the socket goes
+    away. Returns the process exit code (1 when another daemon already runs).
+    """
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    server = IPCServer()
+    server = server if server is not None else IPCServer()
+    stopper: List[threading.Thread] = []
+
+    def _on_signal(signum: int, _frame: Any) -> None:
+        if stopper:
+            return
+        logger.info("Signal %s: finishing the running job, then shutting down", signum)
+        thread = threading.Thread(target=server.stop, name="VNPMStop", daemon=True)
+        stopper.append(thread)
+        thread.start()
+
+    previous: Dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            previous[signum] = signal.signal(signum, _on_signal)
+    code = 0
     try:
         server.start(background=False)
-    except KeyboardInterrupt:
-        logger.info("Shutting down VNPM IPC server...")
+    except DaemonAlreadyRunningError as exc:
+        logger.error("%s", exc)
+        code = 1
     finally:
+        for restored, handler in previous.items():
+            signal.signal(restored, handler)
         server.stop()
+    return code

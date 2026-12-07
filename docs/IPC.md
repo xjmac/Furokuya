@@ -23,6 +23,19 @@ One JSON-RPC 2.0 request line, one response line. `VNPMClient.call` uses a 30
 second socket timeout. Long work returns a job ticket immediately; clients poll
 `get_job` and do not call `wait_job`.
 
+Limits (the server closes the connection after the error line):
+
+- A request line longer than 1 MiB gets error `-32600` ("request too large").
+- A line that is not JSON gets `-32700`; valid JSON that is not an object gets
+  `-32600` and the connection stays open.
+- A connection with no request for 60 seconds is closed.
+- At most 16 connections at a time; the next one gets error `-32000`
+  "too many clients connected; try again later". Retry later.
+
+Only one daemon runs per socket. A second `vnpm --daemon` finds the live
+socket, logs "Another VNPM daemon is already listening" and exits with code 1.
+A socket file left by a crashed daemon is replaced.
+
 ## Immediate methods
 
 ### `get_status`
@@ -58,20 +71,37 @@ Params: `{ "job_id": "<id>" }`. Result:
 }
 ```
 
-`status` is one of `queued`, `running`, `succeeded`, `failed`, or `missing`.
-Unknown or empty ids return `{ "job_id": ..., "status": "missing" }`.
+`status` is one of `queued`, `running`, `succeeded`, `failed`, `cancelled`, or
+`missing`. Unknown or empty ids return `{ "job_id": ..., "status": "missing" }`.
 
-A service dict with `success: false` is still job status `succeeded`. Only an
-escaped exception is `failed`.
+A service dict with `success: false` is still job status `succeeded`. An
+escaped exception is `failed`, and so is a job that ran past its time limit
+(`error` "timed out after N seconds").
 
 ### `list_jobs`
 
 No params. Returns the public job records, newest first.
 
+### `cancel_job`
+
+Params: `{ "job_id": "<id>" }`. Results:
+
+- queued job: `{ "job_id", "status": "cancelled" }`; it never runs.
+- running job: `{ "job_id", "status": "running", "cancel_requested": true }`.
+  The job gives up only while it is still waiting for another action on the
+  same game; it then ends as `cancelled` with result `error_code`
+  `"cancelled"`. Once the engine has started, the job runs to the end.
+- finished job: `{ "job_id", "status": <its status> }`; unknown id: `missing`.
+
 ### `stop`
 
-No params. Shuts the server down. Queued work is left behind. The job already
-inside the engine is not cancelled. Result: `{ "status": "stopping" }`.
+No params. Result: `{ "status": "stopping" }`. New jobs are refused at once
+(`server is stopping`) and queued jobs become `cancelled`. The socket stays up,
+so clients can still poll `get_job`, until the running job finishes or reaches
+its time limit; then the socket is removed and the daemon exits. SIGTERM and
+SIGINT do the same, so `systemctl stop` or a Decky plugin stop never cuts a
+running apply or restore short. A service manager that kills after a stop
+timeout should allow for the longest job (see "Time limits").
 
 ## Job methods
 
@@ -102,6 +132,21 @@ has `"success": false`, `"error_code": "backup_build_mismatch"`,
 repeat the call with `"allow_build_mismatch": true` only after the user
 confirmed restoring the older files. Applying a patch in that state takes a
 fresh backup instead of reusing the old one.
+
+### Time limits and the per-game lock
+
+Jobs run one at a time. Each method has a time limit: `scan_games` 15 minutes,
+`apply_patch`, `restore_backup` and `restore_via_steam` 4 hours, `fix_codecs`
+5 minutes, `steam_changes_apply` 10 minutes. A job past its limit becomes
+`failed` and the next job starts; the stuck work cannot be killed and may
+still finish in the background (a line is added to its logs; the result is
+dropped). On `stop` such leftovers get 30 more seconds.
+
+A game is changed by one action at a time (the desktop window and the daemon
+share the lock). A job that finds its game busy logs
+"Waiting for another VNPM action on this game to finish...", can be cancelled
+while it waits, and gives up after 15 minutes with result
+`"success": false, "error_code": "install_busy"`.
 
 Waiting jobs are capped at 64. A running job does not take a slot. The next
 long call raises `job queue is full` and stores nothing. That message does not
