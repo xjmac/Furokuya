@@ -35,7 +35,7 @@ COLOR_STATUS_MUTED = "#64748b"         # Slate gray
 # Typography Colors
 COLOR_TEXT_PRIMARY = "#f8fafc"         # Crisp readable white
 COLOR_TEXT_SECONDARY = "#94a3b8"       # Slate light
-COLOR_TEXT_MUTED = "#64748b"           # Slate muted
+COLOR_TEXT_MUTED = "#8190a5"           # Slate muted (>= 4.5:1 on the elevation surfaces)
 COLOR_TEXT_DARK = "#475569"            # Slate dark
 
 # Gamepad Prompt Pill Colors

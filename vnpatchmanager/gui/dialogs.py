@@ -150,9 +150,65 @@ def open_dialogs(app: Any) -> List["OverlayDialog"]:
 
 
 def raise_open(app: Any) -> None:
-    """Keep open dialogs above panels the layout code lifts (Settings)."""
+    """Keep open panels, then dialogs, above views the layout code lifts (Settings)."""
+    for scrim in open_panels(app):
+        try:
+            if scrim.winfo_exists():
+                scrim.lift()
+        except Exception:
+            pass
     for dialog in open_dialogs(app):
         dialog.lift()
+
+
+def open_panels(app: Any) -> List[Any]:
+    """Full-window panels (Add and artwork modals) open on this app, oldest first."""
+    return list(getattr(app, "_open_panels", None) or [])
+
+
+def open_panel(
+    app: Any,
+    *,
+    width: Optional[int] = None,
+    height: Optional[int] = None,
+    fg_color: str = COLOR_ELEVATION_1,
+) -> Tuple[Any, Any]:
+    """In-window replacement for a separate Toplevel. Returns (scrim, card).
+
+    The scrim covers the whole window, so mouse and touch cannot reach what is
+    behind it; the card holds the content. Fixed ``width``/``height`` centre a
+    card of that size; without them it fills most of the window.
+    """
+    scrim = ctk.CTkFrame(app, fg_color=COLOR_BG_BLACK, corner_radius=0)
+    scrim.place(relx=0, rely=0, relwidth=1, relheight=1)
+    size = {"width": width, "height": height} if width and height else {}
+    card = ctk.CTkFrame(
+        scrim, fg_color=fg_color, corner_radius=12, border_width=1, border_color=COLOR_BORDER_1, **size
+    )
+    if size:
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        card.pack_propagate(False)
+    else:
+        card.place(relx=0.5, rely=0.5, anchor="center", relwidth=0.97, relheight=0.96)
+        card.pack_propagate(False)
+    registry = getattr(app, "_open_panels", None)
+    if registry is None:
+        registry = []
+        app._open_panels = registry
+    registry.append(scrim)
+    scrim.lift()
+    return scrim, card
+
+
+def close_panel(app: Any, scrim: Any) -> None:
+    registry = getattr(app, "_open_panels", None)
+    if registry and scrim in registry:
+        registry.remove(scrim)
+    try:
+        if scrim.winfo_exists():
+            scrim.destroy()
+    except Exception:
+        pass
 
 
 def native_dialog_active(app: Any) -> bool:

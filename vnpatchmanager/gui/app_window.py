@@ -556,16 +556,19 @@ class VNPatchManagerApp(
         if not hasattr(self, "lbl_prompt_hints") or not self.lbl_prompt_hints.winfo_exists():
             return
         if active_zone == "CHIPS":
-            hints = "A  Select     Y  Search     L1/R1  Filter"
+            hints = "A  Select     B  Back     Y  Search     L1/R1  Filter     R-stick/L2/R2  Scroll"
         elif active_zone in ("DETAIL", "SETTINGS", "CONFIRM"):
-            hints = "A  Select     B  Back"
+            hints = "A  Select     B  Back     R-stick/L2/R2  Scroll"
         elif active_zone == "HEADER":
             if getattr(self, "_focused_header_idx", 0) == 3:
                 hints = "A  Settings     B  Back"
             else:
                 hints = "A  Select     B  Back"
         else:
-            hints = "A  View     X  Apply     Y  Search     Start  Scan"
+            hints = (
+                "A  View     X  Apply     Y  Search     L1/R1  Filter     "
+                "R-stick/L2/R2  Scroll     Start  Scan"
+            )
         self.lbl_prompt_hints.configure(text=hints)
 
     def destroy(self):

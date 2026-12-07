@@ -270,21 +270,26 @@ def test_cross_device_debouncing():
     mgr = GamepadControllerManager(action_callback=lambda act: emitted.append(act))
 
     # First event from js0
-    mgr._emit(ACTION_SELECT)
+    mgr._emit(ACTION_SELECT, "/dev/input/js0")
     assert emitted == [ACTION_SELECT]
 
     # Rapid identical event from js1 within debounce window -> suppressed
-    mgr._emit(ACTION_SELECT)
+    mgr._emit(ACTION_SELECT, "/dev/input/js1")
     assert emitted == [ACTION_SELECT]
 
     # Different action from js1 within debounce window -> permitted
-    mgr._emit(ACTION_BACK)
+    mgr._emit(ACTION_BACK, "/dev/input/js1")
     assert emitted == [ACTION_SELECT, ACTION_BACK]
 
     # Same action after debounce delay -> permitted
     with patch("time.time", return_value=time.time() + 0.1):
-        mgr._emit(ACTION_BACK)
+        mgr._emit(ACTION_BACK, "/dev/input/js0")
         assert emitted == [ACTION_SELECT, ACTION_BACK, ACTION_BACK]
+
+    # Two quick presses on the same pad are both real (see test_deck_lows).
+    mgr._emit(ACTION_SELECT, "/dev/input/js0")
+    mgr._emit(ACTION_SELECT, "/dev/input/js0")
+    assert emitted[-2:] == [ACTION_SELECT, ACTION_SELECT]
 
 
 def test_backwards_compatibility_properties():

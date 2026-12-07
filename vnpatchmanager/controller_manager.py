@@ -34,6 +34,7 @@ JS_EVENT_INIT = 0x80
 AXIS_DEADZONE = 16000
 REPEAT_DELAY = 0.25
 REPEAT_INTERVAL = 0.07
+SCROLL_REPEAT_INTERVAL = 0.12
 # How often the listener looks for newly plugged pads. Between scans it sleeps
 # in select() until a pad sends input, a held direction is due to repeat, or
 # set_active()/stop() wakes it.
@@ -69,7 +70,12 @@ class GamepadControllerManager:
 
         # Debounce tracking across multiple devices
         self._last_emitted_action: Optional[str] = None
+        self._last_emitted_dev: Optional[str] = None
         self._last_emitted_time: float = 0.0
+        # Right stick / trigger scroll, repeated while held.
+        self._held_scroll: Optional[str] = None
+        self._scroll_since: float = 0.0
+        self._scroll_last: float = 0.0
 
         # Inactive = the window lost focus: no pad is held open and nothing is emitted.
         self._active = True
@@ -156,6 +162,7 @@ class GamepadControllerManager:
     def _reset_input_state_locked(self):
         self._axis_values.clear()
         self._held_direction = None
+        self._held_scroll = None
 
     def stop(self):
         """Stops background thread and releases all device descriptors."""
@@ -247,6 +254,7 @@ class GamepadControllerManager:
         for key in [k for k in self._axis_values if k[0] == dev_path]:
             del self._axis_values[key]
         self._held_direction = None
+        self._held_scroll = None
         if fd is not None:
             self._fd_to_path.pop(fd, None)
             try:
@@ -255,7 +263,7 @@ class GamepadControllerManager:
                 pass
             logger.info(f"Disconnected gamepad device: {dev_path}")
 
-    def _emit(self, action: str):
+    def _emit(self, action: str, dev_path: Optional[str] = None):
         """Dispatches an action to the registered callback with cross-device debouncing."""
         if not self.action_callback or not action:
             return
@@ -264,11 +272,19 @@ class GamepadControllerManager:
             return
 
         now = time.time()
-        # Debounce identical button actions across multiple devices within 40ms
-        if action == self._last_emitted_action and (now - self._last_emitted_time) < 0.04:
+        # Debounce the same press mirrored by a second device within 40ms. Two
+        # quick presses on one pad are both real and are kept.
+        if (
+            dev_path is not None
+            and self._last_emitted_dev is not None
+            and dev_path != self._last_emitted_dev
+            and action == self._last_emitted_action
+            and (now - self._last_emitted_time) < 0.04
+        ):
             return
 
         self._last_emitted_action = action
+        self._last_emitted_dev = dev_path
         self._last_emitted_time = now
 
         try:
@@ -286,6 +302,9 @@ class GamepadControllerManager:
         deadline = last_scan + HOTPLUG_INTERVAL
         if self._held_direction:
             repeat_at = max(self._held_since + REPEAT_DELAY, self._last_repeat + REPEAT_INTERVAL)
+            deadline = min(deadline, repeat_at)
+        if self._held_scroll:
+            repeat_at = max(self._scroll_since + REPEAT_DELAY, self._scroll_last + SCROLL_REPEAT_INTERVAL)
             deadline = min(deadline, repeat_at)
         return max(0.0, deadline - now)
 
@@ -373,15 +392,46 @@ class GamepadControllerManager:
                 for val, event_type, number in self._read_device_events(fd, dev_path):
                     self._handle_raw_event(val, event_type, number, dev_path=dev_path)
 
+    def _scroll_direction(self) -> Optional[str]:
+        """Scroll action implied by the right stick and triggers of any open pad."""
+        up = down = False
+        for (_dev, axis), val in self._axis_values.items():
+            if axis == 2 and val > AXIS_DEADZONE:
+                up = True
+            elif axis == 5 and val > AXIS_DEADZONE:
+                down = True
+            elif axis == 4:
+                if val < -AXIS_DEADZONE:
+                    up = True
+                elif val > AXIS_DEADZONE:
+                    down = True
+        if up and not down:
+            return ACTION_SCROLL_UP
+        if down and not up:
+            return ACTION_SCROLL_DOWN
+        return None
+
+    def _set_held_scroll(self, direction: Optional[str]):
+        if self._held_scroll != direction:
+            self._held_scroll = direction
+            if direction:
+                self._scroll_since = time.time()
+                self._scroll_last = self._scroll_since
+                self._emit(direction)
+
     def _process_repeat(self):
         """Emits repeated directional actions when D-pad or stick is held."""
-        if not self._held_direction:
-            return
         now = time.time()
-        if now - self._held_since >= REPEAT_DELAY:
-            if now - self._last_repeat >= REPEAT_INTERVAL:
-                self._last_repeat = now
-                self._emit(self._held_direction)
+        if self._held_direction:
+            if now - self._held_since >= REPEAT_DELAY:
+                if now - self._last_repeat >= REPEAT_INTERVAL:
+                    self._last_repeat = now
+                    self._emit(self._held_direction)
+        if self._held_scroll:
+            if now - self._scroll_since >= REPEAT_DELAY:
+                if now - self._scroll_last >= SCROLL_REPEAT_INTERVAL:
+                    self._scroll_last = now
+                    self._emit(self._held_scroll)
 
     def _set_held_direction(self, direction: Optional[str]):
         if self._held_direction != direction:
@@ -405,20 +455,17 @@ class GamepadControllerManager:
         if event_type == JS_EVENT_BUTTON:
             # Button press (val == 1)
             if val == 1:
-                if number == 0:    # A (South)
-                    self._emit(ACTION_SELECT)
-                elif number == 1:  # B (East)
-                    self._emit(ACTION_BACK)
-                elif number == 2:  # X (West)
-                    self._emit(ACTION_QUICK_ACTION)
-                elif number == 3:  # Y (North)
-                    self._emit(ACTION_SEARCH)
-                elif number == 4:  # L1
-                    self._emit(ACTION_PREV_TAB)
-                elif number == 5:  # R1
-                    self._emit(ACTION_NEXT_TAB)
-                elif number == 7:  # Start / menu
-                    self._emit(ACTION_SCAN)
+                button_action = {
+                    0: ACTION_SELECT,        # A (South)
+                    1: ACTION_BACK,          # B (East)
+                    2: ACTION_QUICK_ACTION,  # X (West)
+                    3: ACTION_SEARCH,        # Y (North)
+                    4: ACTION_PREV_TAB,      # L1
+                    5: ACTION_NEXT_TAB,      # R1
+                    7: ACTION_SCAN,          # Start / menu
+                }.get(number)
+                if button_action:
+                    self._emit(button_action, dev_path)
                 # Support digital D-pad buttons (common on some pads/drivers)
                 elif number in (11, 13):  # D-Pad Up
                     self._set_held_direction(ACTION_UP)
@@ -467,9 +514,7 @@ class GamepadControllerManager:
                     else:
                         self._set_held_direction(None)
 
-            # Right Stick Y (Axis 4) / Triggers (Axis 2 / 5) for Fast Page Scrolling
-            elif number == 4:
-                if val < -AXIS_DEADZONE:
-                    self._emit(ACTION_SCROLL_UP)
-                elif val > AXIS_DEADZONE:
-                    self._emit(ACTION_SCROLL_DOWN)
+            # Right Stick Y (Axis 4) / Triggers (Axis 2 = L2, 5 = R2): page scroll,
+            # repeated while held.
+            elif number in (2, 4, 5):
+                self._set_held_scroll(self._scroll_direction())

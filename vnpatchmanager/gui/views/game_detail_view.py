@@ -45,6 +45,18 @@ _STEAM_CLOSED_NOTE = (
 )
 
 
+# Screens at most this tall (the Deck is 800) get a collapsed synopsis.
+SHORT_SCREEN_HEIGHT = 850
+SYNOPSIS_COLLAPSED_CHARS = 170
+
+
+def screen_is_short(widget: Any) -> bool:
+    try:
+        return int(widget.winfo_screenheight()) <= SHORT_SCREEN_HEIGHT
+    except Exception:
+        return False
+
+
 def _format_bytes(size: int) -> str:
     """Short size text for dialogs: ``512 B``, ``3.4 MB``, ``12.0 GB``."""
     value = float(size)
@@ -223,15 +235,39 @@ class GamePage(ctk.CTkFrame):
         text = ((self.status_info.get("vn_info") or {}).get("description") or "").strip()
         if not text:
             return
-        ctk.CTkLabel(
-            parent,
-            text=text,
+        self._synopsis_full = text
+        # A long synopsis pushes every action below the fold on a short
+        # screen: show a few lines with a pad-reachable More toggle.
+        self._synopsis_collapsible = screen_is_short(self) and len(text) > SYNOPSIS_COLLAPSED_CHARS
+        self._synopsis_expanded = not self._synopsis_collapsible
+        box = ctk.CTkFrame(parent, fg_color="transparent")
+        box.grid(row=2, column=0, sticky="ew", padx=16, pady=(8, 8))
+        self._lbl_synopsis = ctk.CTkLabel(
+            box,
+            text=self._synopsis_text(),
             font=ctk.CTkFont(size=13),
             text_color=COLOR_TEXT_SECONDARY,
             wraplength=380,
             justify="left",
             anchor="w",
-        ).grid(row=2, column=0, sticky="ew", padx=16, pady=(8, 8))
+        )
+        self._lbl_synopsis.pack(fill="x")
+        self._btn_synopsis_more = None
+        if self._synopsis_collapsible:
+            self._btn_synopsis_more = self._row_button(box, "More", self._toggle_synopsis)
+
+    def _synopsis_text(self) -> str:
+        text = getattr(self, "_synopsis_full", "")
+        if getattr(self, "_synopsis_expanded", True) or len(text) <= SYNOPSIS_COLLAPSED_CHARS:
+            return text
+        cut = text[:SYNOPSIS_COLLAPSED_CHARS].rsplit(" ", 1)[0].rstrip(" ,.;:")
+        return cut + "…"
+
+    def _toggle_synopsis(self):
+        self._synopsis_expanded = not self._synopsis_expanded
+        self._lbl_synopsis.configure(text=self._synopsis_text())
+        if self._btn_synopsis_more is not None:
+            self._btn_synopsis_more.configure(text="Less" if self._synopsis_expanded else "More")
 
     def _primary_spec(self, word: str) -> Optional[Tuple[str, Callable[[], None]]]:
         if word == "Ready":
@@ -366,8 +402,14 @@ class GamePage(ctk.CTkFrame):
         self._luna_toggle_guard = True
         self._luna_option_unreadable = False
         option_on = self._luna_option_enabled()
+        # The ring frame shows the pad focus; the switch is in the focus order
+        # right after the Luna launch button.
+        switch_ring = ctk.CTkFrame(
+            parent, fg_color="transparent", border_width=1, border_color=COLOR_BORDER_2, corner_radius=8
+        )
+        switch_ring.pack(fill="x", pady=4)
         self.switch_luna_steam = ctk.CTkSwitch(
-            parent,
+            switch_ring,
             text=self._luna_switch_text(),
             font=ctk.CTkFont(size=15),
             text_color=COLOR_TEXT_PRIMARY,
@@ -382,7 +424,9 @@ class GamePage(ctk.CTkFrame):
         can_toggle = str(self.app_id).isdigit() and (option_on or self._luna_is_installed())
         switch_state = "normal" if can_toggle else "disabled"
         self.switch_luna_steam.configure(state=switch_state)
-        self.switch_luna_steam.pack(fill="x", pady=4)
+        self.switch_luna_steam.pack(fill="x", padx=10, pady=8)
+        self.switch_luna_steam._focus_ring = switch_ring
+        self._action_buttons.append(self.switch_luna_steam)
         self._luna_toggle_guard = False
 
     def _launch_luna(self):
@@ -620,6 +664,11 @@ class GamePage(ctk.CTkFrame):
         if not (0 <= index < len(self._action_buttons)):
             return
         button = self._action_buttons[index]
+        if button is getattr(self, "switch_luna_steam", None):
+            # A press flips the switch and runs its command (which asks first).
+            if button.cget("state") != "disabled":
+                button.toggle()
+            return
         command = getattr(button, "_command", None)
         if command:
             command()
@@ -649,6 +698,7 @@ class GamePage(ctk.CTkFrame):
             try:
                 if not button.winfo_exists():
                     continue
+                button = getattr(button, "_focus_ring", button)
                 if idx == self._focused_btn_idx:
                     focused = button
                 button.configure(

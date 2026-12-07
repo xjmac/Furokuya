@@ -27,50 +27,48 @@ from ..constants import (
 )
 from .. import dialogs
 from ..steam_gate import gate_steam_write, queued_message
-from ..theme import COLOR_STATUS_PATCHED
+from ..theme import COLOR_STATUS_PATCHED, MIN_TOUCH_TARGET
 
 logger = logging.getLogger(__name__)
+
+# Smallest text in the modals (readable at arm's length on a 7-inch screen).
+MODAL_FONT = 14
 
 EXECUTABLE_PATTERNS = ("*.exe", "*.sh", "*.bin", "*.x86_64")
 
 
 def show_add_non_steam_modal(app: Any):
     """Opens a modal dialog to select and register a non-Steam visual novel into Steam."""
-    modal = ctk.CTkToplevel(app)
-    modal.title("Add Non-Steam Visual Novel")
-    modal.geometry("620x520")
-    modal.configure(fg_color=COLOR_SURFACE_DARK)
-    modal.transient(app)
-    # A withdrawn parent is not viewable yet. Grab is optional; opening the dialog is not.
+    # An in-window overlay (not a separate window): the pad, touch and mouse all
+    # work on it, and nothing behind it can be reached while it is open.
+    # ``modal`` is the full-window scrim (what callers hold); ``body`` is the card.
+    modal, body = dialogs.open_panel(app, width=640, height=600, fg_color=COLOR_SURFACE_DARK)
     modal.update_idletasks()
-    try:
-        modal.grab_set()
-    except Exception:
-        logger.debug("Could not grab the non-Steam modal")
 
     ctk.CTkLabel(
-        modal,
+        body,
         text="➕ Register Non-Steam Visual Novel",
-        font=ctk.CTkFont(size=16, weight="bold"),
+        font=ctk.CTkFont(size=18, weight="bold"),
         text_color=COLOR_TEXT_WHITE,
     ).pack(pady=(16, 6), padx=20, anchor="w")
 
     ctk.CTkLabel(
-        modal,
+        body,
         text="Select a game folder or executable from DLsite, JAST, MangaGamer, or your SD card.\nVNPM will match it with VNDB, create a Steam shortcut, and deploy 5-slot grid artwork.",
-        font=ctk.CTkFont(size=12),
+        font=ctk.CTkFont(size=MODAL_FONT),
         text_color=COLOR_TEXT_MUTED,
         justify="left",
+        wraplength=580,
     ).pack(pady=(0, 10), padx=20, anchor="w")
 
     # 1. Path Entry & Browse
     path_label = ctk.CTkLabel(
-        modal, text="Game Path (Folder or Executable):", font=ctk.CTkFont(size=12, weight="bold"), text_color=COLOR_TEXT_WHITE
+        body, text="Game Path (Folder or Executable):", font=ctk.CTkFont(size=MODAL_FONT, weight="bold"), text_color=COLOR_TEXT_WHITE
     )
     path_label.pack(anchor="w", padx=20, pady=(0, 2))
 
     path_frame = ctk.CTkFrame(
-        modal, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        body, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     path_frame.pack(fill="x", padx=20, pady=(0, 10))
     path_frame.grid_columnconfigure(0, weight=1)
@@ -81,17 +79,19 @@ def show_add_non_steam_modal(app: Any):
         fg_color="transparent",
         border_width=0,
         text_color=COLOR_TEXT_WHITE,
+        height=MIN_TOUCH_TARGET,
+        font=ctk.CTkFont(size=MODAL_FONT),
     )
     entry_path.grid(row=0, column=0, padx=8, pady=6, sticky="ew")
 
     # 2. Editable Title Entry
     title_label = ctk.CTkLabel(
-        modal, text="Game Title (Editable / Live Match):", font=ctk.CTkFont(size=12, weight="bold"), text_color=COLOR_TEXT_WHITE
+        body, text="Game Title (Editable / Live Match):", font=ctk.CTkFont(size=MODAL_FONT, weight="bold"), text_color=COLOR_TEXT_WHITE
     )
     title_label.pack(anchor="w", padx=20, pady=(0, 2))
 
     title_frame = ctk.CTkFrame(
-        modal, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        body, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     title_frame.pack(fill="x", padx=20, pady=(0, 10))
     title_frame.grid_columnconfigure(0, weight=1)
@@ -102,12 +102,14 @@ def show_add_non_steam_modal(app: Any):
         fg_color="transparent",
         border_width=0,
         text_color=COLOR_TEXT_WHITE,
+        height=MIN_TOUCH_TARGET,
+        font=ctk.CTkFont(size=MODAL_FONT),
     )
     entry_title.grid(row=0, column=0, padx=8, pady=6, sticky="ew")
 
     # 3. Match Info Card
     preview_card = ctk.CTkFrame(
-        modal, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        body, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     preview_card.pack(fill="both", expand=True, padx=20, pady=(0, 12))
     preview_card.grid_columnconfigure(0, weight=1)
@@ -115,9 +117,10 @@ def show_add_non_steam_modal(app: Any):
     lbl_matched_meta = ctk.CTkLabel(
         preview_card,
         text="VNDB Database: Waiting for game selection...",
-        font=ctk.CTkFont(size=12),
+        font=ctk.CTkFont(size=MODAL_FONT),
         text_color=COLOR_TEXT_MUTED,
         justify="left",
+        wraplength=560,
     )
     lbl_matched_meta.pack(anchor="w", padx=12, pady=12)
 
@@ -173,7 +176,9 @@ def show_add_non_steam_modal(app: Any):
     btn_browse = ctk.CTkButton(
         path_frame,
         text="📂 Browse",
-        width=80,
+        width=110,
+        height=MIN_TOUCH_TARGET,
+        font=ctk.CTkFont(size=MODAL_FONT),
         fg_color=COLOR_SURFACE_BORDER,
         hover_color="#3f3f46",
         command=_on_browse,
@@ -293,14 +298,14 @@ def show_add_non_steam_modal(app: Any):
             lbl_matched_meta.configure(text="Steam is running, so the shortcut was not added.", text_color="#f87171")
 
     # 4. Action Buttons Frame
-    btn_actions_frame = ctk.CTkFrame(modal, fg_color="transparent")
+    btn_actions_frame = ctk.CTkFrame(body, fg_color="transparent")
     btn_actions_frame.pack(fill="x", padx=20, pady=(0, 16))
 
     btn_create = ctk.CTkButton(
         btn_actions_frame,
         text="✨ Add to Steam",
-        font=ctk.CTkFont(weight="bold"),
-        height=34,
+        font=ctk.CTkFont(size=15, weight="bold"),
+        height=MIN_TOUCH_TARGET,
         fg_color=COLOR_ACCENT_GREEN,
         hover_color="#059669",
         command=_on_register,
@@ -310,8 +315,8 @@ def show_add_non_steam_modal(app: Any):
     btn_cancel = ctk.CTkButton(
         btn_actions_frame,
         text="Cancel",
-        font=ctk.CTkFont(weight="bold"),
-        height=34,
+        font=ctk.CTkFont(size=15, weight="bold"),
+        height=MIN_TOUCH_TARGET,
         fg_color=COLOR_SURFACE_BORDER,
         hover_color="#3f3f46",
         command=lambda: _close_add_modal(),
@@ -354,7 +359,7 @@ def show_add_non_steam_modal(app: Any):
         elif idx == FOCUS_TITLE:
             entry_title.focus_set()
         else:
-            modal.focus_set()
+            body.focus_set()
         if idx not in (FOCUS_PATH, FOCUS_TITLE):
             # Only a keyboard VNPM opened is closed.
             SteamOSHelper.hide_onscreen_keyboard()
@@ -401,22 +406,16 @@ def show_add_non_steam_modal(app: Any):
 
     app.push_modal_controller_handler(_handle_add_modal_controller)
 
-    # Keys go through the app's controller stack, so a dialog open over this
-    # modal (picker, replace confirm) gets them first.
-    modal.bind("<Up>", lambda e: app._handle_controller_action(ACTION_UP) or "break")
-    modal.bind("<Down>", lambda e: app._handle_controller_action(ACTION_DOWN) or "break")
-    modal.bind("<Left>", lambda e: app._handle_controller_action(ACTION_LEFT) or "break")
-    modal.bind("<Right>", lambda e: app._handle_controller_action(ACTION_RIGHT) or "break")
-    modal.bind("<Return>", lambda e: app._handle_controller_action(ACTION_SELECT) or "break")
-    modal.bind("<Escape>", lambda e: app._handle_controller_action(ACTION_BACK) or "break")
+    # Keys reach the app's own key bindings, which go through its controller
+    # stack, so a dialog open over this modal (picker, replace confirm) gets
+    # them first. No separate window means no separate bindings are needed.
 
     def _close_add_modal():
         app.pop_modal_controller_handler(_handle_add_modal_controller)
         SteamOSHelper.hide_onscreen_keyboard()
-        modal.destroy()
+        dialogs.close_panel(app, modal)
         app._apply_focus_visuals()
 
-    modal.protocol("WM_DELETE_WINDOW", _close_add_modal)
     _apply_add_modal_focus()
 
     modal._entry_path = entry_path

@@ -14,7 +14,6 @@ SteamGridDB client.
 
 from __future__ import annotations
 
-import re
 import threading
 import time
 from pathlib import Path
@@ -516,12 +515,11 @@ def test_modal_keys_go_to_its_open_dialog(app):
     try:
         modal._on_browse()
         picker = _only_dialog(app)
-        # Run the modal's own <Escape> binding (synthetic key events need real
-        # window focus, which Xvfb does not give reliably).
-        script = modal.bind("<Escape>")
-        assert script
-        # The binding ends with Tcl "break", which needs an enclosing loop.
-        modal.tk.eval("foreach _once {1} {" + re.sub(r"%.", "0", script) + "}")
+        # The modal is an in-window overlay: Escape arrives through the app's
+        # own key binding (synthetic key events need real window focus, which
+        # Xvfb does not give reliably, so call its handler).
+        assert app.bind_all("<Escape>")
+        assert app._on_key_event(ACTION_BACK, None) == "break"
         app.update()
         # Escape went to the picker (B on the places list cancels it), the modal stays.
         assert not picker.alive()

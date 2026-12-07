@@ -19,6 +19,7 @@ from ..theme import (
     CARD_RADIUS,
 )
 from ..status import show_backup_mark, status_color, status_word
+from ..touch import bind_tap_recursive
 
 logger = logging.getLogger(__name__)
 
@@ -90,14 +91,11 @@ def create_poster_card(
     def _handle_click(event=None):
         on_select(app_id, game_data)
 
-    def _bind_click_recursive(widget):
-        widget.bind("<Button-1>", _handle_click)
-        for child in widget.winfo_children():
-            _bind_click_recursive(child)
-
-    _bind_click_recursive(card)
-
     canvas = getattr(parent, "_parent_canvas", None)
+
+    # Opens on release when the pointer barely moved; a drag scrolls instead.
+    bind_tap_recursive(card, _handle_click, canvas)
+
     if canvas:
         def _forward_mouse_wheel(event):
             bbox = canvas.bbox("all")

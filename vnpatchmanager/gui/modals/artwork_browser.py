@@ -39,6 +39,8 @@ from ..constants import (
 )
 
 from .. import dialogs
+from ..theme import MIN_TOUCH_TARGET
+from .non_steam_modal import MODAL_FONT
 
 logger = logging.getLogger(__name__)
 
@@ -62,35 +64,33 @@ def _thumb_size(asset_type: str) -> tuple:
     return (230, 108)
 
 
+def _grid_columns(asset_type: str) -> int:
+    """Columns the thumbnail grid renders (also what pad Up/Down jump by)."""
+    return 4 if asset_type == "icon" else 3
+
+
 def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     """Opens an interactive artwork browser modal to choose Capsule, Wide Header, Hero, Logo, or Icon."""
     game_name = game_data.get("name", "")
-    modal = ctk.CTkToplevel(app)
-    modal.title(f"Visual Artwork Browser - {game_name}")
-    modal.geometry("820x620")
-    modal.configure(fg_color=COLOR_MODAL_CANVAS)
-    modal.transient(app)
-    # A withdrawn parent is not viewable yet. Grab is optional; opening the dialog is not.
+    # An in-window overlay (not a separate window), filling most of the window.
+    # ``modal`` is the full-window scrim (what callers hold); ``body`` is the card.
+    modal, body = dialogs.open_panel(app, fg_color=COLOR_MODAL_CANVAS)
     modal.update_idletasks()
-    try:
-        modal.grab_set()
-    except Exception:
-        logger.debug("Could not grab the artwork browser")
 
     # Modal Header Bar
-    header_frame = ctk.CTkFrame(modal, fg_color=COLOR_SURFACE_DARK, corner_radius=0, height=60)
+    header_frame = ctk.CTkFrame(body, fg_color=COLOR_SURFACE_DARK, corner_radius=0, height=60)
     header_frame.pack(fill="x", padx=0, pady=(0, 10))
     header_frame.pack_propagate(False)
 
     ctk.CTkLabel(
         header_frame,
         text=f"🎨 Artwork Browser: {game_name}",
-        font=ctk.CTkFont(size=16, weight="bold"),
+        font=ctk.CTkFont(size=18, weight="bold"),
         text_color=COLOR_TEXT_WHITE,
     ).pack(side="left", padx=16, pady=12)
 
     # Asset Type Selector & Search Bar Frame
-    control_frame = ctk.CTkFrame(modal, fg_color="transparent")
+    control_frame = ctk.CTkFrame(body, fg_color="transparent")
     control_frame.pack(fill="x", padx=16, pady=(0, 8))
 
     tab_buttons = [
@@ -113,6 +113,8 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     seg_type = ctk.CTkSegmentedButton(
         seg_frame,
         values=[name for name, _ in tab_buttons],
+        height=MIN_TOUCH_TARGET - 8,
+        font=ctk.CTkFont(size=MODAL_FONT),
         command=lambda v: _on_category_changed(v),
         fg_color="#18181b",
         selected_color=COLOR_PRIMARY_BLUE,
@@ -127,7 +129,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     switch_modal_nsfw = ctk.CTkSwitch(
         control_frame,
         text="🔞 18+ Art",
-        font=ctk.CTkFont(size=12),
+        font=ctk.CTkFont(size=MODAL_FONT),
         text_color=COLOR_TEXT_WHITE,
         progress_color="#ec4899",
         command=lambda: _fetch_and_render_assets(),
@@ -142,7 +144,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     switch_modal_animated = ctk.CTkSwitch(
         control_frame,
         text="✨ Animated",
-        font=ctk.CTkFont(size=12),
+        font=ctk.CTkFont(size=MODAL_FONT),
         text_color=COLOR_TEXT_WHITE,
         progress_color="#a855f7",
         command=lambda: _fetch_and_render_assets(),
@@ -157,7 +159,9 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     btn_local_file = ctk.CTkButton(
         control_frame,
         text="📁 Local File...",
-        width=110,
+        width=130,
+        height=MIN_TOUCH_TARGET,
+        font=ctk.CTkFont(size=MODAL_FONT),
         fg_color=COLOR_SURFACE_BORDER,
         hover_color="#3f3f46",
         command=lambda: _on_local_file_upload(),
@@ -166,20 +170,20 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
     # Scrollable Thumbnail Grid
     scroll_grid = ctk.CTkScrollableFrame(
-        modal, fg_color="#000000", corner_radius=8, border_width=1, border_color=COLOR_SURFACE_BORDER
+        body, fg_color="#000000", corner_radius=8, border_width=1, border_color=COLOR_SURFACE_BORDER
     )
     scroll_grid.pack(fill="both", expand=True, padx=16, pady=(0, 10))
-    scroll_grid.grid_columnconfigure((0, 1, 2), weight=1)
+    scroll_grid.grid_columnconfigure((0, 1, 2, 3), weight=1)
 
     # Status & Action Footer
-    modal_footer = ctk.CTkFrame(modal, fg_color=COLOR_SURFACE_DARK, corner_radius=0, height=45)
+    modal_footer = ctk.CTkFrame(body, fg_color=COLOR_SURFACE_DARK, corner_radius=0, height=45)
     modal_footer.pack(fill="x", side="bottom")
     modal_footer.pack_propagate(False)
 
     lbl_modal_status = ctk.CTkLabel(
         modal_footer,
         text="Loading visual assets from SteamGridDB & VNDB...",
-        font=ctk.CTkFont(size=12),
+        font=ctk.CTkFont(size=MODAL_FONT),
         text_color=COLOR_TEXT_MUTED,
     )
     lbl_modal_status.pack(side="left", padx=16, pady=10)
@@ -291,6 +295,10 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
         threading.Thread(target=_download, daemon=True).start()
 
+    # Columns the grid currently shows, and the call-to-action button of the
+    # empty (no API key) page when it is on screen.
+    grid_state: dict = {"cols": 3}
+    empty_state: dict = {"btn": None}
     modal_focus_state = {
         "zone": "GRID",
         "tab_idx": 0,
@@ -306,10 +314,21 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 pass
         active_animation_timers.clear()
 
+    def _empty_button_alive() -> bool:
+        btn = empty_state["btn"]
+        try:
+            return btn is not None and bool(btn.winfo_exists())
+        except Exception:
+            return False
+
     def _apply_modal_focus_visuals():
         if not modal.winfo_exists():
             return
         zone = modal_focus_state["zone"]
+        if _empty_button_alive():
+            empty_state["btn"].configure(
+                border_width=3 if zone == "EMPTY" else 0, border_color=COLOR_BORDER_FOCUSED
+            )
         c_idx = modal_focus_state["card_idx"]
         ctrl_idx = modal_focus_state["control_idx"]
 
@@ -438,6 +457,8 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 if num_cards > 0:
                     modal_focus_state["zone"] = "GRID"
                     modal_focus_state["card_idx"] = 0
+                elif _empty_button_alive():
+                    modal_focus_state["zone"] = "EMPTY"
                 else:
                     modal_focus_state["zone"] = "CONTROLS"
                     modal_focus_state["control_idx"] = 0
@@ -467,6 +488,9 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     modal_focus_state["zone"] = "GRID"
                     modal_focus_state["card_idx"] = 0
                     _apply_modal_focus_visuals()
+                elif _empty_button_alive():
+                    modal_focus_state["zone"] = "EMPTY"
+                    _apply_modal_focus_visuals()
             elif action == ACTION_UP:
                 modal_focus_state["zone"] = "TABS"
                 _apply_modal_focus_visuals()
@@ -481,8 +505,20 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     _on_local_file_upload()
             return
 
+        if curr_zone == "EMPTY":
+            # The "Open settings" call-to-action shown when there is no API key.
+            if not _empty_button_alive():
+                modal_focus_state["zone"] = "TABS"
+                _apply_modal_focus_visuals()
+            elif action == ACTION_UP:
+                modal_focus_state["zone"] = "CONTROLS"
+                _apply_modal_focus_visuals()
+            elif action == ACTION_SELECT:
+                empty_state["btn"].invoke()
+            return
+
         if curr_zone == "GRID":
-            cols = 3
+            cols = max(1, grid_state["cols"])
             curr_card = modal_focus_state["card_idx"]
 
             if action == ACTION_UP:
@@ -514,31 +550,16 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
     app.push_modal_controller_handler(_handle_modal_controller)
 
-    # Keys go through the app's controller stack, so the file picker opened
-    # over this browser gets them first.
-    for sequence, bound_action in (
-        ("<Up>", ACTION_UP),
-        ("<Down>", ACTION_DOWN),
-        ("<Left>", ACTION_LEFT),
-        ("<Right>", ACTION_RIGHT),
-        ("<Return>", ACTION_SELECT),
-        ("<Escape>", ACTION_BACK),
-        ("<F1>", ACTION_PREV_TAB),
-        ("<F2>", ACTION_NEXT_TAB),
-        ("<Prior>", ACTION_SCROLL_UP),
-        ("<Next>", ACTION_SCROLL_DOWN),
-    ):
-        modal.bind(sequence, lambda e, a=bound_action: app._handle_controller_action(a) or "break")
-    modal.focus_set()
+    # Keys reach the app's own key bindings, which go through its controller
+    # stack, so the file picker opened over this browser gets them first.
+    body.focus_set()
 
     def _close_modal():
         app.pop_modal_controller_handler(_handle_modal_controller)
         anim_state["token"] += 1
         _cancel_animations()
-        modal.destroy()
+        dialogs.close_panel(app, modal)
         app._apply_focus_visuals()
-
-    modal.protocol("WM_DELETE_WINDOW", _close_modal)
 
     def _get_type_key(tab_name: str) -> str:
         for display_name, key in tab_buttons:
@@ -634,6 +655,9 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         loaded_thumb_images.clear()
         modal_card_widgets.clear()
         modal_focus_state["card_idx"] = 0
+        empty_state["btn"] = None
+        if modal_focus_state["zone"] == "EMPTY":
+            modal_focus_state["zone"] = "TABS"
 
         curr_type = _get_type_key(seg_type.get())
         is_nsfw = bool(switch_modal_nsfw.get())
@@ -716,29 +740,34 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                         ctk.CTkLabel(
                             no_key_frame,
                             text="No artwork found for this category.\nTip: Add a free SteamGridDB API key in Settings to unlock thousands of community assets!",
-                            font=ctk.CTkFont(size=13),
+                            font=ctk.CTkFont(size=MODAL_FONT),
                             text_color=COLOR_TEXT_MUTED,
                             justify="center",
                         ).pack(pady=(0, 10))
-                        ctk.CTkButton(
+                        btn_open_settings = ctk.CTkButton(
                             no_key_frame,
                             text="Open settings",
+                            height=MIN_TOUCH_TARGET,
+                            font=ctk.CTkFont(size=15, weight="bold"),
                             fg_color=COLOR_PRIMARY_BLUE,
                             hover_color=COLOR_PRIMARY_HOVER,
                             command=lambda: (_close_modal(), app._open_settings()),
-                        ).pack()
+                        )
+                        btn_open_settings.pack()
+                        empty_state["btn"] = btn_open_settings
                     else:
                         ctk.CTkLabel(
                             scroll_grid,
                             text="No artwork found on SteamGridDB for this category.",
-                            font=ctk.CTkFont(size=13),
+                            font=ctk.CTkFont(size=MODAL_FONT),
                             text_color=COLOR_TEXT_MUTED,
                         ).pack(pady=40)
                     lbl_modal_status.configure(text="No items found.", text_color=COLOR_TEXT_MUTED)
                     _apply_modal_focus_visuals()
                     return
 
-                cols = 3 if curr_type in ("capsule", "wide", "hero", "logo") else 4
+                cols = _grid_columns(curr_type)
+                grid_state["cols"] = cols
                 for idx, (asset_data, frames, durations) in enumerate(rendered_cards):
                     for f in frames:
                         loaded_thumb_images.append(f)
@@ -760,15 +789,15 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     badge = " ✨ ANIMATED" if asset_data.get("is_animated") else ""
                     source_text = f"{asset_data.get('source', 'Community')} • {asset_data.get('author', 'Artist')}{badge}"
                     text_color = "#c084fc" if asset_data.get("is_animated") else "#71717a"
-                    ctk.CTkLabel(card, text=source_text, font=ctk.CTkFont(size=10), text_color=text_color).pack(
+                    ctk.CTkLabel(card, text=source_text, font=ctk.CTkFont(size=MODAL_FONT - 1), text_color=text_color).pack(
                         padx=6, pady=(0, 4)
                     )
 
                     btn_pick = ctk.CTkButton(
                         card,
                         text="Apply This Art",
-                        font=ctk.CTkFont(size=11, weight="bold"),
-                        height=26,
+                        font=ctk.CTkFont(size=MODAL_FONT, weight="bold"),
+                        height=MIN_TOUCH_TARGET,
                         fg_color=COLOR_PRIMARY_BLUE,
                         hover_color=COLOR_PRIMARY_HOVER,
                         command=lambda u=asset_data["url"], t=curr_type: _apply_selected_asset(u, t),
@@ -815,5 +844,10 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     modal._card_widgets = modal_card_widgets
     modal._animation_timers = active_animation_timers
     modal._fetch_generation = fetch_generation
+    modal._focus_state = modal_focus_state
+    modal._grid_state = grid_state
+    modal._empty_state = empty_state
+    modal._body = body
+    modal._btn_local_file = btn_local_file
 
     return modal

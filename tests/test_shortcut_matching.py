@@ -480,6 +480,8 @@ def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
     register.assert_not_called()
     assert path.read_bytes() == before
     assert "Nothing changed" in modal._lbl_matched_meta.cget("text")
+    # Window focus belongs to the window manager (Xvfb has none); the app counts as focused.
+    gui_app._app_focused = True
 
     with patch.object(gui_app.non_steam_manager, "register_non_steam_game", return_value=(True, "ok", 1)) as register, \
          patch.object(gui_app, "refresh_data"):

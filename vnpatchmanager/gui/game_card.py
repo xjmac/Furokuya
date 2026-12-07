@@ -17,6 +17,7 @@ from .constants import (
 )
 from .mixin_host import MixinHost
 from .status import show_backup_mark, status_color, status_word
+from .touch import bind_tap_recursive
 from .theme import COLOR_ELEVATION_2, COLOR_STATUS_BACKUP
 
 logger = logging.getLogger(__name__)
@@ -156,12 +157,11 @@ class GameCardMixin(MixinHost):
         def _open(event=None, aid=app_id, data=game_data):
             self.open_game_detail(aid, data)
 
-        def _bind(widget):
-            widget.bind("<Button-1>", _open)
-            for child in widget.winfo_children():
-                _bind(child)
-
-        _bind(card)
+        bind_tap_recursive(
+            card,
+            lambda aid=app_id, data=game_data: self.open_game_detail(aid, data),
+            getattr(self.scrollable_games, "_parent_canvas", None),
+        )
         return {
             "card": card,
             "app_id": app_id,
