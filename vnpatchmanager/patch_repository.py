@@ -390,21 +390,48 @@ class PatchRepository:
             logger.error("SMB mode requires 'smbprotocol' package. Install with: pip install smbprotocol")
             return
 
-        server = self.cm.config.get("smb_server")
-        share = self.cm.config.get("smb_share")
-        subpath = self.cm.config.get("smb_path")
-        username = self.cm.config.get("smb_username")
-        password = self.cm.config.get("smb_password")
-
-        if not server or not share:
+        config = self.cm.config
+        if not config.get("smb_server") or not config.get("smb_share"):
             return
 
         try:
-            smbclient.register_session(server, username=username, password=password)
-            base_unc = rf"\\{server}\{share}\{subpath.strip('/')}"
+            register_smb_session(config)
+            base_unc = smb_base_unc(config)
             self._walk_patches(_SmbPatchSource(), base_unc)
         except Exception as exc:
-            logger.error(f"SMB Connection Error: {exc}")
+            logger.error("SMB Connection Error: %s", redact_secret(exc, config.get("smb_password")))
+
+
+def redact_secret(value, secret) -> str:
+    """Text of ``value`` with the secret removed, for log lines and messages."""
+    text = str(value)
+    if isinstance(secret, str) and secret:
+        text = text.replace(secret, "***")
+    return text
+
+
+def smb_base_unc(config) -> str:
+    """UNC path of the configured SMB patch folder.
+
+    An unset ``smb_path`` means the share root. Forward and back slashes both
+    separate folders, so ``Patches/VN`` and ``Patches\\VN`` give the same path.
+    """
+    server = config.get("smb_server")
+    share = config.get("smb_share")
+    subpath = config.get("smb_path")
+    parts = [part for part in str(subpath or "").replace("\\", "/").split("/") if part]
+    return "\\".join([rf"\\{server}\{share}", *parts])
+
+
+def register_smb_session(config) -> None:
+    """Open the SMB session from the config. The caller must handle errors."""
+    if smbclient is None:
+        raise RuntimeError("SMB mode requires the 'smbprotocol' package")
+    smbclient.register_session(
+        config.get("smb_server"),
+        username=config.get("smb_username"),
+        password=config.get("smb_password"),
+    )
 
 
 class _LocalPatchSource:

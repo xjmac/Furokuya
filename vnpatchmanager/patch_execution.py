@@ -570,8 +570,17 @@ class PatchExecutionEngine:
             return True
 
         # 2. Check via patch_data actions if available
-        if patch_data and isinstance(patch_data, dict):
-            patch_src_dir = Path(patch_data.get("patch_source_dir", ""))
+        # An empty source would become the working directory, and a UNC path
+        # never exists locally. Both mean the source is unknown, so the
+        # installed-file guess below would be unreliable: skip it.
+        raw_source_dir = patch_data.get("patch_source_dir") if isinstance(patch_data, dict) else None
+        source_known = (
+            isinstance(raw_source_dir, str)
+            and bool(raw_source_dir.strip())
+            and not raw_source_dir.strip().startswith(("\\\\", "//"))
+        )
+        if patch_data and isinstance(patch_data, dict) and source_known:
+            patch_src_dir = Path(str(raw_source_dir))
             actions = patch_data.get("actions", [])
             for action in actions:
                 atype = action.get("type")
@@ -1545,6 +1554,17 @@ class PatchExecutionEngine:
 
             if mode == 'smb':
                 import smbclient.shutil
+                from .patch_repository import redact_secret, register_smb_session
+                smb_config = config_manager.config
+                if smb_config.get('smb_server') and smb_config.get('smb_share'):
+                    # Do not rely on a session an earlier scan may have opened.
+                    try:
+                        register_smb_session(smb_config)
+                    except Exception as exc:
+                        raise PatchExtractionError(
+                            "Could not connect to the SMB share: "
+                            + redact_secret(exc, smb_config.get('smb_password'))
+                        ) from None
                 # Copy contents from the SMB share to our local temp directory
                 for item in smbclient.listdir(source_dir):
                     src_item = rf"{source_dir}\{item}"
@@ -1773,7 +1793,9 @@ class PatchExecutionEngine:
                 install_dir,
                 app_id,
                 game_data['name'],
-                patch_source_dir=source_dir,
+                # The local working copy, so collision checks also work for SMB
+                # sources (the UNC path does not exist on this machine).
+                patch_source_dir=working_source,
                 log_callback=log_callback,
             )
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
