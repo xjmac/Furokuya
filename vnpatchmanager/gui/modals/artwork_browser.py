@@ -5,6 +5,7 @@ Interactive artwork browser modal dialog for selecting SteamGridDB and VNDB visu
 import io
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from PIL import Image, ImageSequence
@@ -42,6 +43,23 @@ from .. import dialogs
 logger = logging.getLogger(__name__)
 
 IMAGE_PATTERNS = ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp")
+
+# Preview downloads run on a small pool (the Deck's Wi-Fi and CPU are limited).
+DOWNLOAD_POOL_SIZE = 3
+# Frames decoded for the one focused animated card.
+MAX_ANIMATION_FRAMES = 120
+
+
+def _thumb_size(asset_type: str) -> tuple:
+    if asset_type == "capsule":
+        return (180, 270)
+    if asset_type == "hero":
+        return (240, 78)
+    if asset_type == "logo":
+        return (200, 112)
+    if asset_type == "icon":
+        return (80, 80)
+    return (230, 108)
 
 
 def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
@@ -175,6 +193,103 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     # Bumped on every tab or toggle change; a slower earlier fetch sees a
     # different number and drops its result instead of filling the new grid.
     fetch_generation = {"n": 0}
+    # Static previews per (tab, nsfw, animated): going back to a tab already
+    # loaded in this browser costs no network.
+    tab_cache: dict = {}
+    # Only the focused card animates. ``token`` invalidates a running or
+    # still-downloading animation when focus moves; ``idx`` is the card shown.
+    anim_state: dict = {"token": 0, "idx": None}
+    full_frames_cache: dict = {}
+
+    def _stop_card_animation():
+        anim_state["token"] += 1
+        prev = anim_state["idx"]
+        anim_state["idx"] = None
+        _cancel_animations()
+        if prev is not None and prev < len(modal_card_widgets):
+            entry = modal_card_widgets[prev]
+            try:
+                if entry["label"].winfo_exists():
+                    entry["label"].configure(image=entry["static"])
+            except Exception:
+                pass
+
+    def _load_full_frames(url, size, mode):
+        """Decode every frame of the full animated asset (focused card only)."""
+        if url in full_frames_cache:
+            return full_frames_cache[url]
+        raw = app.steamgriddb_client.download_image_bytes(url, timeout=7)
+        if not raw:
+            raw = app.cover_manager.download_image_bytes(url, timeout=7)
+        if not raw:
+            return None
+        pil_raw = Image.open(io.BytesIO(raw))
+        frames, durations = [], []
+        for frame in ImageSequence.Iterator(pil_raw):
+            if len(frames) >= MAX_ANIMATION_FRAMES:
+                break
+            res = frame.convert(mode).resize(size, Image.Resampling.BICUBIC)
+            frames.append(ctk.CTkImage(light_image=res, dark_image=res, size=size))
+            durations.append(max(frame.info.get("duration", 100), 30))
+        result = (frames, durations) if len(frames) > 1 else None
+        # Keep at most one decoded animation; the next focus replaces it.
+        full_frames_cache.clear()
+        full_frames_cache[url] = result
+        return result
+
+    def _sync_card_animation():
+        """Animate the focused card (if animated art is on); stop everything else."""
+        if not modal.winfo_exists():
+            return
+        idx = modal_focus_state["card_idx"] if modal_focus_state["zone"] == "GRID" else None
+        if idx is not None and not (0 <= idx < len(modal_card_widgets)):
+            idx = None
+        if idx is not None:
+            entry = modal_card_widgets[idx]
+            if not (entry["animated"] and switch_modal_animated.get()):
+                idx = None
+        if idx == anim_state["idx"]:
+            return
+        _stop_card_animation()
+        if idx is None:
+            return
+        anim_state["idx"] = idx
+        token = anim_state["token"]
+        entry = modal_card_widgets[idx]
+
+        def _download():
+            try:
+                loaded = _load_full_frames(entry["url"], entry["size"], entry["mode"])
+            except Exception as ex:
+                logger.warning("Could not load animation %s: %s", entry["url"], ex)
+                return
+            if not loaded:
+                return
+            frames, durations = loaded
+
+            def _start():
+                if token != anim_state["token"]:
+                    return
+                label = entry["label"]
+
+                def _step(frame_i=0):
+                    if token != anim_state["token"]:
+                        return
+                    try:
+                        if label.winfo_exists():
+                            label.configure(image=frames[frame_i])
+                            nxt = (frame_i + 1) % len(frames)
+                            active_animation_timers[str(label)] = modal.after(
+                                durations[frame_i], lambda: _step(nxt)
+                            )
+                    except Exception:
+                        pass
+
+                _step(0)
+
+            app.run_on_main_thread(_start)
+
+        threading.Thread(target=_download, daemon=True).start()
 
     modal_focus_state = {
         "zone": "GRID",
@@ -242,6 +357,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 else:
                     card.configure(border_color=COLOR_SURFACE_BORDER, border_width=1, fg_color="#121212")
                     btn.configure(fg_color=COLOR_SURFACE_BORDER, hover_color="#3f3f46")
+        _sync_card_animation()
 
     def _handle_modal_controller(action: str):
         num_cards = len(modal_card_widgets)
@@ -417,6 +533,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
     def _close_modal():
         app.pop_modal_controller_handler(_handle_modal_controller)
+        anim_state["token"] += 1
         _cancel_animations()
         modal.destroy()
         app._apply_focus_visuals()
@@ -509,7 +626,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             lbl_modal_status.configure(text=f"❌ Error loading local file: {e}", text_color="#ff4444")
 
     def _fetch_and_render_assets():
-        _cancel_animations()
+        _stop_card_animation()
         fetch_generation["n"] += 1
         generation = fetch_generation["n"]
         for widget in scroll_grid.winfo_children():
@@ -523,7 +640,9 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         is_animated = bool(switch_modal_animated.get())
         lbl_modal_status.configure(text=f"Fetching {curr_type} artwork...", text_color=COLOR_TEXT_MUTED)
 
-        def _worker():
+        cache_key = (curr_type, is_nsfw, is_animated)
+
+        def _collect():
             found_assets = []
 
             # 1. Check SteamGridDB if API key present
@@ -550,60 +669,41 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             )
             found_assets.extend(fallbacks)
 
-            rendered_cards = []
-            for item in found_assets[:36]:
-                is_item_anim = bool(item.get("is_animated") or item.get("types") == "animated")
-                if is_animated and is_item_anim and item.get("url"):
-                    t_url = item["url"]
-                else:
-                    t_url = item.get("thumb") or item.get("url")
+            thumb_size = _thumb_size(curr_type)
 
+            def _load_preview(item):
+                """Static preview from the small thumbnail only (never the full animated asset)."""
+                if generation != fetch_generation["n"]:
+                    return None
+                is_item_anim = bool(item.get("is_animated") or item.get("types") == "animated")
+                t_url = item.get("thumb") or item.get("url")
                 try:
                     raw_bytes = app.steamgriddb_client.download_image_bytes(t_url, timeout=7)
                     if not raw_bytes:
                         raw_bytes = app.cover_manager.download_image_bytes(t_url, timeout=7)
-
-                    if raw_bytes:
-                        pil_raw = Image.open(io.BytesIO(raw_bytes))
-                        if curr_type == "capsule":
-                            thumb_size = (180, 270)
-                        elif curr_type == "hero":
-                            thumb_size = (240, 78)
-                        elif curr_type == "logo":
-                            thumb_size = (200, 112)
-                        elif curr_type == "icon":
-                            thumb_size = (80, 80)
-                        else:
-                            thumb_size = (230, 108)
-
-                        n_frames = getattr(pil_raw, "n_frames", 1)
-                        frame_ctk_images = []
-                        frame_durations = []
-
-                        if n_frames > 1 and is_animated:
-                            for frame in ImageSequence.Iterator(pil_raw):
-                                if curr_type == "logo":
-                                    f_res = frame.convert("RGBA").resize(thumb_size, Image.Resampling.BICUBIC)
-                                else:
-                                    f_res = frame.convert("RGB").resize(thumb_size, Image.Resampling.BICUBIC)
-                                f_ctk = ctk.CTkImage(light_image=f_res, dark_image=f_res, size=thumb_size)
-                                frame_ctk_images.append(f_ctk)
-                                duration = frame.info.get("duration", 100)
-                                frame_durations.append(max(duration, 30))
-                            item["is_animated"] = True
-                        else:
-                            if curr_type == "logo":
-                                pil_resized = pil_raw.convert("RGBA").resize(thumb_size, Image.Resampling.BICUBIC)
-                            else:
-                                pil_resized = pil_raw.convert("RGB").resize(thumb_size, Image.Resampling.BICUBIC)
-                            f_ctk = ctk.CTkImage(light_image=pil_resized, dark_image=pil_resized, size=thumb_size)
-                            frame_ctk_images.append(f_ctk)
-                            frame_durations.append(1000)
-                            item["is_animated"] = False
-
-                        rendered_cards.append((item, frame_ctk_images, frame_durations))
+                    if not raw_bytes:
+                        return None
+                    pil_raw = Image.open(io.BytesIO(raw_bytes))
+                    mode = "RGBA" if curr_type == "logo" else "RGB"
+                    pil_resized = pil_raw.convert(mode).resize(thumb_size, Image.Resampling.BICUBIC)
+                    f_ctk = ctk.CTkImage(light_image=pil_resized, dark_image=pil_resized, size=thumb_size)
+                    item["is_animated"] = is_item_anim
+                    return (item, [f_ctk], [1000])
                 except Exception as ex:
                     logger.warning(f"Error loading thumb from {t_url}: {ex}")
+                    return None
+
+            with ThreadPoolExecutor(max_workers=DOWNLOAD_POOL_SIZE) as pool:
+                loaded = list(pool.map(_load_preview, found_assets[:36]))
+            rendered_cards = [entry for entry in loaded if entry is not None]
+            if generation == fetch_generation["n"] and rendered_cards:
+                tab_cache[cache_key] = rendered_cards
+            return rendered_cards
+
+        def _worker():
+            rendered_cards = tab_cache.get(cache_key)
+            if rendered_cards is None:
+                rendered_cards = _collect()
 
             def _populate():
                 if generation != fetch_generation["n"]:
@@ -657,20 +757,6 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     lbl_img = ctk.CTkLabel(card, text="", image=frames[0])
                     lbl_img.pack(padx=8, pady=(8, 4))
 
-                    if len(frames) > 1:
-                        def _make_cycle(w=lbl_img, f_list=frames, d_list=durations):
-                            def _step(frame_i=0):
-                                try:
-                                    if w.winfo_exists():
-                                        w.configure(image=f_list[frame_i])
-                                        next_i = (frame_i + 1) % len(f_list)
-                                        tid = modal.after(d_list[frame_i], lambda: _step(next_i))
-                                        active_animation_timers[str(w)] = tid
-                                except Exception:
-                                    pass
-                            _step(0)
-                        _make_cycle()
-
                     badge = " ✨ ANIMATED" if asset_data.get("is_animated") else ""
                     source_text = f"{asset_data.get('source', 'Community')} • {asset_data.get('author', 'Artist')}{badge}"
                     text_color = "#c084fc" if asset_data.get("is_animated") else "#71717a"
@@ -689,7 +775,18 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     )
                     btn_pick.pack(fill="x", padx=8, pady=(0, 8))
 
-                    modal_card_widgets.append({"card": card, "btn": btn_pick, "url": asset_data["url"]})
+                    modal_card_widgets.append(
+                        {
+                            "card": card,
+                            "btn": btn_pick,
+                            "url": asset_data["url"],
+                            "label": lbl_img,
+                            "static": frames[0],
+                            "animated": bool(asset_data.get("is_animated")),
+                            "size": _thumb_size(curr_type),
+                            "mode": "RGBA" if curr_type == "logo" else "RGB",
+                        }
+                    )
 
                 lbl_modal_status.configure(
                     text=f"Found {len(rendered_cards)} artwork choices. Click 'Apply This Art' or press (A) to select.",

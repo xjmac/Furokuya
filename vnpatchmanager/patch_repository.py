@@ -14,6 +14,12 @@ from .utils import extract_part_numbers, find_database_file as _find_db
 
 logger = logging.getLogger(__name__)
 
+# A scan waits only this long (seconds) to reach the NAS, instead of
+# smbprotocol's own default of about a minute.
+SMB_CONNECT_TIMEOUT = 4
+# After a failed connect the next scans skip the NAS for this long.
+SMB_OFFLINE_RETRY_SECONDS = 120.0
+
 try:
     import smbclient
 except ImportError:
@@ -38,6 +44,11 @@ class PatchRepository:
         self._title_map: Optional[Dict[str, tuple[str, str]]] = None
         self._blank_local_logged = False
         self._scan_config: Optional[Dict[str, object]] = None
+        # True when the last scan could not reach the SMB share; the previous
+        # patch map was kept. ``_smb_offline_mark`` remembers (time, login) so
+        # scans in the next SMB_OFFLINE_RETRY_SECONDS skip the connect wait.
+        self.smb_offline = False
+        self._smb_offline_mark: Optional[tuple] = None
 
     ROMAN_NUMERAL_MAP = {
         "x": "10", "ix": "9", "viii": "8", "vii": "7", "vi": "6",
@@ -191,6 +202,7 @@ class PatchRepository:
             # Rebuild it per scan so a long-lived daemon does not match against
             # a stale library.
             self._title_map = None
+            self.smb_offline = False
             building: Dict[str, PatchData] = {}
             self._building_patches = building
             # One locked copy for the whole scan, so a Settings save on the main
@@ -206,7 +218,9 @@ class PatchRepository:
             finally:
                 self._building_patches = None
                 self._scan_config = None
-            self.available_patches = building
+            if not self.smb_offline:
+                # An unreachable share keeps the last known patch map.
+                self.available_patches = building
 
     def _extract_readme_candidates(self, files: list[str], read_func) -> list[str]:
         """
@@ -406,9 +420,25 @@ class PatchRepository:
         if not config.get("smb_server") or not config.get("smb_share"):
             return
 
+        login = (
+            config.get("smb_server"),
+            config.get("smb_share"),
+            config.get("smb_username"),
+            config.get("smb_password"),
+        )
+        offline = self._smb_offline_mark
+        if offline is not None and offline[1] == login and time.monotonic() - offline[0] < SMB_OFFLINE_RETRY_SECONDS:
+            # The share was unreachable a moment ago: no new connect wait.
+            logger.info("SMB share was unreachable recently; skipping the patch scan")
+            self.smb_offline = True
+            return
+
         source = _SmbPatchSource()
+        connected = False
         try:
-            with smb_session(config):
+            with smb_session(config, connect_timeout=SMB_CONNECT_TIMEOUT):
+                connected = True
+                self._smb_offline_mark = None
                 base_unc = smb_base_unc(config)
                 self._walk_patches(source, base_unc)
                 if source.list_errors:
@@ -417,6 +447,9 @@ class PatchRepository:
                     mark_smb_session_failed(config.get("smb_server"))
         except Exception as exc:
             logger.error("SMB Connection Error: %s", redact_secret(exc, config.get("smb_password")))
+            if not connected:
+                self._smb_offline_mark = (time.monotonic(), login)
+                self.smb_offline = True
 
 
 def redact_secret(value, secret) -> str:
@@ -495,11 +528,12 @@ def _reset_smb_connections(reason: str) -> bool:
             _smb_in_use -= 1
 
 
-def register_smb_session(config) -> None:
+def register_smb_session(config, connect_timeout: Optional[float] = None) -> None:
     """Open the SMB session from the config. The caller must handle errors.
 
     The connection pool is reset first when the last call to this server
     failed or was more than ``SMB_IDLE_RESET_SECONDS`` ago (suspend included).
+    ``connect_timeout`` (seconds) replaces smbprotocol's long default wait.
     """
     if smbclient is None:
         raise RuntimeError("SMB mode requires the 'smbprotocol' package")
@@ -516,11 +550,13 @@ def register_smb_session(config) -> None:
     if reason and _reset_smb_connections(reason):
         with _smb_state_lock:
             _smb_failed.discard(server)
+    extra = {} if connect_timeout is None else {"connection_timeout": connect_timeout}
     try:
         smbclient.register_session(
             config.get("smb_server"),
             username=config.get("smb_username"),
             password=config.get("smb_password"),
+            **extra,
         )
     except Exception:
         mark_smb_session_failed(server)
@@ -530,12 +566,12 @@ def register_smb_session(config) -> None:
 
 
 @contextlib.contextmanager
-def smb_session(config) -> Iterator[None]:
+def smb_session(config, connect_timeout: Optional[float] = None) -> Iterator[None]:
     """Open the session, keep the pool from being reset while in use, and
     record a failure (or the time of the last use) when the block ends."""
     global _smb_in_use
     server = str(config.get("smb_server") or "")
-    register_smb_session(config)
+    register_smb_session(config, connect_timeout=connect_timeout)
     with _smb_state_lock:
         _smb_in_use += 1
     ok = False

@@ -337,11 +337,17 @@ class GamesTabMixin(MixinHost):
                 pass
         self._search_debounce_job = self.after(60, self._apply_filters_and_render)
 
-    def _populate_game_list(self, supported_games: Dict[str, LibraryGame]):
-        """Stores a scan result and renders it."""
+    def _populate_game_list(self, supported_games: Dict[str, LibraryGame], final: bool = True):
+        """Stores a scan result and renders it.
+
+        ``final=False`` is the saved library shown before the network checks
+        finish: the scan is not over, so game actions stay as they are.
+        """
         self._all_supported_games = supported_games
         self._hide_empty_folder()
         self._apply_filters_and_render()
+        if not final:
+            return
         finished = getattr(self, "_rescan_finished", None)
         if finished is not None:
             # Rebuilds an open game page from the new state and unblocks game actions.

@@ -81,6 +81,24 @@ class VNDBScanner:
 
     SCHEMA_VERSION = 3
 
+    # Seconds to wait for a connection before giving up (the read timeout stays
+    # longer), and how long later queries skip the network after one failed.
+    CONNECT_TIMEOUT = 3
+    OFFLINE_RETRY_SECONDS = 120.0
+    _offline_at: Optional[float] = None
+
+    def _mark_offline(self) -> None:
+        self._offline_at = time.monotonic()
+
+    def is_offline(self) -> bool:
+        """True while VNDB was unreachable a moment ago (queries are skipped)."""
+        if self._offline_at is None:
+            return False
+        if time.monotonic() - self._offline_at < self.OFFLINE_RETRY_SECONDS:
+            return True
+        self._offline_at = None
+        return False
+
     def _entry_expired(self, entry: dict) -> bool:
         """True when a cached answer is older than its time to live.
 
@@ -338,12 +356,17 @@ class VNDBScanner:
             # Already synced within the last 24 hours; make 0 network requests
             return False
 
+        if self.is_offline():
+            return False
+
         try:
             url = self.SNAPSHOT_URL
             params = {"sql": VNDB_SNAPSHOT_SQL, "export": "json"}
             headers = {"User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"}
 
-            response = self._session.get(url, params=params, headers=headers, timeout=timeout_sec)
+            response = self._session.get(
+                url, params=params, headers=headers, timeout=(min(self.CONNECT_TIMEOUT, timeout_sec), timeout_sec)
+            )
             response.raise_for_status()
             raw_data = response.json()
 
@@ -436,6 +459,8 @@ class VNDBScanner:
             self._save_cache()
             return True
         except Exception as e:
+            if isinstance(e, requests.exceptions.ConnectionError):
+                self._mark_offline()
             logger.error(f"Error syncing VNDB snapshot: {e}")
             return False
 
@@ -466,6 +491,8 @@ class VNDBScanner:
 
     def _post_query(self, payload: dict, max_retries: int = 3) -> Optional[dict]:
         """Sends a JSON POST query to the VNDB Kana API with rate-limiting backoff."""
+        if self.is_offline():
+            return None
         for attempt in range(max_retries):
             try:
                 time.sleep(0.35)
@@ -473,7 +500,7 @@ class VNDBScanner:
                     "Content-Type": "application/json",
                     "User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"
                 }
-                response = self._session.post(self.API_URL, json=payload, headers=headers, timeout=8)
+                response = self._session.post(self.API_URL, json=payload, headers=headers, timeout=(self.CONNECT_TIMEOUT, 8))
                 if response.status_code == 429:
                     wait_seconds = 2 ** (attempt + 1)
                     time.sleep(wait_seconds)
@@ -482,6 +509,10 @@ class VNDBScanner:
                 return response.json()
             except requests.exceptions.HTTPError as e:
                 logger.error(f"VNDB API HTTP Error: {e}")
+                break
+            except requests.exceptions.ConnectionError as e:
+                self._mark_offline()
+                logger.error(f"VNDB API Request failed: {e}")
                 break
             except Exception as e:
                 logger.error(f"VNDB API Request failed: {e}")

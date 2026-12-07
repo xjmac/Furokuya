@@ -663,6 +663,17 @@ class VNPatchManagerApp(
                 owned_games = self.steam_scanner.get_owned_games()
                 all_games = {**owned_games, **installed_games}
 
+                # 1b. First scan of this session: show the saved library (cached
+                # VNDB data and whatever patch map exists) before any network wait.
+                if not self._all_supported_games:
+                    try:
+                        saved = self._build_supported_games({k: dict(v) for k, v in all_games.items()})
+                    except Exception as exc:
+                        logger.warning("Could not build the saved library view: %s", exc, exc_info=True)
+                        saved = {}
+                    if saved:
+                        self.run_on_main_thread(lambda s=saved: self._show_saved_library(s))
+
                 # 2. Refresh Patch Definitions from Local or SMB
                 self.repo.refresh_patches()
 
@@ -678,54 +689,18 @@ class VNPatchManagerApp(
                     self.vndb_scanner.check_app_ids(uncached_ids)
 
                 # 4. Same short list as VNPMService.scan_games.
-                supported: Dict[str, LibraryGame] = {}
-                for app_id, game_data in all_games.items():
-                    app_key = str(app_id)
-                    if not app_key or app_key == "0":
-                        continue
-                    is_non_steam = game_data.get("is_non_steam", False)
-                    if not is_non_steam:
-                        game_data.setdefault("steam_app_id", app_key)
-                    game_path = Path(game_data["path"]) if game_data.get("path") else None
-                    if is_non_steam:
-                        game_data["is_installed"] = bool(game_path and game_path.exists())
+                supported = self._build_supported_games(all_games)
 
-                    vn_info = self.service._vn_info_for(app_key)
-                    patch_info = self.repo.available_patches.get(app_key)
-                    if not self.service._include_in_library(game_data, vn_info, patch_info):
-                        continue
+                # Show the final library now; cover downloads below fill in
+                # the art card by card instead of delaying the list.
+                self.run_on_main_thread(lambda: self._populate_game_list(supported))
+                if self._is_offline():
+                    self.run_on_main_thread(self._show_offline_note)
 
-                    display_vn = cast(VNInfo, vn_info)
-                    if is_non_steam and game_data.get("name"):
-                        matched_meta = self.non_steam_manager.match_vn_metadata(game_data["name"])
-                        if matched_meta.get("vndb_id"):
-                            matched_aid = str(matched_meta.get("matched_app_id") or "")
-                            matched_info = self.service._vn_info_for(matched_aid) if matched_aid else {}
-                            if matched_info:
-                                display_vn = cast(VNInfo, dict(matched_info))
-
-                    game_data["vndb"] = display_vn
-
-                    cur_name = game_data.get("name", "")
-                    if not cur_name or str(cur_name).startswith("Steam App #"):
-                        steam_title = display_vn.get("steam_title")
-                        vn_title = display_vn.get("vn_title")
-                        patch_name = patch_info.get("game_name") if patch_info else None
-                        if steam_title:
-                            game_data["name"] = steam_title
-                        elif vn_title:
-                            game_data["name"] = vn_title
-                        elif patch_name:
-                            game_data["name"] = patch_name
-
-                    supported[app_id] = cast(LibraryGame, game_data)
-
-                # Pre-compute status & search index for each supported game in background
-                for aid, gdata in supported.items():
-                    gdata["status_info"] = self._compute_status_info(aid, gdata)
-
-                # Pre-fetch cover arts
+                # Pre-fetch cover arts (skipped while the network is known to be down)
                 for app_id, gdata in supported.items():
+                    if self.vndb_scanner.is_offline() is True:
+                        break
                     try:
                         is_new = self.cover_manager.download_cover(app_id, game_data=cast(dict, gdata))
                         if is_new:
@@ -734,8 +709,6 @@ class VNPatchManagerApp(
                             self.cover_manager.download_hero(app_id, game_data=cast(dict, gdata))
                     except Exception as exc:
                         logger.warning("Cover prefetch failed for app %s: %s", app_id, exc, exc_info=True)
-
-                self.run_on_main_thread(lambda: self._populate_game_list(supported))
 
             except Exception as e:
                 err_msg = str(e)
@@ -750,6 +723,75 @@ class VNPatchManagerApp(
 
         self._scan_running = True
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _build_supported_games(self, all_games: Dict[str, Any]) -> Dict[str, LibraryGame]:
+        """Same short list as VNPMService.scan_games, with status info computed."""
+        supported: Dict[str, LibraryGame] = {}
+        for app_id, game_data in all_games.items():
+            app_key = str(app_id)
+            if not app_key or app_key == "0":
+                continue
+            is_non_steam = game_data.get("is_non_steam", False)
+            if not is_non_steam:
+                game_data.setdefault("steam_app_id", app_key)
+            game_path = Path(game_data["path"]) if game_data.get("path") else None
+            if is_non_steam:
+                game_data["is_installed"] = bool(game_path and game_path.exists())
+
+            vn_info = self.service._vn_info_for(app_key)
+            patch_info = self.repo.available_patches.get(app_key)
+            if not self.service._include_in_library(game_data, vn_info, patch_info):
+                continue
+
+            display_vn = cast(VNInfo, vn_info)
+            if is_non_steam and game_data.get("name"):
+                matched_meta = self.non_steam_manager.match_vn_metadata(game_data["name"])
+                if matched_meta.get("vndb_id"):
+                    matched_aid = str(matched_meta.get("matched_app_id") or "")
+                    matched_info = self.service._vn_info_for(matched_aid) if matched_aid else {}
+                    if matched_info:
+                        display_vn = cast(VNInfo, dict(matched_info))
+
+            game_data["vndb"] = display_vn
+
+            cur_name = game_data.get("name", "")
+            if not cur_name or str(cur_name).startswith("Steam App #"):
+                steam_title = display_vn.get("steam_title")
+                vn_title = display_vn.get("vn_title")
+                patch_name = patch_info.get("game_name") if patch_info else None
+                if steam_title:
+                    game_data["name"] = steam_title
+                elif vn_title:
+                    game_data["name"] = vn_title
+                elif patch_name:
+                    game_data["name"] = patch_name
+
+            supported[app_id] = cast(LibraryGame, game_data)
+
+        # Pre-compute status & search index for each supported game in background
+        for aid, gdata in supported.items():
+            gdata["status_info"] = self._compute_status_info(aid, gdata)
+        return supported
+
+    def _show_saved_library(self, saved: Dict[str, LibraryGame]) -> None:
+        """Main thread: draw the saved library while the network scan is still running."""
+        if self._all_supported_games:
+            return
+        self._populate_game_list(saved, final=False)
+        self.lbl_status.configure(
+            text="Showing the saved library while the patch share and VNDB are checked...", text_color="gray"
+        )
+
+    def _is_offline(self) -> bool:
+        return getattr(self.repo, "smb_offline", False) is True or self.vndb_scanner.is_offline() is True
+
+    def _show_offline_note(self) -> None:
+        """Main thread: say that the library comes from saved data."""
+        if self._is_offline():
+            self.lbl_status.configure(
+                text="Offline: showing saved data (patch share or VNDB not reachable).",
+                text_color=COLOR_STATUS_READY,
+            )
 
     def _scan_worker_done(self) -> None:
         """Main thread: the scan worker ended. Run one queued rescan, or unblock actions."""

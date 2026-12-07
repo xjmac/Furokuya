@@ -3,6 +3,7 @@ import json
 import logging
 from unittest.mock import patch, MagicMock
 from vnpatchmanager import PatchRepository, ConfigManager
+from vnpatchmanager.patch_repository import SMB_CONNECT_TIMEOUT
 
 
 def test_refresh_patches_dispatches(temp_config_dir):
@@ -116,7 +117,7 @@ def test_scan_smb_missing_server_or_share(temp_config_dir):
 def test_scan_smb_success(temp_config_dir):
     cm = ConfigManager()
     cm.config["mode"] = "smb"
-    cm.config["smb_server"] = "192.168.1.100"
+    cm.config["smb_server"] = "nas.example"
     cm.config["smb_share"] = "VNShare"
     cm.config["smb_path"] = "Patches/"
     cm.config["smb_username"] = "vnuser"
@@ -154,12 +155,14 @@ def test_scan_smb_success(temp_config_dir):
 
         repo.refresh_patches()
 
-        mock_reg.assert_called_once_with("192.168.1.100", username="vnuser", password="pass123")
+        mock_reg.assert_called_once_with(
+            "nas.example", username="vnuser", password="pass123", connection_timeout=SMB_CONNECT_TIMEOUT
+        )
         assert mock_list.called
         assert "900001" in repo.available_patches
         assert "900002" in repo.available_patches
         assert repo.available_patches["900001"]["title"] == "Synthetic VN Alpha SMB Patch"
-        assert repo.available_patches["900001"]["patch_source_dir"] == r"\\192.168.1.100\VNShare\Patches\SyntheticAlphaPatch"
+        assert repo.available_patches["900001"]["patch_source_dir"] == r"\\nas.example\VNShare\Patches\SyntheticAlphaPatch"
 
 
 def test_scan_smb_connection_error(temp_config_dir, caplog):
