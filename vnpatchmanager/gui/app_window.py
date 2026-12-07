@@ -34,7 +34,7 @@ from ..controller_manager import (
     ACTION_UP,
     GamepadControllerManager,
 )
-from ..cover_art_manager import CoverArtManager
+from ..cover_art_manager import DOWNLOAD_POOL_SIZE, CoverArtManager
 from ..ipc_service import BUILD_MISMATCH_ERROR_CODE, VNPMService
 from ..non_steam_manager import NonSteamManager
 from ..steamgriddb_client import SteamGridDBClient
@@ -252,8 +252,17 @@ class VNPatchManagerApp(
         warning = getattr(self.config_manager, "load_warning", None)
         if not warning:
             return
-        self.lbl_status.configure(text="Settings file was damaged. " + warning, text_color=COLOR_STATUS_RED)
-        dialogs.notify(self, "VNPM settings", warning, level="warning")
+        self.lbl_config_warning.configure(text="Settings file was damaged. " + warning)
+        self.config_banner.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+
+    def _dismiss_config_warning(self):
+        """Hide the banner and forget the warning (it returns only after a new quarantine)."""
+        dismiss = getattr(self.config_manager, "dismiss_load_warning", None)
+        if callable(dismiss):
+            dismiss()
+        else:
+            self.config_manager.load_warning = None
+        self.config_banner.grid_remove()
 
     def _setup_window_icon(self):
         """Sets high-resolution window titlebar and taskbar icon for Linux/Steam Deck."""
@@ -382,6 +391,22 @@ class VNPatchManagerApp(
         )
         self.progress_bar.grid(row=0, column=1, sticky="e")
         self.progress_bar.set(0)
+        # Non-blocking notice for a damaged settings file; hidden until needed.
+        self.config_banner = ctk.CTkFrame(self.status_row, fg_color=COLOR_ELEVATION_1, corner_radius=6)
+        self.config_banner.grid_columnconfigure(0, weight=1)
+        self.lbl_config_warning = ctk.CTkLabel(
+            self.config_banner,
+            text="",
+            font=ctk.CTkFont(size=13),
+            text_color=COLOR_STATUS_RED,
+            wraplength=900,
+            justify="left",
+        )
+        self.lbl_config_warning.grid(row=0, column=0, sticky="w", padx=10, pady=6)
+        self.btn_dismiss_config_warning = ctk.CTkButton(
+            self.config_banner, text="Dismiss", width=80, height=32, command=self._dismiss_config_warning
+        )
+        self.btn_dismiss_config_warning.grid(row=0, column=1, padx=(0, 8), pady=6)
 
         self.hint_bar = ctk.CTkFrame(self, fg_color=COLOR_ELEVATION_1, height=48, corner_radius=0)
         self.hint_bar.grid(row=4, column=0, sticky="ew")
@@ -728,17 +753,7 @@ class VNPatchManagerApp(
                     self.run_on_main_thread(self._show_offline_note)
 
                 # Pre-fetch cover arts (skipped while the network is known to be down)
-                for app_id, gdata in supported.items():
-                    if self.vndb_scanner.is_offline() is True:
-                        break
-                    try:
-                        is_new = self.cover_manager.download_cover(app_id, game_data=cast(dict, gdata))
-                        if is_new:
-                            self.run_on_main_thread(lambda aid=app_id: self._refresh_banner(aid))
-                        if hasattr(self.cover_manager, "download_hero"):
-                            self.cover_manager.download_hero(app_id, game_data=cast(dict, gdata))
-                    except Exception as exc:
-                        logger.warning("Cover prefetch failed for app %s: %s", app_id, exc, exc_info=True)
+                self._prefetch_covers(supported)
 
             except Exception as e:
                 err_msg = str(e)
@@ -754,6 +769,45 @@ class VNPatchManagerApp(
 
         self._scan_running = True
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _prefetch_covers(self, supported: Dict[str, LibraryGame]) -> None:
+        """Download missing covers and heroes on a small pool (not one game at a time)."""
+
+        def _fetch(item: Tuple[str, Any]) -> None:
+            app_id, gdata = item
+            if self.vndb_scanner.is_offline() is True:
+                return
+            try:
+                is_new = self.cover_manager.download_cover(app_id, game_data=cast(dict, gdata))
+                if is_new:
+                    self.run_on_main_thread(lambda aid=app_id: self._refresh_banner(aid))
+                if hasattr(self.cover_manager, "download_hero"):
+                    self.cover_manager.download_hero(app_id, game_data=cast(dict, gdata))
+            except Exception as exc:
+                logger.warning("Cover prefetch failed for app %s: %s", app_id, exc, exc_info=True)
+
+        if not supported:
+            return
+        pending: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+        for item in supported.items():
+            pending.put(item)
+
+        def _drain() -> None:
+            while True:
+                try:
+                    item = pending.get_nowait()
+                except queue.Empty:
+                    return
+                _fetch(item)
+
+        workers = [
+            threading.Thread(target=_drain, daemon=True)
+            for _ in range(min(DOWNLOAD_POOL_SIZE, len(supported)))
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
 
     def _build_supported_games(self, all_games: Dict[str, Any]) -> Dict[str, LibraryGame]:
         """Same short list as VNPMService.scan_games, with status info computed."""

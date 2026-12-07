@@ -2,6 +2,7 @@ import io
 import requests
 from collections import OrderedDict
 import logging
+import time
 from pathlib import Path
 from typing import Optional, Any
 from PIL import Image, ImageDraw, ImageOps
@@ -9,6 +10,9 @@ from .safe_write import atomic_write_bytes, bounded_backup
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
+
+# Art downloads (library cover prefetch, artwork browser previews) run on a pool this big.
+DOWNLOAD_POOL_SIZE = 3
 
 
 class _PerSizeLRU:
@@ -171,23 +175,31 @@ class CoverArtManager:
         patterns = (f"{app_id}p.jpg", f"{app_id}p.png") if portrait_only else (
             f"{app_id}p.jpg", f"{app_id}p.png", f"{app_id}.jpg", f"{app_id}.png", f"{app_id}_hero.jpg"
         )
-        for udir in userdata_dir.iterdir():
-            if udir.is_dir() and udir.name.isdigit():
-                grid_dir = udir / "config" / "grid"
-                if not grid_dir.exists():
-                    continue
+        # Only the active account's grid is read (same scope as grid writes).
+        for udir in self._active_user_dirs(steam_root):
+            grid_dir = udir / "config" / "grid"
+            if not grid_dir.exists():
+                continue
 
-                for pattern in patterns:
-                    cand = grid_dir / pattern
-                    if cand.exists() and cand.stat().st_size > 0:
-                        try:
-                            import shutil
-                            shutil.copy2(cand, cache_path)
-                            self.invalidate_memory_cache(str(app_id))
-                            return True
-                        except Exception as e:
-                            logger.warning(f"Error copying grid image {cand}: {e}")
+            for pattern in patterns:
+                cand = grid_dir / pattern
+                if cand.exists() and cand.stat().st_size > 0:
+                    try:
+                        import shutil
+                        shutil.copy2(cand, cache_path)
+                        self.invalidate_memory_cache(str(app_id))
+                        return True
+                    except Exception as e:
+                        logger.warning(f"Error copying grid image {cand}: {e}")
         return False
+
+    @staticmethod
+    def _active_user_dirs(steam_root: Path) -> list[Path]:
+        """``[userdata/<active account>]``, or ``[]`` when no account can be chosen."""
+        from .steam_paths import active_userdata_dir
+
+        user_dir = active_userdata_dir(Path(steam_root))
+        return [user_dir] if user_dir is not None else []
 
     def check_steam_library_hero(self, app_id: str, steam_root: Optional[Path] = None) -> bool:
         """Checks if landscape hero/header artwork already exists in Steam librarycache or userdata grid."""
@@ -222,11 +234,10 @@ class CoverArtManager:
         app_cache_dirs = [
             steam_root / "appcache" / "librarycache",
         ]
-        userdata_dir = steam_root / "userdata"
-        if userdata_dir.exists():
-            for udir in userdata_dir.iterdir():
-                if udir.is_dir() and udir.name.isdigit():
-                    app_cache_dirs.append(udir / "config" / "librarycache")
+        # Per-account folders: only the active account is read.
+        user_dirs = CoverArtManager._active_user_dirs(steam_root)
+        for udir in user_dirs:
+            app_cache_dirs.append(udir / "config" / "librarycache")
 
         for c_dir in app_cache_dirs:
             if not c_dir.exists():
@@ -256,36 +267,34 @@ class CoverArtManager:
                         logger.warning(f"Error copying librarycache flat hero {cand}: {e}")
 
         # 2. Search Steam userdata grid directories: {app_id}_hero.jpg, {app_id}.jpg (if landscape)
-        if userdata_dir.exists():
-            for udir in userdata_dir.iterdir():
-                if udir.is_dir() and udir.name.isdigit():
-                    grid_dir = udir / "config" / "grid"
-                    if not grid_dir.exists():
-                        continue
-                    # Prefer explicit hero files first
-                    for pat in (f"{app_id}_hero.jpg", f"{app_id}_hero.png"):
-                        cand = grid_dir / pat
-                        if cand.exists() and cand.stat().st_size > 0:
-                            try:
+        for udir in user_dirs:
+            grid_dir = udir / "config" / "grid"
+            if not grid_dir.exists():
+                continue
+            # Prefer explicit hero files first
+            for pat in (f"{app_id}_hero.jpg", f"{app_id}_hero.png"):
+                cand = grid_dir / pat
+                if cand.exists() and cand.stat().st_size > 0:
+                    try:
+                        import shutil
+                        shutil.copy2(cand, hero_cache_path)
+                        return True
+                    except Exception as e:
+                        logger.warning(f"Error copying grid hero {cand}: {e}")
+
+            # Wide header files in grid: {app_id}.jpg, {app_id}.png
+            for pat in (f"{app_id}.jpg", f"{app_id}.png", f"{app_id}_header.jpg"):
+                cand = grid_dir / pat
+                if cand.exists() and cand.stat().st_size > 0:
+                    try:
+                        with Image.open(cand) as im:
+                            w, h = im.size
+                            if w >= h:
                                 import shutil
                                 shutil.copy2(cand, hero_cache_path)
                                 return True
-                            except Exception as e:
-                                logger.warning(f"Error copying grid hero {cand}: {e}")
-
-                    # Wide header files in grid: {app_id}.jpg, {app_id}.png
-                    for pat in (f"{app_id}.jpg", f"{app_id}.png", f"{app_id}_header.jpg"):
-                        cand = grid_dir / pat
-                        if cand.exists() and cand.stat().st_size > 0:
-                            try:
-                                with Image.open(cand) as im:
-                                    w, h = im.size
-                                    if w >= h:
-                                        import shutil
-                                        shutil.copy2(cand, hero_cache_path)
-                                        return True
-                            except Exception:
-                                pass
+                    except Exception:
+                        pass
 
         return False
 
@@ -316,6 +325,40 @@ class CoverArtManager:
             logger.warning(f"Failed fetching VNDB cover for {vn_id or title}: {e}")
         return None
 
+    HEADER_ONLY_RETRY_SECONDS = 7 * 24 * 3600
+
+    def _header_only_marker(self, app_id: str) -> Path:
+        return self.cache_dir / f"{app_id}.header-only"
+
+    def _header_only_is_fresh(self, app_id: str) -> bool:
+        try:
+            age = time.time() - self._header_only_marker(str(app_id)).stat().st_mtime
+        except OSError:
+            return False
+        return 0 <= age < self.HEADER_ONLY_RETRY_SECONDS
+
+    def _store_cover(self, app_id: Any, data: bytes, header_only: bool = False) -> None:
+        """Write the cover cache file atomically and keep the header-only marker in step."""
+        atomic_write_bytes(self.get_cached_path(str(app_id)), data)
+        marker = self._header_only_marker(str(app_id))
+        try:
+            if header_only:
+                atomic_write_bytes(marker, b"")
+            else:
+                marker.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.debug("Could not update header-only marker for %s: %s", app_id, exc)
+        self.invalidate_memory_cache(str(app_id))
+
+    def _store_hero(self, app_id: Any, data: bytes) -> None:
+        """Write the hero cache file atomically and drop the "nothing found" marker."""
+        atomic_write_bytes(self.get_cached_hero_path(str(app_id)), data)
+        try:
+            (self.cache_dir / f"{app_id}.hero-miss").unlink(missing_ok=True)
+        except OSError:
+            pass
+        self.invalidate_memory_cache(str(app_id))
+
     def download_cover(
         self,
         app_id: str,
@@ -335,6 +378,9 @@ class CoverArtManager:
                 pass
             if not is_legacy_wide:
                 return True
+            if self._header_only_is_fresh(app_id):
+                # Only the wide header exists; do not repeat every download each scan.
+                return True
 
         # 1. Check local Steam userdata grid files (prioritizing portrait {app_id}p.jpg)
         if self.check_steam_grid(str(app_id), portrait_only=True):
@@ -353,9 +399,7 @@ class CoverArtManager:
             try:
                 resp = self._get(url, headers=headers, timeout=4)
                 if resp.status_code == 200 and len(resp.content) > 0:
-                    with open(cache_path, "wb") as f:
-                        f.write(resp.content)
-                    self.invalidate_memory_cache(str(app_id))
+                    self._store_cover(app_id, resp.content)
                     return True
             except Exception as e:
                 logger.warning(f"Failed downloading {url} for app {app_id}: {e}")
@@ -374,9 +418,7 @@ class CoverArtManager:
                     if assets and assets[0].get("url"):
                         sgdb_bytes = self.download_image_bytes(assets[0]["url"], timeout=8)
                         if sgdb_bytes and len(sgdb_bytes) > 0:
-                            with open(cache_path, "wb") as f:
-                                f.write(sgdb_bytes)
-                            self.invalidate_memory_cache(str(app_id))
+                            self._store_cover(app_id, sgdb_bytes)
                             if game_data and game_data.get("is_non_steam"):
                                 self.set_custom_artwork(str(app_id), cache_path)
                             return True
@@ -393,9 +435,7 @@ class CoverArtManager:
                 try:
                     resp = self._get(vndb_cover_url, headers=headers, timeout=6)
                     if resp.status_code == 200 and len(resp.content) > 0:
-                        with open(cache_path, "wb") as f:
-                            f.write(resp.content)
-                        self.invalidate_memory_cache(str(app_id))
+                        self._store_cover(app_id, resp.content)
                         if game_data.get("is_non_steam"):
                             self.set_custom_artwork(str(app_id), cache_path)
                         return True
@@ -414,9 +454,7 @@ class CoverArtManager:
                     try:
                         resp = self._get(m_url, headers=headers, timeout=4)
                         if resp.status_code == 200 and len(resp.content) > 0:
-                            with open(cache_path, "wb") as f:
-                                f.write(resp.content)
-                            self.invalidate_memory_cache(str(app_id))
+                            self._store_cover(app_id, resp.content)
                             if game_data.get("is_non_steam"):
                                 self.set_custom_artwork(str(app_id), cache_path)
                             return True
@@ -434,9 +472,7 @@ class CoverArtManager:
                 if img_url:
                     img_resp = self._get(img_url, headers=headers, timeout=4)
                     if img_resp.status_code == 200 and len(img_resp.content) > 0:
-                        with open(cache_path, "wb") as f:
-                            f.write(img_resp.content)
-                        self.invalidate_memory_cache(str(app_id))
+                        self._store_cover(app_id, img_resp.content)
                         return True
         except Exception as e:
             logger.warning(f"Failed fallback download for app {app_id}: {e}")
@@ -454,9 +490,8 @@ class CoverArtManager:
             try:
                 resp = self._get(h_url, headers=headers, timeout=4)
                 if resp.status_code == 200 and len(resp.content) > 0:
-                    with open(cache_path, "wb") as f:
-                        f.write(resp.content)
-                    self.invalidate_memory_cache(str(app_id))
+                    # Only a wide header exists: remember it so scans stop retrying.
+                    self._store_cover(app_id, resp.content, header_only=True)
                     return True
             except Exception:
                 pass
@@ -488,8 +523,16 @@ class CoverArtManager:
                 except Exception:
                     pass
 
+        miss = self.cache_dir / f"{app_id}.hero-miss"
+        try:
+            if 0 <= time.time() - miss.stat().st_mtime < self.HEADER_ONLY_RETRY_SECONDS:
+                return False
+        except OSError:
+            pass
+
         # 1. Check local Steam librarycache and grid
         if self.check_steam_library_hero(str(app_id)):
+            miss.unlink(missing_ok=True)
             return True
 
         headers = {"User-Agent": "Mozilla/5.0 (Linux; SteamDeck; VNPM)"}
@@ -505,9 +548,7 @@ class CoverArtManager:
             try:
                 resp = self._get(url, headers=headers, timeout=4)
                 if resp.status_code == 200 and len(resp.content) > 0:
-                    with open(hero_path, "wb") as f:
-                        f.write(resp.content)
-                    self.invalidate_memory_cache(str(app_id))
+                    self._store_hero(app_id, resp.content)
                     return True
             except Exception as e:
                 logger.debug(f"Failed downloading hero {url} for app {app_id}: {e}")
@@ -527,9 +568,7 @@ class CoverArtManager:
                         if assets and assets[0].get("url"):
                             sgdb_bytes = self.download_image_bytes(assets[0]["url"], timeout=8)
                             if sgdb_bytes and len(sgdb_bytes) > 0:
-                                with open(hero_path, "wb") as f:
-                                    f.write(sgdb_bytes)
-                                self.invalidate_memory_cache(str(app_id))
+                                self._store_hero(app_id, sgdb_bytes)
                                 return True
             except Exception as e:
                 logger.debug(f"SteamGridDB hero fetch error for {app_id}: {e}")
@@ -549,13 +588,16 @@ class CoverArtManager:
                     try:
                         resp = self._get(m_url, headers=headers, timeout=4)
                         if resp.status_code == 200 and len(resp.content) > 0:
-                            with open(hero_path, "wb") as f:
-                                f.write(resp.content)
-                            self.invalidate_memory_cache(str(app_id))
+                            self._store_hero(app_id, resp.content)
                             return True
                     except Exception:
                         pass
 
+        # Nothing found anywhere: remember it so each scan does not repeat every request.
+        try:
+            atomic_write_bytes(self.cache_dir / f"{app_id}.hero-miss", b"")
+        except OSError as exc:
+            logger.debug("Could not record hero miss for %s: %s", app_id, exc)
         return False
 
     def invalidate_memory_cache(self, app_id: Optional[str] = None):

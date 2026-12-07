@@ -425,17 +425,28 @@ def test_app_warns_about_damaged_config(temp_config_dir, monkeypatch):
     cfg_dir, cfg_file = temp_config_dir
     cfg_dir.mkdir(parents=True)
     cfg_file.write_text("{broken", encoding="utf-8")
-    warnings = []
+    dialogs_opened = []
     monkeypatch.setattr(
-        app_window_mod.dialogs, "notify", lambda app, title, body, **k: warnings.append((title, body))
+        app_window_mod.dialogs, "notify", lambda app, title, body, **k: dialogs_opened.append(title)
     )
     with patch.object(VNPatchManagerApp, "refresh_data"):
         app = VNPatchManagerApp()
     try:
         app.withdraw()
         assert app.config_manager.load_warning
+        assert not app.config_banner.winfo_ismapped() and not app.config_banner.grid_info()
         app._show_config_load_warning()
-        assert warnings and "default" in warnings[0][1].lower()
-        assert "settings" in app.lbl_status.cget("text").lower()
+        # A banner, not a modal.
+        assert dialogs_opened == []
+        assert app.config_banner.grid_info()
+        text = app.lbl_config_warning.cget("text").lower()
+        assert "settings" in text and "default" in text
+
+        app.btn_dismiss_config_warning.invoke()
+        assert app.config_manager.load_warning is None
+        assert not app.config_banner.grid_info()
+        # Stays dismissed: showing again does nothing.
+        app._show_config_load_warning()
+        assert not app.config_banner.grid_info()
     finally:
         app.destroy()

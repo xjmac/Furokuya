@@ -91,6 +91,12 @@ class ConfigManager:
         }
         self.load_config()
 
+    def dismiss_load_warning(self) -> bool:
+        """Forget the damaged-config message; True if there was one."""
+        had = bool(self.load_warning)
+        self.load_warning = None
+        return had
+
     def load_config(self) -> None:
         cfg_file = Path(_get_config_file())
         with self._lock:

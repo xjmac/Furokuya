@@ -11,6 +11,7 @@ from typing import Any
 from PIL import Image, ImageSequence
 import customtkinter as ctk
 
+from ...cover_art_manager import DOWNLOAD_POOL_SIZE
 from ...types import LibraryGame
 from ...controller_manager import (
     ACTION_UP,
@@ -46,8 +47,8 @@ logger = logging.getLogger(__name__)
 
 IMAGE_PATTERNS = ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp")
 
-# Preview downloads run on a small pool (the Deck's Wi-Fi and CPU are limited).
-DOWNLOAD_POOL_SIZE = 3
+# Preview downloads run on a small pool (DOWNLOAD_POOL_SIZE, shared with the
+# library cover prefetch; the Deck's Wi-Fi and CPU are limited).
 # Frames decoded for the one focused animated card.
 MAX_ANIMATION_FRAMES = 120
 
@@ -690,6 +691,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 game_name=game_name,
                 asset_type=curr_type,
                 vndb_meta=game_data.get("vndb"),
+                cover_manager=app.cover_manager,
             )
             found_assets.extend(fallbacks)
 
