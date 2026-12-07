@@ -144,7 +144,9 @@ class VNPatchManagerApp(
         # so the old page cannot start a second action on stale state.
         self._rescan_pending = False
         self._scan_running = False
+        self._action_app_id: Optional[str] = None
         self._scan_requested = False
+        self._scan_requested_manual = False
         self._settings_save_error: Optional[str] = None
         self._pending_success_message: Optional[Tuple[str, str]] = None
         self.steam_scanner = self.service.steam_scanner
@@ -315,7 +317,7 @@ class VNPatchManagerApp(
             hover_color=COLOR_PRIMARY_HOVER,
             border_width=1,
             border_color=COLOR_PRIMARY_BLUE,
-            command=self.refresh_data,
+            command=self.manual_scan,
         )
         self.btn_refresh.pack(side="left", padx=(0, 8))
         self.btn_add_non_steam = ctk.CTkButton(
@@ -641,11 +643,21 @@ class VNPatchManagerApp(
             except Exception:
                 pass
 
-    def refresh_data(self):
-        """Scans Steam installations, updates patches from local/SMB, and populates the library."""
+    def manual_scan(self):
+        """Scan started by the owner (Scan button or pad): retry an offline share or VNDB at once."""
+        self.refresh_data(manual=True)
+
+    def refresh_data(self, manual: bool = False):
+        """Scans Steam installations, updates patches from local/SMB, and populates the library.
+
+        Automatic and background scans keep the offline window (a share or VNDB
+        that failed a moment ago is skipped). ``manual`` ignores it.
+        """
         if self._scan_running:
             # Single flight: remember that one more scan is wanted once this ends.
             self._scan_requested = True
+            if manual:
+                self._scan_requested_manual = True
             return
         if self._folder_missing():
             self._show_empty_folder()
@@ -678,7 +690,11 @@ class VNPatchManagerApp(
                         self.run_on_main_thread(lambda s=saved: self._show_saved_library(s))
 
                 # 2. Refresh Patch Definitions from Local or SMB
-                self.repo.refresh_patches()
+                if manual:
+                    self.vndb_scanner.clear_offline()
+                    self.repo.refresh_patches(manual=True)
+                else:
+                    self.repo.refresh_patches()
 
                 # 3. Synchronize / Pre-cache VNDB Catalog Data
                 self.vndb_scanner.sync_vndb_snapshot(timeout_sec=8, force=False)
@@ -801,7 +817,9 @@ class VNPatchManagerApp(
         self._scan_running = False
         if self._scan_requested:
             self._scan_requested = False
-            self.refresh_data()
+            manual = self._scan_requested_manual
+            self._scan_requested_manual = False
+            self.refresh_data(manual=manual)
             return
         # Never leave game actions blocked if the scan result could not be shown.
         self._rescan_pending = False
@@ -853,19 +871,62 @@ class VNPatchManagerApp(
             text_color=COLOR_STATUS_RED,
         )
 
-    def _mutation_succeeded(self, message: str, warning: bool = False) -> None:
-        """Show the result of a game action, then rescan and rebuild the open page.
+    def _mutation_succeeded(self, message: str, warning: bool = False, app_id: Optional[str] = None) -> None:
+        """Show the result of a game action, then re-read its status and rebuild the open page.
 
-        Game actions stay blocked until that rescan lands, so a second press
+        Game actions stay blocked until that refresh lands, so a second press
         cannot act on the old state. The message is shown again afterwards
-        because the rescan writes its own footer line.
+        because the refresh writes its own footer line. The refresh is narrow
+        (see ``_refresh_after_action``), not a library scan.
         """
         self._stop_progress()
         color = COLOR_STATUS_READY if warning else COLOR_STATUS_PATCHED
         self.lbl_status.configure(text=message, text_color=color)
         self._pending_success_message = (message, color)
         self._rescan_pending = True
-        self.after(2000, self.refresh_data)
+        self._action_app_id = str(app_id or getattr(self, "_selected_app_id", None) or "") or None
+        self.after(2000, self._refresh_after_action)
+
+    def _refresh_after_action(self) -> None:
+        """Re-read the status of the game that was just changed.
+
+        A patch, restore or Steam restore changes only files in that game's
+        folder and its backup. The patch folder, the Steam library and VNDB are
+        unchanged, so none of them is walked again. The status is recomputed on
+        a worker thread, then the list and the open page are redrawn. With no
+        library on screen yet, or while a scan runs, the normal scan is used.
+        """
+        games = self._all_supported_games
+        if self._scan_running or not games:
+            self.refresh_data()
+            return
+        wanted = getattr(self, "_action_app_id", None)
+        self._action_app_id = None
+        targets = {str(key): key for key in games}
+        keys = [targets[wanted]] if wanted in targets else list(games)
+
+        def _worker() -> None:
+            try:
+                updated = {key: self._compute_status_info(str(key), games[key]) for key in keys}
+                self.run_on_main_thread(lambda: self._apply_status_refresh(games, updated))
+            except Exception:
+                logger.warning("Could not refresh the game status after an action", exc_info=True)
+                self.run_on_main_thread(lambda: self._rescan_finished(refreshed=False, show_message=False))
+            finally:
+                self.run_on_main_thread(self._scan_worker_done)
+
+        self._scan_running = True
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_status_refresh(self, games: Dict[str, LibraryGame], updated: Dict[Any, Any]) -> None:
+        """Main thread: store the recomputed statuses and redraw."""
+        if games is not self._all_supported_games:
+            # A scan replaced the library meanwhile; it already has fresh status.
+            self._rescan_finished(refreshed=False, show_message=False)
+            return
+        for key, info in updated.items():
+            games[key]["status_info"] = info
+        self._populate_game_list(games)
 
     def _rescan_finished(self, refreshed: bool = True, show_message: bool = True) -> None:
         """A library scan ended: unblock game actions and refresh the open page."""
@@ -954,7 +1015,7 @@ class VNPatchManagerApp(
                 )
                 if not result.get("success"):
                     raise RuntimeError(self._mutation_detail(result, "Patch failed"))
-                self.run_on_main_thread(lambda: self._mutation_succeeded(f"Patched {name}."))
+                self.run_on_main_thread(lambda: self._mutation_succeeded(f"Patched {name}.", app_id=app_id))
             except Exception as exc:
                 logger.error("Patch task failed", exc_info=True)
                 detail = str(exc)
@@ -1001,7 +1062,9 @@ class VNPatchManagerApp(
                 if not result.get("success"):
                     raise RuntimeError(self._mutation_detail(result, "Rollback failed"))
                 self.run_on_main_thread(
-                    lambda: self._mutation_succeeded(f"Restored the original files of {name} from the backup.")
+                    lambda: self._mutation_succeeded(
+                        f"Restored the original files of {name} from the backup.", app_id=app_id
+                    )
                 )
             except Exception as exc:
                 logger.error(f"ROLLBACK ERROR: {exc}", exc_info=True)
@@ -1112,13 +1175,18 @@ class VNPatchManagerApp(
                         detail = self._mutation_detail(result, "some patch files may be left in the game folder")
                         self.run_on_main_thread(
                             lambda d=detail: self._mutation_succeeded(
-                                f"Steam is restoring {name}, with a warning: {d}", warning=True
+                                f"Steam is restoring {name}, with a warning: {d}",
+                                warning=True,
+                                app_id=str(resolved_app_id or "") or None,
                             )
                         )
                         return
                     raise RuntimeError(self._mutation_detail(result, "Steam restore failed"))
                 self.run_on_main_thread(
-                    lambda: self._mutation_succeeded(f"Steam is restoring the original files of {name}.")
+                    lambda: self._mutation_succeeded(
+                        f"Steam is restoring the original files of {name}.",
+                        app_id=str(resolved_app_id or "") or None,
+                    )
                 )
             except Exception as exc:
                 logger.error(f"STEAM RESTORE ERROR: {exc}", exc_info=True)

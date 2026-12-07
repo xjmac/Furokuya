@@ -195,8 +195,11 @@ def test_cancel_job_removes_queued_work_and_flags_running_work(tmp_path):
         server.stop()
 
 
-def test_a_stuck_job_times_out_and_the_queue_moves_on(tmp_path):
-    service, entered, release, _finished, calls = _blocking_service()
+def test_no_job_starts_while_a_timed_out_job_still_runs(tmp_path):
+    """A timed-out thread cannot be killed: other jobs, for any game, end as
+    install_busy and never reach the service until that thread has finished."""
+    service, entered, release, finished, calls = _blocking_service()
+    service.get_status.side_effect = lambda: {"status": "running"}
     server, client = _server(tmp_path, service, start=False)
     server.job_timeouts["apply_patch"] = 0.3
     server.start(background=True)
@@ -204,13 +207,24 @@ def test_a_stuck_job_times_out_and_the_queue_moves_on(tmp_path):
     try:
         stuck = client.apply_patch("900001")
         assert entered.wait(5)
-        after = client.apply_patch("900002")
-        done = client.wait_job(after["job_id"], timeout=5)
-        assert done["status"] == "succeeded"
+        other = client.apply_patch("900002")
+        done = client.wait_job(other["job_id"], timeout=5)
         timed_out = client.get_job(stuck["job_id"])
         assert timed_out["status"] == "failed"
         assert "timed out" in timed_out["error"]
-        assert calls == ["900001", "900002"]
+        # The other game's job was refused as busy; the service never saw it.
+        assert done["result"]["success"] is False
+        assert done["result"]["error_code"] == "install_busy"
+        assert calls == ["900001"]
+        assert client.get_status()["busy"] is True
+
+        # Once the stuck thread has really finished, work starts again.
+        release.set()
+        assert finished.wait(5)
+        assert _wait_for(lambda: "busy" not in client.get_status())
+        again = client.wait_job(client.apply_patch("900003")["job_id"], timeout=5)
+        assert again["result"] == {"success": True}
+        assert calls == ["900001", "900003"]
     finally:
         release.set()
         server.stop()

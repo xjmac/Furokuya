@@ -618,7 +618,7 @@ def test_run_patch_success(app_instance, mock_steam_structure, mock_patch_repo):
          patch.object(app_instance, "after") as mock_after:
         app_instance.run_patch(game_data, patch_data)
         mock_apply.assert_called_once()
-        mock_after.assert_called_once_with(2000, app_instance.refresh_data)
+        mock_after.assert_called_once_with(2000, app_instance._refresh_after_action)
 
 
 def test_run_patch_failure(app_instance, mock_steam_structure, mock_patch_repo):

@@ -285,7 +285,7 @@ class NavigationMixin(MixinHost):
         if index <= 0:
             self.entry_search.focus_set()
         elif index == 1:
-            self.refresh_data()
+            self.manual_scan()
         elif index == 2:
             self.open_add_non_steam_modal()
         else:
@@ -353,7 +353,7 @@ class NavigationMixin(MixinHost):
 
         view = self._visible_view()
         if action == ACTION_SCAN:
-            self.refresh_data()
+            self.manual_scan()
             return
         if action in (ACTION_PREV_TAB, ACTION_NEXT_TAB, ACTION_SEARCH):
             # The filter chips and the search box belong to the library view.

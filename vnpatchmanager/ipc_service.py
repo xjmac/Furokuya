@@ -133,8 +133,8 @@ _LOCK_WAIT_SECONDS = 900.0
 _LOCK_WAIT_MESSAGE = "Waiting for another VNPM action on this game to finish..."
 
 # Per-method time limit of one job, in seconds. A job past its limit is marked
-# failed and the queue moves on; its thread cannot be killed and finishes on its
-# own (the install lock still keeps a second action off the same game).
+# failed; its thread cannot be killed and finishes on its own. Until it has,
+# every job that would start ends as install_busy.
 DEFAULT_JOB_TIMEOUTS: Dict[str, Optional[float]] = {
     "scan_games": 900.0,
     "apply_patch": 4 * 3600.0,
@@ -280,7 +280,9 @@ class VNPMService:
         ``Steam App #``. Those records are not the library.
         """
         self._reload_config()
-        self.repo.refresh_patches()
+        # Joins a patch scan another caller already has running instead of
+        # walking the patch folder a second time.
+        self.repo.refresh_patches(join_running=True)
         installed_steam = self.steam_scanner.get_installed_games()
         owned_steam = self.steam_scanner.get_owned_games()
 
@@ -290,35 +292,40 @@ class VNPMService:
 
         summary: Dict[str, ScanGameSummary] = {}
         for raw_id, gdata in all_games.items():
-            app_id = str(raw_id)
-            if not app_id or app_id == "0":
-                continue
-            install_path = gdata.get("path")
-            patch_data = self.repo.available_patches.get(app_id)
-            vn_info = self._vn_info_for(app_id)
-            if not self._include_in_library(gdata, vn_info, patch_data):
-                continue
-            is_patched = bool(install_path and PatchExecutionEngine.get_patch_status(install_path, patch_data, vn_info))
-            has_backup = bool(install_path and BackupManager.has_backup(install_path))
-            has_clean = bool(install_path and BackupManager.has_clean_backup(install_path))
-
-            summary[app_id] = {
-                "app_id": app_id,
-                "name": self._library_name(gdata, vn_info, patch_data),
-                "is_non_steam": gdata.get("is_non_steam", False),
-                "is_installed": gdata.get("is_installed", True),
-                "path": str(install_path or ""),
-                "library_path": self._library_path_value(gdata),
-                "has_local_patch": patch_data is not None,
-                "has_vndb_18_patch": bool(vn_info.get("has_18plus_en_patch")),
-                "is_patched": is_patched,
-                "has_backup": has_backup,
-                "has_clean_backup": has_clean,
-                "vndb_rating": vn_info.get("rating"),
-                "developer": vn_info.get("developer"),
-                "released": vn_info.get("released"),
-            }
+            entry = self._game_summary(str(raw_id), gdata)
+            if entry is not None:
+                summary[entry["app_id"]] = entry
         return summary
+
+    def _game_summary(self, app_id: str, gdata: Dict[str, Any]) -> Optional[ScanGameSummary]:
+        """The library entry of one game, or None when it is not listed."""
+        if not app_id or app_id == "0":
+            return None
+        install_path = gdata.get("path")
+        patch_data = self.repo.available_patches.get(app_id)
+        vn_info = self._vn_info_for(app_id)
+        if not self._include_in_library(gdata, vn_info, patch_data):
+            return None
+        is_patched = bool(install_path and PatchExecutionEngine.get_patch_status(install_path, patch_data, vn_info))
+        has_backup = bool(install_path and BackupManager.has_backup(install_path))
+        has_clean = bool(install_path and BackupManager.has_clean_backup(install_path))
+
+        return {
+            "app_id": app_id,
+            "name": self._library_name(gdata, vn_info, patch_data),
+            "is_non_steam": gdata.get("is_non_steam", False),
+            "is_installed": gdata.get("is_installed", True),
+            "path": str(install_path or ""),
+            "library_path": self._library_path_value(gdata),
+            "has_local_patch": patch_data is not None,
+            "has_vndb_18_patch": bool(vn_info.get("has_18plus_en_patch")),
+            "is_patched": is_patched,
+            "has_backup": has_backup,
+            "has_clean_backup": has_clean,
+            "vndb_rating": vn_info.get("rating"),
+            "developer": vn_info.get("developer"),
+            "released": vn_info.get("released"),
+        }
 
     @staticmethod
     def _library_path_value(gdata: Dict[str, Any]) -> str:
@@ -354,12 +361,25 @@ class VNPMService:
             resolved["library_path"] = ""
         return cast(GameData, resolved)
 
-    def _scanned_game(self, app_id: str) -> Optional[GameData]:
-        games = self.scan_games()
-        gdata = games.get(str(app_id))
-        if not gdata or not gdata.get("path"):
+    def _scanned_game(self, app_id: str, refresh_patches: bool = True) -> Optional[GameData]:
+        """The installed library game ``app_id`` as the engines take it.
+
+        Looks at the installed games only and builds the entry of this one
+        game, not the status of every game in the library. ``refresh_patches``
+        False reuses the patch map the caller has just refreshed.
+        """
+        if refresh_patches:
+            self._reload_config()
+            self.repo.refresh_patches(join_running=True)
+        key = str(app_id)
+        installed = {str(k): v for k, v in self.steam_scanner.get_installed_games().items()}
+        gdata = installed.get(key)
+        if gdata is None:
             return None
-        return self._engine_game(gdata, str(app_id))
+        entry = self._game_summary(key, gdata)
+        if not entry or not entry.get("path"):
+            return None
+        return self._engine_game(entry, key)
 
     def _run_mutation(
         self,
@@ -438,12 +458,13 @@ class VNPMService:
         """
         if game_data is None:
             self._reload_config()
-            self.repo.refresh_patches()
+            self.repo.refresh_patches(join_running=True)
             if patch_data is None:
                 patch_data = self.repo.available_patches.get(str(app_id))
             if not patch_data:
                 return {"success": False, "error": f"No patch available for app {app_id}"}
-            game_data = self._scanned_game(app_id)
+            # The patch map was just refreshed: one patch-folder walk per job.
+            game_data = self._scanned_game(app_id, refresh_patches=False)
             if game_data is None:
                 return {"success": False, "error": f"Game {app_id} is not installed"}
         else:
@@ -886,6 +907,9 @@ class IPCServer:
             res: Any
             if method == "get_status":
                 res = self.service.get_status()
+                # Busy while a timed-out job still works: new jobs end as install_busy.
+                if self._stuck_job_threads():
+                    res["busy"] = True
             elif method == "dismiss_config_warning":
                 res = self.service.dismiss_config_warning()
             elif method in _JOB_METHODS:
@@ -985,6 +1009,25 @@ class IPCServer:
             record = self._jobs.get(job_id)
             if record is None or record["status"] != "queued":
                 return
+            stuck = self._stuck_job_threads()
+            if stuck:
+                # A job that timed out cannot be killed. Nothing else may start,
+                # for any game, until its thread has really finished.
+                record["status"] = "succeeded"
+                record["result"] = {
+                    "success": False,
+                    "error": (
+                        "Another VNPM job ran past its time limit and is still working; "
+                        "try again when it has finished"
+                    ),
+                    "error_code": INSTALL_BUSY_ERROR_CODE,
+                    "logs": [],
+                }
+                record["logs"].append(
+                    f"Not started: {stuck[0].name} is still running past its time limit"
+                )
+                self._trim_finished_locked()
+                return
             record["status"] = "running"
             method = record["method"]
             params = dict(record["params"])
@@ -1028,6 +1071,11 @@ class IPCServer:
         logger.error("Job %s (%s): %s", job_id, method, message)
         self._abandoned = [t for t in self._abandoned if t.is_alive()]
         self._abandoned.append(thread)
+
+    def _stuck_job_threads(self) -> List[threading.Thread]:
+        """Threads of jobs that timed out and are still running."""
+        self._abandoned = [t for t in self._abandoned if t.is_alive()]
+        return list(self._abandoned)
 
     def _finish_job(self, job_id: str, status: str, result: Any = None, error: Optional[str] = None) -> None:
         with self._jobs_lock:

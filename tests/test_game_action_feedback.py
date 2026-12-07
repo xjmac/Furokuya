@@ -171,7 +171,7 @@ def test_successful_apply_shows_a_message_and_rebuilds_the_page(app, tmp_path):
         app.run_patch(ready, {"steam_app_id": APP_ID})
         app._process_gui_queue()
 
-    after.assert_any_call(2000, app.refresh_data)
+    after.assert_any_call(2000, app._refresh_after_action)
     assert app.lbl_status.cget("text") == "Patched Sample VN."
     assert app.lbl_status.cget("text_color") == COLOR_STATUS_PATCHED
 
@@ -220,7 +220,7 @@ def _restore_fake(result):
         _status_log=lambda m: None,
         run_on_main_thread=lambda fn: fn(),
         repo=SimpleNamespace(available_patches={}),
-        _mutation_succeeded=lambda message, warning=False: events.append(("ok", message, warning)),
+        _mutation_succeeded=lambda message, warning=False, app_id=None: events.append(("ok", message, warning)),
         _show_mutation_failure=lambda title, detail: events.append(("fail", title, detail)),
     )
     fake.service.restore_via_steam.return_value = result

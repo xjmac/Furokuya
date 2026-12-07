@@ -1737,17 +1737,22 @@ class PatchExecutionEngine:
             # Only the files the actions use are copied (and hashed below), not
             # the whole folder: a flat folder of archives may hold many games.
             if mode == 'smb':
-                from .patch_repository import redact_secret, smb_session
+                from .patch_repository import SMB_CONNECT_TIMEOUT, redact_secret, smb_session
                 smb_config = settings
                 # Do not rely on a session an earlier scan may have opened. A
                 # failed copy makes the next session start on fresh connections.
                 with contextlib.ExitStack() as session:
                     if smb_config.get('smb_server') and smb_config.get('smb_share'):
                         try:
-                            session.enter_context(smb_session(smb_config))
+                            # Same short connect wait as the library scan; the
+                            # file transfers below have no such limit.
+                            session.enter_context(
+                                smb_session(smb_config, connect_timeout=SMB_CONNECT_TIMEOUT)
+                            )
                         except Exception as exc:
                             raise PatchExtractionError(
-                                "Could not connect to the SMB share: "
+                                f"Could not connect to the SMB share (no answer within "
+                                f"{SMB_CONNECT_TIMEOUT} seconds, or it refused the login): "
                                 + redact_secret(exc, smb_config.get('smb_password'))
                             ) from None
                     PatchExecutionEngine._stage_patch_sources(

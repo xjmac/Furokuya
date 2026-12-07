@@ -41,6 +41,9 @@ class PatchRepository:
         self.available_patches: Dict[str, PatchData] = {}
         self._building_patches: Optional[Dict[str, PatchData]] = None
         self._refresh_lock = threading.Lock()
+        # Completed scans; a joining caller compares it before and after it waits.
+        self._scan_generation = 0
+        self._manual_scan = False
         self._title_map: Optional[Dict[str, tuple[str, str]]] = None
         self._blank_local_logged = False
         self._scan_config: Optional[Dict[str, object]] = None
@@ -193,11 +196,21 @@ class PatchRepository:
 
         return None, None
 
-    def refresh_patches(self):
-        """Scans the repository (Local or SMB) recursively and builds a map of available patches."""
+    def refresh_patches(self, join_running: bool = False, manual: bool = False):
+        """Scans the repository (Local or SMB) recursively and builds a map of available patches.
+
+        ``join_running`` makes the call single-flight: when another scan is
+        running, wait for it and use its map instead of walking the tree again.
+        ``manual`` is a scan the user asked for: it ignores the recent-offline
+        window and tries to connect at once (see ``_scan_smb``).
+        """
+        arrived = self._scan_generation
         # Build the new map on the side and swap it in whole, so readers never
         # see an empty or half-built map while a scan runs.
         with self._refresh_lock:
+            if join_running and self._scan_generation != arrived:
+                return
+            self._manual_scan = manual
             # The title map reads the Steam library and the bundled database.
             # Rebuild it per scan so a long-lived daemon does not match against
             # a stale library.
@@ -218,9 +231,11 @@ class PatchRepository:
             finally:
                 self._building_patches = None
                 self._scan_config = None
+                self._manual_scan = False
             if not self.smb_offline:
                 # An unreachable share keeps the last known patch map.
                 self.available_patches = building
+            self._scan_generation += 1
 
     def _extract_readme_candidates(self, files: list[str], read_func) -> list[str]:
         """
@@ -427,7 +442,12 @@ class PatchRepository:
             config.get("smb_password"),
         )
         offline = self._smb_offline_mark
-        if offline is not None and offline[1] == login and time.monotonic() - offline[0] < SMB_OFFLINE_RETRY_SECONDS:
+        if (
+            offline is not None
+            and not self._manual_scan
+            and offline[1] == login
+            and time.monotonic() - offline[0] < SMB_OFFLINE_RETRY_SECONDS
+        ):
             # The share was unreachable a moment ago: no new connect wait.
             logger.info("SMB share was unreachable recently; skipping the patch scan")
             self.smb_offline = True

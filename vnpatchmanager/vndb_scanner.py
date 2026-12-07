@@ -90,6 +90,10 @@ class VNDBScanner:
     def _mark_offline(self) -> None:
         self._offline_at = time.monotonic()
 
+    def clear_offline(self) -> None:
+        """Forget a recent failure so the next query tries to connect (a manual Scan)."""
+        self._offline_at = None
+
     def is_offline(self) -> bool:
         """True while VNDB was unreachable a moment ago (queries are skipped)."""
         if self._offline_at is None:

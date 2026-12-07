@@ -73,6 +73,9 @@ No params. Result:
 }
 ```
 
+`busy: true` is added only while a job that ran past its time limit is still
+working; new jobs end as `install_busy` until it finishes.
+
 `status` is `"running"` for a live daemon. `mode` and `local_path` come from
 `~/.config/vnpatchmanager/config.json`.
 
@@ -204,9 +207,12 @@ not as a failure; the desktop window does the same. Without `warning`, a
 Jobs run one at a time. Each method has a time limit: `scan_games` 15 minutes,
 `apply_patch`, `restore_backup` and `restore_via_steam` 4 hours, `fix_codecs`
 5 minutes, `steam_changes_apply` 10 minutes. A job past its limit becomes
-`failed` and the next job starts; the stuck work cannot be killed and may
-still finish in the background (a line is added to its logs; the result is
-dropped). On `stop` such leftovers get 30 more seconds.
+`failed` (the caller is told of the timeout). The stuck work cannot be killed
+and may still finish in the background (a line is added to its logs; the result
+is dropped). No further job starts, for any game, until that thread has really
+finished: each job that would start meanwhile ends at once with
+`"success": false, "error_code": "install_busy"`, and `get_status` adds
+`"busy": true`. On `stop` such leftovers get 30 more seconds.
 
 A game is changed by one action at a time (the desktop window and the daemon
 share the lock). A job that finds its game busy logs

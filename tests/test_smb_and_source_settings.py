@@ -9,7 +9,12 @@ import pytest
 
 from vnpatchmanager.config_manager import ConfigManager
 from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.patch_repository import PatchRepository, smb_base_unc, redact_secret
+from vnpatchmanager.patch_repository import (
+    SMB_CONNECT_TIMEOUT,
+    PatchRepository,
+    redact_secret,
+    smb_base_unc,
+)
 
 SECRET = "-".join(["sample", "share", "credential"])
 
@@ -119,7 +124,30 @@ def test_apply_registers_its_own_smb_session(temp_config_dir, mock_steam_structu
         assert PatchExecutionEngine.apply_patch(
             _game(mock_steam_structure), _patch_data("a.dat"), cm, lambda m: None
         )
-    reg.assert_called_once_with("nas.example", username="vnuser", password=SECRET)
+    # Apply connects with the same short wait as the library scan.
+    reg.assert_called_once_with(
+        "nas.example", username="vnuser", password=SECRET, connection_timeout=SMB_CONNECT_TIMEOUT
+    )
+
+
+def test_apply_connect_timeout_fails_cleanly_and_leaves_the_game_untouched(
+    temp_config_dir, mock_steam_structure
+):
+    cm = ConfigManager()
+    _smb_config(cm)
+    game = _game(mock_steam_structure)
+    before = sorted(p.name for p in Path(game["path"]).iterdir())
+    with patch("smbclient.register_session", side_effect=TimeoutError("timed out")) as reg:
+        with pytest.raises(Exception) as exc_info:
+            PatchExecutionEngine.apply_patch(game, _patch_data("a.dat"), cm, lambda m: None)
+
+    assert reg.call_args.kwargs["connection_timeout"] == SMB_CONNECT_TIMEOUT
+    message = str(exc_info.value)
+    assert "Could not connect to the SMB share" in message
+    assert f"{SMB_CONNECT_TIMEOUT} seconds" in message
+    assert SECRET not in message
+    assert sorted(p.name for p in Path(game["path"]).iterdir()) == before
+    assert not (Path(game["path"]) / ".backup").exists()
 
 
 def test_apply_session_error_hides_the_password(temp_config_dir, mock_steam_structure):
