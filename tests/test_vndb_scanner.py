@@ -72,6 +72,7 @@ def test_check_app_ids_queries_missing_and_expired(tmp_path):
     empty_bundled = tmp_path / "empty_bundled.json"
     old_time = time.time() - (VNDBScanner.CACHE_TTL_SECONDS + 100)
     initial_cache = {
+        "_schema_version": VNDBScanner.SCHEMA_VERSION,
         "900001": {
             "is_vn": True,
             "vn_id": "v90001",
@@ -81,6 +82,9 @@ def test_check_app_ids_queries_missing_and_expired(tmp_path):
     cache_file.write_text(json.dumps(initial_cache))
 
     scanner = VNDBScanner(cache_file=cache_file, bundled_db_path=empty_bundled)
+    # The expired entry is really loaded (a schema mismatch would drop it and
+    # make this test pass for the wrong reason).
+    assert scanner.cache["900001"]["cached_at"] == old_time
 
     # Mock VNDB Kana API release response
     mock_release_response = {
@@ -121,8 +125,10 @@ def test_check_app_ids_queries_missing_and_expired(tmp_path):
             return mock_patch_response
         return mock_release_response
 
-    with patch.object(scanner, "_post_query", side_effect=mock_post):
+    with patch.object(scanner, "_post_query", side_effect=mock_post) as queried:
         results = scanner.check_app_ids(["900001", "999999"])
+        assert queried.called
+        assert scanner.cache["900001"]["cached_at"] > old_time
         assert "900001" in results
         assert results["900001"]["vn_id"] == "v90001"
         assert results["900001"]["has_18plus_en_patch"] is True

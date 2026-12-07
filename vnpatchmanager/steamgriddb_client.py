@@ -47,13 +47,14 @@ class SteamGridDBClient:
         """Searches SteamGridDB for games matching query string."""
         if not self.has_api_key() or not query.strip():
             return []
-        url = f"{self.API_BASE}/search/autocomplete/{requests.utils.quote(query)}"
+        # safe="" so a "/" in a title stays inside the one path segment.
+        url = f"{self.API_BASE}/search/autocomplete/{requests.utils.quote(query, safe='')}"
         try:
             resp = self._get(url, headers=self._get_headers(), timeout=5)
             if resp.status_code == 200:
                 data = resp.json()
                 if data.get("success"):
-                    return data.get("data", [])
+                    return data.get("data") or []
         except Exception as e:
             logger.warning(f"SteamGridDB search error: {e}")
         return []
@@ -110,7 +111,9 @@ class SteamGridDBClient:
                 data = resp.json()
                 if data.get("success"):
                     results = []
-                    for item in data.get("data", []):
+                    for item in data.get("data") or []:
+                        if not isinstance(item, dict):
+                            continue
                         # Detect if asset is animated from API response
                         item_types = item.get("types", "")
                         item_mime = item.get("mime", "image/jpeg")
@@ -125,7 +128,11 @@ class SteamGridDBClient:
                             "thumb": item.get("thumb") or item.get("url"),
                             "width": item.get("width"),
                             "height": item.get("height"),
-                            "author": item.get("author", {}).get("name", "Community"),
+                            "author": (
+                                item.get("author").get("name")
+                                if isinstance(item.get("author"), dict)
+                                else None
+                            ) or "Community",
                             "mime": item_mime,
                             "types": item_types,
                             "is_animated": is_item_anim,

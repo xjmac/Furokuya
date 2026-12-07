@@ -76,7 +76,23 @@ class VNDBScanner:
     BUNDLED_DB_PATH = Path(__file__).parent.parent / "vndb_steam_database.json"
     CACHE_TTL_SECONDS = 86400 * 7 # 7 days (bundled DB provides instant offline baseline)
 
+    NEGATIVE_TTL_SECONDS = 86400  # "not a VN" answers are rechecked daily
+    MAX_PAGES = 20  # 50 results per page
+
     SCHEMA_VERSION = 3
+
+    def _entry_expired(self, entry: dict) -> bool:
+        """True when a cached answer is older than its time to live.
+
+        Positive answers last CACHE_TTL_SECONDS, negatives the shorter
+        NEGATIVE_TTL_SECONDS. A positive without a timestamp (older cache
+        files) is kept; a negative without one is rechecked.
+        """
+        cached_at = entry.get("cached_at")
+        if not isinstance(cached_at, (int, float)):
+            return not entry.get("is_vn")
+        ttl = self.CACHE_TTL_SECONDS if entry.get("is_vn") else self.NEGATIVE_TTL_SECONDS
+        return time.time() - cached_at > ttl
 
     @classmethod
     def find_database_file(cls, explicit_path: Path = None) -> Path:
@@ -180,23 +196,36 @@ class VNDBScanner:
         results = {}
         to_query = []
 
+        stale: dict[str, dict] = {}
+
         for aid in app_ids:
             aid_str = str(aid)
-            # Check user cache first
+            # Check user cache first. An expired entry is asked about again; a
+            # stale positive is kept as the answer if that query fails.
             cached_entry = self.cache.get(aid_str)
             if cached_entry and isinstance(cached_entry, dict):
+                if not self._entry_expired(cached_entry):
+                    if cached_entry.get("is_vn"):
+                        results[aid_str] = cached_entry
+                    continue
                 if cached_entry.get("is_vn"):
-                    results[aid_str] = cached_entry
-                continue
+                    stale[aid_str] = cached_entry
 
             # Check bundled database
             bundled_entry = self.bundled_db.get(aid_str)
             if bundled_entry and isinstance(bundled_entry, dict):
                 if bundled_entry.get("is_vn"):
                     results[aid_str] = bundled_entry
-                continue
+                    stale.pop(aid_str, None)
+                    continue
+                if aid_str not in stale:
+                    continue
 
             to_query.append(aid_str)
+
+        for aid_str, entry in stale.items():
+            if aid_str in to_query:
+                results[aid_str] = entry
 
         if on_batch_complete:
             on_batch_complete(results.copy(), len(app_ids) - len(to_query), len(app_ids))
@@ -214,8 +243,10 @@ class VNDBScanner:
                     "fields": "id, title, extlinks.id, extlinks.name, vns.id, vns.title, vns.rating, vns.votecount",
                     "results": 50
                 }
-                data = self._post_query(payload)
+                data = self._post_query_all(payload)
                 if data and "results" in data:
+                    releases_complete = data.get("complete", True)
+                    patches_complete = True
                     found_app_to_vn = {}
                     vn_ids_to_fetch = set()
                     for release in data.get("results", []):
@@ -252,7 +283,9 @@ class VNDBScanner:
                             "fields": "id, title, minage, uncensored, languages.lang, vns.id, vns.title",
                             "results": 50
                         }
-                        patch_data = self._post_query(patch_payload)
+                        patch_data = self._post_query_all(patch_payload)
+                        if not patch_data or "results" not in patch_data or not patch_data.get("complete", True):
+                            patches_complete = False
                         if patch_data and "results" in patch_data:
                             for p_rel in patch_data.get("results", []):
                                 p_vns = p_rel.get("vns", [])
@@ -276,10 +309,17 @@ class VNDBScanner:
 
                     for aid_k in batch:
                         if aid_k not in found_app_to_vn:
-                            self.cache[aid_k] = {"is_vn": False, "cached_at": time.time()}
+                            # A missing id is only a negative when every page of
+                            # the answer was read.
+                            if releases_complete:
+                                results.pop(aid_k, None)
+                                self.cache[aid_k] = {"is_vn": False, "cached_at": time.time()}
                         else:
-                            self.cache[aid_k] = found_app_to_vn[aid_k]
                             results[aid_k] = found_app_to_vn[aid_k]
+                            # Without the full patch list the entry would say
+                            # "no patch" for a week. Use it now, ask again later.
+                            if patches_complete:
+                                self.cache[aid_k] = found_app_to_vn[aid_k]
                     self._save_cache()
         except Exception as e:
             logger.warning(f"Batch query failed: {e}")
@@ -336,7 +376,10 @@ class VNDBScanner:
                         steam_rel_title,
                     ).strip() or steam_rel_title.strip()
 
-                if aid not in self.cache:
+                existing = self.cache.get(aid)
+                # A cached "not a VN" (or a damaged entry) must not hide what
+                # the snapshot knows, so the snapshot replaces it.
+                if not isinstance(existing, dict) or not existing.get("is_vn"):
                     self.cache[aid] = {
                         "vn_id": vn_id,
                         "vn_title": vn_title,
@@ -396,7 +439,32 @@ class VNDBScanner:
             logger.error(f"Error syncing VNDB snapshot: {e}")
             return False
 
-    def _post_query(self, payload: dict, max_retries: int = 3) -> dict:
+    def _post_query_all(self, payload: dict) -> Optional[dict]:
+        """Run a query and follow VNDB's "more" flag through every page.
+
+        Returns {"results": [...all pages...], "complete": bool}, or None when
+        the first page failed. "complete" is False when a later page failed or
+        the page limit was reached, so callers do not treat the missing rows
+        as "not found".
+        """
+        merged: list = []
+        complete = True
+        for page in range(1, self.MAX_PAGES + 1):
+            query = payload if page == 1 else {**payload, "page": page}
+            data = self._post_query(query)
+            if not data or "results" not in data:
+                if page == 1:
+                    return data
+                complete = False
+                break
+            merged.extend(data.get("results") or [])
+            if not data.get("more"):
+                break
+        else:
+            complete = False
+        return {"results": merged, "complete": complete}
+
+    def _post_query(self, payload: dict, max_retries: int = 3) -> Optional[dict]:
         """Sends a JSON POST query to the VNDB Kana API with rate-limiting backoff."""
         for attempt in range(max_retries):
             try:

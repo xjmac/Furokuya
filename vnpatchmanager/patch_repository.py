@@ -183,6 +183,10 @@ class PatchRepository:
         # Build the new map on the side and swap it in whole, so readers never
         # see an empty or half-built map while a scan runs.
         with self._refresh_lock:
+            # The title map reads the Steam library and the bundled database.
+            # Rebuild it per scan so a long-lived daemon does not match against
+            # a stale library.
+            self._title_map = None
             building: Dict[str, PatchData] = {}
             self._building_patches = building
             mode = self.cm.config.get("mode")
@@ -335,6 +339,10 @@ class PatchRepository:
             except OSError as exc:
                 source.note_list_error(path, exc)
                 return
+            # Directory order differs between file systems. Sort so that the
+            # folder that wins a duplicate app id is always the same one.
+            files = sorted(files, key=lambda n: (n.lower(), n))
+            subdirs = sorted(subdirs, key=lambda item: (item[0].lower(), item[0]))
             explicit = source.read_explicit(path)
             if explicit is None:
                 readme_candidates = self._extract_readme_candidates(
