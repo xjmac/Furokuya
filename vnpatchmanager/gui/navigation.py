@@ -30,6 +30,7 @@ from .constants import (
     COLOR_ELEVATION_2,
     COLOR_ELEVATION_3,
 )
+from .dialogs import native_dialog_active
 from .mixin_host import MixinHost
 
 logger = logging.getLogger(__name__)
@@ -113,11 +114,24 @@ class NavigationMixin(MixinHost):
                 logger.warning(f"Could not switch gamepad input: {ex}")
 
     def _handle_pad_action(self, action: str):
-        """Entry point for gamepad actions: dropped unless VNPM has focus."""
+        """Entry point for gamepad actions: dropped unless VNPM has focus.
+
+        Also dropped while a native Tk dialog (the optional system file picker)
+        is open: the pad cannot drive it and must not act on the window behind.
+        """
         if not getattr(self, "_app_focused", True):
             logger.debug("Dropped gamepad action %s: VNPM window not focused", action)
             return
+        if native_dialog_active(self):
+            logger.debug("Dropped gamepad action %s: a system dialog is open", action)
+            return
         self._handle_controller_action(action)
+
+    @staticmethod
+    def _event_from_native_dialog(event) -> bool:
+        """True for key events inside Tk's own dialog windows (.__tk_*)."""
+        widget = getattr(event, "widget", None)
+        return widget is not None and str(widget).startswith(".__tk")
 
     def _is_entry_widget(self, widget) -> bool:
         """Determines if a widget (or its master) is a text entry."""
@@ -172,7 +186,12 @@ class NavigationMixin(MixinHost):
         self.bind_all("<Y>", lambda e: self._on_key_event(ACTION_SEARCH, e))
 
     def _on_key_event(self, action: str, event=None):
-        """Lets an entry keep typed characters, and leaves it on Escape, Enter, or vertical arrows."""
+        """Lets an entry keep typed characters, and leaves it on Escape, Enter, or vertical arrows.
+
+        Keys typed into a native Tk dialog belong to that dialog only.
+        """
+        if native_dialog_active(self) or self._event_from_native_dialog(event):
+            return None
         focused_widget = self.focus_get()
         if self._is_entry_widget(focused_widget):
             keysym = getattr(event, "keysym", "")
@@ -188,6 +207,13 @@ class NavigationMixin(MixinHost):
                     or getattr(focused_widget, "master", None) == self.entry_search
                 ):
                     self._on_search_submit()
+                    return "break"
+                if not getattr(self, "_modal_controller_stack", None) and (
+                    self._focused_zone == "SETTINGS" or getattr(self, "_settings_open", False)
+                ):
+                    # Enter finishes typing in a Settings field; it never presses
+                    # the item the controller focus is on (that may be Save).
+                    self.focus_set()
                     return "break"
                 self._handle_controller_action(ACTION_SELECT)
                 return "break"
@@ -277,17 +303,25 @@ class NavigationMixin(MixinHost):
                 widget.deselect()
             else:
                 widget.select()
+        elif isinstance(widget, ctk.CTkButton):
+            # Luna Install/Update/Remove and the project link: A presses an
+            # enabled button (a disabled one does nothing).
+            command = getattr(widget, "_command", None)
+            if command and widget.cget("state") != "disabled":
+                command()
         else:
             widget.focus_set()
 
     def _handle_controller_action(self, action: str):
         """Processes gamepad and keyboard navigation."""
         if getattr(self, "_modal_controller_stack", None):
+            # The top dialog or modal owns the press, even when its handler
+            # fails: it never falls through to the window behind.
             try:
                 self._modal_controller_stack[-1](action)
-                return
             except Exception as ex:
-                logger.warning(f"Error in modal controller handler: {ex}")
+                logger.warning(f"Error in modal controller handler: {ex}", exc_info=True)
+            return
 
         page = getattr(self, "_game_page", None)
         if page is not None and page.confirming:

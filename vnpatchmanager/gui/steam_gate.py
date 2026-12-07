@@ -1,12 +1,16 @@
 """Decide how a Steam config change goes ahead from the GUI.
 
 - Steam closed: the change is written now.
-- Desktop Mode, Steam running: nothing is written. The user gets a dialog with
-  an "Exit Steam and apply" button. That runs ``steam -shutdown``, waits for
-  Steam to exit, then writes.
+- Desktop Mode, Steam running: nothing is written. An in-window dialog (pad,
+  keyboard or mouse) offers "Exit Steam and apply". That runs
+  ``steam -shutdown``, shows "Waiting for Steam to exit" with a Stop waiting
+  button, and writes once Steam has exited.
 - Game Mode (Steam always runs): the change is queued. The Decky plugin applies
   it through SteamClient when it is connected and can; otherwise it stays
   pending until Steam is closed and is applied the next time VNPM runs then.
+
+While the dialog asks or waits, every other Steam change and game action is
+refused with a footer note (one Steam shutdown at a time).
 """
 
 from __future__ import annotations
@@ -14,21 +18,26 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from tkinter import messagebox
 from typing import Any, Callable, Mapping, Optional
 
 from .. import steam_guard
+from . import dialogs
+from .action_state import WAITING_FOR_STEAM_MESSAGE
 from .constants import COLOR_STATUS_RED
 from .theme import COLOR_STATUS_PATCHED
 
 logger = logging.getLogger(__name__)
 
 WRITTEN_NOW = "now"
-AFTER_SHUTDOWN = "shutdown"
+ASKING = "asking"
 QUEUED = "queued"
 CANCELLED = "cancelled"
+BUSY = "busy"
+# Kept for callers that still compare with it: the change runs after Steam exits.
+AFTER_SHUTDOWN = ASKING
 
 EXIT_STEAM_BUTTON = "Exit Steam and apply"
+STOP_WAITING_BUTTON = "Stop waiting"
 
 
 def _steam_root(app: Any) -> Optional[Path]:
@@ -49,40 +58,39 @@ def _status(app: Any, text: str, color: str) -> None:
         label.configure(text=text, text_color=color)
 
 
-def ask_exit_steam(app: Any, action: str) -> bool:
-    """Dialog with an "Exit Steam and apply" button. True when the user picks it."""
-    import customtkinter as ctk
+def steam_wait_active(app: Any) -> bool:
+    """True while the Exit Steam dialog asks, or VNPM waits for Steam to exit."""
+    return bool(getattr(app, "_steam_gate_busy", False))
 
-    answer = {"value": False}
-    dialog = ctk.CTkToplevel(app)
-    dialog.title("Steam is running")
-    dialog.transient(app)
+
+def ask_exit_steam(app: Any, action: str, on_answer: Callable[[bool], None], *, host: Any = None) -> Any:
+    """In-window dialog with an "Exit Steam and apply" button.
+
+    ``on_answer(True)`` when the user picks it; Cancel or B answers False.
+    """
     body = (
         f"{action} changes Steam's config files. Steam rewrites those files when it exits, "
         "so VNPM does not change them while Steam is running.\n\n"
         f"{EXIT_STEAM_BUTTON}: VNPM asks Steam to exit, waits for it to close, then applies the change.\n"
         "Cancel: nothing is changed."
     )
-    ctk.CTkLabel(dialog, text=body, wraplength=420, justify="left").pack(padx=20, pady=(18, 12))
-    buttons = ctk.CTkFrame(dialog, fg_color="transparent")
-    buttons.pack(padx=16, pady=(0, 16))
+    return dialogs.confirm(
+        app, "Steam is running", body, on_answer, yes_text=EXIT_STEAM_BUTTON, no_text="Cancel", host=host
+    )
 
-    def _choose(value: bool) -> None:
-        answer["value"] = value
-        dialog.destroy()
 
-    cancel = ctk.CTkButton(buttons, text="Cancel", command=lambda: _choose(False))
-    cancel.pack(side="left", padx=4)
-    ctk.CTkButton(buttons, text=EXIT_STEAM_BUTTON, command=lambda: _choose(True)).pack(side="left", padx=4)
-    dialog.protocol("WM_DELETE_WINDOW", lambda: _choose(False))
-    dialog.bind("<Escape>", lambda _event: _choose(False))
-    try:
-        dialog.grab_set()
-    except Exception:
-        pass
-    cancel.focus_set()
-    app.wait_window(dialog)
-    return bool(answer["value"])
+def show_waiting(app: Any, on_stop: Callable[[], None], *, host: Any = None) -> Any:
+    """In-window "Waiting for Steam to exit" note with a Stop waiting button."""
+    return dialogs.choose(
+        app,
+        "Waiting for Steam to exit",
+        "VNPM asked Steam to exit and applies the change once Steam has closed.\n"
+        f"{STOP_WAITING_BUTTON}: nothing is changed.",
+        [(STOP_WAITING_BUTTON, "stop")],
+        lambda _value: on_stop(),
+        cancel_value="stop",
+        host=host,
+    )
 
 
 def queued_message(change: Mapping[str, Any]) -> str:
@@ -100,12 +108,25 @@ def gate_steam_write(
     action: str,
     on_queued: Optional[Callable[[Mapping[str, Any]], None]] = None,
     on_cancel: Optional[Callable[[], None]] = None,
+    host: Any = None,
 ) -> str:
     """Run ``apply`` on the main thread only while Steam is closed.
 
-    Returns WRITTEN_NOW, AFTER_SHUTDOWN (apply runs once Steam has exited),
-    QUEUED or CANCELLED.
+    Returns WRITTEN_NOW, ASKING (the Exit Steam dialog is open; ``apply`` runs
+    once Steam has exited, ``on_cancel`` if the user declines or stops
+    waiting), QUEUED, CANCELLED, or BUSY (another change is already waiting
+    for Steam; nothing is done).
     """
+
+    def _cancelled() -> None:
+        if on_cancel is not None:
+            on_cancel()
+
+    if steam_wait_active(app):
+        _status(app, WAITING_FOR_STEAM_MESSAGE, COLOR_STATUS_RED)
+        _cancelled()
+        return BUSY
+
     steam_root = _steam_root(app)
     if not steam_guard.is_steam_running(steam_root=steam_root):
         apply()
@@ -117,8 +138,7 @@ def gate_steam_write(
         except (OSError, ValueError) as exc:
             logger.error("Could not queue the Steam change: %s", exc, exc_info=True)
             _status(app, f"Steam is running and the change could not be queued: {exc}", COLOR_STATUS_RED)
-            if on_cancel is not None:
-                on_cancel()
+            _cancelled()
             return CANCELLED
         if on_queued is not None:
             on_queued(entry)
@@ -126,31 +146,59 @@ def gate_steam_write(
             _status(app, queued_message(entry), COLOR_STATUS_PATCHED)
         return QUEUED
 
-    if not ask_exit_steam(app, action):
-        _status(app, "Steam is running, so nothing was changed.", COLOR_STATUS_RED)
-        if on_cancel is not None:
-            on_cancel()
-        return CANCELLED
+    def _release() -> None:
+        app._steam_gate_busy = False
 
-    _status(app, "Waiting for Steam to exit…", "gray")
+    def _wait_for_steam() -> None:
+        state = {"stopped": False}
+        _status(app, "Waiting for Steam to exit…", "gray")
 
-    def _wait() -> None:
-        try:
-            stopped, message = steam_guard.shutdown_steam(steam_root=steam_root)
-        except Exception as exc:
-            logger.error("Stopping Steam failed: %s", exc, exc_info=True)
-            stopped, message = False, str(exc)
+        def _stop() -> None:
+            state["stopped"] = True
+            _release()
+            _status(app, "Stopped waiting for Steam, so nothing was changed.", COLOR_STATUS_RED)
+            _cancelled()
 
-        def _after() -> None:
-            if stopped:
-                apply()
-                return
-            _status(app, message, COLOR_STATUS_RED)
-            messagebox.showerror("Steam is still running", message, parent=app)
-            if on_cancel is not None:
-                on_cancel()
+        waiting = show_waiting(app, _stop, host=host)
 
-        app.run_on_main_thread(_after)
+        def _wait() -> None:
+            try:
+                stopped, message = steam_guard.shutdown_steam(steam_root=steam_root)
+            except Exception as exc:
+                logger.error("Stopping Steam failed: %s", exc, exc_info=True)
+                stopped, message = False, str(exc)
 
-    threading.Thread(target=_wait, name="VNPMSteamShutdown", daemon=True).start()
-    return AFTER_SHUTDOWN
+            def _after() -> None:
+                if state["stopped"]:
+                    logger.info("Steam shutdown ended after the user stopped waiting; the change was not applied")
+                    return
+                _release()
+                if waiting is not None:
+                    waiting.close()
+                if stopped:
+                    apply()
+                    return
+                _status(app, message, COLOR_STATUS_RED)
+                dialogs.notify(app, "Steam is still running", message, level="error", host=host)
+                _cancelled()
+
+            app.run_on_main_thread(_after)
+
+        threading.Thread(target=_wait, name="VNPMSteamShutdown", daemon=True).start()
+
+    def _answered(exit_steam: bool) -> None:
+        if not exit_steam:
+            _release()
+            _status(app, "Steam is running, so nothing was changed.", COLOR_STATUS_RED)
+            _cancelled()
+            return
+        _wait_for_steam()
+
+    # Held from the question until the change is written or given up.
+    app._steam_gate_busy = True
+    try:
+        ask_exit_steam(app, action, _answered, host=host)
+    except Exception:
+        _release()
+        raise
+    return ASKING

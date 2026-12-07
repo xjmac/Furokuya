@@ -49,14 +49,22 @@ def test_toggle_settings_fields(app_instance):
 
 def test_browse_local_path(app_instance):
     from unittest.mock import patch
+    from vnpatchmanager.gui import dialogs
 
+    # Browse opens the pad picker; its desktop "System picker…" button opens the native one.
     with patch("tkinter.filedialog.askdirectory", return_value="/selected/custom/path"):
         app_instance._browse_local_path()
+        picker = dialogs.open_dialogs(app_instance)[-1]
+        picker.system_pick(dialogs.PICK_FOLDER)
         assert app_instance.entry_local_path.get() == "/selected/custom/path"
+    assert dialogs.open_dialogs(app_instance) == []
 
     # User cancels dialog -> path unchanged
     with patch("tkinter.filedialog.askdirectory", return_value=""):
         app_instance._browse_local_path()
+        picker = dialogs.open_dialogs(app_instance)[-1]
+        picker.system_pick(dialogs.PICK_FOLDER)
+        picker.cancel()
         assert app_instance.entry_local_path.get() == "/selected/custom/path"
 
 
@@ -553,18 +561,18 @@ def test_uninstalled_game_badges_and_actions(app_instance):
     assert title.cget("text_color") == COLOR_TEXT_MUTED
 
     # Test that run_patch on uninstalled game warns and aborts
-    with patch("tkinter.messagebox.showwarning") as mock_warn:
+    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
         app_instance.run_patch(uninstalled_game["900005"], {})
         mock_warn.assert_called_once()
         assert "Cannot patch" in app_instance.lbl_status.cget("text")
 
     # Test run_rollback on uninstalled game warns and aborts
-    with patch("tkinter.messagebox.showwarning") as mock_warn:
+    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
         app_instance.run_rollback(uninstalled_game["900005"])
         mock_warn.assert_called_once()
 
     # Test run_steam_restore on uninstalled game warns and aborts
-    with patch("tkinter.messagebox.showwarning") as mock_warn:
+    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
         app_instance.run_steam_restore(uninstalled_game["900005"], {})
         mock_warn.assert_called_once()
 
@@ -746,16 +754,20 @@ def test_run_rollback_build_mismatch_offers_restore_via_steam(app_instance, mock
         "library_path": mock_steam_structure["game1"]["library_path"],
         "steam_app_id": "900001",
     }
+    from vnpatchmanager.gui import dialogs
+
     with patch("threading.Thread", side_effect=_sync_thread), \
          patch.object(PatchExecutionEngine, "rollback_patch", side_effect=_mismatch) as rollback, \
-         patch("vnpatchmanager.gui.app_window.messagebox.askyesno", return_value=True) as ask, \
          patch.object(app_instance, "run_steam_restore") as steam_restore:
         app_instance.run_rollback(game_data)
+        asked = dialogs.open_dialogs(app_instance)
+        assert len(asked) == 1
+        body = asked[0].card.winfo_children()[1].cget("text")
+        asked[0].press("Restore via Steam")
 
     assert rollback.call_count == 1
     assert rollback.call_args.kwargs["allow_build_mismatch"] is False
-    assert ask.call_count == 1
-    assert "backup build 111, installed build 222" in ask.call_args.args[1]
+    assert "backup build 111, installed build 222" in body
     steam_restore.assert_called_once_with(game_data)
     assert app_instance._mutation_in_flight is False
 
@@ -767,12 +779,15 @@ def test_run_rollback_build_mismatch_restores_only_after_explicit_confirm(app_in
         "library_path": mock_steam_structure["game1"]["library_path"],
         "steam_app_id": "900001",
     }
+    from vnpatchmanager.gui import dialogs
+
     # Declined Steam, then confirmed restoring the older backup.
     with patch("threading.Thread", side_effect=_sync_thread), \
          patch.object(PatchExecutionEngine, "rollback_patch", side_effect=_mismatch) as rollback, \
-         patch("vnpatchmanager.gui.app_window.messagebox.askyesno", side_effect=[False, True]), \
          patch.object(app_instance, "run_steam_restore") as steam_restore:
         app_instance.run_rollback(game_data)
+        dialogs.open_dialogs(app_instance)[-1].press("Restore older backup…")
+        dialogs.open_dialogs(app_instance)[-1].press("Restore anyway")
 
     steam_restore.assert_not_called()
     assert [c.kwargs["allow_build_mismatch"] for c in rollback.call_args_list] == [False, True]
@@ -783,10 +798,12 @@ def test_run_rollback_build_mismatch_restores_only_after_explicit_confirm(app_in
     # Declined both: nothing else runs.
     with patch("threading.Thread", side_effect=_sync_thread), \
          patch.object(PatchExecutionEngine, "rollback_patch", side_effect=_mismatch) as rollback, \
-         patch("vnpatchmanager.gui.app_window.messagebox.askyesno", side_effect=[False, False]), \
          patch.object(app_instance, "run_steam_restore") as steam_restore:
         app_instance.run_rollback(game_data)
+        dialogs.open_dialogs(app_instance)[-1].press("Restore older backup…")
+        dialogs.open_dialogs(app_instance)[-1].press("Cancel")
 
+    assert dialogs.open_dialogs(app_instance) == []
     steam_restore.assert_not_called()
     assert rollback.call_count == 1
     assert "older Steam build" in app_instance.lbl_status.cget("text")
@@ -1172,7 +1189,7 @@ def test_gui_run_patch_uninstalled_and_execution_flows(app_instance, mock_steam_
 
     # 1. Uninstalled Game -> Warning
     uninstalled_game = {"name": "Uninstalled VN", "path": "", "is_installed": False}
-    with patch("tkinter.messagebox.showwarning") as mock_warn:
+    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
         app_instance.run_patch(uninstalled_game, {})
         mock_warn.assert_called_once()
         assert "Game not installed" in app_instance.lbl_status.cget("text")
@@ -1209,7 +1226,7 @@ def test_gui_run_rollback_uninstalled_and_execution_flows(app_instance, mock_ste
 
     # 1. Uninstalled Game -> Warning
     uninstalled_game = {"name": "Uninstalled VN", "path": "", "is_installed": False}
-    with patch("tkinter.messagebox.showwarning") as mock_warn:
+    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
         app_instance.run_rollback(uninstalled_game)
         mock_warn.assert_called_once()
 
@@ -1243,7 +1260,7 @@ def test_gui_run_steam_restore_uninstalled_and_execution_flows(app_instance, moc
 
     # 1. Uninstalled Game -> Warning
     uninstalled_game = {"name": "Uninstalled VN", "path": "", "is_installed": False}
-    with patch("tkinter.messagebox.showwarning") as mock_warn:
+    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
         app_instance.run_steam_restore(uninstalled_game, {})
         mock_warn.assert_called_once()
 

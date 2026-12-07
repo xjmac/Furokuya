@@ -77,9 +77,9 @@ def test_run_steam_restore_keeps_caller_game_data(tmp_path, monkeypatch):
     from vnpatchmanager.gui.app_window import VNPatchManagerApp
 
     # The confirm lives on the game page; the runner itself opens no dialog.
-    for name in ("askyesno", "askokcancel", "askquestion", "askyesnocancel"):
+    for name in ("confirm", "choose"):
         monkeypatch.setattr(
-            app_window.messagebox, name, lambda *a, **k: (_ for _ in ()).throw(AssertionError(name))
+            app_window.dialogs, name, lambda *a, _n=name, **k: (_ for _ in ()).throw(AssertionError(_n))
         )
     game = tmp_path / "SampleVN"
     game.mkdir()

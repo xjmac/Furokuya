@@ -11,6 +11,7 @@ from .theme import COLOR_STATUS_READY
 
 BUSY_MESSAGE = "Another job is still running. Try again when it finishes."
 RESCAN_BUSY_MESSAGE = "Updating the library after the last change. Try again in a moment."
+WAITING_FOR_STEAM_MESSAGE = "VNPM is waiting for Steam to exit. Try again when that has finished."
 
 
 def show_busy(app: Any, message: str) -> None:
@@ -25,7 +26,7 @@ def show_busy(app: Any, message: str) -> None:
 
 
 def game_action_blocked(app: Any) -> bool:
-    """True while a job, or the rescan after a finished job, is running.
+    """True while a job, the rescan after a finished job, or a wait for Steam to exit is running.
 
     The footer then says why the press was refused instead of ignoring it.
     """
@@ -34,6 +35,10 @@ def game_action_blocked(app: Any) -> bool:
         return True
     if getattr(app, "_rescan_pending", False):
         show_busy(app, RESCAN_BUSY_MESSAGE)
+        return True
+    if getattr(app, "_steam_gate_busy", False):
+        # "Exit Steam and apply" is asking or waiting for Steam to close.
+        show_busy(app, WAITING_FOR_STEAM_MESSAGE)
         return True
     return False
 

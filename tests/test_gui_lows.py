@@ -77,7 +77,7 @@ def test_settings_save_failure_label_survives_the_rescan(app, tmp_path):
     _fill_settings(app, str(patches))
     with patch.object(app, "refresh_data"), \
          patch.object(app.config_manager, "update_and_save", return_value=False), \
-         patch("tkinter.messagebox.showerror"):
+         patch("vnpatchmanager.gui.dialogs.notify"):
         app.save_settings()
     assert "could not be saved" in app.lbl_status.cget("text")
 
@@ -163,13 +163,12 @@ def test_luna_actions_wait_for_the_rescan_after_a_game_action(app):
 def test_remove_non_steam_waits_for_the_rescan_and_then_blocks_until_it_lands(app):
     game = {"name": "Sample VN", "is_non_steam": True}
     app._rescan_pending = True
-    with patch("vnpatchmanager.gui.app_window.messagebox.askyesno") as ask:
+    with patch("vnpatchmanager.gui.app_window.gate_steam_write") as gate:
         app.run_remove_non_steam(APP_ID, game)
-    ask.assert_not_called()
+    gate.assert_not_called()
 
     app._rescan_pending = False
-    with patch("vnpatchmanager.gui.app_window.messagebox.askyesno", return_value=True), \
-         patch("vnpatchmanager.gui.app_window.gate_steam_write", side_effect=lambda a, c, start, **kw: start()), \
+    with patch("vnpatchmanager.gui.app_window.gate_steam_write", side_effect=lambda a, c, start, **kw: start()), \
          patch.object(app, "_start_mutation", side_effect=lambda task: task()), \
          patch.object(app.non_steam_manager, "remove_non_steam_game", return_value=(True, "Removed")), \
          patch.object(app, "refresh_data"):

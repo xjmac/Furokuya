@@ -5,11 +5,11 @@ Settings sheet: patch folder, network share, and artwork.
 import logging
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox
-from typing import Any
+from typing import Any, Callable, Optional
 import customtkinter as ctk
 
 from ..version import APP_NAME, APP_VERSION
+from . import dialogs
 from .action_state import game_action_blocked
 from .constants import COLOR_STATUS_RED, MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
 from .mixin_host import MixinHost
@@ -31,23 +31,38 @@ logger = logging.getLogger(__name__)
 class SettingsTabMixin(MixinHost):
     """Settings form, storage configuration, and persistence."""
 
-    def _browse_local_path(self):
-        """Opens a folder picker for the local patch directory."""
-        curr_path = self.entry_local_path.get().strip() or str(Path.home())
-        selected = filedialog.askdirectory(
-            parent=self,
-            title="Select Local Patch Folder",
-            initialdir=curr_path,
+    def _browse_local_path(self, on_done: Optional[Callable[[Optional[Path]], None]] = None):
+        """Opens the pad folder picker for the local patch directory.
+
+        It starts in the folder already typed (if it exists). ``on_done`` gets
+        the chosen folder, or None when the picker was cancelled.
+        """
+        typed = self.entry_local_path.get().strip()
+        initial = Path(typed).expanduser() if typed else None
+
+        def _picked(selected: Optional[Path]) -> None:
+            if selected:
+                self.entry_local_path.delete(0, "end")
+                self.entry_local_path.insert(0, str(selected))
+            if on_done is not None:
+                on_done(selected)
+
+        dialogs.pick_path(
+            self,
+            _picked,
+            title="Choose the patch folder",
+            mode=dialogs.PICK_FOLDER,
+            initial=initial,
         )
-        if selected:
-            self.entry_local_path.delete(0, "end")
-            self.entry_local_path.insert(0, selected)
 
     def _choose_patch_folder(self):
-        """Empty-library action: pick a folder, save it, and scan."""
-        self._browse_local_path()
-        if self.entry_local_path.get().strip():
-            self.save_settings()
+        """Empty-library action: pick a folder, then save it and scan."""
+
+        def _done(selected: Optional[Path]) -> None:
+            if selected and self.entry_local_path.get().strip():
+                self.save_settings()
+
+        self._browse_local_path(on_done=_done)
 
     def _setup_settings_tab(self):
         """Builds the settings form inside settings_host."""
@@ -447,9 +462,33 @@ class SettingsTabMixin(MixinHost):
         self.run_luna_update()
 
     def _luna_remove_clicked(self):
+        """Ask (in-window, pad-driven) before removing LunaTranslator.
+
+        Two questions: remove at all, then keep or delete its settings. B or
+        Cancel on either one stops the removal.
+        """
         if self._luna_busy():
             return
-        if not messagebox.askyesno(
+
+        def _settings_answer(choice: Any) -> None:
+            if choice is None:
+                return
+            self.run_luna_remove(wipe_userconfig=choice == "delete")
+
+        def _remove_answer(confirmed: bool) -> None:
+            if not confirmed:
+                return
+            dialogs.choose(
+                self,
+                "Delete LunaTranslator settings?",
+                "Keep its userconfig folder for a later reinstall, or delete it too. Deleting cannot be undone.",
+                [("Keep settings", "keep"), ("Delete settings", "delete"), ("Cancel", None)],
+                _settings_answer,
+                danger_values=("delete",),
+            )
+
+        dialogs.confirm(
+            self,
             "Remove LunaTranslator?",
             "Delete the VNPM-managed LunaTranslator install? This does not uninstall VNPM.\n\n"
             "VNPM also removes its LunaTranslator wrapper from your Steam launch options "
@@ -457,16 +496,10 @@ class SettingsTabMixin(MixinHost):
             "A small stub stays behind so games keep launching even if Steam restores an old option.\n\n"
             "Steam must be closed to change launch options. If it is running, VNPM asks to exit it "
             "first (in Game Mode the change waits until Steam is closed).",
-            parent=self,
-        ):
-            return
-        wipe_userconfig = messagebox.askyesno(
-            "Delete LunaTranslator settings?",
-            "Also delete the userconfig directory? That cannot be undone. Choose No to keep those settings.",
-            parent=self,
-            default=messagebox.NO,
+            _remove_answer,
+            yes_text="Remove",
+            danger=True,
         )
-        self.run_luna_remove(wipe_userconfig=bool(wipe_userconfig))
 
     def save_settings(self):
         """Commits GUI inputs to the config manager and refreshes the library."""
@@ -503,7 +536,7 @@ class SettingsTabMixin(MixinHost):
             # Kept so the rescan below does not overwrite it.
             self._settings_save_error = message
             self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
-            messagebox.showerror("Settings", message, parent=self)
+            dialogs.notify(self, "Settings", message, level="error")
         self.refresh_data()
         if folder_problem and not self._settings_save_error:
             # Saved as typed, but say why the scan will find nothing.

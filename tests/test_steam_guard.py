@@ -355,7 +355,9 @@ def test_desktop_cancel_writes_nothing(fake_proc, desktop_mode, luna_share, tmp_
     cfg = _localconfig(steam_root / "userdata" / "10001", "")
     _start_steam(fake_proc)
     asked = []
-    monkeypatch.setattr(steam_gate, "ask_exit_steam", lambda app, action: asked.append(action) or False)
+    monkeypatch.setattr(
+        steam_gate, "ask_exit_steam", lambda app, action, on_answer, **kw: asked.append(action) or on_answer(False)
+    )
 
     fake = _fake_app(steam_root)
     VNPatchManagerApp.run_luna_steam_option(fake, "900001", {}, True)
@@ -375,7 +377,9 @@ def test_desktop_exit_steam_and_apply(fake_proc, desktop_mode, luna_share, tmp_p
     steam_root = tmp_path / "Steam"
     cfg = _localconfig(steam_root / "userdata" / "10001", "")
     _start_steam(fake_proc)
-    monkeypatch.setattr(steam_gate, "ask_exit_steam", lambda app, action: True)
+    monkeypatch.setattr(steam_gate, "ask_exit_steam", lambda app, action, on_answer, **kw: on_answer(True))
+    waiting = MagicMock()
+    monkeypatch.setattr(steam_gate, "show_waiting", lambda app, on_stop, **kw: waiting)
 
     fake = _fake_app(steam_root)
     lock = threading.Lock()
@@ -395,6 +399,7 @@ def test_desktop_exit_steam_and_apply(fake_proc, desktop_mode, luna_share, tmp_p
             fn()
     assert log.read_text(encoding="utf-8").strip() == "-shutdown"
     assert _options(cfg) == f'"{luna.luna_wrapper_path()}" %command%'
+    waiting.close.assert_called_once_with()
 
 
 # ------------------------------------------------------------------ Game Mode queue
@@ -445,7 +450,7 @@ def test_game_mode_luna_remove_queues_clear_and_leaves_stub(fake_proc, game_mode
     before = cfg.read_bytes()
     _start_steam(fake_proc)
     errors = []
-    monkeypatch.setattr(app_window_mod.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda *a, **k: errors.append(a))
 
     fake = _fake_app(steam_root)
     VNPatchManagerApp.run_luna_remove(fake, wipe_userconfig=False)
@@ -472,7 +477,7 @@ def test_desktop_cancel_keeps_luna_installed(fake_proc, desktop_mode, luna_share
     steam_root = tmp_path / "Steam"
     cfg = _localconfig(steam_root / "userdata" / "10001", f'"{wrapper}" %command%')
     _start_steam(fake_proc)
-    monkeypatch.setattr(steam_gate, "ask_exit_steam", lambda app, action: False)
+    monkeypatch.setattr(steam_gate, "ask_exit_steam", lambda app, action, on_answer, **kw: on_answer(False))
 
     VNPatchManagerApp.run_luna_remove(_fake_app(steam_root), wipe_userconfig=False)
 
@@ -482,7 +487,6 @@ def test_desktop_cancel_keeps_luna_installed(fake_proc, desktop_mode, luna_share
 
 
 def test_game_mode_remove_shortcut_is_queued(fake_proc, game_mode, luna_share, tmp_path, monkeypatch):
-    from vnpatchmanager.gui import app_window as app_window_mod
     from vnpatchmanager.gui.app_window import VNPatchManagerApp
 
     steam_root = tmp_path / "Steam"
@@ -493,7 +497,6 @@ def test_game_mode_remove_shortcut_is_queued(fake_proc, game_mode, luna_share, t
     write_shortcuts_vdf(config / "shortcuts.vdf", {"shortcuts": {"0": {"appid": signed, "AppName": "Sample VN", "Exe": f'"{exe}"'}}})
     before = (config / "shortcuts.vdf").read_bytes()
     _start_steam(fake_proc)
-    monkeypatch.setattr(app_window_mod.messagebox, "askyesno", lambda *a, **k: True)
     fake = _fake_app(steam_root)
     fake.non_steam_manager = _quiet_manager(steam_root)
 

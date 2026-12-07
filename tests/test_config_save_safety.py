@@ -294,7 +294,7 @@ def test_settings_save_writes_file(temp_config_dir, monkeypatch):
 
     _, cfg_file = temp_config_dir
     errors = []
-    monkeypatch.setattr(settings_tab.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(settings_tab.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
     host = _settings_host(ConfigManager())
     host.save_settings()
     assert not errors
@@ -307,7 +307,7 @@ def test_settings_save_failure_is_reported(temp_config_dir, monkeypatch):
 
     _, cfg_file = temp_config_dir
     errors = []
-    monkeypatch.setattr(settings_tab.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(settings_tab.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
     host = _settings_host(ConfigManager())
     with patch("vnpatchmanager.config_manager.os.fsync", side_effect=OSError("disk full")):
         host.save_settings()
@@ -323,7 +323,7 @@ def test_settings_save_overrides_damaged_file_guard(temp_config_dir, monkeypatch
     cfg_dir.mkdir(parents=True)
     cfg_file.write_text("{broken", encoding="utf-8")
     errors = []
-    monkeypatch.setattr(settings_tab.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(settings_tab.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
     host = _settings_host(ConfigManager())
     host.save_settings()
     assert not errors
@@ -394,7 +394,7 @@ def test_luna_remove_hands_config_change_to_main_thread(temp_config_dir, luna_sh
     from vnpatchmanager.gui.app_window import VNPatchManagerApp
 
     _, cfg_file = temp_config_dir
-    monkeypatch.setattr(app_window_mod.messagebox, "showerror", lambda *a, **k: None)
+    monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda *a, **k: None)
     luna.write_wrapper()
     cm = ConfigManager()
     cm.config.update(REAL_VALUES)
@@ -426,7 +426,9 @@ def test_app_warns_about_damaged_config(temp_config_dir, monkeypatch):
     cfg_dir.mkdir(parents=True)
     cfg_file.write_text("{broken", encoding="utf-8")
     warnings = []
-    monkeypatch.setattr(app_window_mod.messagebox, "showwarning", lambda *a, **k: warnings.append(a))
+    monkeypatch.setattr(
+        app_window_mod.dialogs, "notify", lambda app, title, body, **k: warnings.append((title, body))
+    )
     with patch.object(VNPatchManagerApp, "refresh_data"):
         app = VNPatchManagerApp()
     try:

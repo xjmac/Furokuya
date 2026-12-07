@@ -4,7 +4,6 @@ Modal dialog for registering non-Steam visual novels into Steam with VNDB artwor
 
 import logging
 from pathlib import Path
-from tkinter import filedialog, messagebox
 from typing import Any
 import customtkinter as ctk
 
@@ -26,10 +25,13 @@ from ..constants import (
     COLOR_TEXT_WHITE,
     COLOR_TEXT_MUTED,
 )
+from .. import dialogs
 from ..steam_gate import gate_steam_write, queued_message
 from ..theme import COLOR_STATUS_PATCHED
 
 logger = logging.getLogger(__name__)
+
+EXECUTABLE_PATTERNS = ("*.exe", "*.sh", "*.bin", "*.x86_64")
 
 
 def show_add_non_steam_modal(app: Any):
@@ -146,14 +148,19 @@ def show_add_non_steam_modal(app: Any):
     entry_title.bind("<KeyRelease>", _on_title_typed)
 
     def _on_browse():
-        chosen = filedialog.askdirectory(parent=modal, title="Select Non-Steam VN Game Folder")
-        if not chosen:
-            chosen = filedialog.askopenfilename(
-                parent=modal,
-                title="Or Select Game Executable",
-                filetypes=[("Executables", "*.exe *.sh *.bin *.x86_64"), ("All Files", "*.*")],
-            )
-        if chosen:
+        # One pad-driven picker for a folder or its executable. Cancelling it
+        # (or its optional system picker) never opens a second dialog.
+        dialogs.pick_path(
+            app,
+            _on_picked,
+            title="Choose the game folder or its executable",
+            mode=dialogs.PICK_FOLDER_OR_FILE,
+            patterns=EXECUTABLE_PATTERNS,
+            host=modal,
+        )
+
+    def _on_picked(chosen):
+        if chosen and modal.winfo_exists():
             p = Path(chosen)
             entry_path.delete(0, "end")
             entry_path.insert(0, str(p))
@@ -197,23 +204,36 @@ def show_add_non_steam_modal(app: Any):
         except Exception as exc:
             logger.warning("Could not check for same-name shortcuts: %s", exc)
             conflicts = []
-        replace_same_name = False
-        if conflicts:
-            targets = "\n".join(f"  • {item['Exe'] or '(no executable)'}" for item in conflicts[:3])
-            replace_same_name = bool(messagebox.askyesno(
-                "Replace existing shortcut?",
-                f"Steam already has a shortcut named '{title_str}' that starts:\n{targets}\n\n"
-                f"Replace it with this game? Its launch options and play time are kept.\n"
-                f"No: nothing is changed (you can pick another title).",
-                parent=modal,
-            ))
-            if not replace_same_name:
+        if not conflicts:
+            _register(game_path, title_str, replace_same_name=False)
+            return
+
+        def _replace_answer(replace: bool) -> None:
+            if not modal.winfo_exists():
+                return
+            if not replace:
                 lbl_matched_meta.configure(
                     text=f"Nothing changed: a different shortcut is already named '{title_str}'.",
                     text_color="#f87171",
                 )
                 return
+            _register(game_path, title_str, replace_same_name=True)
 
+        targets = "\n".join(f"  • {item['Exe'] or '(no executable)'}" for item in conflicts[:3])
+        dialogs.confirm(
+            app,
+            "Replace existing shortcut?",
+            f"Steam already has a shortcut named '{title_str}' that starts:\n{targets}\n\n"
+            f"Replace: it now starts this game; its launch options and play time are kept.\n"
+            f"Keep it: nothing is changed (you can pick another title).",
+            _replace_answer,
+            yes_text="Replace",
+            no_text="Keep it",
+            danger=True,
+            host=modal,
+        )
+
+    def _register(game_path: Path, title_str: str, *, replace_same_name: bool) -> None:
         def _worker():
             try:
                 success, msg, _ = app.non_steam_manager.register_non_steam_game(
@@ -235,6 +255,9 @@ def show_add_non_steam_modal(app: Any):
                 )
 
         def _start():
+            if not modal.winfo_exists():
+                # Closed while VNPM waited for Steam to exit: nothing is added.
+                return
             if getattr(app, "_mutation_in_flight", False) or getattr(app, "_rescan_pending", False):
                 lbl_matched_meta.configure(
                     text="Another change is still running. Try again when it has finished.", text_color="#f87171"
@@ -246,7 +269,8 @@ def show_add_non_steam_modal(app: Any):
             app._start_mutation(_worker)
 
         def _queued(entry):
-            _close_add_modal()
+            if modal.winfo_exists():
+                _close_add_modal()
             app.lbl_status.configure(text=queued_message(entry), text_color=COLOR_STATUS_PATCHED)
 
         gate_steam_write(
@@ -260,10 +284,13 @@ def show_add_non_steam_modal(app: Any):
             _start,
             action="Adding this shortcut",
             on_queued=_queued,
-            on_cancel=lambda: lbl_matched_meta.configure(
-                text="Steam is running, so the shortcut was not added.", text_color="#f87171"
-            ),
+            on_cancel=_not_added,
+            host=modal,
         )
+
+    def _not_added():
+        if modal.winfo_exists():
+            lbl_matched_meta.configure(text="Steam is running, so the shortcut was not added.", text_color="#f87171")
 
     # 4. Action Buttons Frame
     btn_actions_frame = ctk.CTkFrame(modal, fg_color="transparent")
@@ -355,12 +382,14 @@ def show_add_non_steam_modal(app: Any):
 
     app.push_modal_controller_handler(_handle_add_modal_controller)
 
-    modal.bind("<Up>", lambda e: _handle_add_modal_controller(ACTION_UP) or "break")
-    modal.bind("<Down>", lambda e: _handle_add_modal_controller(ACTION_DOWN) or "break")
-    modal.bind("<Left>", lambda e: _handle_add_modal_controller(ACTION_LEFT) or "break")
-    modal.bind("<Right>", lambda e: _handle_add_modal_controller(ACTION_RIGHT) or "break")
-    modal.bind("<Return>", lambda e: _handle_add_modal_controller(ACTION_SELECT) or "break")
-    modal.bind("<Escape>", lambda e: _handle_add_modal_controller(ACTION_BACK) or "break")
+    # Keys go through the app's controller stack, so a dialog open over this
+    # modal (picker, replace confirm) gets them first.
+    modal.bind("<Up>", lambda e: app._handle_controller_action(ACTION_UP) or "break")
+    modal.bind("<Down>", lambda e: app._handle_controller_action(ACTION_DOWN) or "break")
+    modal.bind("<Left>", lambda e: app._handle_controller_action(ACTION_LEFT) or "break")
+    modal.bind("<Right>", lambda e: app._handle_controller_action(ACTION_RIGHT) or "break")
+    modal.bind("<Return>", lambda e: app._handle_controller_action(ACTION_SELECT) or "break")
+    modal.bind("<Escape>", lambda e: app._handle_controller_action(ACTION_BACK) or "break")
 
     def _close_add_modal():
         app.pop_modal_controller_handler(_handle_add_modal_controller)

@@ -6,7 +6,6 @@ import io
 import logging
 import threading
 from pathlib import Path
-from tkinter import filedialog
 from typing import Any
 from PIL import Image, ImageSequence
 import customtkinter as ctk
@@ -38,7 +37,11 @@ from ..constants import (
     COLOR_TEXT_MUTED,
 )
 
+from .. import dialogs
+
 logger = logging.getLogger(__name__)
+
+IMAGE_PATTERNS = ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp")
 
 
 def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
@@ -395,16 +398,21 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
     app.push_modal_controller_handler(_handle_modal_controller)
 
-    modal.bind("<Up>", lambda e: _handle_modal_controller(ACTION_UP) or "break")
-    modal.bind("<Down>", lambda e: _handle_modal_controller(ACTION_DOWN) or "break")
-    modal.bind("<Left>", lambda e: _handle_modal_controller(ACTION_LEFT) or "break")
-    modal.bind("<Right>", lambda e: _handle_modal_controller(ACTION_RIGHT) or "break")
-    modal.bind("<Return>", lambda e: _handle_modal_controller(ACTION_SELECT) or "break")
-    modal.bind("<Escape>", lambda e: _handle_modal_controller(ACTION_BACK) or "break")
-    modal.bind("<F1>", lambda e: _handle_modal_controller(ACTION_PREV_TAB) or "break")
-    modal.bind("<F2>", lambda e: _handle_modal_controller(ACTION_NEXT_TAB) or "break")
-    modal.bind("<Prior>", lambda e: _handle_modal_controller(ACTION_SCROLL_UP) or "break")
-    modal.bind("<Next>", lambda e: _handle_modal_controller(ACTION_SCROLL_DOWN) or "break")
+    # Keys go through the app's controller stack, so the file picker opened
+    # over this browser gets them first.
+    for sequence, bound_action in (
+        ("<Up>", ACTION_UP),
+        ("<Down>", ACTION_DOWN),
+        ("<Left>", ACTION_LEFT),
+        ("<Right>", ACTION_RIGHT),
+        ("<Return>", ACTION_SELECT),
+        ("<Escape>", ACTION_BACK),
+        ("<F1>", ACTION_PREV_TAB),
+        ("<F2>", ACTION_NEXT_TAB),
+        ("<Prior>", ACTION_SCROLL_UP),
+        ("<Next>", ACTION_SCROLL_DOWN),
+    ):
+        modal.bind(sequence, lambda e, a=bound_action: app._handle_controller_action(a) or "break")
     modal.focus_set()
 
     def _close_modal():
@@ -463,12 +471,19 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         threading.Thread(target=_apply_thread, daemon=True).start()
 
     def _on_local_file_upload():
-        chosen = filedialog.askopenfilename(
-            parent=modal,
-            title=f"Select Local Image for {game_name}",
-            filetypes=[("Image Files", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All Files", "*.*")],
+        # Pad-driven picker over this browser (Y or "Local File..."); B in it
+        # goes up a folder or cancels, it never closes the browser.
+        dialogs.pick_path(
+            app,
+            _apply_local_file,
+            title=f"Choose a local image for {game_name}",
+            mode=dialogs.PICK_FILE,
+            patterns=IMAGE_PATTERNS,
+            host=modal,
         )
-        if not chosen:
+
+    def _apply_local_file(chosen):
+        if not chosen or not modal.winfo_exists():
             return
         chosen_p = Path(chosen)
         try:
@@ -699,6 +714,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     modal._apply_selected_asset = _apply_selected_asset
     modal._fetch_and_render_assets = _fetch_and_render_assets
     modal._on_local_file_upload = _on_local_file_upload
+    modal._apply_local_file = _apply_local_file
     modal._card_widgets = modal_card_widgets
     modal._animation_timers = active_animation_timers
     modal._fetch_generation = fetch_generation

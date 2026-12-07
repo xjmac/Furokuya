@@ -18,13 +18,11 @@ from ...controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
+from ..dialogs import STYLE_DANGER, STYLE_NORMAL, dialog_button, dialog_card, paint_focus
 from ..status import show_backup_mark, status_color, status_word
 from ..theme import (
-    COLOR_BORDER_1,
     COLOR_BORDER_2,
     COLOR_BORDER_FOCUSED,
-    COLOR_DANGER_HOVER,
-    COLOR_DANGER_RED,
     COLOR_ELEVATION_1,
     COLOR_ELEVATION_2,
     COLOR_ELEVATION_3,
@@ -547,7 +545,8 @@ class GamePage(ctk.CTkFrame):
         name = self.game_data.get("name", "this game")
         self._open_confirm(
             "Remove from library",
-            f"This removes the non-Steam shortcut for {name}. The installed files stay on disk.",
+            f"This removes the non-Steam shortcut and its artwork for {name} from Steam and VNPM. "
+            "The installed files stay on disk. " + _STEAM_CLOSED_NOTE,
             self._do_remove,
         )
 
@@ -560,17 +559,12 @@ class GamePage(ctk.CTkFrame):
         self.confirming = True
         self._confirm_yes = on_yes
         self._confirm_idx = 0
-        overlay = ctk.CTkFrame(self, fg_color=COLOR_ELEVATION_1, border_color=COLOR_BORDER_1, border_width=1, corner_radius=12)
+        # Same card as the app's other in-window dialogs (gui/dialogs.py).
+        overlay, _content, actions = dialog_card(self, title, body, wraplength=360)
         overlay.place(relx=0.5, rely=0.5, anchor="center")
         self._confirm_overlay = overlay
-        ctk.CTkLabel(overlay, text=title, font=ctk.CTkFont(size=20, weight="bold"), text_color=COLOR_TEXT_PRIMARY).pack(padx=20, pady=(16, 4))
-        ctk.CTkLabel(overlay, text=body, wraplength=320, justify="left", text_color=COLOR_TEXT_SECONDARY, font=ctk.CTkFont(size=13)).pack(padx=20, pady=(0, 12))
-        actions = ctk.CTkFrame(overlay, fg_color="transparent")
-        actions.pack(padx=16, pady=(0, 16))
-        cancel = ctk.CTkButton(actions, text="Cancel", height=MIN_TOUCH_TARGET, fg_color=COLOR_ELEVATION_2, hover_color=COLOR_ELEVATION_3, command=self._close_confirm)
-        cancel.pack(side="left", padx=4)
-        yes = ctk.CTkButton(actions, text=title.split()[0], height=MIN_TOUCH_TARGET, fg_color=COLOR_DANGER_RED, hover_color=COLOR_DANGER_HOVER, command=self._accept_confirm)
-        yes.pack(side="left", padx=4)
+        cancel = dialog_button(actions, "Cancel", self._close_confirm, STYLE_NORMAL)
+        yes = dialog_button(actions, title.split()[0], self._accept_confirm, STYLE_DANGER)
         self._confirm_buttons = [cancel, yes]
         self._paint_confirm_focus()
         host = self.parent
@@ -612,8 +606,7 @@ class GamePage(ctk.CTkFrame):
         self._paint_confirm_focus()
 
     def _paint_confirm_focus(self):
-        for idx, button in enumerate(self._confirm_buttons):
-            button.configure(border_width=2 if idx == self._confirm_idx else 0, border_color=COLOR_BORDER_FOCUSED)
+        paint_focus(self._confirm_buttons, self._confirm_idx)
 
     def _go_back(self):
         callback = self.on_back

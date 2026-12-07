@@ -8,7 +8,6 @@ import queue
 import sys
 import threading
 from pathlib import Path
-from tkinter import messagebox
 from typing import Any, Callable, Dict, Optional, TYPE_CHECKING, Tuple, cast
 from PIL import Image, ImageTk
 
@@ -48,6 +47,7 @@ from .constants import (
     COMPACT_GEOMETRY,
     DEFAULT_GEOMETRY,
 )
+from . import dialogs
 from .action_state import BUSY_MESSAGE, RESCAN_BUSY_MESSAGE, game_action_blocked, show_busy, steam_validate_started
 from .icons import icon
 from .theme import (
@@ -232,7 +232,7 @@ class VNPatchManagerApp(
         if not warning:
             return
         self.lbl_status.configure(text="Settings file was damaged. " + warning, text_color=COLOR_STATUS_RED)
-        messagebox.showwarning("VNPM settings", warning, parent=self)
+        dialogs.notify(self, "VNPM settings", warning, level="warning")
 
     def _setup_window_icon(self):
         """Sets high-resolution window titlebar and taskbar icon for Linux/Steam Deck."""
@@ -446,6 +446,8 @@ class VNPatchManagerApp(
             self.settings_host.lift()
         else:
             self.settings_host.place_forget()
+        # An open dialog stays above the Settings panel lifted just now.
+        dialogs.raise_open(self)
         if self._should_show_hints():
             self.hint_bar.grid()
         else:
@@ -844,9 +846,11 @@ class VNPatchManagerApp(
         name = game_data.get("name", "")
         install_path = game_data.get("path")
         if not game_data.get("is_installed", True) or not install_path or not Path(install_path).exists():
-            messagebox.showwarning(
-                "Game Not Installed",
-                f"'{name}' is not currently installed on this device.\n\nPlease install the game via Steam before applying the patch.",
+            dialogs.notify(
+                self,
+                "Game not installed",
+                f"'{name}' is not currently installed on this device.\n\nInstall the game in Steam before applying the patch.",
+                level="warning",
             )
             self.lbl_status.configure(text=f"Cannot patch '{name}': Game not installed.", text_color="#f87171")
             return
@@ -886,7 +890,7 @@ class VNPatchManagerApp(
         name = game_data.get("name", "")
         install_path = game_data.get("path")
         if not game_data.get("is_installed", True) or not install_path or not Path(install_path).exists():
-            messagebox.showwarning("Game Not Installed", f"'{name}' is not installed.")
+            dialogs.notify(self, "Game not installed", f"'{name}' is not installed.", level="warning")
             return
 
         self.lbl_status.configure(text=f"Restoring original {name} from backup...", text_color="gray")
@@ -936,28 +940,40 @@ class VNPatchManagerApp(
             text=f"Restore of {name} stopped: the backup is from an older Steam build.",
             text_color=COLOR_STATUS_RED,
         )
-        use_steam = messagebox.askyesno(
-            "Backup Is From an Older Version",
+        def _restore_anyway(confirmed: bool) -> None:
+            if confirmed:
+                self.run_rollback(game_data, allow_build_mismatch=True)
+
+        def _chosen(choice: Any) -> None:
+            if choice == "steam":
+                self.run_steam_restore(game_data)
+            elif choice == "backup":
+                dialogs.confirm(
+                    self,
+                    "Restore older backup anyway?",
+                    f"Restore the backup of '{name}' from build {backup_build} over build "
+                    f"{installed_build}?\n\nOnly do this if you know the older files work.",
+                    _restore_anyway,
+                    yes_text="Restore anyway",
+                    danger=True,
+                )
+
+        dialogs.choose(
+            self,
+            "Backup is from an older version",
             f"Steam updated '{name}' after this backup was taken "
             f"(backup build {backup_build}, installed build {installed_build}).\n\n"
             "Restoring the backup would put old files over the new version, and the "
             "game may not start.\n\n"
-            "Restore via Steam instead? Steam re-downloads the original files of the "
-            "current version.",
-            parent=self,
+            "Restore via Steam re-downloads the original files of the current version.",
+            [
+                ("Restore via Steam", "steam"),
+                ("Restore older backup…", "backup"),
+                ("Cancel", None),
+            ],
+            _chosen,
+            level="warning",
         )
-        if use_steam:
-            self.run_steam_restore(game_data)
-            return
-        restore_anyway = messagebox.askyesno(
-            "Restore Older Backup Anyway?",
-            f"Restore the backup of '{name}' from build {backup_build} over build "
-            f"{installed_build} anyway?\n\nOnly do this if you know the older files work.",
-            icon="warning",
-            parent=self,
-        )
-        if restore_anyway:
-            self.run_rollback(game_data, allow_build_mismatch=True)
 
     def run_steam_restore(
         self,
@@ -974,7 +990,9 @@ class VNPatchManagerApp(
             return
         install_path = game_data.get("path")
         if not game_data.get("is_installed", True) or not install_path or not Path(install_path).exists():
-            messagebox.showwarning("Game Not Installed", f"'{game_data.get('name', 'Game')}' is not installed.")
+            dialogs.notify(
+                self, "Game not installed", f"'{game_data.get('name', 'Game')}' is not installed.", level="warning"
+            )
             return
 
         resolved_app_id = app_id or game_data.get("steam_app_id")
@@ -1101,10 +1119,10 @@ class VNPatchManagerApp(
             return
         if enabled:
             if not luna_is_installed():
-                messagebox.showinfo(
+                dialogs.notify(
+                    self,
                     "LunaTranslator",
                     "Install LunaTranslator in Settings before writing a Steam launch option.",
-                    parent=self,
                 )
                 return
             write_wrapper()
@@ -1125,7 +1143,12 @@ class VNPatchManagerApp(
                 if hasattr(self, "_remount_game_page"):
                     self._remount_game_page()
                 return
-            messagebox.showerror("Steam launch option", str(result.get("message") or "Launch option was not changed."), parent=self)
+            dialogs.notify(
+                self,
+                "Steam launch option",
+                str(result.get("message") or "Launch option was not changed."),
+                level="error",
+            )
             self.lbl_status.configure(text=str(result.get("message") or "Launch option was not changed."), text_color=COLOR_STATUS_RED)
 
         def _queued(entry) -> None:
@@ -1196,7 +1219,7 @@ class VNPatchManagerApp(
                     self._stop_progress()
                     self._refresh_luna_settings()
                     self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
-                    messagebox.showerror("LunaTranslator", message, parent=self)
+                    dialogs.notify(self, "LunaTranslator", message, level="error")
 
                 self.run_on_main_thread(_fail)
 
@@ -1250,10 +1273,11 @@ class VNPatchManagerApp(
                             "A passthrough stub keeps those games launching."
                         )
                         self.lbl_status.configure(text=summary, text_color=COLOR_STATUS_RED)
-                        messagebox.showerror(
+                        dialogs.notify(
+                            self,
                             "Steam launch options",
                             summary + "\n\n" + "\n".join(errors),
-                            parent=self,
+                            level="error",
                         )
                     elif "entry" in queued:
                         self.lbl_status.configure(
@@ -1342,7 +1366,7 @@ class VNPatchManagerApp(
                     lines = [f"{item.get('change')}: {item.get('error')}" for item in failed]
                     text = f"Applied {len(applied)} pending Steam change(s); {len(failed)} failed."
                     self.lbl_status.configure(text=text, text_color=COLOR_STATUS_RED)
-                    messagebox.showerror("Pending Steam changes", text + "\n\n" + "\n".join(lines), parent=self)
+                    dialogs.notify(self, "Pending Steam changes", text + "\n\n" + "\n".join(lines), level="error")
                 elif applied:
                     self.lbl_status.configure(
                         text=f"Applied {len(applied)} pending Steam change(s).",
@@ -1356,24 +1380,15 @@ class VNPatchManagerApp(
         self._start_mutation(_task)
 
     def run_remove_non_steam(self, app_id: str, game_data: LibraryGame):
-        """Confirms and removes a non-Steam visual novel shortcut from Steam and VNPM on background thread.
+        """Removes a non-Steam visual novel shortcut from Steam and VNPM on a background thread.
 
-        The shortcut is found by its app id (computed from its Exe), never by
-        name, so another shortcut with the same title stays.
+        The game page asks first (one confirm); this runner opens no dialog of
+        its own. The shortcut is found by its app id (computed from its Exe),
+        never by name, so another shortcut with the same title stays.
         """
         if game_action_blocked(self):
             return
         name = game_data.get("name", "")
-        confirmed = messagebox.askyesno(
-            "Remove Non-Steam Shortcut?",
-            f"Are you sure you want to remove '{name}' from Steam and VNPM?\n\n(This will remove the Steam shortcut and artwork, but will not delete your game files.)\n\n"
-            "Steam must be closed for this. If it is running, VNPM asks to exit it first "
-            "(in Game Mode the change waits until Steam is closed).",
-            parent=self,
-        )
-        if not confirmed:
-            return
-
         aid_32 = int(app_id) if str(app_id).isdigit() else None
 
         def _worker():
@@ -1391,7 +1406,7 @@ class VNPatchManagerApp(
                         self.refresh_data()
                     else:
                         self.lbl_status.configure(text=f"❌ {msg}", text_color=COLOR_STATUS_RED)
-                        messagebox.showerror("Error Removing Shortcut", msg, parent=self)
+                        dialogs.notify(self, "Could not remove the shortcut", msg, level="error")
                 self.run_on_main_thread(_done)
             except Exception as e:
                 logger.error(f"Error removing non-steam game: {e}", exc_info=True)

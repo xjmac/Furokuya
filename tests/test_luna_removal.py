@@ -100,7 +100,7 @@ def test_remove_luna_clears_launch_options_and_leaves_stub(luna_share, tmp_path,
     cfg = _localconfig(user, f'PROTON_LOG=1 "{wrapper}" %command% -windowed')
     shortcuts = _shortcuts(user, f'"{wrapper}" %command%')
     errors = []
-    monkeypatch.setattr(app_window_mod.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
 
     fake = _fake_app(steam_root)
     VNPatchManagerApp.run_luna_remove(fake, wipe_userconfig=False)
@@ -132,7 +132,7 @@ def test_remove_luna_reports_clear_errors_and_keeps_games_launching(luna_share, 
 
     monkeypatch.setattr(slo, "_atomic_write_text", boom)
     errors = []
-    monkeypatch.setattr(app_window_mod.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
 
     fake = _fake_app(steam_root)
     VNPatchManagerApp.run_luna_remove(fake, wipe_userconfig=False)
@@ -150,11 +150,16 @@ def test_remove_prompt_always_clears_launch_options(monkeypatch):
 
     titles = []
 
-    def askyesno(title, message, parent=None, default=None):
+    def confirm(app, title, body, on_answer, **kw):
         titles.append(title)
-        return default is None  # confirm removal, take the default elsewhere
+        on_answer(True)  # confirm removal
 
-    monkeypatch.setattr(settings_tab.messagebox, "askyesno", askyesno)
+    def choose(app, title, body, options, on_choice, **kw):
+        titles.append(title)
+        on_choice(options[0][1])  # first choice: keep LunaTranslator's settings
+
+    monkeypatch.setattr(settings_tab.dialogs, "confirm", confirm)
+    monkeypatch.setattr(settings_tab.dialogs, "choose", choose)
     captured = {}
     fake = SimpleNamespace(
         _mutation_in_flight=False,
@@ -187,8 +192,7 @@ def test_game_page_reads_and_strips_leftover_option_without_luna(luna_share, tmp
     assert GamePage._luna_option_enabled(page) is True
 
     shown = []
-    monkeypatch.setattr(app_window_mod.messagebox, "showinfo", lambda *a, **k: shown.append(a))
-    monkeypatch.setattr(app_window_mod.messagebox, "showerror", lambda *a, **k: shown.append(a))
+    monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda *a, **k: shown.append(a))
     VNPatchManagerApp.run_luna_steam_option(fake, "900001", {}, False)
 
     assert not shown
@@ -203,7 +207,7 @@ def test_enable_option_without_luna_is_refused(luna_share, tmp_path, monkeypatch
     steam_root = tmp_path / "Steam"
     cfg = _localconfig(steam_root / "userdata" / "10001", "")
     shown = []
-    monkeypatch.setattr(app_window_mod.messagebox, "showinfo", lambda *a, **k: shown.append(a))
+    monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda *a, **k: shown.append(a))
     VNPatchManagerApp.run_luna_steam_option(_fake_app(steam_root), "900001", {}, True)
     assert shown
     assert _options(cfg) == ""

@@ -137,9 +137,8 @@ def test_failed_local_upload_tells_the_user(app, tmp_path):
     try:
         picked = tmp_path / "broken.png"
         picked.write_bytes(b"not an image")
-        with patch("tkinter.filedialog.askopenfilename", return_value=str(picked)), \
-             patch.object(app.cover_manager, "set_specific_grid_asset", return_value=False):
-            modal._on_local_file_upload()
+        with patch.object(app.cover_manager, "set_specific_grid_asset", return_value=False):
+            modal._apply_local_file(picked)
         assert any("Could not use broken.png" in t for t in _all_label_texts(modal))
     finally:
         _close(modal, patches)

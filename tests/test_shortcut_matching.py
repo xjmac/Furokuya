@@ -453,7 +453,8 @@ def _wait_until(app, condition, timeout=5.0):
 
 
 def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
-    from vnpatchmanager.gui.modals import non_steam_modal
+    from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
+    from vnpatchmanager.gui import dialogs
 
     steam_root = tmp_path / "Steam"
     path = _shortcuts(steam_root, {"0": {
@@ -464,20 +465,27 @@ def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
     game = _game(tmp_path)
 
     modal = _fill_modal(gui_app, game)
-    with patch.object(non_steam_modal.messagebox, "askyesno", return_value=False) as ask, \
-         patch.object(gui_app.non_steam_manager, "register_non_steam_game") as register:
+    gui_app._app_has_focus = lambda: True
+    gui_app._app_focused = True
+    # The replace question is an in-window dialog over the modal, answered by the pad.
+    with patch.object(gui_app.non_steam_manager, "register_non_steam_game") as register:
         modal._on_register()
+        asked = dialogs.open_dialogs(gui_app)
+        assert len(asked) == 1 and asked[0].host is modal
+        assert asked[0].title == "Replace existing shortcut?"
+        assert "/home/user/other/start.exe" in asked[0].card.winfo_children()[1].cget("text")
+        gui_app._handle_pad_action(ACTION_BACK)
         gui_app.update()
-    assert ask.call_count == 1
-    assert "/home/user/other/start.exe" in ask.call_args.args[1]
+    assert dialogs.open_dialogs(gui_app) == []
     register.assert_not_called()
     assert path.read_bytes() == before
     assert "Nothing changed" in modal._lbl_matched_meta.cget("text")
 
-    with patch.object(non_steam_modal.messagebox, "askyesno", return_value=True), \
-         patch.object(gui_app.non_steam_manager, "register_non_steam_game", return_value=(True, "ok", 1)) as register, \
+    with patch.object(gui_app.non_steam_manager, "register_non_steam_game", return_value=(True, "ok", 1)) as register, \
          patch.object(gui_app, "refresh_data"):
         modal._on_register()
+        gui_app._handle_pad_action(ACTION_RIGHT)
+        gui_app._handle_pad_action(ACTION_SELECT)  # Replace
         _wait_until(gui_app, lambda: register.called)
     register.assert_called_once_with(game_path=game, app_name="Sample VN", replace_same_name=True)
 

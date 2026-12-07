@@ -15,6 +15,7 @@ from vnpatchmanager.gui import (
     ACTION_PREV_TAB,
     ACTION_NEXT_TAB,
 )
+from vnpatchmanager.gui import dialogs
 from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
 from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
 
@@ -47,11 +48,13 @@ def test_show_add_non_steam_modal_lifecycle(mock_app, tmp_path):
     test_exe.parent.mkdir(parents=True)
     test_exe.write_text("binary")
 
-    with patch("tkinter.filedialog.askdirectory", return_value=""), \
-         patch("tkinter.filedialog.askopenfilename", return_value=str(test_exe)):
-        modal._on_browse()
-        assert entry_path.get() == str(test_exe)
-        assert entry_title.get().lower() == "sample vn"
+    # Browse opens the pad picker over the modal; picking the executable fills the form.
+    modal._on_browse()
+    picker = dialogs.open_dialogs(mock_app)[-1]
+    picker.show(test_exe.parent)
+    picker.activate(picker.index_of(test_exe))
+    assert entry_path.get() == str(test_exe)
+    assert entry_title.get().lower() == "sample vn"
 
     # Test typing new title
     entry_title.delete(0, "end")
@@ -146,9 +149,11 @@ def test_show_artwork_browser_modal_lifecycle(mock_app, tmp_path):
         # Test local file upload
         local_img = tmp_path / "custom.png"
         local_img.write_bytes(real_png_bytes)
-        with patch("tkinter.filedialog.askopenfilename", return_value=str(local_img)), \
-             patch.object(mock_app.cover_manager, "set_specific_grid_asset", return_value=True) as mock_local_set:
+        with patch.object(mock_app.cover_manager, "set_specific_grid_asset", return_value=True) as mock_local_set:
             modal._on_local_file_upload()
+            picker = dialogs.open_dialogs(mock_app)[-1]
+            picker.show(tmp_path)
+            picker.activate(picker.index_of(local_img))
             mock_local_set.assert_called_once()
 
         if modal.winfo_exists():
