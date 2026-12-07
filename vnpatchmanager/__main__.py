@@ -11,14 +11,9 @@ def __getattr__(name: str):
 
 
 def main():
-    # If arguments were provided, delegate directly to CLI router
-    if len(sys.argv) > 1:
-        cli_main()
-        return
-
-    app_cls = getattr(sys.modules[__name__], "VNPatchManagerApp")
-    app = app_cls()
-    app.mainloop()
+    # Every launch goes through the CLI router, so the installed launcher and
+    # the Steam shortcut (no arguments) get logging and the Dark theme too.
+    cli_main(sys.argv[1:])
 
 
 if __name__ == "__main__":

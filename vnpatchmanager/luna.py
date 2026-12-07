@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import requests
 
@@ -46,6 +46,7 @@ WRAPPER_SCRIPT = r"""#!/usr/bin/env bash
 #   LUNA_EXE=/path    LunaTranslator.exe to use
 #   LUNA_OFF=1        just run the game, no LunaTranslator
 #   LUNA_DRY_RUN=1    print what would run, start nothing
+#   LUNA_PROTONTRICKS=/path  protontricks-launch to use
 #   VNPM_SHARE_DIR    VNPM data dir (default: ${XDG_DATA_HOME:-$HOME/.local/share}/vnpm)
 set -u
 
@@ -62,10 +63,34 @@ usage() {
     exit 2
 }
 
+# protontricks-launch: PATH, then ~/.local/bin (pip/pipx; Steam's Game Mode
+# PATH lacks it), then the Flatpak from Discover (the usual SteamOS install).
+PT_CMD=()
+find_protontricks() {
+    local found
+    if [[ -n "${LUNA_PROTONTRICKS:-}" && -x "${LUNA_PROTONTRICKS}" ]]; then
+        PT_CMD=("$LUNA_PROTONTRICKS")
+    elif found="$(command -v protontricks-launch)"; then
+        PT_CMD=("$found")
+    elif [[ -x "$HOME/.local/bin/protontricks-launch" ]]; then
+        PT_CMD=("$HOME/.local/bin/protontricks-launch")
+    elif command -v flatpak >/dev/null && flatpak info com.github.Matoking.protontricks >/dev/null 2>&1; then
+        PT_CMD=(flatpak run --command=protontricks-launch com.github.Matoking.protontricks)
+    else
+        PT_CMD=()
+        return 1
+    fi
+    return 0
+}
+
 print_plan() {
+    local pt="protontricks-launch (not found)"
+    if find_protontricks; then
+        pt="${PT_CMD[*]}"
+    fi
     echo "game:  $1"
     echo "appid: ${2:-<none>}"
-    echo "luna:  protontricks-launch --appid ${2:-?} $LUNA_EXE (after ${LUNA_DELAY}s)"
+    echo "luna:  $pt --appid ${2:-?} $LUNA_EXE (after ${LUNA_DELAY}s)"
 }
 
 appid_from_prefix() {
@@ -143,7 +168,7 @@ start_luna_later() {
     (
         sleep "$LUNA_DELAY"
         kill -0 "$game_pid" 2>/dev/null || exit 0
-        exec env -u LD_PRELOAD VNPM_LUNA_TAG="$LUNA_TAG" protontricks-launch --appid "$appid" "$LUNA_EXE"
+        exec env -u LD_PRELOAD VNPM_LUNA_TAG="$LUNA_TAG" "${PT_CMD[@]}" --appid "$appid" "$LUNA_EXE"
     ) >>"$LOG" 2>&1 &
     echo $!
 }
@@ -207,8 +232,8 @@ if [[ "${1:-}" == "--steam-appid" ]]; then
         log "no Proton prefix (app id not numeric), skipping LunaTranslator"
     elif [[ ! -f "$LUNA_EXE" ]]; then
         log "LunaTranslator not found at $LUNA_EXE"
-    elif ! command -v protontricks-launch >/dev/null; then
-        log "protontricks-launch not installed"
+    elif ! find_protontricks; then
+        log "protontricks-launch not installed (PATH, ~/.local/bin, Flatpak)"
     elif [[ -z "$game_pid" ]]; then
         log "game process not found, skipping LunaTranslator"
     else
@@ -250,8 +275,8 @@ if [[ ! "$appid" =~ ^[0-9]+$ ]]; then
     log "no Proton prefix (STEAM_COMPAT_DATA_PATH unset), skipping LunaTranslator"
 elif [[ ! -f "$LUNA_EXE" ]]; then
     log "LunaTranslator not found at $LUNA_EXE"
-elif ! command -v protontricks-launch >/dev/null; then
-    log "protontricks-launch not installed"
+elif ! find_protontricks; then
+    log "protontricks-launch not installed (PATH, ~/.local/bin, Flatpak)"
 else
     luna_pid="$(start_luna_later "$game_pid" "$appid")"
     log "LunaTranslator scheduled (pid $luna_pid)"
@@ -306,12 +331,48 @@ def luna_is_installed(share_dir: Optional[Path] = None) -> bool:
     return luna_exe_path(share_dir).is_file()
 
 
+PROTONTRICKS_FLATPAK_ID = "com.github.Matoking.protontricks"
+# System-wide Flatpak installs; the per-user one is under ~/.local/share/flatpak.
+FLATPAK_SYSTEM_DIRS = (Path("/var/lib/flatpak"),)
+
+
+def _flatpak_protontricks_installed() -> bool:
+    roots = [Path.home() / ".local" / "share" / "flatpak", *FLATPAK_SYSTEM_DIRS]
+    return any((root / "app" / PROTONTRICKS_FLATPAK_ID).is_dir() for root in roots)
+
+
+def protontricks_launch_command() -> Optional[Tuple[str, List[str]]]:
+    """How to run protontricks-launch here, as ``(kind, argv)``, or None.
+
+    Checked in the same order as the luna-launch wrapper: PATH, then
+    ~/.local/bin (pip/pipx; not on the PATH Steam gives Game Mode launch
+    options), then the Flatpak from Discover (the usual SteamOS install).
+    """
+    found = shutil.which("protontricks-launch")
+    if found:
+        return ("PATH", [found])
+    local_bin = Path.home() / ".local" / "bin" / "protontricks-launch"
+    if local_bin.is_file() and os.access(local_bin, os.X_OK):
+        return ("~/.local/bin", [str(local_bin)])
+    flatpak = shutil.which("flatpak")
+    if flatpak and _flatpak_protontricks_installed():
+        return ("Flatpak", [flatpak, "run", "--command=protontricks-launch", PROTONTRICKS_FLATPAK_ID])
+    return None
+
+
 def protontricks_launch_path() -> Optional[str]:
-    return shutil.which("protontricks-launch")
+    found = protontricks_launch_command()
+    return " ".join(found[1]) if found else None
+
+
+def protontricks_launch_kind() -> Optional[str]:
+    """Which form of protontricks-launch was found (for Settings), or None."""
+    found = protontricks_launch_command()
+    return found[0] if found else None
 
 
 def protontricks_available() -> bool:
-    return protontricks_launch_path() is not None
+    return protontricks_launch_command() is not None
 
 
 def find_compatdata_path(

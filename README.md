@@ -95,7 +95,9 @@ cd Visual-Novel-Patch-Manager
 ./start.sh
 ```
 
-`./start.sh` creates a repository-local `.venv`, installs `requirements.txt`, and forwards any extra arguments to the app (for example `./start.sh --list`). It does not install pytest. `uv.lock` pins the runtime packages and the dev extra. `./start.sh` and `./install.sh` still install the runtime ranges and do not use uv.
+`./start.sh` creates a repository-local `.venv`, installs `requirements.txt`, and forwards any extra arguments to the app (for example `./start.sh --list`). It does not install pytest. `uv.lock` pins the runtime packages and the dev extra. `./start.sh` still installs the runtime ranges. `./install.sh` installs the runtime versions pinned in `vnpatchmanager/requirements-lock.txt` (kept equal to `uv.lock` by a test) and does not need uv.
+
+The installed launcher (`~/.local/share/vnpm/bin/vnpm`) checks a stamp file instead of importing the packages on every start. When the stamp is stale (for example after a SteamOS update removed the Python the environment was built on) it builds a new environment next to the old one and swaps only once the new one works. On SteamOS it always uses VNPM's own Python runtime in `~/.local/share/vnpm/python`. Repair output goes to `~/.local/share/vnpm/vnpm.log`; if the repair cannot download what it needs (offline) and no working environment is left, a window says so.
 
 The installer puts `7z` and `innoextract` in `~/.local/share/vnpm/bin`. Settings, including an SMB password, are stored in `~/.config/vnpatchmanager/config.json` with mode `0600`. A save writes a temporary file in that directory, fsyncs it, and replaces `config.json`, so a crash mid-save leaves the previous settings. When the installed launcher has no terminal, it appends to `~/.local/share/vnpm/vnpm.log` and moves that file to `vnpm.log.1` once it is larger than 1 MiB. The desktop window names that log in the footer when its own output is not a terminal.
 

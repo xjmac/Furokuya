@@ -89,6 +89,16 @@ VERIFY_SOURCE
 }
 # --- end fetch_source_tree ---
 
+# --- is_steamos ---
+# SteamOS replaces /usr on every update, so a venv built on the system Python
+# breaks after an update. On SteamOS VNPM always uses its own runtime.
+is_steamos() {
+    local release="${VNPM_OS_RELEASE:-/etc/os-release}"
+    [ -r "${release}" ] || return 1
+    grep -Eq '^ID="?steamos"?$|^VARIANT_ID="?steamdeck"?$' "${release}"
+}
+# --- end is_steamos ---
+
 copy_innoextract() {
     local src="$1"
     if [ ! -f "${src}/innoextract" ] || [ ! -f "${src}/LICENSE" ] || [ ! -f "${src}/version" ]; then
@@ -139,17 +149,18 @@ echo "========================================================"
 echo "  Target: ${INSTALL_DIR}"
 echo ""
 
-# 1. Check Python and Tkinter availability
+# 1. Check Python and Tkinter availability. On SteamOS the bundled runtime is
+#    always used, even when the system python3 has Tkinter.
 BASE_PY=""
-if command -v python3 >/dev/null 2>&1 && python3 -c "import tkinter" &>/dev/null; then
+if [ -x "${INSTALL_DIR}/python/bin/python3" ] && "${INSTALL_DIR}/python/bin/python3" -c "import tkinter" &>/dev/null; then
+    BASE_PY="${INSTALL_DIR}/python/bin/python3"
+    echo "✓ Found existing standalone Python runtime"
+elif ! is_steamos && command -v python3 >/dev/null 2>&1 && python3 -c "import tkinter" &>/dev/null; then
     BASE_PY="python3"
     PYTHON_VERSION=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
     echo "✓ Found System Python ${PYTHON_VERSION} with Tkinter"
-elif [ -x "${INSTALL_DIR}/python/bin/python3" ] && "${INSTALL_DIR}/python/bin/python3" -c "import tkinter" &>/dev/null; then
-    BASE_PY="${INSTALL_DIR}/python/bin/python3"
-    echo "✓ Found existing standalone Python runtime"
 else
-    echo "ℹ️  System Python lacks Tkinter (standard on SteamOS). Downloading user-space Python runtime..."
+    echo "ℹ️  Using a user-space Python runtime (always on SteamOS). Downloading it..."
     mkdir -p "${INSTALL_DIR}"
     PY_TAR="${INSTALL_DIR}/python_runtime.tar.gz"
     if ! fetch_checked "${PY_URL}" "${PY_TAR}" "${PY_SHA256}"; then
@@ -165,11 +176,9 @@ fi
 # 2. Create Directory Structure
 mkdir -p "${INSTALL_DIR}/bin" "${BIN_DIR}" "${APPS_DIR}"
 
-# 3. Create / Update Virtual Environment
-echo "📦 Setting up isolated Python virtual environment..."
-"${BASE_PY}" -m venv "${INSTALL_DIR}/venv"
-"${INSTALL_DIR}/venv/bin/pip" install --upgrade pip --quiet
-"${INSTALL_DIR}/venv/bin/pip" install customtkinter vdf smbprotocol pillow requests --quiet
+# 3. The virtual environment is built by the launcher (step 5) from the
+#    pinned vnpatchmanager/requirements-lock.txt, so install and repair share
+#    one code path.
 
 # 4. Populate App Files
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
@@ -222,39 +231,179 @@ PY_URL="${PY_URL}"
 PY_SHA256="${PY_SHA256}"
 EOF
 cat >> "${LAUNCHER}" << 'EOF'
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export PYTHONPATH="${SCRIPT_DIR}:${PYTHONPATH}"
-cd "${SCRIPT_DIR}"
+# --- vnpm_launcher ---
+# Resolve the ~/.local/bin/vnpm symlink so SCRIPT_DIR is the install folder.
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)"
+export PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+cd "${SCRIPT_DIR}" || exit 1
 
-# Locate Python in virtual environment and actively verify import health
-VENV_PYTHON="${SCRIPT_DIR}/venv/bin/python3"
-if [ ! -x "${VENV_PYTHON}" ] && [ -x "${SCRIPT_DIR}/.venv/bin/python3" ]; then
-    VENV_PYTHON="${SCRIPT_DIR}/.venv/bin/python3"
+LOG_FILE="${SCRIPT_DIR}/vnpm.log"
+VENV_DIR="${SCRIPT_DIR}/venv"
+RUNTIME_PY="${SCRIPT_DIR}/python/bin/python3"
+LOCK_FILE="${SCRIPT_DIR}/vnpatchmanager/requirements-lock.txt"
+NOTICE_SCRIPT="${SCRIPT_DIR}/vnpatchmanager/launch_notice.py"
+STAMP_NAME=".vnpm-stamp"
+REPAIR_ERROR=""
+BASE_PY=""
+
+# `vnpm --vnpm-setup` (used by install.sh) only prepares the environment.
+SETUP_ONLY=0
+if [ "${1:-}" = "--vnpm-setup" ]; then
+    SETUP_ONLY=1
+    shift
 fi
 
-if [ ! -x "${VENV_PYTHON}" ] || ! "${VENV_PYTHON}" -c "import customtkinter, vdf, smbprotocol, PIL, requests" &>/dev/null; then
-    echo "Environment check failed or dependencies missing. Repairing virtual environment..."
-    BASE_PY="python3"
-    if [ -x "${SCRIPT_DIR}/python/bin/python3" ]; then
-        BASE_PY="${SCRIPT_DIR}/python/bin/python3"
-    elif ! python3 -c "import tkinter" &>/dev/null; then
-        PY_TAR="${SCRIPT_DIR}/python_runtime.tar.gz"
-        if curl -fL -o "${PY_TAR}" "${PY_URL}" 2>/dev/null \
-            && echo "${PY_SHA256}  ${PY_TAR}" | sha256sum -c -; then
-            tar -xzf "${PY_TAR}" -C "${SCRIPT_DIR}" 2>/dev/null
-            rm -f "${PY_TAR}"
-            [ -x "${SCRIPT_DIR}/python/bin/python3" ] && BASE_PY="${SCRIPT_DIR}/python/bin/python3"
-        else
-            rm -f "${PY_TAR}"
-        fi
+is_steamos() {
+    local release="${VNPM_OS_RELEASE:-/etc/os-release}"
+    [ -r "${release}" ] || return 1
+    grep -Eq '^ID="?steamos"?$|^VARIANT_ID="?steamdeck"?$' "${release}"
+}
+
+log_line() {
+    printf '%s [launcher] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "${LOG_FILE}"
+}
+
+lock_digest() {
+    local sum
+    sum="$(sha256sum "${LOCK_FILE}" 2>/dev/null)" || return 1
+    printf '%s' "${sum%% *}"
+}
+
+# The stamp names the real base Python of a venv and the lock it was built
+# from. Checking it costs no Python start; a SteamOS update that removes the
+# old system Python, or a new lock file, makes it stale.
+stamp_text() {
+    local venv="$1" base digest
+    base="$(readlink -f "${venv}/bin/python3" 2>/dev/null)" || return 1
+    [ -n "${base}" ] && [ -x "${base}" ] || return 1
+    digest="$(lock_digest)" || return 1
+    printf 'base=%s\nlock=%s\n' "${base}" "${digest}"
+}
+
+venv_is_current() {
+    local venv="$1" want runtime_dir
+    [ -x "${venv}/bin/python3" ] || return 1
+    [ -f "${venv}/${STAMP_NAME}" ] || return 1
+    want="$(stamp_text "${venv}")" || return 1
+    [ "$(cat "${venv}/${STAMP_NAME}")" = "${want}" ] || return 1
+    if is_steamos; then
+        runtime_dir="$(readlink -f "${SCRIPT_DIR}/python")" || return 1
+        case "${want}" in
+            "base=${runtime_dir}/"*) ;;
+            *) return 1 ;;
+        esac
     fi
+    return 0
+}
 
-    rm -rf "${SCRIPT_DIR}/venv"
-    "${BASE_PY}" -m venv "${SCRIPT_DIR}/venv"
-    "${SCRIPT_DIR}/venv/bin/pip" install --upgrade pip --quiet
-    "${SCRIPT_DIR}/venv/bin/pip" install customtkinter vdf smbprotocol pillow requests --quiet
-    VENV_PYTHON="${SCRIPT_DIR}/venv/bin/python3"
-fi
+venv_imports() {
+    "$1/bin/python3" -c "import tkinter, customtkinter, vdf, smbprotocol, PIL, requests" >/dev/null 2>&1
+}
+
+fetch_runtime() {
+    local PY_TAR="${SCRIPT_DIR}/python_runtime.tar.gz"
+    echo "Downloading the Python runtime..."
+    if curl -fL -o "${PY_TAR}" "${PY_URL}" \
+        && echo "${PY_SHA256}  ${PY_TAR}" | sha256sum -c -; then
+        tar -xzf "${PY_TAR}" -C "${SCRIPT_DIR}"
+        rm -f "${PY_TAR}"
+        [ -x "${RUNTIME_PY}" ]
+        return
+    fi
+    rm -f "${PY_TAR}"
+    return 1
+}
+
+pick_base_python() {
+    if is_steamos; then
+        if [ ! -x "${RUNTIME_PY}" ] && ! fetch_runtime; then
+            return 1
+        fi
+        BASE_PY="${RUNTIME_PY}"
+        return 0
+    fi
+    if [ -x "${RUNTIME_PY}" ]; then
+        BASE_PY="${RUNTIME_PY}"
+        return 0
+    fi
+    if command -v python3 >/dev/null 2>&1 && python3 -c "import tkinter" >/dev/null 2>&1; then
+        BASE_PY="$(command -v python3)"
+        return 0
+    fi
+    fetch_runtime || return 1
+    BASE_PY="${RUNTIME_PY}"
+}
+
+# Build the new venv next to the old one and swap only once it works, so a
+# failed repair (offline, full disk) never leaves VNPM without a venv.
+build_venv() {
+    local new="${VENV_DIR}.new" old="${VENV_DIR}.old"
+    rm -rf "${new}"
+    if [ ! -f "${LOCK_FILE}" ]; then
+        REPAIR_ERROR="the package list ${LOCK_FILE} is missing. Reinstall VNPM"
+        return 1
+    fi
+    if ! pick_base_python; then
+        REPAIR_ERROR="the Python runtime could not be downloaded (no internet connection?)"
+        return 1
+    fi
+    echo "Building the Python environment with ${BASE_PY}"
+    if ! "${BASE_PY}" -m venv "${new}"; then
+        rm -rf "${new}"
+        REPAIR_ERROR="a Python environment could not be created with ${BASE_PY}"
+        return 1
+    fi
+    if ! "${new}/bin/python3" -m pip install --disable-pip-version-check --no-input -r "${LOCK_FILE}"; then
+        rm -rf "${new}"
+        REPAIR_ERROR="VNPM's Python packages could not be downloaded (no internet connection?)"
+        return 1
+    fi
+    if ! venv_imports "${new}" || ! stamp_text "${new}" > "${new}/${STAMP_NAME}"; then
+        rm -rf "${new}"
+        REPAIR_ERROR="the new Python environment does not work"
+        return 1
+    fi
+    rm -rf "${old}"
+    if [ -e "${VENV_DIR}" ] && ! mv "${VENV_DIR}" "${old}"; then
+        rm -rf "${new}"
+        REPAIR_ERROR="the old Python environment could not be replaced"
+        return 1
+    fi
+    if ! mv "${new}" "${VENV_DIR}" || ! venv_imports "${VENV_DIR}"; then
+        rm -rf "${VENV_DIR}"
+        [ -e "${old}" ] && mv "${old}" "${VENV_DIR}"
+        rm -rf "${new}"
+        REPAIR_ERROR="the new Python environment could not be moved into place"
+        return 1
+    fi
+    rm -rf "${old}"
+    return 0
+}
+
+# Game Mode has no terminal: show the error in a window, not only the log.
+show_launch_error() {
+    local msg="$1" py
+    log_line "ERROR: ${msg}"
+    printf 'VNPM: %s\n' "${msg}" >&2
+    [ "${SETUP_ONLY}" = 1 ] && return 0
+    for py in "${RUNTIME_PY}" "$(command -v python3 2>/dev/null)"; do
+        [ -n "${py}" ] && [ -x "${py}" ] && [ -f "${NOTICE_SCRIPT}" ] || continue
+        if "${py}" -I "${NOTICE_SCRIPT}" "${msg}" "${LOG_FILE}"; then
+            return 0
+        fi
+    done
+    if command -v zenity >/dev/null 2>&1 && zenity --error --title="VN Patch Manager" --text="${msg}"; then
+        return 0
+    fi
+    if command -v kdialog >/dev/null 2>&1 && kdialog --title "VN Patch Manager" --error "${msg}"; then
+        return 0
+    fi
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send "VN Patch Manager" "${msg}"
+    fi
+    return 0
+}
+# --- end vnpm_launcher ---
 
 # --- rotate_vnpm_log ---
 # A desktop launch has no terminal. Keep one previous log once it passes 1 MiB.
@@ -269,14 +418,48 @@ rotate_vnpm_log() {
     fi
 }
 # --- end rotate_vnpm_log ---
-if [ -t 1 ]; then
-    exec "${VENV_PYTHON}" -m vnpatchmanager "$@"
-else
-    rotate_vnpm_log "${SCRIPT_DIR}/vnpm.log"
-    exec "${VENV_PYTHON}" -m vnpatchmanager "$@" >> "${SCRIPT_DIR}/vnpm.log" 2>&1
+
+# --- vnpm_launcher_main ---
+# Without a terminal (desktop entry, Steam shortcut) everything, including a
+# repair, goes to vnpm.log.
+if [ ! -t 1 ]; then
+    rotate_vnpm_log "${LOG_FILE}"
+    exec >> "${LOG_FILE}" 2>&1
 fi
+
+VENV_PYTHON=""
+if [ ! -d "${VENV_DIR}" ] && [ -x "${SCRIPT_DIR}/.venv/bin/python3" ]; then
+    # Source checkout with a developer-managed .venv.
+    VENV_PYTHON="${SCRIPT_DIR}/.venv/bin/python3"
+elif venv_is_current "${VENV_DIR}"; then
+    VENV_PYTHON="${VENV_DIR}/bin/python3"
+else
+    echo "Preparing VNPM's Python environment (details in ${LOG_FILE})..."
+    log_line "Python environment missing or out of date; rebuilding"
+    if build_venv >> "${LOG_FILE}" 2>&1; then
+        log_line "Python environment ready"
+        VENV_PYTHON="${VENV_DIR}/bin/python3"
+    elif [ "${SETUP_ONLY}" = 0 ] && [ -x "${VENV_DIR}/bin/python3" ] && venv_imports "${VENV_DIR}"; then
+        log_line "Repair failed (${REPAIR_ERROR}); starting with the existing environment"
+        VENV_PYTHON="${VENV_DIR}/bin/python3"
+    else
+        show_launch_error "VNPM could not start because ${REPAIR_ERROR}. Connect to the internet and start VNPM again."
+        exit 1
+    fi
+fi
+
+if [ "${SETUP_ONLY}" = 1 ]; then
+    exit 0
+fi
+exec "${VENV_PYTHON}" -m vnpatchmanager "$@"
+# --- end vnpm_launcher_main ---
 EOF
 chmod +x "${LAUNCHER}"
+echo "📦 Setting up the isolated Python environment (pinned packages)..."
+if ! "${LAUNCHER}" --vnpm-setup; then
+    echo "❌ Error: The Python environment could not be set up. See ${INSTALL_DIR}/vnpm.log"
+    exit 1
+fi
 
 # Symlink into ~/.local/bin/vnpm for CLI access
 ln -sf "${LAUNCHER}" "${BIN_DIR}/vnpm"
@@ -296,7 +479,7 @@ Terminal=false
 Type=Application
 Categories=Game;Utility;
 Keywords=visual;novel;patch;steam;vndb;
-StartupWMClass=VN Patch Manager
+StartupWMClass=VNPatchManager
 EOF
 chmod +x "${DESKTOP_FILE}"
 

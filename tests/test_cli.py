@@ -96,13 +96,20 @@ def test_package_main_delegates_to_cli():
 
 
 def test_package_main_entrypoint():
+    # With no arguments (the installed launcher and the Steam shortcut) the
+    # GUI is still started through the CLI router, so it gets logging and the
+    # Dark theme. The app class is the only stub.
     import vnpatchmanager.__main__
 
     with patch.object(sys, "argv", ["vnpatchmanager"]), \
-         patch("vnpatchmanager.__main__.VNPatchManagerApp") as mock_app_class:
+         patch("vnpatchmanager.__main__.cli_main", wraps=cli_main) as routed, \
+         patch("customtkinter.set_appearance_mode"), \
+         patch("customtkinter.set_default_color_theme"), \
+         patch("vnpatchmanager.gui.VNPatchManagerApp") as mock_app_class:
         mock_instance = MagicMock()
         mock_app_class.return_value = mock_instance
         vnpatchmanager.__main__.main()
+        routed.assert_called_once_with([])
         mock_app_class.assert_called_once()
         mock_instance.mainloop.assert_called_once()
 

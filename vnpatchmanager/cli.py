@@ -25,7 +25,8 @@ def setup_logging(debug: bool = False):
     """Configures root logger with appropriate formatting and log level."""
     level = logging.DEBUG if debug else logging.INFO
     log_format = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-    logging.basicConfig(level=level, format=log_format, datefmt="%H:%M:%S")
+    # vnpm.log spans many sessions, so the stamp carries the date too.
+    logging.basicConfig(level=level, format=log_format, datefmt="%Y-%m-%d %H:%M:%S")
 
 
 def cmd_list_games(args):
@@ -175,6 +176,7 @@ def main(argv: Optional[List[str]] = None):
                 print("Make sure dependencies are installed: pip install -r requirements.txt")
             sys.exit(1)
 
+        logging.getLogger(__name__).info("VNPM %s starting the GUI", VERSION)
         from .gui import VNPatchManagerApp
         app = VNPatchManagerApp()
         app.mainloop()
