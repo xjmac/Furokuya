@@ -4,7 +4,6 @@ Game Mode and narrow windows replace the library and pin the primary action.
 """
 
 import logging
-import webbrowser
 from typing import Any, Callable, List, Optional, Tuple
 import customtkinter as ctk
 
@@ -19,6 +18,7 @@ from ...controller_manager import (
     ACTION_UP,
 )
 from ..dialogs import STYLE_DANGER, STYLE_NORMAL, dialog_button, dialog_card, paint_focus
+from ..links import open_link
 from ..scroll_focus import scroll_into_view
 from ..status import show_backup_mark, status_color, status_word
 from ..theme import (
@@ -525,7 +525,7 @@ class GamePage(ctk.CTkFrame):
     def _open_vndb(self):
         url = _vndb_url(self.status_info)
         if url:
-            webbrowser.open(url)
+            open_link(self.parent, url)
             return
         logger.info("No VNDB page for %s", self.app_id)
 

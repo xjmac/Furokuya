@@ -211,6 +211,7 @@ class NavigationMixin(MixinHost):
                 ):
                     # Enter finishes typing in a Settings field; it never presses
                     # the item the controller focus is on (that may be Save).
+                    SteamOSHelper.hide_onscreen_keyboard()
                     self.focus_set()
                     return "break"
                 self._handle_controller_action(ACTION_SELECT)
@@ -329,7 +330,10 @@ class NavigationMixin(MixinHost):
             if command and widget.cget("state") != "disabled":
                 command()
         else:
+            # A text field: type into it, with Steam's keyboard in Game Mode.
             widget.focus_set()
+            if self._is_entry_widget(widget):
+                SteamOSHelper.show_onscreen_keyboard()
 
     def _handle_controller_action(self, action: str):
         """Processes gamepad and keyboard navigation."""
@@ -512,10 +516,13 @@ class NavigationMixin(MixinHost):
         targets = self._settings_targets()
         if not targets:
             if action == ACTION_BACK:
-                self._close_settings()
+                self._request_close_settings()
             return
         index = min(self._settings_index, len(targets) - 1)
         self._settings_index = index
+        if action in (ACTION_UP, ACTION_DOWN, ACTION_BACK):
+            # Leaving a field closes the keyboard VNPM opened for it.
+            SteamOSHelper.hide_onscreen_keyboard()
         if action == ACTION_UP:
             self._settings_index = max(0, index - 1)
         elif action == ACTION_DOWN:
@@ -530,7 +537,7 @@ class NavigationMixin(MixinHost):
             self._activate_settings()
             return
         elif action == ACTION_BACK:
-            self._close_settings()
+            self._request_close_settings()
             return
         self._apply_focus_visuals()
 

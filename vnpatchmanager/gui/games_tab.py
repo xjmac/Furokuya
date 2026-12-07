@@ -3,7 +3,6 @@ Library toolbar, filtering, sorting, and poster/list rendering.
 """
 
 import logging
-import webbrowser
 from typing import Dict, List, Optional
 
 import customtkinter as ctk
@@ -15,6 +14,7 @@ from .constants import (
     SORT_ORDER,
 )
 from .action_state import game_action_blocked
+from .links import open_link
 from .mixin_host import MixinHost
 from .status import status_word
 from .theme import (
@@ -612,4 +612,4 @@ class GamesTabMixin(MixinHost):
             vn_info = status_info.get("vn_info") or {}
             url = vn_info.get("vndb_url") or (f"https://vndb.org/{vn_info['vn_id']}" if vn_info.get("vn_id") else None)
             if url:
-                webbrowser.open(url)
+                open_link(self, url)

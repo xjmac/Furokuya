@@ -319,35 +319,51 @@ def show_add_non_steam_modal(app: Any):
     btn_cancel.pack(side="right", fill="x", expand=True, padx=(6, 0))
 
     # Modal Controller Navigation
-    add_focus_state = {"index": 0}
+    # Focus order: path field, Browse, title field, Add to Steam, Cancel.
+    # The keyboard opens when A is pressed on a field, not while passing it.
+    FOCUS_PATH, FOCUS_BROWSE, FOCUS_TITLE, FOCUS_CREATE, FOCUS_CANCEL = range(5)
+    add_focus_state = {"index": FOCUS_BROWSE}
 
     def _apply_add_modal_focus():
         if not modal.winfo_exists():
             return
         idx = add_focus_state["index"]
+        path_frame.configure(
+            border_color=COLOR_BORDER_FOCUSED if idx == FOCUS_PATH else COLOR_SURFACE_BORDER,
+            border_width=2 if idx == FOCUS_PATH else 1,
+        )
         btn_browse.configure(
-            border_color=COLOR_BORDER_FOCUSED if idx == 0 else COLOR_SURFACE_BORDER,
-            border_width=2 if idx == 0 else 0,
+            border_color=COLOR_BORDER_FOCUSED if idx == FOCUS_BROWSE else COLOR_SURFACE_BORDER,
+            border_width=2 if idx == FOCUS_BROWSE else 0,
         )
         title_frame.configure(
-            border_color=COLOR_BORDER_FOCUSED if idx == 1 else COLOR_SURFACE_BORDER,
-            border_width=2 if idx == 1 else 1,
+            border_color=COLOR_BORDER_FOCUSED if idx == FOCUS_TITLE else COLOR_SURFACE_BORDER,
+            border_width=2 if idx == FOCUS_TITLE else 1,
         )
         btn_create.configure(
-            border_color=COLOR_BORDER_FOCUSED if idx == 2 else "#059669",
-            border_width=2 if idx == 2 else 0,
+            border_color=COLOR_BORDER_FOCUSED if idx == FOCUS_CREATE else "#059669",
+            border_width=2 if idx == FOCUS_CREATE else 0,
         )
         btn_cancel.configure(
-            border_color=COLOR_BORDER_FOCUSED if idx == 3 else COLOR_SURFACE_BORDER,
-            border_width=2 if idx == 3 else 0,
+            border_color=COLOR_BORDER_FOCUSED if idx == FOCUS_CANCEL else COLOR_SURFACE_BORDER,
+            border_width=2 if idx == FOCUS_CANCEL else 0,
         )
 
-        if idx == 1:
+        if idx == FOCUS_PATH:
+            entry_path.focus_set()
+        elif idx == FOCUS_TITLE:
             entry_title.focus_set()
-            SteamOSHelper.show_onscreen_keyboard()
         else:
             modal.focus_set()
+        if idx not in (FOCUS_PATH, FOCUS_TITLE):
+            # Only a keyboard VNPM opened is closed.
             SteamOSHelper.hide_onscreen_keyboard()
+
+    def _move_add_focus(index: int):
+        if index != add_focus_state["index"]:
+            SteamOSHelper.hide_onscreen_keyboard()
+        add_focus_state["index"] = index
+        _apply_add_modal_focus()
 
     def _handle_add_modal_controller(action: str):
         curr_i = add_focus_state["index"]
@@ -356,28 +372,31 @@ def show_add_non_steam_modal(app: Any):
             return
 
         if action == ACTION_UP:
-            add_focus_state["index"] = max(0, curr_i - 1)
-            _apply_add_modal_focus()
+            _move_add_focus(max(0, curr_i - 1))
         elif action == ACTION_DOWN:
-            add_focus_state["index"] = min(3, curr_i + 1)
-            _apply_add_modal_focus()
+            _move_add_focus(min(FOCUS_CANCEL, curr_i + 1))
         elif action == ACTION_LEFT:
-            if curr_i == 3:
-                add_focus_state["index"] = 2
-                _apply_add_modal_focus()
+            if curr_i == FOCUS_BROWSE:
+                _move_add_focus(FOCUS_PATH)
+            elif curr_i == FOCUS_CANCEL:
+                _move_add_focus(FOCUS_CREATE)
         elif action == ACTION_RIGHT:
-            if curr_i == 2:
-                add_focus_state["index"] = 3
-                _apply_add_modal_focus()
+            if curr_i == FOCUS_PATH:
+                _move_add_focus(FOCUS_BROWSE)
+            elif curr_i == FOCUS_CREATE:
+                _move_add_focus(FOCUS_CANCEL)
         elif action in (ACTION_SELECT, ACTION_QUICK_ACTION):
-            if curr_i == 0:
+            if curr_i == FOCUS_PATH:
+                entry_path.focus_set()
+                SteamOSHelper.show_onscreen_keyboard()
+            elif curr_i == FOCUS_BROWSE:
                 _on_browse()
-            elif curr_i == 1:
+            elif curr_i == FOCUS_TITLE:
                 entry_title.focus_set()
                 SteamOSHelper.show_onscreen_keyboard()
-            elif curr_i == 2:
+            elif curr_i == FOCUS_CREATE:
                 _on_register()
-            elif curr_i == 3:
+            elif curr_i == FOCUS_CANCEL:
                 _close_add_modal()
 
     app.push_modal_controller_handler(_handle_add_modal_controller)
@@ -411,5 +430,11 @@ def show_add_non_steam_modal(app: Any):
     modal._on_register = _on_register
     modal._close_add_modal = _close_add_modal
     modal._controller_handler = _handle_add_modal_controller
+    modal._focus_state = add_focus_state
+    modal._focus_names = {
+        "path": FOCUS_PATH, "browse": FOCUS_BROWSE, "title": FOCUS_TITLE,
+        "create": FOCUS_CREATE, "cancel": FOCUS_CANCEL,
+    }
+    modal._path_frame = path_frame
 
     return modal

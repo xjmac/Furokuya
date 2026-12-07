@@ -520,7 +520,8 @@ def test_vndb_missing_18plus_patch_card_and_link(app_instance, mock_steam_struct
     app_instance.open_game_detail("900004", games["900004"])
     vndb_btn = next(b for b in app_instance._game_page._action_buttons if b.cget("text") == "Open on VNDB")
 
-    with patch("vnpatchmanager.gui.views.game_detail_view.webbrowser.open") as mock_open:
+    with patch("vnpatchmanager.gui.links.webbrowser.open") as mock_open, \
+         patch("vnpatchmanager.gui.links.SteamOSHelper.is_game_mode", return_value=False):
         vndb_btn.invoke()
         mock_open.assert_called_once_with("https://vndb.org/v90004")
 

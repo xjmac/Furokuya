@@ -1,5 +1,16 @@
+import pytest
 from unittest.mock import patch
 from vnpatchmanager.steamos_helper import SteamOSHelper
+
+
+@pytest.fixture(autouse=True)
+def _fresh_osk_state():
+    """The keyboard helper remembers its last request; every test starts clean."""
+    SteamOSHelper._osk_requested = False
+    SteamOSHelper._osk_last_call = 0.0
+    yield
+    SteamOSHelper._osk_requested = False
+    SteamOSHelper._osk_last_call = 0.0
 
 
 def test_is_steam_deck_env_var(monkeypatch):
@@ -95,9 +106,12 @@ def test_show_onscreen_keyboard_xdg_fallback():
         assert "steam://open/keyboard" in args
 
 
-def test_hide_onscreen_keyboard():
-    with patch("shutil.which", side_effect=lambda cmd: "/usr/bin/steam" if cmd == "steam" else None), \
+def test_hide_onscreen_keyboard_closes_a_keyboard_vnpm_opened():
+    with patch.object(SteamOSHelper, "is_steam_deck", return_value=True), \
+         patch("shutil.which", side_effect=lambda cmd: "/usr/bin/steam" if cmd == "steam" else None), \
          patch("subprocess.Popen") as mock_popen:
+        assert SteamOSHelper.show_onscreen_keyboard() is True
+        mock_popen.reset_mock()
         res = SteamOSHelper.hide_onscreen_keyboard()
         assert res is True
         mock_popen.assert_called_once()
@@ -113,6 +127,7 @@ def test_osk_exceptions_and_no_binaries():
         assert SteamOSHelper.hide_onscreen_keyboard() is False
 
     # 2. Popen exception
+    SteamOSHelper._osk_last_call = 0.0
     with patch.object(SteamOSHelper, "is_steam_deck", return_value=True), \
          patch("shutil.which", return_value="/usr/bin/steam"), \
          patch("subprocess.Popen", side_effect=OSError("Exec format error")):

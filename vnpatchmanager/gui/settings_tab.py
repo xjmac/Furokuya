@@ -3,7 +3,6 @@ Settings sheet: patch folder, network share, and artwork.
 """
 
 import logging
-import webbrowser
 from pathlib import Path
 from typing import Any, Callable, Optional
 import customtkinter as ctk
@@ -12,6 +11,7 @@ from ..version import APP_NAME, APP_VERSION
 from . import dialogs
 from .action_state import game_action_blocked
 from .constants import COLOR_STATUS_RED, MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
+from .links import open_link
 from .mixin_host import MixinHost
 from .theme import (
     COLOR_BORDER_2,
@@ -26,6 +26,9 @@ from .theme import (
 )
 
 logger = logging.getLogger(__name__)
+
+SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
+LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
 
 class SettingsTabMixin(MixinHost):
@@ -82,7 +85,7 @@ class SettingsTabMixin(MixinHost):
             fg_color="transparent",
             hover_color=COLOR_ELEVATION_2,
             text_color=COLOR_TEXT_PRIMARY,
-            command=self._close_settings,
+            command=self._request_close_settings,
         ).grid(row=0, column=0, padx=8, pady=6)
         ctk.CTkLabel(
             bar,
@@ -231,7 +234,7 @@ class SettingsTabMixin(MixinHost):
             fg_color="transparent",
             text_color=COLOR_PRIMARY_BLUE,
             hover_color=COLOR_ELEVATION_2,
-            command=lambda: webbrowser.open("https://www.steamgriddb.com/profile/preferences/api"),
+            command=lambda: open_link(self, SGDB_KEY_URL),
         )
         self._btn_get_key.grid(row=0, column=1)
 
@@ -342,7 +345,7 @@ class SettingsTabMixin(MixinHost):
             fg_color="transparent",
             text_color=COLOR_PRIMARY_BLUE,
             hover_color=COLOR_ELEVATION_2,
-            command=lambda: webbrowser.open("https://github.com/HIllya51/LunaTranslator"),
+            command=lambda: open_link(self, LUNA_PROJECT_URL),
         )
         self._btn_luna_project.grid(row=4, column=0, sticky="w", pady=(8, 0))
         ctk.CTkLabel(
@@ -501,6 +504,89 @@ class SettingsTabMixin(MixinHost):
             _remove_answer,
             yes_text="Remove",
             danger=True,
+        )
+
+    # -- unsaved edits
+
+    def _settings_form_state(self) -> dict:
+        """The form as it would be saved, to compare with the stored config."""
+        mode_val = self.var_mode.get()
+        state: dict = {
+            "mode": "smb" if mode_val in ("smb", MODE_SMB_DISPLAY, "Network") else "local",
+            "local_path": self.entry_local_path.get(),
+            "steamgriddb_api_key": self.entry_sgdb_key.get(),
+            "steamgriddb_nsfw": bool(self.switch_sgdb_nsfw.get()),
+            "steamgriddb_animated": bool(self.switch_sgdb_animated.get()),
+        }
+        for key, entry in self.smb_entries.items():
+            state[key] = entry.get()
+        return state
+
+    def _settings_stored_state(self) -> dict:
+        config = self.config_manager.config
+        state: dict = {
+            "mode": "smb" if config.get("mode", "local") == "smb" else "local",
+            "local_path": config.get("local_path", ""),
+            "steamgriddb_api_key": config.get("steamgriddb_api_key", ""),
+            "steamgriddb_nsfw": bool(config.get("steamgriddb_nsfw", True)),
+            "steamgriddb_animated": bool(config.get("steamgriddb_animated", True)),
+        }
+        for key in self.smb_entries:
+            state[key] = config.get(key, "")
+        return state
+
+    def _settings_has_unsaved_edits(self) -> bool:
+        try:
+            return self._settings_form_state() != self._settings_stored_state()
+        except Exception:
+            logger.debug("Could not compare the settings form with the config", exc_info=True)
+            return False
+
+    def _reset_settings_form(self) -> None:
+        """Put the stored values back in every field (Discard)."""
+        stored = self._settings_stored_state()
+        self._set_connection(stored["mode"])
+        fields = [(self.entry_local_path, "local_path"), (self.entry_sgdb_key, "steamgriddb_api_key")]
+        fields.extend((entry, key) for key, entry in self.smb_entries.items())
+        for entry, key in fields:
+            entry.delete(0, "end")
+            entry.insert(0, stored[key])
+        for switch, key in (
+            (self.switch_sgdb_nsfw, "steamgriddb_nsfw"),
+            (self.switch_sgdb_animated, "steamgriddb_animated"),
+        ):
+            if stored[key]:
+                switch.select()
+            else:
+                switch.deselect()
+
+    def _request_close_settings(self) -> None:
+        """Back / B in Settings: close at once, or ask first when there are unsaved edits."""
+        existing = getattr(self, "_settings_close_dialog", None)
+        if existing is not None and existing.alive():
+            return
+        if not self._settings_has_unsaved_edits():
+            self._close_settings()
+            return
+
+        def _answer(choice: Any) -> None:
+            self._settings_close_dialog = None
+            if choice == "save":
+                self.save_settings()
+                self._close_settings()
+            elif choice == "discard":
+                self._reset_settings_form()
+                self._close_settings()
+            # "keep" (or B): stay in Settings with the edits.
+
+        self._settings_close_dialog = dialogs.choose(
+            self,
+            "Unsaved settings",
+            "You changed settings that are not saved yet.",
+            [("Save", "save"), ("Discard", "discard"), ("Keep editing", "keep")],
+            _answer,
+            cancel_value="keep",
+            focus_index=2,
         )
 
     def save_settings(self):
