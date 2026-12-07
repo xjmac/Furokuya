@@ -1,6 +1,9 @@
 import contextlib
+import errno
 import os
 import json
+import posixpath
+import re
 import shutil
 import signal
 import stat
@@ -38,6 +41,90 @@ class _SteamPurge(NamedTuple):
     leftovers: List[str]  # files that could not be removed, or patch steps that could not be checked
     moved: List[str]  # files moved to the moved-aside folder
     aside_name: str  # dated folder under .vnpm-moved-aside
+
+
+class _LocalPatchSource:
+    """A patch folder on this machine (or a local mount), read for staging."""
+
+    def __init__(self, root: str) -> None:
+        self.root = Path(root)
+
+    def check(self, rel: str) -> None:
+        # Links that lead out of the patch folder are refused here too, before
+        # anything is copied.
+        PatchExecutionEngine._resolve_action_source(rel, self.root)
+
+    def kind(self, rel: str) -> Optional[str]:
+        path = self.root / rel if rel else self.root
+        if path.is_dir():
+            return "dir"
+        if path.is_file():
+            return "file"
+        return None
+
+    def listdir(self, rel: str) -> List[str]:
+        path = self.root / rel if rel else self.root
+        try:
+            return sorted(os.listdir(path))
+        except OSError:
+            return []
+
+    def copy_file(self, rel: str, dest: Path) -> None:
+        shutil.copy2(self.root / rel, dest)
+
+    def copy_tree(self, rel: str, dest: Path) -> None:
+        shutil.copytree(self.root / rel if rel else self.root, dest, dirs_exist_ok=True)
+
+
+class _SmbPatchSource:
+    """A patch folder on an SMB share (UNC path), read through smbclient."""
+
+    def __init__(self, root: str) -> None:
+        import smbclient
+
+        self.root = root
+        self._client = smbclient
+
+    def _unc(self, rel: str) -> str:
+        if not rel:
+            return self.root
+        return self.root.rstrip("\\/") + "\\" + rel.replace("/", "\\")
+
+    def check(self, rel: str) -> None:
+        # Paths are already checked lexically; SMB links cannot be resolved here.
+        return None
+
+    def kind(self, rel: str) -> Optional[str]:
+        try:
+            st = self._client.stat(self._unc(rel))
+        except OSError as exc:
+            if isinstance(exc, (FileNotFoundError, NotADirectoryError)) or getattr(
+                exc, "errno", None
+            ) in (errno.ENOENT, errno.ENOTDIR):
+                return None
+            raise
+        return "dir" if stat.S_ISDIR(st.st_mode) else "file"
+
+    def listdir(self, rel: str) -> List[str]:
+        return sorted(self._client.listdir(self._unc(rel)))
+
+    def copy_file(self, rel: str, dest: Path) -> None:
+        import smbclient.shutil
+
+        smbclient.shutil.copyfile(self._unc(rel), str(dest))
+
+    def copy_tree(self, rel: str, dest: Path) -> None:
+        import smbclient.shutil
+
+        if rel:
+            smbclient.shutil.copytree(self._unc(rel), str(dest))
+            return
+        # The working folder already exists; copy the share folder item by item.
+        for item in self.listdir(""):
+            if self.kind(item) == "dir":
+                smbclient.shutil.copytree(self._unc(item), str(dest / item))
+            else:
+                smbclient.shutil.copyfile(self._unc(item), str(dest / item))
 
 
 def tool_bin_dir() -> Path:
@@ -1455,6 +1542,98 @@ class PatchExecutionEngine:
             err.seek(0)
             return subprocess.CompletedProcess(cmd, returncode, out.read(), err.read())
 
+    # Actions that run a Windows installer. It may read any file beside it
+    # (split .bin volumes, data folders), so its whole folder is staged.
+    _INSTALLER_ACTIONS = frozenset({"extract_inno_setup", "run_proton_executable"})
+
+    @staticmethod
+    def _source_rel(source: Any) -> str:
+        """``source`` as a clean relative path (``""`` = the patch folder itself).
+
+        Absolute paths and ``..`` that leave the folder are refused before
+        anything is copied.
+        """
+        raw = source if isinstance(source, str) else ""
+        if not raw.strip() or raw.strip() == ".":
+            return ""
+        if raw.startswith("/") or raw.startswith("\\\\") or (len(raw) >= 2 and raw[1] == ":"):
+            raise PatchSecurityError(f"Patch source is outside the patch folder: {source}")
+        rel = posixpath.normpath(raw)
+        if rel == ".." or rel.startswith("../"):
+            raise PatchSecurityError(f"Patch source is outside the patch folder: {source}")
+        return "" if rel == "." else rel
+
+    @staticmethod
+    def _archive_volume_prefix(name: str) -> Optional[str]:
+        """Lower-case name prefix shared by the volumes of a split 7z or rar archive."""
+        lower = name.lower()
+        match = re.match(r"^(.+?)(?:\.part\d+)?\.rar$", lower) or re.match(r"^(.+)\.7z$", lower)
+        return f"{match.group(1)}." if match else None
+
+    @staticmethod
+    def _plan_source_copy(actions: Any, source: Any) -> List[Tuple[str, str]]:
+        """Files and folders of the patch folder the actions need, as ``(rel, kind)``.
+
+        ``kind`` is ``"file"`` or ``"dir"``; ``("", "dir")`` is the whole folder.
+        A copy or archive action needs only its own source; a 7z or rar archive
+        also needs its other volumes; an installer needs its own folder. Sources
+        that do not exist are left out (the action reports them). Entries inside
+        a planned folder are dropped.
+        """
+        picked: Dict[str, str] = {}
+        for action in actions if isinstance(actions, list) else []:
+            action_type = action.get("type") if isinstance(action, dict) else None
+            if action_type not in (
+                "copy_file", "extract_archive", *PatchExecutionEngine._INSTALLER_ACTIONS
+            ):
+                continue  # an unknown step fails when it runs; it needs no source
+            rel = PatchExecutionEngine._source_rel(action.get("source", ""))
+            source.check(rel)
+            kind = source.kind(rel)
+            if kind is None:
+                continue
+            if action_type in PatchExecutionEngine._INSTALLER_ACTIONS and kind == "file":
+                parent = posixpath.dirname(rel)
+                picked[parent] = "dir"
+                continue
+            picked[rel] = kind
+            if action_type == "extract_archive" and kind == "file":
+                prefix = PatchExecutionEngine._archive_volume_prefix(posixpath.basename(rel))
+                if prefix is None:
+                    continue
+                parent = posixpath.dirname(rel)
+                for name in source.listdir(parent):
+                    if not name.lower().startswith(prefix):
+                        continue
+                    sibling = posixpath.join(parent, name) if parent else name
+                    if sibling in picked:
+                        continue
+                    if source.kind(sibling) == "file":
+                        picked[sibling] = "file"
+        if picked.get("") == "dir":
+            return [("", "dir")]
+        folders = {rel for rel, kind in picked.items() if kind == "dir"}
+
+        def covered(rel: str) -> bool:
+            parts = rel.split("/")
+            return any("/".join(parts[:i]) in folders for i in range(1, len(parts)))
+
+        return [(rel, kind) for rel, kind in sorted(picked.items()) if not covered(rel)]
+
+    @staticmethod
+    def _stage_patch_sources(actions: Any, source: Any, working: Path) -> List[Tuple[str, str]]:
+        """Copy only what the actions need from ``source`` into ``working``."""
+        plan = PatchExecutionEngine._plan_source_copy(actions, source)
+        for rel, kind in plan:
+            dest = working / rel if rel else working
+            if rel:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+            if kind == "dir":
+                source.copy_tree(rel, dest)
+            else:
+                source.copy_file(rel, dest)
+        return plan
+
     # A patch source copy older than this was left by a crashed or killed run.
     STALE_SOURCE_COPY_SECONDS = 6 * 60 * 60
 
@@ -1555,8 +1734,9 @@ class PatchExecutionEngine:
             temp_dir = tempfile.mkdtemp(prefix=f"vnpatch_{app_id}_", dir=PATCH_SOURCE_ROOT)
             working_source = Path(temp_dir)
 
+            # Only the files the actions use are copied (and hashed below), not
+            # the whole folder: a flat folder of archives may hold many games.
             if mode == 'smb':
-                import smbclient.shutil
                 from .patch_repository import redact_secret, smb_session
                 smb_config = settings
                 # Do not rely on a session an earlier scan may have opened. A
@@ -1570,18 +1750,15 @@ class PatchExecutionEngine:
                                 "Could not connect to the SMB share: "
                                 + redact_secret(exc, smb_config.get('smb_password'))
                             ) from None
-                    # Copy contents from the SMB share to our local temp directory
-                    for item in smbclient.listdir(source_dir):
-                        src_item = rf"{source_dir}\{item}"
-                        dst_item = working_source / item
-                        if smbclient.stat(src_item).st_mode & 0o040000: # is directory
-                            smbclient.shutil.copytree(src_item, str(dst_item))
-                        else:
-                            smbclient.shutil.copyfile(src_item, str(dst_item))
+                    PatchExecutionEngine._stage_patch_sources(
+                        actions, _SmbPatchSource(source_dir), working_source
+                    )
             else:
                 # Local mode (which is often an fstab NAS mount).
                 # We copy to local disk to avoid Wine mmap/locking crashes.
-                shutil.copytree(source_dir, working_source, dirs_exist_ok=True)
+                PatchExecutionEngine._stage_patch_sources(
+                    actions, _LocalPatchSource(source_dir), working_source
+                )
 
             source_files = PatchExecutionEngine._hash_source_files(working_source)
 

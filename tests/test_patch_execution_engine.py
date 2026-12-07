@@ -201,11 +201,12 @@ def test_apply_patch_copy_file_and_dir_local(temp_config_dir, mock_steam_structu
     assert meta["proton_action_ran"] is False
     assert meta["source_path"] == str(mock_patch_repo["patch1_dir"])
     assert meta["actions"] == patch_data["actions"]
+    # Only the files the actions use are copied and hashed (patch.json is not).
     source_root = mock_patch_repo["patch1_dir"]
-    expected_files = {}
-    for path in source_root.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            expected_files[path.relative_to(source_root).as_posix()] = BackupManager.compute_sha256(path)
+    expected_files = {
+        rel: BackupManager.compute_sha256(source_root / rel)
+        for rel in ("update.xp3", "data/extra.bin")
+    }
     assert meta["source_files"] == expected_files
 
     # Verify backup was automatically created in .backup
@@ -2858,9 +2859,9 @@ def test_patch_applied_round_trips_source_hash_and_actions(temp_config_dir, tmp_
     assert meta["actions"] == actions
     assert meta["actions_applied"] == 1
     assert meta["proton_action_ran"] is False
+    # data/extra.bin is not used by any action, so it is neither copied nor hashed.
     assert meta["source_files"] == {
         "payload.bin": BackupManager.compute_sha256(source_dir / "payload.bin"),
-        "data/extra.bin": BackupManager.compute_sha256(nested / "extra.bin"),
     }
 
 
