@@ -11,7 +11,14 @@ from typing import Optional, List
 
 from .version import get_version
 
-VERSION = get_version()
+
+def __getattr__(name: str):
+    # VERSION runs git, so it is looked up on first use, not on import.
+    if name == "VERSION":
+        value = get_version()
+        globals()["VERSION"] = value
+        return value
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 
 def setup_logging(debug: bool = False):
@@ -126,6 +133,7 @@ def cmd_sync_vndb(args):
 
 
 def main(argv: Optional[List[str]] = None):
+    VERSION = get_version()
     parser = argparse.ArgumentParser(
         prog="vnpm",
         description=f"Visual Novel Patch Manager (VNPM) v{VERSION} - Linux & Steam Deck"

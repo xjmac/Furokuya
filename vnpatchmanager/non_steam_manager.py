@@ -24,6 +24,7 @@ from .shortcuts_vdf import (
     normalize_exe,
     quote_path,
     renumber_shortcuts,
+    same_exe,
     shortcuts_write_lock,
     write_shortcuts_vdf,
 )
@@ -366,7 +367,7 @@ class NonSteamManager:
                     "FlatpakAppID": "",
                     "tags": {"0": "Visual Novel", "1": "VNPM"},
                 }
-                if existing is not None and normalize_exe(existing.get("Exe")) != str(exe_file):
+                if existing is not None and not same_exe(existing.get("Exe"), str(exe_file)):
                     # A replaced entry gets the icon slot of the new appid.
                     owned["icon"] = defaults["icon"]
                 shortcuts[target_idx] = merge_vnpm_entry(existing, owned, defaults)
@@ -437,7 +438,7 @@ class NonSteamManager:
     def _matches_key(entry: dict, appid_32: Optional[int], exe_path: Optional[str]) -> bool:
         """True when ``entry`` is the shortcut named by the stable key (never by name alone)."""
         entry_exe = normalize_exe(entry.get("Exe"))
-        if exe_path and entry_exe and entry_exe == normalize_exe(exe_path):
+        if exe_path and entry_exe and same_exe(entry_exe, exe_path):
             return True
         if appid_32 is None:
             return False

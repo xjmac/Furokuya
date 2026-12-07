@@ -74,6 +74,19 @@ def normalize_exe(value: Any) -> str:
     return text
 
 
+def same_exe(a: Any, b: Any) -> bool:
+    """True when two ``Exe`` values name the same file, following symlinks."""
+    left, right = normalize_exe(a), normalize_exe(b)
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    try:
+        return os.path.realpath(left) == os.path.realpath(right)
+    except (OSError, ValueError):
+        return False
+
+
 def entry_appid32(entry: Mapping[str, Any]) -> Optional[int]:
     """The stored ``appid`` as an unsigned 32-bit number, or None."""
     raw = entry.get("appid")
@@ -102,7 +115,7 @@ def find_entry_by_exe(
         entry = shortcuts[idx]
         if not isinstance(entry, dict):
             continue
-        if wanted and normalize_exe(entry.get("Exe")) == wanted:
+        if wanted and same_exe(entry.get("Exe"), wanted):
             return str(idx)
         if appid_32 is not None and entry_appid32(entry) == appid_32:
             return str(idx)
@@ -121,7 +134,7 @@ def find_same_name_entries(
         entry = shortcuts[idx]
         if not isinstance(entry, dict):
             continue
-        if entry.get("AppName") == app_name and normalize_exe(entry.get("Exe")) != wanted:
+        if entry.get("AppName") == app_name and not same_exe(entry.get("Exe"), wanted):
             found.append(str(idx))
     return found
 

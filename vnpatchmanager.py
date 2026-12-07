@@ -10,14 +10,7 @@ from pathlib import Path
 # Ensure package directory is importable even if run directly
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from vnpatchmanager.cli import (
-    main,
-    setup_logging,
-    cmd_list_games,
-    cmd_export_licenses,
-    cmd_sync_vndb,
-    VERSION,
-)
+from vnpatchmanager.cli import main
 
 if __name__ == "__main__":
     main()

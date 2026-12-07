@@ -599,6 +599,8 @@ def install_luna(
 
     share = vnpm_share_dir(share_dir)
     install_dir = luna_install_dir(share)
+    if luna_is_running(share):
+        raise LunaError("LunaTranslator is running. Close it before installing it.")
     staging = share / "lunatranslator.vnpm-partial"
     archive = share / "lunatranslator.vnpm-download.zip"
     log("Looking up the official LunaTranslator release")
