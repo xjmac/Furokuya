@@ -115,9 +115,16 @@ class PatchExecutionEngine:
             return current
         return current / parts[-1]
 
+    # Archive members are copied to disk in pieces of this size, never read whole.
+    _MEMBER_CHUNK_BYTES = 1024 * 1024
+
     @staticmethod
-    def _write_new_file(dest: Path, data: bytes) -> None:
-        """Write ``data`` to a new regular file. Do not follow a symlink at ``dest``."""
+    def _write_new_file(dest: Path, data: Union[bytes, Any]) -> None:
+        """Write ``data`` to a new regular file. Do not follow a symlink at ``dest``.
+
+        ``data`` is bytes or a readable binary stream. A stream is copied in
+        ``_MEMBER_CHUNK_BYTES`` pieces, so a multi-GB member is not held in memory.
+        """
         if dest.is_symlink():
             raise PatchSecurityError(f"Symlink traversal detected: {dest.name}")
         if dest.exists():
@@ -126,38 +133,74 @@ class PatchExecutionEngine:
             dest.unlink()
         fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
         try:
-            view = memoryview(data)
-            while view:
-                written = os.write(fd, view)
-                if written <= 0:
-                    raise PatchExtractionError(f"Failed to write archive member: {dest.name}")
-                view = view[written:]
+            if isinstance(data, (bytes, bytearray, memoryview)):
+                chunks: Any = (data,)
+            else:
+                chunks = iter(lambda: data.read(PatchExecutionEngine._MEMBER_CHUNK_BYTES), b"")
+            for chunk in chunks:
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(fd, view)
+                    if written <= 0:
+                        raise PatchExtractionError(f"Failed to write archive member: {dest.name}")
+                    view = view[written:]
         finally:
             os.close(fd)
 
     @staticmethod
+    def _zip_member_name(info: Any) -> str:
+        """Return a zip member's name, decoded the way the archive's author wrote it.
+
+        Members with the UTF-8 flag (bit 11) are used as Python decoded them.
+        Others were decoded as cp437; zips made on Japanese Windows store
+        Shift-JIS (cp932) names there, so the raw bytes are decoded again:
+        as UTF-8 when they are valid UTF-8 (tools that omit the flag), else as
+        cp932, else the cp437 name is kept.
+        """
+        name = info.filename
+        if getattr(info, "flag_bits", 0) & 0x800:
+            return name
+        try:
+            raw = name.encode("cp437")
+        except UnicodeEncodeError:
+            return name
+        if raw.isascii():
+            return name
+        for encoding in ("utf-8", "cp932"):
+            try:
+                return raw.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+        return name
+
+    @staticmethod
+    def _zip_member_is_dir(info: Any, name: str) -> bool:
+        return bool(info.is_dir() or name.endswith("/") or name.endswith("\\"))
+
+    @staticmethod
     def _safe_extract_zip(zf: Any, extract_tmp: Path) -> None:
         infos = zf.infolist()
-        for info in infos:
-            PatchExecutionEngine._reject_slip_name(info.filename, extract_tmp, "Zip")
+        names = [PatchExecutionEngine._zip_member_name(info) for info in infos]
+        for info, name in zip(infos, names):
+            PatchExecutionEngine._reject_slip_name(name, extract_tmp, "Zip")
             mode = info.external_attr >> 16
             if stat.S_ISLNK(mode):
-                raise PatchSecurityError(f"Archive member is a link: {info.filename}")
+                raise PatchSecurityError(f"Archive member is a link: {name}")
         file_count = 0
         total_bytes = 0
-        for info in infos:
-            if info.is_dir() or info.filename.endswith("/"):
+        for info, name in zip(infos, names):
+            if PatchExecutionEngine._zip_member_is_dir(info, name):
                 continue
             file_count += 1
             total_bytes += info.file_size
         PatchExecutionEngine._reject_declared_bounds(file_count, total_bytes, "Archive")
-        for info in infos:
-            is_dir = info.is_dir() or info.filename.endswith("/")
-            if is_dir:
-                PatchExecutionEngine._member_destination(extract_tmp, info.filename, True)
+        for info, name in zip(infos, names):
+            if PatchExecutionEngine._zip_member_is_dir(info, name):
+                PatchExecutionEngine._member_destination(extract_tmp, name, True)
                 continue
-            dest = PatchExecutionEngine._member_destination(extract_tmp, info.filename, False)
-            PatchExecutionEngine._write_new_file(dest, zf.read(info))
+            dest = PatchExecutionEngine._member_destination(extract_tmp, name, False)
+            with zf.open(info) as source:
+                PatchExecutionEngine._write_new_file(dest, source)
 
     @staticmethod
     def _extract_tar_manually(tar: Any, extract_tmp: Path) -> None:
@@ -171,11 +214,10 @@ class PatchExecutionEngine:
             dest = PatchExecutionEngine._member_destination(extract_tmp, member.name, False)
             source = tar.extractfile(member)
             try:
-                data = b"" if source is None else source.read()
+                PatchExecutionEngine._write_new_file(dest, b"" if source is None else source)
             finally:
                 if source is not None:
                     source.close()
-            PatchExecutionEngine._write_new_file(dest, data)
 
     @staticmethod
     def _safe_extract_tar(tar: Any, extract_tmp: Path) -> None:
@@ -243,6 +285,25 @@ class PatchExecutionEngine:
             raise PatchSecurityError(
                 f"Destination escapes the install directory: {destination}"
             )
+        return resolved
+
+    @staticmethod
+    def _resolve_action_source(source: Optional[str], root: Path) -> Path:
+        """Resolve a patch ``source`` and require it to stay inside the patch folder ``root``.
+
+        A relative path is anchored at ``root``; an empty source or ``.`` is
+        ``root`` itself. ``..``, absolute paths, and symlinks that lead out of
+        ``root`` are refused, so a ``patch.json`` cannot copy or unpack a file
+        from elsewhere on the machine.
+        """
+        root_resolved = Path(root).resolve()
+        raw = source if isinstance(source, str) else ""
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = root_resolved / candidate
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(root_resolved):
+            raise PatchSecurityError(f"Patch source is outside the patch folder: {source}")
         return resolved
 
     @staticmethod
@@ -720,10 +781,11 @@ class PatchExecutionEngine:
 
     @staticmethod
     def _archive_member_paths(arc_path: Path) -> Optional[List[str]]:
-        """Relative paths of the regular files in a zip or tar archive.
+        """Relative paths of the regular files in a zip, tar, 7z or rar archive.
 
-        Returns None for a 7z or rar archive, or any archive that cannot be read:
-        its members cannot be listed here.
+        Zip names are decoded as on apply (Shift-JIS names included). A 7z or rar
+        archive is listed with 7z. Returns None when 7z is not available or the
+        archive cannot be read: its members cannot be listed here.
         """
         import tarfile
         import zipfile
@@ -731,10 +793,31 @@ class PatchExecutionEngine:
         try:
             if name.endswith(".zip"):
                 with zipfile.ZipFile(arc_path, "r") as zf:
-                    return [member for member in zf.namelist() if not member.endswith("/")]
+                    members = []
+                    for info in zf.infolist():
+                        member = PatchExecutionEngine._zip_member_name(info)
+                        if not PatchExecutionEngine._zip_member_is_dir(info, member):
+                            members.append(member.replace("\\", "/"))
+                    return members
             if name.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):
                 with tarfile.open(arc_path, "r:*") as tf:
                     return [member.name for member in tf.getmembers() if member.isfile()]
+            if name.endswith((".7z", ".rar")):
+                seven_zip = resolve_tool("7z")
+                if not seven_zip:
+                    return None
+                ignored = PatchExecutionEngine._ignored_7z_paths(arc_path)
+                records = PatchExecutionEngine._list_7z_records(arc_path, seven_zip)
+                paths = [
+                    record.get("Path", "").replace("\\", "/")
+                    for record in records
+                    if record.get("Path")
+                    and record.get("Path") not in ignored
+                    and not PatchExecutionEngine._record_is_directory(record)
+                    and not PatchExecutionEngine._record_is_link(record)
+                ]
+                # An empty listing proves nothing about what the archive held.
+                return paths or None
         except Exception as exc:
             logger.warning("Error inspecting archive %s for cleanup: %s", arc_path.name, exc)
         return None
@@ -782,7 +865,12 @@ class PatchExecutionEngine:
                 continue
             source_root = None
             if patch_src_dir is not None:
-                source_root = patch_src_dir if source_name in ("", ".") else patch_src_dir / source_name
+                try:
+                    source_root = PatchExecutionEngine._resolve_action_source(source_name, patch_src_dir)
+                except PatchSecurityError as exc:
+                    logger.warning("Skipping patch cleanup for a source outside the patch folder: %s", exc)
+                    notes.append(f"files from {source_name}")
+                    continue
 
             if atype == "extract_archive":
                 if source_root is None or not source_root.is_file():
@@ -916,6 +1004,9 @@ class PatchExecutionEngine:
                     if rel in orig_files or BackupManager.is_vnpm_entry(rel):
                         continue
                     if BackupManager.is_protected_save_path(rel):
+                        continue
+                    # A game's own nested .backup is not listed by older backups.
+                    if BackupManager.is_nested_backup_path(rel):
                         continue
                     unknown.append(rel)
             for rel in unknown:
@@ -1073,16 +1164,21 @@ class PatchExecutionEngine:
 
     @staticmethod
     def _fingerprint_install(install_dir: Path) -> Dict[str, tuple]:
-        """Stat fingerprint of the live install, excluding the backup store."""
+        """Stat fingerprint of the live install, excluding the backup store.
+
+        Only ``<install>/.backup`` is VNPM's; a game's own nested ``.backup``
+        folder is part of the game and is fingerprinted.
+        """
         fingerprint: Dict[str, tuple] = {}
         install_dir = Path(install_dir)
         if not install_dir.exists():
             return fingerprint
+        if BackupManager.BACKUP_DIR_NAME in install_dir.parts:
+            return fingerprint
         for root, dirs, files in os.walk(install_dir, followlinks=False):
-            dirs[:] = [d for d in dirs if d != BackupManager.BACKUP_DIR_NAME]
             root_path = Path(root)
-            if BackupManager.BACKUP_DIR_NAME in root_path.parts:
-                continue
+            if root_path == install_dir:
+                dirs[:] = [d for d in dirs if d != BackupManager.BACKUP_DIR_NAME]
             for name in files:
                 path = root_path / name
                 try:
@@ -1165,13 +1261,20 @@ class PatchExecutionEngine:
         return added, replaced
 
     @staticmethod
-    def _merge_tree(src_dir: Path, dest_dir: Path) -> None:
-        """Copy ``src_dir`` into ``dest_dir`` without writing through hardlinked files."""
+    def _merge_tree(src_dir: Path, dest_dir: Path, confine_root: Optional[Path] = None) -> None:
+        """Copy ``src_dir`` into ``dest_dir`` without writing through hardlinked files.
+
+        A directory in ``dest_dir`` that is a symlink (the game's own, cloned into
+        the stage) is not written through when its target leaves ``confine_root``
+        (or when no ``confine_root`` is given): the merge stops with
+        ``PatchSecurityError`` before any file lands outside the stage.
+        """
         src_dir = Path(src_dir)
         dest_dir = Path(dest_dir)
         if dest_dir.is_symlink() or (dest_dir.exists() and not dest_dir.is_dir()):
             dest_dir.unlink()
         dest_dir.mkdir(parents=True, exist_ok=True)
+        confine = Path(confine_root).resolve() if confine_root is not None else None
         for root, dirs, files in os.walk(src_dir, followlinks=False):
             root_path = Path(root)
             target_root = dest_dir / root_path.relative_to(src_dir)
@@ -1179,6 +1282,23 @@ class PatchExecutionEngine:
             kept_dirs = []
             for directory in dirs:
                 dir_path = root_path / directory
+                target_dir = target_root / directory
+                if target_dir.is_symlink() and not dir_path.is_symlink():
+                    try:
+                        target_resolved = target_dir.resolve()
+                    except OSError:
+                        target_resolved = None
+                    if (
+                        confine is None
+                        or target_resolved is None
+                        or not target_resolved.is_relative_to(confine)
+                        or not target_resolved.is_dir()
+                    ):
+                        rel = target_dir.relative_to(dest_dir).as_posix()
+                        raise PatchSecurityError(
+                            f"Symlink traversal detected: {rel} in the game folder is a link "
+                            f"that leads outside the install; the patch would write through it"
+                        )
                 if dir_path.is_symlink():
                     link_dest = target_root / directory
                     if link_dest.is_dir() and not link_dest.is_symlink():
@@ -1446,7 +1566,9 @@ class PatchExecutionEngine:
                 log_callback(f"Executing step {i+1}/{len(actions)}: {action_type}...")
 
                 if action_type == 'copy_file':
-                    src_file = working_source / action.get('source', '')
+                    src_file = PatchExecutionEngine._resolve_action_source(
+                        action.get('source', ''), working_source
+                    )
                     raw_dest = action.get('destination', '')
                     dest_path = PatchExecutionEngine._resolve_action_destination(raw_dest, stage_root)
 
@@ -1456,7 +1578,7 @@ class PatchExecutionEngine:
                         raise PatchExtractionError(f"Source file/folder does not exist: {src_file}")
 
                     if src_file.is_dir():
-                        PatchExecutionEngine._merge_tree(src_file, dest_path)
+                        PatchExecutionEngine._merge_tree(src_file, dest_path, confine_root=stage_root)
                     else:
                         # If destination ends in a slash, treat it as a directory to copy into
                         if raw_dest.endswith('/') or dest_path.is_dir():
@@ -1466,7 +1588,9 @@ class PatchExecutionEngine:
                             BackupManager._place_file(src_file, dest_path)
 
                 elif action_type == 'extract_inno_setup':
-                    exe_file = working_source / action.get('source', '')
+                    exe_file = PatchExecutionEngine._resolve_action_source(
+                        action.get('source', ''), working_source
+                    )
                     raw_dest = action.get('destination', '{game_dir}')
                     dest_path = PatchExecutionEngine._resolve_action_destination(raw_dest, stage_root)
 
@@ -1514,10 +1638,12 @@ class PatchExecutionEngine:
 
                     log_callback("Copying extracted files to game directory...")
                     PatchExecutionEngine._reject_unpacked_tree(source_copy_dir)
-                    PatchExecutionEngine._merge_tree(source_copy_dir, dest_path)
+                    PatchExecutionEngine._merge_tree(source_copy_dir, dest_path, confine_root=stage_root)
 
                 elif action_type == 'extract_archive':
-                    arc_file = working_source / action.get('source', '')
+                    arc_file = PatchExecutionEngine._resolve_action_source(
+                        action.get('source', ''), working_source
+                    )
                     raw_dest = action.get('destination', '{game_dir}')
                     dest_path = PatchExecutionEngine._resolve_action_destination(raw_dest, stage_root)
 
@@ -1569,13 +1695,15 @@ class PatchExecutionEngine:
                     PatchExecutionEngine._finish_extract(extract_tmp, before_extract)
                     PatchExecutionEngine._reject_unpacked_tree(extract_tmp)
 
-                    PatchExecutionEngine._merge_tree(extract_tmp, dest_path)
+                    PatchExecutionEngine._merge_tree(extract_tmp, dest_path, confine_root=stage_root)
 
                 elif action_type == 'run_proton_executable':
                     library_path = PatchExecutionEngine._proton_library_root(
                         game_data.get("library_path")
                     )
-                    exe_file = working_source / action.get('source', '')
+                    exe_file = PatchExecutionEngine._resolve_action_source(
+                        action.get('source', ''), working_source
+                    )
 
                     # 1. Safety Check: Verify the file actually exists before letting Wine crash
                     if not exe_file.exists():

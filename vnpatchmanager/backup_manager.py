@@ -70,6 +70,17 @@ class BackupManager:
         return parts[0] in (BackupManager.BACKUP_DIR_NAME, BackupManager.MOVED_ASIDE_DIR_NAME)
 
     @staticmethod
+    def is_nested_backup_path(relative_path: Union[str, Path]) -> bool:
+        """True for a path inside (or naming) a game's own ``.backup`` folder below the root.
+
+        Only ``<install>/.backup`` belongs to VNPM. Backups taken by older VNPM
+        versions skipped nested ``.backup`` folders, so their manifests do not
+        list these files; restore keeps them in place instead of moving them aside.
+        """
+        parts = Path(str(relative_path).replace("\\", "/")).parts
+        return len(parts) > 1 and BackupManager.BACKUP_DIR_NAME in parts[1:]
+
+    @staticmethod
     def read_file_record(install_dir: Union[str, Path]) -> Optional[Dict[str, Any]]:
         """Return the files the applied patch added and replaced, or None.
 
@@ -466,6 +477,10 @@ class BackupManager:
         third-party program (a Proton installer) will write into ``dest``: such a
         program may rewrite a file in place, which would change a hardlinked
         source file too.
+
+        ``skip_dir_names`` are skipped only directly under ``src`` (VNPM's own
+        ``<install>/.backup``); a folder of the same name deeper in the tree is
+        the game's own and is cloned.
         """
         src = Path(src)
         dest = Path(dest)
@@ -489,7 +504,7 @@ class BackupManager:
             kept_dirs = []
             for directory in dirs:
                 dir_path = root_path / directory
-                if directory in skip:
+                if directory in skip and root_path == src:
                     continue
                 if dir_path.is_symlink():
                     link_dest = target_root / directory
@@ -628,21 +643,19 @@ class BackupManager:
             "files": files_manifest,
         }
 
-        # Recursively scan original files
+        # Recursively scan original files. Only VNPM's own top-level .backup and
+        # moved-aside folders are pruned; a game's nested .backup is a game folder.
         for root, dirs, files in os.walk(install_dir):
-            # Prune .backup directory so os.walk does not descend into it
             root_path = Path(root)
-            dirs[:] = [
-                d for d in dirs
-                if d != BackupManager.BACKUP_DIR_NAME
-                and not (root_path == install_dir and d == BackupManager.MOVED_ASIDE_DIR_NAME)
-            ]
-            if BackupManager.BACKUP_DIR_NAME in root_path.parts:
-                continue
+            if root_path == install_dir:
+                dirs[:] = [
+                    d for d in dirs
+                    if d not in (BackupManager.BACKUP_DIR_NAME, BackupManager.MOVED_ASIDE_DIR_NAME)
+                ]
 
             for file_name in files:
                 # Skip .patch_applied.json from previous runs if any
-                if file_name == ".patch_applied.json":
+                if file_name == BackupManager.TRACKING_FILE_NAME:
                     continue
                 if root_path == install_dir and file_name == BackupManager.SWAP_MARKER_NAME:
                     continue
@@ -786,10 +799,9 @@ class BackupManager:
         if not install_dir.exists():
             return
         for root, dirs, files in os.walk(install_dir, followlinks=False):
-            dirs[:] = [d for d in dirs if d != BackupManager.BACKUP_DIR_NAME]
             root_path = Path(root)
-            if BackupManager.BACKUP_DIR_NAME in root_path.parts:
-                continue
+            if root_path == install_dir:
+                dirs[:] = [d for d in dirs if d != BackupManager.BACKUP_DIR_NAME]
             for file_name in files:
                 full_path = root_path / file_name
                 rel = full_path.relative_to(install_dir)
@@ -810,6 +822,8 @@ class BackupManager:
         A protected save is skipped here because ``_overlay_live_saves`` keeps it in
         place. Every other file outside the backup manifest is hardlinked (or copied)
         into a dated ``.vnpm-moved-aside`` folder of the stage, never deleted.
+        A file in a game's own nested ``.backup`` folder that the backup does not
+        list (older backups skipped those folders) is kept in place.
         Returns the number of entries moved and the folder used.
         """
         aside: Optional[Path] = None
@@ -828,6 +842,11 @@ class BackupManager:
                 if rel in manifest_paths or rel in added:
                     continue
                 if BackupManager.is_vnpm_entry(rel) or BackupManager.is_protected_save_path(rel):
+                    continue
+                if BackupManager.is_nested_backup_path(rel):
+                    kept = staging / rel
+                    if not (kept.exists() or kept.is_symlink()):
+                        BackupManager._carry_entry(full_path, kept)
                     continue
                 if aside is None:
                     aside = BackupManager.new_moved_aside_dir(staging)

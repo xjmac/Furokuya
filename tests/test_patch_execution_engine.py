@@ -2785,6 +2785,11 @@ def test_restore_via_steam_removes_archive_members_and_an_added_directory(tmp_pa
                 raise OSError("unreadable central directory")
             return super().namelist()
 
+        def infolist(self):
+            if Path(self.filename).name == "broken.zip":
+                raise OSError("unreadable central directory")
+            return super().infolist()
+
     real_rename = os.rename
 
     def selective_rename(src, dst, *args, **kwargs):
