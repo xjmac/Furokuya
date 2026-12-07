@@ -488,6 +488,66 @@ if [ -d "${DESKTOP_DIR}" ]; then
     chmod +x "${DESKTOP_DIR}/vnpm.desktop"
 fi
 
+# 6b. Background daemon for the Quick Access plugin (systemd user unit).
+# --- vnpm_user_service ---
+# The Quick Access plugin talks to `vnpm --daemon` over its socket. A systemd
+# *user* unit starts it with the session as the desktop user (the daemon
+# refuses to run as root) and restarts it after a crash. On stop or SIGTERM the
+# daemon first lets the running job finish, so TimeoutStopSec must cover the
+# longest job limit (4 hours for apply_patch, restore_backup and
+# restore_via_steam) plus the 30 second stop grace; it is 4 h 1.5 min here.
+# KillMode=mixed sends SIGTERM to the daemon only, never to a patch installer
+# it is waiting for.
+VNPM_SERVICE_NAME="vnpm.service"
+vnpm_service_unit_path() {
+    printf '%s/systemd/user/%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}" "${VNPM_SERVICE_NAME}"
+}
+
+install_vnpm_service() {
+    local launcher="$1" unit
+    unit="$(vnpm_service_unit_path)"
+    if ! mkdir -p "$(dirname "${unit}")"; then
+        echo "⚠️  Could not create $(dirname "${unit}"); start the daemon by hand with: ${launcher} --daemon"
+        return 0
+    fi
+    if ! cat > "${unit}" << UNIT
+[Unit]
+Description=VN Patch Manager daemon (backend of the Steam Deck Quick Access plugin)
+
+[Service]
+Type=simple
+ExecStart="${launcher}" --daemon
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=14490
+
+[Install]
+WantedBy=default.target
+UNIT
+    then
+        echo "⚠️  Could not write ${unit}; start the daemon by hand with: ${launcher} --daemon"
+        return 0
+    fi
+    if ! command -v systemctl >/dev/null 2>&1; then
+        echo "⚠️  systemctl not found; start the daemon by hand with: ${launcher} --daemon"
+        return 0
+    fi
+    # --no-block: a reinstall does not wait for a running job of the old daemon.
+    if systemctl --user daemon-reload \
+        && systemctl --user enable "${VNPM_SERVICE_NAME}" \
+        && systemctl --user --no-block restart "${VNPM_SERVICE_NAME}"; then
+        echo "✓ VNPM daemon installed as the user service ${VNPM_SERVICE_NAME}"
+    else
+        echo "⚠️  The user service could not be enabled now. Enable it later with:"
+        echo "    systemctl --user enable --now ${VNPM_SERVICE_NAME}"
+    fi
+    return 0
+}
+# --- end vnpm_user_service ---
+echo "🔧 Installing the VNPM daemon as a user service..."
+install_vnpm_service "${LAUNCHER}"
+
 # 7. Add to Steam Game Mode with Custom Artwork. add_to_steam.py skips this
 #    step while Steam runs (Steam would undo it on exit) and prints how to
 #    rerun it once Steam is closed.
@@ -512,5 +572,6 @@ echo "========================================================"
 echo "  • Launch in Steam Game Mode under 'Non-Steam' games"
 echo "  • Launch from Desktop icon or Application Menu"
 echo "  • Command line: ~/.local/bin/vnpm"
+echo "  • Plugin daemon: systemctl --user status vnpm.service"
 echo "========================================================"
 echo ""

@@ -10,9 +10,28 @@ plugin speaks.
 
 ## Socket
 
-- Path: `~/.cache/vnpatchmanager/vnpm.sock`
-- On Steam Deck, when Decky sets `DECKY_USER_HOME`, the plugin uses
-  `$DECKY_USER_HOME/.cache/vnpatchmanager/vnpm.sock`
+The daemon and every client pick the path with the same rule
+(`ipc_service.default_socket_path`), checked in this order:
+
+1. **Plugin backend running as another user.** When `DECKY_USER_HOME` is set
+   and that home belongs to a different user than the caller (Decky runs plugin
+   backends as root), the socket is in that user's runtime directory,
+   `/run/user/<uid of DECKY_USER_HOME>/vnpatchmanager/vnpm.sock`, if that
+   directory exists and belongs to the user. Otherwise it is the fallback
+   `$DECKY_USER_HOME/.cache/vnpatchmanager/vnpm.sock`.
+2. **Everyone else** (the daemon itself, a plugin running as the user, the CLI):
+   `$XDG_RUNTIME_DIR/vnpatchmanager/vnpm.sock` when `XDG_RUNTIME_DIR` is an
+   absolute directory owned by the current user; else
+   `/run/user/<uid>/vnpatchmanager/vnpm.sock` the same way (a daemon started
+   from a shell without `XDG_RUNTIME_DIR`).
+3. **No runtime directory:** `~/.cache/vnpatchmanager/vnpm.sock`.
+
+The systemd user unit always has `XDG_RUNTIME_DIR=/run/user/<uid>`, so on a
+Deck both sides end up at `/run/user/1000/vnpatchmanager/vnpm.sock` (uid 1000
+being the `deck` user). A plugin that cannot import VNPM must apply the same
+rule; trying the rule-1 path and then the `$DECKY_USER_HOME/.cache` fallback is
+enough on a Deck.
+
 - Directory mode `0700`
 - Socket mode `0600`. If chmod fails, the server logs the failure and keeps
   listening.
@@ -49,12 +68,25 @@ No params. Result:
   "version": "0.2.0",
   "mode": "local",
   "local_path": "/home/deck/patches",
-  "steam_root": "/home/deck/.local/share/Steam"
+  "steam_root": "/home/deck/.local/share/Steam",
+  "config_warning": null
 }
 ```
 
 `status` is `"running"` for a live daemon. `mode` and `local_path` come from
 `~/.config/vnpatchmanager/config.json`.
+
+`config_warning` is `null`, or a message to show the user when the settings
+file was damaged or unreadable. A damaged `config.json` is moved aside to
+`config.json.corrupt-<time>`; the message says whether the last good backup
+was loaded or default settings are in use (background saves are then refused
+until the user saves Settings in the window). The message stays in every
+`get_status` until a client calls `dismiss_config_warning`.
+
+### `dismiss_config_warning`
+
+No params. Clears `config_warning` after the client has shown it. Result:
+`{ "dismissed": true }` (`false` when there was nothing to clear).
 
 ### `get_job`
 
@@ -101,7 +133,10 @@ so clients can still poll `get_job`, until the running job finishes or reaches
 its time limit; then the socket is removed and the daemon exits. SIGTERM and
 SIGINT do the same, so `systemctl stop` or a Decky plugin stop never cuts a
 running apply or restore short. A service manager that kills after a stop
-timeout should allow for the longest job (see "Time limits").
+timeout must allow for the longest job plus the stop grace (see "Time
+limits"): at least 4 hours 30 seconds. The installed user unit uses
+`TimeoutStopSec=14490` (4 h 1.5 min). A plugin that stops the daemon must wait
+for the socket to disappear for at least as long before it gives up.
 
 ## Job methods
 
@@ -132,6 +167,37 @@ has `"success": false`, `"error_code": "backup_build_mismatch"`,
 repeat the call with `"allow_build_mismatch": true` only after the user
 confirmed restoring the older files. Applying a patch in that state takes a
 fresh backup instead of reusing the old one.
+
+The same result lists both choices in `actions`, so a client does not have to
+build them itself. Each one is a ready call plus the question to ask first;
+send it only after the user confirmed that question:
+
+```json
+{
+  "success": false,
+  "error_code": "backup_build_mismatch",
+  "backup_build": "111",
+  "installed_build": "222",
+  "actions": [
+    { "id": "restore_via_steam", "label": "Restore via Steam",
+      "method": "restore_via_steam", "params": { "app_id": "900001" },
+      "confirm": "<question>", "recommended": true },
+    { "id": "restore_anyway", "label": "Restore the older backup anyway",
+      "method": "restore_backup",
+      "params": { "app_id": "900001", "allow_build_mismatch": true },
+      "confirm": "<question>", "recommended": false }
+  ],
+  "logs": []
+}
+```
+
+`restore_via_steam` results carry `validate_started` (bool): Steam validation
+was started. When it was started but some patch files could not be removed,
+the result is `"success": false` with `"warning": true`,
+`"warning_code": "steam_restore_leftovers"` and a `warning_message`; the logs
+name the leftover files. Show that as a warning (Steam is repairing the game),
+not as a failure; the desktop window does the same. Without `warning`, a
+`success: false` is a real failure.
 
 ### Time limits and the per-game lock
 
@@ -244,9 +310,45 @@ queues this job when it starts and the queue is not empty.
 
 ## Start
 
+`install.sh` installs and enables a systemd **user** unit,
+`~/.config/systemd/user/vnpm.service`, that runs
+`~/.local/share/vnpm/bin/vnpm --daemon` with the user session:
+
+- `Restart=on-failure` (`RestartSec=10`); a clean stop is not restarted.
+- `KillMode=mixed`: SIGTERM goes to the daemon only, which then lets the
+  running job finish; a patch installer it waits for is not signalled.
+- `TimeoutStopSec=14490`: the longest job limit (4 hours) plus the 30 second
+  stop grace, with a minute to spare. Keep this in step with the job limits.
+
+```bash
+systemctl --user status vnpm.service
+systemctl --user restart vnpm.service
+```
+
+`uninstall.sh` stops and disables the unit (waiting for a running job) and
+removes the file. The Decky plugin should not start its own daemon; if the
+socket is missing it can ask the user to run
+`systemctl --user enable --now vnpm.service`.
+
+By hand:
+
 ```bash
 vnpm --daemon
 ```
 
 `--service` is the same flag. The installed launcher is
-`~/.local/share/vnpm/bin/vnpm`.
+`~/.local/share/vnpm/bin/vnpm`. Exit codes: `0` after a stop, `1` when another
+daemon already answers on the socket, `2` when started as root.
+
+The daemon refuses to run as root (effective uid 0): it would read root's
+settings, put its socket under root's directories where the plugin does not
+look, and leave root-owned files in game folders that Steam cannot update.
+It logs why and exits with code `2` before reading any settings or creating
+the socket. A Decky backend running as root must not spawn it; the user unit
+starts it as the desktop user.
+
+Network shares: the daemon reuses one SMB connection pool. When the last SMB
+call failed, or the share was not used for 5 minutes (time asleep counts), the
+pool is dropped and a fresh connection is opened before the next scan or
+apply, so a Deck that slept or changed networks does not keep failing on a dead
+connection. A reset is skipped while another transfer still uses the pool.

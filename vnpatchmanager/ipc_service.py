@@ -21,7 +21,7 @@ from .config_manager import ConfigManager
 from .steam_scanner import SteamScanner
 from .patch_repository import PatchRepository
 from .backup_manager import BackupManager
-from .patch_execution import PatchExecutionEngine
+from .patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
 from .codec_fixer import CodecFixer
 from .install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
 from .exceptions import BackupBuildMismatchError
@@ -34,7 +34,76 @@ logger = logging.getLogger(__name__)
 
 # ``error_code`` of a restore refused because Steam updated the game after the backup.
 BUILD_MISMATCH_ERROR_CODE = "backup_build_mismatch"
-DEFAULT_SOCKET_PATH = Path.home() / ".cache" / "vnpatchmanager" / "vnpm.sock"
+# ``warning_code`` of a Steam restore that started validation but left files behind.
+STEAM_RESTORE_LEFTOVERS_WARNING = "steam_restore_leftovers"
+
+SOCKET_DIR_NAME = "vnpatchmanager"
+SOCKET_FILE_NAME = "vnpm.sock"
+RUN_USER_ROOT = Path("/run/user")
+
+# Exit codes of ``vnpm --daemon``.
+EXIT_ALREADY_RUNNING = 1
+EXIT_REFUSED_ROOT = 2
+
+
+def _private_runtime_dir(candidate: Optional[str], uid: int) -> Optional[Path]:
+    """``candidate`` when it is an absolute directory owned by ``uid``."""
+    if not candidate or not os.path.isabs(candidate):
+        return None
+    try:
+        info = os.stat(candidate)
+    except OSError:
+        return None
+    if not os.path.isdir(candidate) or info.st_uid != uid:
+        return None
+    return Path(candidate)
+
+
+def default_socket_path(
+    environ: Optional[Dict[str, str]] = None,
+    euid: Optional[int] = None,
+    home: Optional[Path] = None,
+    run_user_root: Optional[Path] = None,
+) -> Path:
+    """Socket path of the daemon. The daemon and its clients use the same rule.
+
+    1. When ``DECKY_USER_HOME`` names a home owned by another user (a Decky
+       plugin backend running as root), that user's runtime directory
+       ``/run/user/<uid>`` is used if it exists, else
+       ``$DECKY_USER_HOME/.cache/vnpatchmanager/vnpm.sock``.
+    2. Otherwise ``$XDG_RUNTIME_DIR/vnpatchmanager/vnpm.sock`` when that is a
+       directory owned by the current user, then ``/run/user/<uid>`` the same
+       way (a daemon started from a shell without ``XDG_RUNTIME_DIR``).
+    3. Otherwise ``~/.cache/vnpatchmanager/vnpm.sock``.
+    """
+    env = os.environ if environ is None else environ
+    uid = os.geteuid() if euid is None else euid
+    run_root = RUN_USER_ROOT if run_user_root is None else run_user_root
+
+    def _in(base: Path) -> Path:
+        return base / SOCKET_DIR_NAME / SOCKET_FILE_NAME
+
+    decky_home = env.get("DECKY_USER_HOME") or ""
+    if decky_home and os.path.isabs(decky_home):
+        try:
+            owner = os.stat(decky_home).st_uid
+        except OSError:
+            owner = None
+        if owner is not None and owner != uid:
+            runtime = _private_runtime_dir(str(run_root / str(owner)), owner)
+            if runtime is not None:
+                return _in(runtime)
+            return _in(Path(decky_home) / ".cache")
+
+    for candidate in (env.get("XDG_RUNTIME_DIR"), str(run_root / str(uid))):
+        runtime = _private_runtime_dir(candidate, uid)
+        if runtime is not None:
+            return _in(runtime)
+    base_home = home if home is not None else Path.home()
+    return _in(base_home / ".cache")
+
+
+DEFAULT_SOCKET_PATH = default_socket_path()
 
 _JOB_METHODS = frozenset({
     "scan_games",
@@ -103,8 +172,23 @@ class VNPMService:
         self.vndb_scanner = VNDBScanner()
 
     def _reload_config(self) -> None:
-        """Read config.json again. The daemon keeps one ConfigManager for its lifetime."""
+        """Read config.json again. The daemon keeps one ConfigManager for its lifetime.
+
+        A damaged file is moved aside by the ConfigManager; its message stays in
+        ``load_warning`` and is reported by ``get_status`` until dismissed.
+        """
         self.config_manager.load_config()
+
+    def config_warning(self) -> Optional[str]:
+        """Message about a damaged or unreadable settings file, if any."""
+        warning = getattr(self.config_manager, "load_warning", None)
+        return warning if isinstance(warning, str) and warning else None
+
+    def dismiss_config_warning(self) -> Dict[str, Any]:
+        """Forget the settings-file warning once a client has shown it."""
+        had = self.config_warning() is not None
+        self.config_manager.load_warning = None
+        return {"dismissed": had}
 
     def get_status(self) -> Dict[str, Any]:
         """Returns daemon status and system environment info."""
@@ -116,6 +200,7 @@ class VNPMService:
             "mode": self.config_manager.config.get("mode", "local"),
             "local_path": str(self.config_manager.config.get("local_path") or ""),
             "steam_root": str(self.steam_scanner.get_steam_root() or ""),
+            "config_warning": self.config_warning(),
         }
 
     def _vn_info_for(self, app_id: str) -> Dict[str, Any]:
@@ -399,13 +484,46 @@ class VNPMService:
             game_data = self._use_provided_game(game_data)
 
         install_path = str(game_data.get("path") or "")
-        return self._run_mutation(
+        result = self._run_mutation(
             install_path,
             log_callback,
             lambda _log: PatchExecutionEngine.rollback_patch(
                 game_data, log_callback=_log, allow_build_mismatch=allow_build_mismatch
             ),
         )
+        if result.get("error_code") == BUILD_MISMATCH_ERROR_CODE:
+            result["actions"] = self._build_mismatch_actions(str(app_id))
+        return result
+
+    @staticmethod
+    def _build_mismatch_actions(app_id: str) -> List[Dict[str, Any]]:
+        """What a client offers after ``backup_build_mismatch``; both need a confirm."""
+        return [
+            {
+                "id": "restore_via_steam",
+                "label": "Restore via Steam",
+                "method": "restore_via_steam",
+                "params": {"app_id": app_id},
+                "confirm": (
+                    "Steam updated this game after the backup was made. Restore via Steam "
+                    "removes the patch files and lets Steam download the original files of "
+                    "the current version. Continue?"
+                ),
+                "recommended": True,
+            },
+            {
+                "id": "restore_anyway",
+                "label": "Restore the older backup anyway",
+                "method": "restore_backup",
+                "params": {"app_id": app_id, "allow_build_mismatch": True},
+                "confirm": (
+                    "The backup is from an older version of the game. Restoring it puts "
+                    "older files back over the update, and the game may not start until "
+                    "Steam verifies it. Restore the older files anyway?"
+                ),
+                "recommended": False,
+            },
+        ]
 
     def restore_via_steam(
         self,
@@ -425,7 +543,7 @@ class VNPMService:
             game_data = self._use_provided_game(game_data)
 
         install_path = str(game_data.get("path") or "")
-        return self._run_mutation(
+        result = self._run_mutation(
             install_path,
             log_callback,
             lambda _log: PatchExecutionEngine.restore_via_steam(
@@ -434,6 +552,20 @@ class VNPMService:
                 log_callback=_log,
             ),
         )
+        started = any(
+            str(line).strip() == STEAM_VALIDATE_STARTED_MESSAGE for line in result.get("logs") or []
+        )
+        result["validate_started"] = started
+        if started and not result.get("success"):
+            # Steam is repairing the game; only some patch files could not be
+            # removed. The desktop window shows this as a warning, not a failure.
+            result["warning"] = True
+            result["warning_code"] = STEAM_RESTORE_LEFTOVERS_WARNING
+            result["warning_message"] = (
+                "Steam is restoring the original files, but some patch files could not be "
+                "removed and may be left in the game folder. See the logs for the list."
+            )
+        return result
 
     def fix_codecs(
         self,
@@ -754,6 +886,8 @@ class IPCServer:
             res: Any
             if method == "get_status":
                 res = self.service.get_status()
+            elif method == "dismiss_config_warning":
+                res = self.service.dismiss_config_warning()
             elif method in _JOB_METHODS:
                 res = self._enqueue(method, params)
             elif method == "get_job":
@@ -1003,7 +1137,10 @@ class VNPMClient:
     def call(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: float = 30.0) -> Any:
         """Sends a JSON-RPC 2.0 request over the UNIX socket and returns the result."""
         if not self.socket_path.exists():
-            raise ConnectionError(f"VNPM IPC socket not found at {self.socket_path}. Is 'vnpm --daemon' running?")
+            raise ConnectionError(
+                f"VNPM IPC socket not found at {self.socket_path}. Is the daemon running "
+                "('systemctl --user start vnpm.service' or 'vnpm --daemon')?"
+            )
 
         self._msg_id += 1
         payload = {
@@ -1062,6 +1199,9 @@ class VNPMClient:
     def get_status(self) -> Dict[str, Any]:
         return self.call("get_status")
 
+    def dismiss_config_warning(self) -> Dict[str, Any]:
+        return self.call("dismiss_config_warning")
+
     def scan_games(self) -> Dict[str, Any]:
         return self.submit("scan_games")
 
@@ -1110,14 +1250,27 @@ class VNPMClient:
         return self.submit("steam_changes_apply")
 
 
-def run_ipc_server(server: Optional[IPCServer] = None) -> int:
+ROOT_REFUSAL_MESSAGE = (
+    "Refusing to run the VNPM daemon as root: it would read root's settings, put its "
+    "socket where the plugin does not look, and leave root-owned files in game folders "
+    "that Steam cannot update. Start it as the desktop user instead "
+    "(systemctl --user start vnpm.service)."
+)
+
+
+def run_ipc_server(server: Optional[IPCServer] = None, euid: Optional[int] = None) -> int:
     """Run the IPC server in the foreground until ``stop``, SIGTERM or SIGINT.
 
     A signal starts the same drain as the ``stop`` method: queued jobs are
     cancelled and the running job is allowed to finish before the socket goes
-    away. Returns the process exit code (1 when another daemon already runs).
+    away. Returns the process exit code: ``EXIT_ALREADY_RUNNING`` when another
+    daemon already runs, ``EXIT_REFUSED_ROOT`` when started as root (nothing
+    is read or created then).
     """
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    if (os.geteuid() if euid is None else euid) == 0:
+        logger.error("%s", ROOT_REFUSAL_MESSAGE)
+        return EXIT_REFUSED_ROOT
     server = server if server is not None else IPCServer()
     stopper: List[threading.Thread] = []
 
@@ -1138,7 +1291,7 @@ def run_ipc_server(server: Optional[IPCServer] = None) -> int:
         server.start(background=False)
     except DaemonAlreadyRunningError as exc:
         logger.error("%s", exc)
-        code = 1
+        code = EXIT_ALREADY_RUNNING
     finally:
         for restored, handler in previous.items():
             signal.signal(restored, handler)

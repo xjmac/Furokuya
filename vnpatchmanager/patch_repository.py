@@ -1,10 +1,12 @@
+import contextlib
 import os
 import json
 import re
 import logging
 import threading
+import time
 from pathlib import Path
-from typing import Dict, Optional, cast
+from typing import Dict, Iterator, Optional, cast
 
 from .config_manager import config_snapshot
 from .types import PatchData
@@ -404,10 +406,15 @@ class PatchRepository:
         if not config.get("smb_server") or not config.get("smb_share"):
             return
 
+        source = _SmbPatchSource()
         try:
-            register_smb_session(config)
-            base_unc = smb_base_unc(config)
-            self._walk_patches(_SmbPatchSource(), base_unc)
+            with smb_session(config):
+                base_unc = smb_base_unc(config)
+                self._walk_patches(source, base_unc)
+                if source.list_errors:
+                    # A folder that could not be listed may mean a dead
+                    # connection; the next scan starts with a fresh one.
+                    mark_smb_session_failed(config.get("smb_server"))
         except Exception as exc:
             logger.error("SMB Connection Error: %s", redact_secret(exc, config.get("smb_password")))
 
@@ -433,15 +440,115 @@ def smb_base_unc(config) -> str:
     return "\\".join([rf"\\{server}\{share}", *parts])
 
 
+# smbclient keeps its connections in a process-wide pool. In the long-lived
+# daemon (and a window left open on a Deck) a pooled connection can be dead
+# after Wi-Fi drops or a suspend, and every later call fails on it. The pool is
+# dropped before the next session when the last use failed or was long ago.
+SMB_IDLE_RESET_SECONDS = 300.0
+_smb_state_lock = threading.Lock()
+_smb_last_used: Dict[str, float] = {}
+_smb_failed: set = set()
+_smb_in_use = 0
+
+
+def _smb_clock() -> float:
+    """Seconds on a clock that keeps counting while the machine sleeps."""
+    try:
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    except (AttributeError, OSError):
+        return time.time()
+
+
+def mark_smb_session_failed(server) -> None:
+    """Remember that a call to ``server`` failed, so the next session starts fresh."""
+    if not server:
+        return
+    with _smb_state_lock:
+        _smb_failed.add(str(server))
+
+
+def _reset_smb_connections(reason: str) -> bool:
+    """Close smbclient's pooled connections. False while another call still uses them."""
+    global _smb_in_use
+    if smbclient is None:
+        return False
+    with _smb_state_lock:
+        if _smb_in_use:
+            logger.info("SMB connection reset skipped (%s): another transfer is running", reason)
+            return False
+        _smb_in_use += 1
+    try:
+        reset = getattr(smbclient, "reset_connection_cache", None)
+        if reset is None:
+            return False
+        logger.info("Resetting SMB connections (%s)", reason)
+        try:
+            reset(fail_on_error=False)
+        except TypeError:
+            reset()
+        return True
+    except Exception as exc:
+        logger.warning("Could not reset SMB connections: %s", exc)
+        return False
+    finally:
+        with _smb_state_lock:
+            _smb_in_use -= 1
+
+
 def register_smb_session(config) -> None:
-    """Open the SMB session from the config. The caller must handle errors."""
+    """Open the SMB session from the config. The caller must handle errors.
+
+    The connection pool is reset first when the last call to this server
+    failed or was more than ``SMB_IDLE_RESET_SECONDS`` ago (suspend included).
+    """
     if smbclient is None:
         raise RuntimeError("SMB mode requires the 'smbprotocol' package")
-    smbclient.register_session(
-        config.get("smb_server"),
-        username=config.get("smb_username"),
-        password=config.get("smb_password"),
-    )
+    server = str(config.get("smb_server") or "")
+    now = _smb_clock()
+    with _smb_state_lock:
+        last = _smb_last_used.get(server)
+        failed = server in _smb_failed
+    reason = ""
+    if failed:
+        reason = "the last SMB call failed"
+    elif last is not None and now - last > SMB_IDLE_RESET_SECONDS:
+        reason = f"unused for {int(now - last)} seconds"
+    if reason and _reset_smb_connections(reason):
+        with _smb_state_lock:
+            _smb_failed.discard(server)
+    try:
+        smbclient.register_session(
+            config.get("smb_server"),
+            username=config.get("smb_username"),
+            password=config.get("smb_password"),
+        )
+    except Exception:
+        mark_smb_session_failed(server)
+        raise
+    with _smb_state_lock:
+        _smb_last_used[server] = _smb_clock()
+
+
+@contextlib.contextmanager
+def smb_session(config) -> Iterator[None]:
+    """Open the session, keep the pool from being reset while in use, and
+    record a failure (or the time of the last use) when the block ends."""
+    global _smb_in_use
+    server = str(config.get("smb_server") or "")
+    register_smb_session(config)
+    with _smb_state_lock:
+        _smb_in_use += 1
+    ok = False
+    try:
+        yield
+        ok = True
+    finally:
+        with _smb_state_lock:
+            _smb_in_use -= 1
+            if ok:
+                _smb_last_used[server] = _smb_clock()
+            else:
+                _smb_failed.add(server)
 
 
 class _LocalPatchSource:
@@ -509,7 +616,11 @@ class _SmbPatchSource:
     def label(self, path: str) -> str:
         return str(path)
 
+    def __init__(self) -> None:
+        self.list_errors = 0
+
     def note_list_error(self, path: str, exc: OSError) -> None:
+        self.list_errors += 1
         logger.debug(f"Error listing SMB directory {path}: {exc}")
 
     def list_children(self, path: str):

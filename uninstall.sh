@@ -79,6 +79,29 @@ if [ "$HAD_LUNA_WRAPPER" = true ] && [ "$STEAM_RUNNING" = false ]; then
     fi
 fi
 
+# 1c. Stop and remove the daemon's systemd user unit before its files go away.
+# --- vnpm_user_service_remove ---
+# Stopping waits for a running patch or restore job of the daemon to finish.
+remove_vnpm_service() {
+    local unit="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/vnpm.service"
+    if command -v systemctl >/dev/null 2>&1; then
+        if [ -f "${unit}" ]; then
+            echo "Stopping the VNPM daemon (waits for a running patch job to finish)..."
+        fi
+        systemctl --user disable --now vnpm.service >/dev/null 2>&1 || true
+    fi
+    if [ -f "${unit}" ] || [ -L "${unit}" ]; then
+        rm -f "${unit}"
+        echo "Removed the user service ${unit}"
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+    return 0
+}
+# --- end vnpm_user_service_remove ---
+remove_vnpm_service
+
 # 2. Remove application files
 echo "Removing application files from ${INSTALL_DIR}..."
 rm -rf "${INSTALL_DIR}"

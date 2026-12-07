@@ -1,3 +1,4 @@
+import contextlib
 import os
 import json
 import shutil
@@ -1556,25 +1557,27 @@ class PatchExecutionEngine:
 
             if mode == 'smb':
                 import smbclient.shutil
-                from .patch_repository import redact_secret, register_smb_session
+                from .patch_repository import redact_secret, smb_session
                 smb_config = settings
-                if smb_config.get('smb_server') and smb_config.get('smb_share'):
-                    # Do not rely on a session an earlier scan may have opened.
-                    try:
-                        register_smb_session(smb_config)
-                    except Exception as exc:
-                        raise PatchExtractionError(
-                            "Could not connect to the SMB share: "
-                            + redact_secret(exc, smb_config.get('smb_password'))
-                        ) from None
-                # Copy contents from the SMB share to our local temp directory
-                for item in smbclient.listdir(source_dir):
-                    src_item = rf"{source_dir}\{item}"
-                    dst_item = working_source / item
-                    if smbclient.stat(src_item).st_mode & 0o040000: # is directory
-                        smbclient.shutil.copytree(src_item, str(dst_item))
-                    else:
-                        smbclient.shutil.copyfile(src_item, str(dst_item))
+                # Do not rely on a session an earlier scan may have opened. A
+                # failed copy makes the next session start on fresh connections.
+                with contextlib.ExitStack() as session:
+                    if smb_config.get('smb_server') and smb_config.get('smb_share'):
+                        try:
+                            session.enter_context(smb_session(smb_config))
+                        except Exception as exc:
+                            raise PatchExtractionError(
+                                "Could not connect to the SMB share: "
+                                + redact_secret(exc, smb_config.get('smb_password'))
+                            ) from None
+                    # Copy contents from the SMB share to our local temp directory
+                    for item in smbclient.listdir(source_dir):
+                        src_item = rf"{source_dir}\{item}"
+                        dst_item = working_source / item
+                        if smbclient.stat(src_item).st_mode & 0o040000: # is directory
+                            smbclient.shutil.copytree(src_item, str(dst_item))
+                        else:
+                            smbclient.shutil.copyfile(src_item, str(dst_item))
             else:
                 # Local mode (which is often an fstab NAS mount).
                 # We copy to local disk to avoid Wine mmap/locking crashes.
