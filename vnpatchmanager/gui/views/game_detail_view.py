@@ -4,7 +4,9 @@ Game Mode and narrow windows replace the library and pin the primary action.
 """
 
 import logging
-from typing import Any, Callable, List, Optional, Tuple
+import threading
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import customtkinter as ctk
 
 from ...types import LibraryGame, LibraryStatusInfo, PatchData, VNInfo
@@ -67,31 +69,48 @@ def _format_bytes(size: int) -> str:
     return f"{value:.1f} GB"
 
 
-def _steam_restore_body(name: str, install_path: Any) -> str:
-    """Confirm text for Restore via Steam, with the free space the stage can need."""
-    body = (
+STEAM_RESTORE_MEASURING = "\n\nMeasuring the install to show the free space it needs…"
+LUNA_SWITCH_CHECKING = "Use LunaTranslator in Steam (checking…)"
+# How often the page looks for a finished background check (Tk thread).
+_WORKER_POLL_MS = 30
+
+
+def _steam_restore_intro(name: str) -> str:
+    return (
         f"This removes the patch files from {name}, then starts a Steam file check "
         "that downloads the original files again. The patch will be gone."
     )
+
+
+def _steam_restore_space_text(install_path: Any) -> str:
+    """The free-space part of the Restore via Steam confirm ("" when unknown).
+
+    Walks the whole install, so the game page runs it on a worker thread.
+    """
     if not install_path:
-        return body
+        return ""
     from ...patch_execution import PatchExecutionEngine
 
     try:
         needed, free = PatchExecutionEngine.steam_restore_space(install_path)
     except OSError:
         logger.warning("Could not measure the install for the Steam restore confirm", exc_info=True)
-        return body
+        return ""
     space = (
         f"\n\nVNPM first stages a copy of the install. This can need up to "
         f"{_format_bytes(needed)} free on the game's drive"
     )
     if free is None:
-        return body + space + "."
+        return space + "."
     space += f" ({_format_bytes(free)} free now)."
     if free < needed:
         space += " That may not be enough if the drive cannot hardlink files (exFAT, FAT)."
-    return body + space
+    return space
+
+
+def _steam_restore_body(name: str, install_path: Any) -> str:
+    """Confirm text for Restore via Steam, with the free space the stage can need."""
+    return _steam_restore_intro(name) + _steam_restore_space_text(install_path)
 
 
 def _vndb_url(status_info: LibraryStatusInfo) -> Optional[str]:
@@ -133,7 +152,71 @@ class GamePage(ctk.CTkFrame):
         self._confirm_idx = 0
         self._details_open = False
         self._details_body = None
+        self._destroyed = False
+        # Luna state read off the Tk thread; None until the check has finished.
+        self._luna_state: Optional[Dict[str, Any]] = None
+        self._confirm_body_label: Any = None
+        self._confirm_token = 0
         self._build()
+
+    def destroy(self):
+        self._destroyed = True
+        super().destroy()
+
+    def _run_off_tk(self, work: Callable[[], Any], on_done: Callable[[Any], None], name: str) -> threading.Event:
+        """Run ``work`` on a worker thread, then ``on_done(result)`` on the Tk thread.
+
+        Steam files, Proton prefixes and big installs can sit on slow or hung
+        mounts, so the page never reads them on the Tk thread. ``on_done`` is
+        skipped when the page was closed meanwhile or ``work`` failed.
+        Returns an event that is set once ``on_done`` ran or was skipped.
+        """
+        box: Dict[str, Any] = {}
+        finished = threading.Event()
+        handled = threading.Event()
+        # The worker reaches ``work`` (and through it the page, with its Tk
+        # fonts and images) only through this list, and lets go before it
+        # signals. The Tk thread clears the list, so the last reference is
+        # always dropped there: a Tk object freed on the worker would call
+        # into Tcl from the wrong thread.
+        holder: List[Callable[[], Any]] = [work]
+        del work
+
+        def _work() -> None:
+            fn: Optional[Callable[[], Any]] = holder[0]
+            try:
+                box["value"] = fn()  # type: ignore[misc]
+            except Exception:
+                logger.warning("Game page background check %s failed", name, exc_info=True)
+            finally:
+                fn = None
+                finished.set()
+
+        try:
+            root = self.winfo_toplevel()
+        except Exception:
+            handled.set()
+            return handled
+
+        def _poll() -> None:
+            if not finished.is_set():
+                try:
+                    root.after(_WORKER_POLL_MS, _poll)
+                except Exception:
+                    handled.set()
+                return
+            holder.clear()
+            try:
+                if not self._destroyed and "value" in box:
+                    on_done(box["value"])
+            except Exception:
+                logger.error("Game page update after %s failed", name, exc_info=True)
+            finally:
+                handled.set()
+
+        threading.Thread(target=_work, name=f"VNPMGamePage-{name}", daemon=True).start()
+        root.after(_WORKER_POLL_MS, _poll)
+        return handled
 
     def _build(self):
         for child in self.winfo_children():
@@ -187,23 +270,62 @@ class GamePage(ctk.CTkFrame):
         cover_mgr = getattr(self.parent, "cover_manager", None)
         image = None
         title = self.game_data.get("name", "")
+        # The Steam library cache is searched on a worker (below), never here.
+        searchable = cover_mgr is not None and getattr(cover_mgr, "hero_needs_steam_lookup", None) is not None
         if cover_mgr is not None and hasattr(cover_mgr, "get_hero_image"):
-            candidate = cover_mgr.get_hero_image(
-                self.app_id,
-                title=title,
-                size=HERO_BANNER_SIZE,
-                game_data=self.game_data,
-            )
+            kwargs: Dict[str, Any] = {"title": title, "size": HERO_BANNER_SIZE, "game_data": self.game_data}
+            if searchable:
+                kwargs["search_steam"] = False
+            candidate = cover_mgr.get_hero_image(self.app_id, **kwargs)
             if isinstance(candidate, ctk.CTkImage):
                 image = candidate
         if image is None and cover_mgr is not None and hasattr(cover_mgr, "get_cover_image"):
             candidate = cover_mgr.get_cover_image(self.app_id, title=title, size=HERO_BANNER_SIZE)
             if isinstance(candidate, ctk.CTkImage):
                 image = candidate
+        self._hero_label = None
         if image is not None:
             label = ctk.CTkLabel(parent, text="", image=image)
             label._keep_image = image
             label.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+            self._hero_label = label
+        if searchable and cover_mgr.hero_needs_steam_lookup(self.app_id) is True:
+            from ...cover_art_manager import CoverArtManager
+
+            # Plain values only: the worker must hold no Tk object.
+            app_id = self.app_id
+            hero_path = cover_mgr.get_cached_hero_path(app_id)
+            scanner = getattr(self.parent, "steam_scanner", None)
+
+            def _find_hero() -> bool:
+                getter = getattr(scanner, "get_steam_root", None)
+                root = getter() if getter is not None else None
+                root_path = Path(root) if isinstance(root, (str, Path)) and str(root) else None
+                return CoverArtManager.find_steam_library_hero(app_id, root_path, hero_path) is True
+
+            self._run_off_tk(
+                _find_hero,
+                lambda found: self._show_found_hero(parent, cover_mgr, title, found),
+                "hero",
+            )
+
+    def _show_found_hero(self, parent, cover_mgr, title: str, found: bool) -> None:
+        """Swap in the hero the worker copied from Steam's library cache."""
+        cover_mgr.note_steam_hero_search(self.app_id, found)
+        if not found:
+            return
+        image = cover_mgr.get_hero_image(
+            self.app_id, title=title, size=HERO_BANNER_SIZE, game_data=self.game_data, search_steam=False
+        )
+        if not isinstance(image, ctk.CTkImage):
+            return
+        label = getattr(self, "_hero_label", None)
+        if label is None or not label.winfo_exists():
+            label = ctk.CTkLabel(parent, text="")
+            label.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+            self._hero_label = label
+        label.configure(image=image)
+        label._keep_image = image
 
     def _build_status(self, parent):
         row = ctk.CTkFrame(parent, fg_color="transparent")
@@ -348,7 +470,35 @@ class GamePage(ctk.CTkFrame):
         except Exception:
             return False
 
+    def _read_luna_state(self) -> Dict[str, Any]:
+        """Everything the Luna row shows. Reads Steam files: runs on a worker, never on the Tk thread."""
+        try:
+            from ...luna import remember_protontricks_command
+
+            # Stored for the luna-launch wrapper Steam starts with its own PATH.
+            remember_protontricks_command()
+        except Exception:
+            logger.debug("Could not store the protontricks-launch command", exc_info=True)
+        can_launch = self._luna_can_launch()
+        option_on, unreadable = self._luna_option_state()
+        installed = self._luna_is_installed()
+        return {
+            "can_launch": can_launch,
+            "option_on": option_on,
+            "unreadable": unreadable,
+            "installed": installed,
+            "switch_text": self._luna_switch_text(unreadable=unreadable),
+        }
+
     def _luna_option_enabled(self) -> bool:
+        # Called through the class so test stand-ins without the method work.
+        enabled, unreadable = GamePage._luna_option_state(self)
+        if unreadable:
+            self._luna_option_unreadable = True
+        return enabled
+
+    def _luna_option_state(self) -> Tuple[bool, bool]:
+        """(wrapper is in the launch option, the launch options could not be read)."""
         try:
             from ...luna import luna_wrapper_path
             from ...steam_launch_options import read_luna_launch_option
@@ -357,28 +507,30 @@ class GamePage(ctk.CTkFrame):
             # Read the real option even without Luna installed, so a leftover
             # wrapper shows as On and can be switched off.
             if not str(self.app_id).isdigit():
-                return False
+                return False, False
             steam_root = None
             getter = getattr(self.parent, "steam_scanner", None)
             if getter is not None and hasattr(getter, "get_steam_root"):
                 steam_root = getter.get_steam_root()
             if steam_root is None:
                 steam_root = SteamScanner.get_steam_root()
-            return read_luna_launch_option(
+            enabled = read_luna_launch_option(
                 self.app_id,
                 wrapper_path=luna_wrapper_path(),
                 is_non_steam=bool(self.game_data.get("is_non_steam")),
                 steam_root=steam_root,
             )
+            return bool(enabled), False
         except Exception as exc:
             logger.warning("Could not read the Steam launch options for %s: %s", self.app_id, exc, exc_info=True)
-            self._luna_option_unreadable = True
-            return False
+            return False, True
 
-    def _luna_switch_text(self) -> str:
+    def _luna_switch_text(self, unreadable: Optional[bool] = None) -> str:
         """Switch label, with the pending state when a Game Mode change waits for Steam to close."""
         base = "Use LunaTranslator in Steam"
-        if getattr(self, "_luna_option_unreadable", False):
+        if unreadable is None:
+            unreadable = bool(getattr(self, "_luna_option_unreadable", False))
+        if unreadable:
             base += " (could not read Steam launch options)"
         try:
             from ... import steam_guard
@@ -392,16 +544,17 @@ class GamePage(ctk.CTkFrame):
         return f"{base} ({wanted}: {steam_guard.PENDING_LABEL})"
 
     def _build_luna_actions(self, parent):
-        can_launch = self._luna_can_launch()
+        # Both controls start disabled; a worker reads the Proton prefix and
+        # the Steam launch options (localconfig.vdf can be several MB), then
+        # _show_luna_state fills them in on the Tk thread.
         self._btn_luna_launch = self._row_button(
             parent,
             "Launch with LunaTranslator",
             self._launch_luna,
-            enabled=can_launch,
+            enabled=False,
         )
         self._luna_toggle_guard = True
         self._luna_option_unreadable = False
-        option_on = self._luna_option_enabled()
         # The ring frame shows the pad focus; the switch is in the focus order
         # right after the Luna launch button.
         switch_ring = ctk.CTkFrame(
@@ -410,27 +563,46 @@ class GamePage(ctk.CTkFrame):
         switch_ring.pack(fill="x", pady=4)
         self.switch_luna_steam = ctk.CTkSwitch(
             switch_ring,
-            text=self._luna_switch_text(),
+            text=LUNA_SWITCH_CHECKING,
             font=ctk.CTkFont(size=15),
             text_color=COLOR_TEXT_PRIMARY,
             progress_color=COLOR_PRIMARY_BLUE,
             command=self._on_luna_option_toggle,
         )
-        if option_on:
-            self.switch_luna_steam.select()
-        else:
-            self.switch_luna_steam.deselect()
-        # Without Luna the switch can only turn a leftover option off.
-        can_toggle = str(self.app_id).isdigit() and (option_on or self._luna_is_installed())
-        switch_state = "normal" if can_toggle else "disabled"
-        self.switch_luna_steam.configure(state=switch_state)
+        self.switch_luna_steam.deselect()
+        self.switch_luna_steam.configure(state="disabled")
         self.switch_luna_steam.pack(fill="x", padx=10, pady=8)
         self.switch_luna_steam._focus_ring = switch_ring
         self._action_buttons.append(self.switch_luna_steam)
         self._luna_toggle_guard = False
+        self.luna_state_ready = self._run_off_tk(self._read_luna_state, self._show_luna_state, "luna")
+
+    def _show_luna_state(self, state: Dict[str, Any]) -> None:
+        """Fill in the Luna row from the worker's reading (Tk thread)."""
+        self._luna_state = state
+        self._luna_option_unreadable = bool(state.get("unreadable"))
+        self._btn_luna_launch.configure(state="normal" if state.get("can_launch") else "disabled")
+        option_on = bool(state.get("option_on"))
+        self._luna_toggle_guard = True
+        try:
+            if option_on:
+                self.switch_luna_steam.select()
+            else:
+                self.switch_luna_steam.deselect()
+        finally:
+            self._luna_toggle_guard = False
+        # Without Luna the switch can only turn a leftover option off.
+        can_toggle = str(self.app_id).isdigit() and (option_on or bool(state.get("installed")))
+        self.switch_luna_steam.configure(
+            text=str(state.get("switch_text") or ""),
+            state="normal" if can_toggle else "disabled",
+        )
 
     def _launch_luna(self):
-        if not self._luna_can_launch():
+        # The press uses the state the worker read; run_luna_launch checks
+        # again off the Tk thread before it starts anything.
+        state = self._luna_state
+        if not state or not state.get("can_launch"):
             return
         runner = getattr(self.parent, "run_luna_launch", None)
         if runner:
@@ -555,11 +727,40 @@ class GamePage(ctk.CTkFrame):
 
     def _steam_restore(self):
         name = self.game_data.get("name", "this game")
+        install_path = self.game_data.get("path")
+        if not install_path:
+            self._open_confirm("Restore via Steam", _steam_restore_intro(name), self._do_steam_restore)
+            return
+        # The confirm opens at once; the install is measured on a worker and
+        # the free-space line replaces the "Measuring" note when it is known.
         self._open_confirm(
             "Restore via Steam",
-            _steam_restore_body(name, self.game_data.get("path")),
+            _steam_restore_intro(name),
             self._do_steam_restore,
+            extra=STEAM_RESTORE_MEASURING.strip(),
         )
+        token = self._confirm_token
+        self.steam_restore_measured = self._run_off_tk(
+            lambda: _steam_restore_space_text(install_path),
+            lambda text: self._show_confirm_extra(token, text.strip()),
+            "restore-size",
+        )
+
+    def _show_confirm_extra(self, token: int, text: str) -> None:
+        """Replace the confirm's extra line, if that confirm is still the one open."""
+        if not self.confirming or token != self._confirm_token:
+            return
+        label = self._confirm_body_label
+        if label is None:
+            return
+        try:
+            if text:
+                label.configure(text=text)
+            else:
+                label.destroy()
+                self._confirm_body_label = None
+        except Exception:
+            logger.debug("Confirm line could not be updated", exc_info=True)
 
     def _do_steam_restore(self):
         runner = getattr(self.parent, "run_steam_restore", None)
@@ -600,12 +801,25 @@ class GamePage(ctk.CTkFrame):
         if runner:
             runner(self.app_id, self.game_data)
 
-    def _open_confirm(self, title: str, body: str, on_yes):
+    def _open_confirm(self, title: str, body: str, on_yes, extra: Optional[str] = None):
+        """Page confirm. ``extra`` is a second line a background check can replace later."""
         self.confirming = True
         self._confirm_yes = on_yes
         self._confirm_idx = 0
+        self._confirm_token += 1
+        self._confirm_body_label = None
         # Same card as the app's other in-window dialogs (gui/dialogs.py).
-        overlay, _content, actions = dialog_card(self, title, body, wraplength=360)
+        overlay, content, actions = dialog_card(self, title, body, wraplength=360)
+        if extra:
+            self._confirm_body_label = ctk.CTkLabel(
+                content,
+                text=extra,
+                wraplength=360,
+                justify="left",
+                text_color=COLOR_TEXT_MUTED,
+                font=ctk.CTkFont(size=14),
+            )
+            self._confirm_body_label.pack(padx=4, pady=(0, 8), anchor="w")
         overlay.place(relx=0.5, rely=0.5, anchor="center")
         self._confirm_overlay = overlay
         cancel = dialog_button(actions, "Cancel", self._close_confirm, STYLE_NORMAL)
@@ -620,6 +834,7 @@ class GamePage(ctk.CTkFrame):
         self.confirming = False
         self._confirm_yes = None
         self._confirm_buttons = []
+        self._confirm_body_label = None
         overlay = getattr(self, "_confirm_overlay", None)
         if overlay is not None:
             overlay.destroy()

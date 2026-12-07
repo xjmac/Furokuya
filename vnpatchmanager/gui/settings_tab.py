@@ -431,7 +431,7 @@ class SettingsTabMixin(MixinHost):
 
     def _refresh_luna_settings(self):
         """Update the optional LunaTranslator status and button states."""
-        from ..luna import luna_is_installed, protontricks_available, protontricks_launch_kind
+        from ..luna import luna_is_installed, remember_protontricks_command
 
         installed = luna_is_installed()
         record = self.config_manager.config.get("luna") if hasattr(self, "config_manager") else None
@@ -440,15 +440,15 @@ class SettingsTabMixin(MixinHost):
             version = str(record.get("version") or record.get("tag") or "")
         if installed:
             label = f"Installed{f' ({version})' if version else ''}."
-            if not protontricks_available():
+            # Stored for the luna-launch wrapper Steam starts with its own PATH.
+            found = remember_protontricks_command()
+            if found is None:
                 label += (
                     " protontricks-launch was not found (PATH, ~/.local/bin or the Flatpak);"
                     " game launch stays disabled."
                 )
             else:
-                kind = protontricks_launch_kind()
-                if kind:
-                    label += f" Using protontricks-launch from {kind}."
+                label += f" Using protontricks-launch from {found[0]}."
             self.lbl_luna_status.configure(text=label)
             self._btn_luna_install.configure(state="disabled")
             self._btn_luna_update.configure(state="normal")

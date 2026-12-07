@@ -508,6 +508,18 @@ def test_config_luna_key_is_optional(temp_config_dir):
     assert "luna" not in saved
 
 
+def _wait_luna_state(root, page, timeout: float = 10.0) -> None:
+    """Pump Tk until the game page's background Luna check has filled in the row."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not page.luna_state_ready.is_set():
+        assert time.monotonic() < deadline, "Luna row was never filled in"
+        root.update()
+        time.sleep(0.01)
+    root.update()
+
+
 def test_game_detail_launch_button_disabled_without_install(luna_share):
     import customtkinter as ctk
     from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
@@ -535,6 +547,7 @@ def test_game_detail_launch_button_disabled_without_install(luna_share):
     }
     with patch("vnpatchmanager.luna.requests.get") as mocked_get:
         page = show_game_detail_modal(root, "900001", game_data, status_info)
+        _wait_luna_state(root, page)
         texts = [button.cget("text") for button in page._action_buttons]
         assert "Launch with LunaTranslator" in texts
         launch = next(button for button in page._action_buttons if button.cget("text") == "Launch with LunaTranslator")
@@ -578,6 +591,7 @@ def test_game_detail_launch_button_enabled_when_ready(luna_share, tmp_path):
     }
     with patch("vnpatchmanager.luna.protontricks_available", return_value=True):
         page = show_game_detail_modal(root, "900001", game_data, status_info)
+        _wait_luna_state(root, page)
         launch = next(button for button in page._action_buttons if button.cget("text") == "Launch with LunaTranslator")
         assert str(launch.cget("state")) == "normal"
         launch._command()
@@ -638,6 +652,7 @@ def test_launch_option_toggle_confirms_before_write(luna_share, tmp_path):
     }
     with patch("vnpatchmanager.luna.protontricks_available", return_value=True):
         page = show_game_detail_modal(root, "900001", game_data, status_info)
+        _wait_luna_state(root, page)
         page._luna_toggle_guard = False
         page.switch_luna_steam.select()
         if not page.confirming:

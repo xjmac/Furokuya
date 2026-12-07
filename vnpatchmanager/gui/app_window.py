@@ -56,7 +56,14 @@ from .constants import (
     DEFAULT_GEOMETRY,
 )
 from . import dialogs
-from .action_state import BUSY_MESSAGE, RESCAN_BUSY_MESSAGE, game_action_blocked, show_busy, steam_validate_started
+from .action_state import (
+    BUSY_MESSAGE,
+    RESCAN_BUSY_MESSAGE,
+    WAITING_FOR_STEAM_MESSAGE,
+    game_action_blocked,
+    show_busy,
+    steam_validate_started,
+)
 from .icons import icon
 from .theme import (
     COLOR_BORDER_2,
@@ -73,7 +80,7 @@ from .modals.artwork_browser import show_artwork_browser_modal
 from .modals.non_steam_modal import show_add_non_steam_modal
 from .navigation import NavigationMixin
 from .settings_tab import SettingsTabMixin
-from .steam_gate import gate_steam_write, queued_message
+from .steam_gate import gate_steam_write, queued_message, steam_wait_active
 
 logger = logging.getLogger(__name__)
 
@@ -1236,19 +1243,35 @@ class VNPatchManagerApp(
         """Start the game and schedule LunaTranslator through the VNPM wrapper."""
         from ..luna import launch_game_with_luna, launch_disabled_reason
 
-        reason = launch_disabled_reason(app_id, game_data)
-        if reason:
-            self.lbl_status.configure(text=reason, text_color=COLOR_STATUS_RED)
+        # While VNPM asks Steam to exit (or waits for it), starting the game
+        # through Steam would race that shutdown.
+        if steam_wait_active(self):
+            show_busy(self, WAITING_FOR_STEAM_MESSAGE)
             return
-        try:
-            launch_game_with_luna(app_id, game_data)
-            self.lbl_status.configure(
-                text=f"Launching {game_data.get('name', 'game')} with LunaTranslator…",
-                text_color=COLOR_STATUS_PATCHED,
-            )
-        except Exception as exc:
-            logger.error("LunaTranslator launch failed: %s", exc, exc_info=True)
-            self.lbl_status.configure(text=str(exc), text_color=COLOR_STATUS_RED)
+        name = game_data.get("name", "game")
+        data = dict(game_data)
+
+        def _status(text: str, color: str) -> None:
+            self.lbl_status.configure(text=text, text_color=color)
+
+        def _launch() -> None:
+            # The checks look up the Proton prefix (libraryfolders.vdf) and
+            # protontricks, so they run here rather than on the Tk thread.
+            try:
+                reason = launch_disabled_reason(app_id, data)
+                if reason:
+                    self.run_on_main_thread(lambda: _status(reason, COLOR_STATUS_RED))
+                    return
+                launch_game_with_luna(app_id, data)
+                self.run_on_main_thread(
+                    lambda: _status(f"Launching {name} with LunaTranslator…", COLOR_STATUS_PATCHED)
+                )
+            except Exception as exc:
+                logger.error("LunaTranslator launch failed: %s", exc, exc_info=True)
+                message = str(exc)
+                self.run_on_main_thread(lambda: _status(message, COLOR_STATUS_RED))
+
+        threading.Thread(target=_launch, name="VNPMLunaLaunch", daemon=True).start()
 
     def run_luna_steam_option(self, app_id: str, game_data: LibraryGame, enabled: bool):
         """Write or strip the VNPM Luna wrapper on an existing Steam launch option.
@@ -1276,19 +1299,11 @@ class VNPatchManagerApp(
                     "Install LunaTranslator in Settings before writing a Steam launch option.",
                 )
                 return
-            write_wrapper()
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
         wrapper = luna_wrapper_path()
         is_non_steam = bool(game_data.get("is_non_steam"))
 
-        def _apply() -> None:
-            result = apply_luna_launch_option(
-                str(app_id),
-                enabled,
-                wrapper_path=wrapper,
-                is_non_steam=is_non_steam,
-                steam_root=steam_root,
-            )
+        def _report(result: Dict[str, Any]) -> None:
             if result.get("success"):
                 self.lbl_status.configure(text=str(result.get("message") or "Launch option updated."), text_color=COLOR_STATUS_PATCHED)
                 if hasattr(self, "_remount_game_page"):
@@ -1301,6 +1316,28 @@ class VNPatchManagerApp(
                 level="error",
             )
             self.lbl_status.configure(text=str(result.get("message") or "Launch option was not changed."), text_color=COLOR_STATUS_RED)
+
+        def _write() -> None:
+            # localconfig.vdf is re-read, parsed and written in full: a worker
+            # does it so the window stays responsive (and a hung mount cannot
+            # freeze it). The result is shown on the Tk thread.
+            try:
+                if enabled:
+                    write_wrapper()
+                result = apply_luna_launch_option(
+                    str(app_id),
+                    enabled,
+                    wrapper_path=wrapper,
+                    is_non_steam=is_non_steam,
+                    steam_root=steam_root,
+                )
+            except Exception as exc:
+                logger.error("Changing the Steam launch option failed: %s", exc, exc_info=True)
+                result = {"success": False, "message": f"Launch option was not changed: {exc}"}
+            self.run_on_main_thread(lambda: _report(result))
+
+        def _apply() -> None:
+            self._start_mutation(_write)
 
         def _queued(entry) -> None:
             self.lbl_status.configure(text=queued_message(entry), text_color=COLOR_STATUS_PATCHED)

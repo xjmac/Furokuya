@@ -569,6 +569,9 @@ def test_settings_names_the_protontricks_form_found(temp_config_dir, tmp_path, m
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("PATH", str(path_dir))
     monkeypatch.setattr(luna, "FLATPAK_SYSTEM_DIRS", (tmp_path / "var-lib-flatpak",))
+    # Building the window may have stored a command found on the test host's
+    # PATH; this case is "nothing stored and nothing found".
+    luna.protontricks_store_path().unlink(missing_ok=True)
     try:
         app._refresh_luna_settings()
         assert "protontricks-launch was not found (PATH, ~/.local/bin or the Flatpak)" in app.lbl_luna_status.cget("text")

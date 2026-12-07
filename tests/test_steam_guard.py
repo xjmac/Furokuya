@@ -394,8 +394,15 @@ def test_desktop_exit_steam_and_apply(fake_proc, desktop_mode, luna_share, tmp_p
     assert _options(cfg) == "", "nothing is written before Steam has exited"
 
     assert _wait_for(lambda: bool(queued_calls)), "the shutdown worker reports back"
-    with lock:
-        for fn in queued_calls:
+    # Run queued callbacks outside the lock: the write itself reports back
+    # through run_on_main_thread again.
+    while True:
+        with lock:
+            pending = list(queued_calls)
+            queued_calls.clear()
+        if not pending:
+            break
+        for fn in pending:
             fn()
     assert log.read_text(encoding="utf-8").strip() == "-shutdown"
     assert _options(cfg) == f'"{luna.luna_wrapper_path()}" %command%'

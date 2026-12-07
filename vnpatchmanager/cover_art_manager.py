@@ -28,6 +28,8 @@ class CoverArtManager:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._image_cache: dict[Any, Any] = {}
         self._fallback_cache: dict[Any, Any] = {}
+        # App ids whose Steam library cache search found no hero this session.
+        self._hero_steam_misses: set[str] = set()
         self._session = session or requests.Session()
         self.steamgriddb_client = steamgriddb_client
 
@@ -82,6 +84,20 @@ class CoverArtManager:
     def get_cached_hero_path(self, app_id: str) -> Path:
         return self.cache_dir / f"{app_id}_hero.jpg"
 
+    def hero_needs_steam_lookup(self, app_id: str) -> bool:
+        """True when no hero is cached and Steam's library cache was not searched in vain yet.
+
+        One search per game and session: the game page asks on every open and
+        the search walks every Steam profile.
+        """
+        if str(app_id) in getattr(self, "_hero_steam_misses", set()):
+            return False
+        path = self.get_cached_hero_path(str(app_id))
+        try:
+            return not (path.exists() and path.stat().st_size > 0)
+        except OSError:
+            return True
+
     def check_steam_grid(self, app_id: str, steam_root: Optional[Path] = None, portrait_only: bool = False) -> bool:
         """Checks if cover artwork already exists in Steam userdata grid directories."""
         if not steam_root:
@@ -119,14 +135,32 @@ class CoverArtManager:
 
     def check_steam_library_hero(self, app_id: str, steam_root: Optional[Path] = None) -> bool:
         """Checks if landscape hero/header artwork already exists in Steam librarycache or userdata grid."""
+        found = self.find_steam_library_hero(str(app_id), steam_root, self.get_cached_hero_path(str(app_id)))
+        self.note_steam_hero_search(str(app_id), found)
+        return found
+
+    def note_steam_hero_search(self, app_id: str, found: bool) -> None:
+        """Record a Steam library hero search: drop stale images, or remember the miss."""
+        if found:
+            self.invalidate_memory_cache(str(app_id))
+            return
+        misses = getattr(self, "_hero_steam_misses", None)
+        if misses is None:
+            misses = self._hero_steam_misses = set()
+        misses.add(str(app_id))
+
+    @staticmethod
+    def find_steam_library_hero(app_id: str, steam_root: Optional[Path], hero_cache_path: Path) -> bool:
+        """Copy a hero/header from Steam's library cache or grid to ``hero_cache_path``.
+
+        Plain file work with no manager state, so it can run on a worker thread.
+        """
         if not steam_root:
             from .steam_scanner import SteamScanner
             steam_root = SteamScanner.get_steam_root()
 
         if not steam_root:
             return False
-
-        hero_cache_path = self.get_cached_hero_path(str(app_id))
 
         # 1. Search Steam librarycache folders
         app_cache_dirs = [
@@ -150,7 +184,6 @@ class CoverArtManager:
                         try:
                             import shutil
                             shutil.copy2(cand, hero_cache_path)
-                            self.invalidate_memory_cache(str(app_id))
                             return True
                         except Exception as e:
                             logger.warning(f"Error copying librarycache hero {cand}: {e}")
@@ -162,7 +195,6 @@ class CoverArtManager:
                     try:
                         import shutil
                         shutil.copy2(cand, hero_cache_path)
-                        self.invalidate_memory_cache(str(app_id))
                         return True
                     except Exception as e:
                         logger.warning(f"Error copying librarycache flat hero {cand}: {e}")
@@ -181,7 +213,6 @@ class CoverArtManager:
                             try:
                                 import shutil
                                 shutil.copy2(cand, hero_cache_path)
-                                self.invalidate_memory_cache(str(app_id))
                                 return True
                             except Exception as e:
                                 logger.warning(f"Error copying grid hero {cand}: {e}")
@@ -196,7 +227,6 @@ class CoverArtManager:
                                     if w >= h:
                                         import shutil
                                         shutil.copy2(cand, hero_cache_path)
-                                        self.invalidate_memory_cache(str(app_id))
                                         return True
                             except Exception:
                                 pass
@@ -771,8 +801,14 @@ class CoverArtManager:
         title: str = "",
         size: tuple[int, int] = (640, 220),
         game_data: Optional[dict] = None,
+        search_steam: bool = True,
     ):
-        """Retrieves a CTkImage hero banner for the visual novel detail view."""
+        """Retrieves a CTkImage hero banner for the visual novel detail view.
+
+        ``search_steam=False`` skips the Steam library cache search, so the Tk
+        thread never walks Steam folders; the game page runs
+        ``check_steam_library_hero`` on a worker instead.
+        """
         import customtkinter as ctk
 
         cache_key = (f"{app_id}_hero", size)
@@ -795,7 +831,7 @@ class CoverArtManager:
                 logger.warning(f"Failed to process cached hero image {hero_path}: {e}")
 
         # 2. Synchronous local Steam library discovery
-        if self.check_steam_library_hero(str(app_id)):
+        if search_steam and self.check_steam_library_hero(str(app_id)):
             if hero_path.exists() and hero_path.stat().st_size > 0:
                 try:
                     pil_img = Image.open(hero_path).convert("RGB")

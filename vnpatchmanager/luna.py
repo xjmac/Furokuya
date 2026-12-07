@@ -20,6 +20,7 @@ import requests
 from .codec_fixer import CodecFixer
 from .exceptions import LunaError, PatchSecurityError
 from .patch_execution import PatchExecutionEngine
+from .safe_write import atomic_write_text
 from .version import APP_VERSION
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,10 @@ WRAPPER_SCRIPT = r"""#!/usr/bin/env bash
 set -u
 
 _VNPM_SHARE="${VNPM_SHARE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/vnpm}"
+# The protontricks-launch command the VNPM window found (one argument per
+# line). Steam starts this wrapper with its own PATH, which can lack a folder
+# only the window's session has.
+PT_STORED="$_VNPM_SHARE/protontricks-launch.cmd"
 LUNA_EXE="${LUNA_EXE:-$_VNPM_SHARE/lunatranslator/LunaTranslator_x64/LunaTranslator.exe}"
 LUNA_DELAY="${LUNA_DELAY:-8}"
 LOG="${XDG_CACHE_HOME:-$HOME/.cache}/luna-launch.log"
@@ -63,13 +68,30 @@ usage() {
     exit 2
 }
 
-# protontricks-launch: PATH, then ~/.local/bin (pip/pipx; Steam's Game Mode
-# PATH lacks it), then the Flatpak from Discover (the usual SteamOS install).
+# protontricks-launch: the command VNPM stored while its stored program still
+# exists, then PATH, then ~/.local/bin (pip/pipx; Steam's Game Mode PATH lacks
+# it), then the Flatpak from Discover (the usual SteamOS install).
 PT_CMD=()
+read_stored_protontricks() {
+    local line
+    PT_CMD=()
+    [[ -r "$PT_STORED" ]] || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -n "$line" ]] && PT_CMD+=("$line")
+    done <"$PT_STORED"
+    if [[ ${#PT_CMD[@]} -gt 0 && "${PT_CMD[0]}" == /* && -f "${PT_CMD[0]}" && -x "${PT_CMD[0]}" ]]; then
+        return 0
+    fi
+    PT_CMD=()
+    return 1
+}
+
 find_protontricks() {
     local found
     if [[ -n "${LUNA_PROTONTRICKS:-}" && -x "${LUNA_PROTONTRICKS}" ]]; then
         PT_CMD=("$LUNA_PROTONTRICKS")
+    elif read_stored_protontricks; then
+        :
     elif found="$(command -v protontricks-launch)"; then
         PT_CMD=("$found")
     elif [[ -x "$HOME/.local/bin/protontricks-launch" ]]; then
@@ -357,7 +379,59 @@ def protontricks_launch_command() -> Optional[Tuple[str, List[str]]]:
     flatpak = shutil.which("flatpak")
     if flatpak and _flatpak_protontricks_installed():
         return ("Flatpak", [flatpak, "run", "--command=protontricks-launch", PROTONTRICKS_FLATPAK_ID])
+    stored = stored_protontricks_command()
+    if stored:
+        return ("saved path", stored)
     return None
+
+
+PROTONTRICKS_STORE_NAME = "protontricks-launch.cmd"
+
+
+def protontricks_store_path(share_dir: Optional[Path] = None) -> Path:
+    """File the luna-launch wrapper reads the stored protontricks-launch command from."""
+    return vnpm_share_dir(share_dir) / PROTONTRICKS_STORE_NAME
+
+
+def stored_protontricks_command(share_dir: Optional[Path] = None) -> Optional[List[str]]:
+    """The stored command, or None when nothing is stored or its program is gone."""
+    path = protontricks_store_path(share_dir)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    argv = [line for line in lines if line]
+    if not argv:
+        return None
+    program = Path(argv[0])
+    if not program.is_absolute() or not program.is_file() or not os.access(program, os.X_OK):
+        return None
+    return argv
+
+
+def remember_protontricks_command(share_dir: Optional[Path] = None) -> Optional[Tuple[str, List[str]]]:
+    """Find protontricks-launch the way the VNPM window sees it and store the absolute command.
+
+    The wrapper Steam starts uses the stored command first, so a folder that
+    is only on the window's PATH still works there. Returns what was found.
+    """
+    found = protontricks_launch_command()
+    if found is None:
+        return None
+    kind, argv = found
+    argv = [os.path.abspath(argv[0]), *argv[1:]]
+    if any("\n" in part or "\r" in part for part in argv):
+        return found
+    path = protontricks_store_path(share_dir)
+    text = "\n".join(argv) + "\n"
+    try:
+        if path.is_file() and path.read_text(encoding="utf-8") == text:
+            return (kind, argv)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, text)
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning("Could not store the protontricks-launch command: %s", exc)
+    return (kind, argv)
 
 
 def protontricks_launch_path() -> Optional[str]:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from io import StringIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -381,16 +382,61 @@ def read_luna_launch_option(
                 path = Path(user_dir) / "config" / "localconfig.vdf"
                 if not path.is_file():
                     continue
-                data = _parse_localconfig(path.read_bytes())
-                apps = _steam_apps(data)
-                entry = _app_entry(apps, str(app_id)) if apps is not None else None
-                if entry is None:
+                options = _cached_launch_options(path).get(str(app_id))
+                if options is None:
                     continue
-                if launch_options_have_wrapper(str(entry.get("LaunchOptions") or ""), wrapper_path):
+                if launch_options_have_wrapper(options, wrapper_path):
                     return True
         except (LunaError, ShortcutsVdfError, OSError):
             continue
     return False
+
+
+# Launch options per app id of each localconfig.vdf read, keyed by the file's
+# identity. localconfig.vdf is often several MB and the vdf parser is pure
+# Python, so a game page that opens again reads it only after Steam (or VNPM)
+# replaced the file.
+_READ_CACHE: Dict[str, Tuple[Tuple[int, int, int, int], Dict[str, str]]] = {}
+_READ_CACHE_LOCK = threading.Lock()
+
+
+def _file_signature(path: Path) -> Tuple[int, int, int, int]:
+    st = path.stat()
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _cached_launch_options(path: Path) -> Dict[str, str]:
+    """LaunchOptions text by app id. Parsed again whenever the file changed."""
+    key = str(path)
+    signature = _file_signature(path)
+    with _READ_CACHE_LOCK:
+        cached = _READ_CACHE.get(key)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+    raw = path.read_bytes()
+    data = _parse_localconfig(raw)
+    apps = _steam_apps(data) or {}
+    options: Dict[str, str] = {}
+    for app_key, entry in apps.items():
+        if not isinstance(entry, dict):
+            continue
+        text = str(entry.get("LaunchOptions") or "")
+        # A string key wins over the same id stored as a number (_app_entry).
+        if isinstance(app_key, str):
+            options[app_key] = text
+        else:
+            options.setdefault(str(app_key), text)
+    # Steam may have replaced the file while it was read: keep the result
+    # only when the file is still the one that was measured.
+    if _file_signature(path) == signature:
+        with _READ_CACHE_LOCK:
+            _READ_CACHE[key] = (signature, options)
+    return options
+
+
+def forget_read_cache() -> None:
+    with _READ_CACHE_LOCK:
+        _READ_CACHE.clear()
 
 
 def clear_luna_launch_options(

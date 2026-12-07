@@ -32,16 +32,29 @@ def test_steam_restore_button_asks_before_running(tmp_path):
     (game / "game.exe").write_bytes(b"x" * 2048)
     calls, confirms = [], []
     page = _page({"name": "Sample VN", "path": str(game)}, calls, confirms)
+    # The install is measured off the Tk thread: capture the deferred work.
+    deferred, shown = [], []
+    page._confirm_token = 1
+    page._run_off_tk = lambda work, done, name: deferred.append((work, done))
+    page._show_confirm_extra = lambda token, text: shown.append((token, text))
 
-    GamePage._steam_restore(page)
+    with patch(
+        "vnpatchmanager.patch_execution.PatchExecutionEngine.steam_restore_space",
+        side_effect=AssertionError("measured on the calling thread"),
+    ):
+        GamePage._steam_restore(page)
 
     assert calls == []
     assert len(confirms) == 1
     title, body, on_yes = confirms[0]
     assert title == "Restore via Steam"
     assert "Sample VN" in body
-    assert "2.0 KB" in body
-    assert "free now" in body
+    assert len(deferred) == 1
+    work, done = deferred[0]
+    done(work())
+    assert len(shown) == 1
+    assert "2.0 KB" in shown[0][1]
+    assert "free now" in shown[0][1]
 
     on_yes()
     assert [c[0] for c in calls] == ["steam_restore"]
