@@ -19,15 +19,15 @@ class CoverArtManager:
 
     def __init__(
         self,
-        cache_dir: Path = None,
+        cache_dir: Optional[Path] = None,
         session: Optional[requests.Session] = None,
         steamgriddb_client: Optional[Any] = None,
     ):
         self.cache_dir = cache_dir or self.CACHE_DIR
         ensure_private_cache_dir(self.cache_dir.parent)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self._image_cache = {}
-        self._fallback_cache = {}
+        self._image_cache: dict[Any, Any] = {}
+        self._fallback_cache: dict[Any, Any] = {}
         self._session = session or requests.Session()
         self.steamgriddb_client = steamgriddb_client
 
@@ -82,7 +82,7 @@ class CoverArtManager:
     def get_cached_hero_path(self, app_id: str) -> Path:
         return self.cache_dir / f"{app_id}_hero.jpg"
 
-    def check_steam_grid(self, app_id: str, steam_root: Path = None, portrait_only: bool = False) -> bool:
+    def check_steam_grid(self, app_id: str, steam_root: Optional[Path] = None, portrait_only: bool = False) -> bool:
         """Checks if cover artwork already exists in Steam userdata grid directories."""
         if not steam_root:
             from .steam_scanner import SteamScanner
@@ -117,7 +117,7 @@ class CoverArtManager:
                             logger.warning(f"Error copying grid image {cand}: {e}")
         return False
 
-    def check_steam_library_hero(self, app_id: str, steam_root: Path = None) -> bool:
+    def check_steam_library_hero(self, app_id: str, steam_root: Optional[Path] = None) -> bool:
         """Checks if landscape hero/header artwork already exists in Steam librarycache or userdata grid."""
         if not steam_root:
             from .steam_scanner import SteamScanner
@@ -203,14 +203,14 @@ class CoverArtManager:
 
         return False
 
-    def fetch_vndb_cover(self, vn_id: str = None, title: str = None) -> Optional[str]:
+    def fetch_vndb_cover(self, vn_id: Optional[str] = None, title: Optional[str] = None) -> Optional[str]:
         """Queries VNDB Kana API for a Visual Novel's cover artwork URL."""
         if not vn_id and not title:
             return None
 
         url = "https://api.vndb.org/kana/vn"
         headers = {"User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"}
-        payload = {"fields": "id, title, image.url"}
+        payload: dict[str, Any] = {"fields": "id, title, image.url"}
 
         if vn_id:
             payload["filters"] = ["id", "=", vn_id]
@@ -472,7 +472,7 @@ class CoverArtManager:
 
         return False
 
-    def invalidate_memory_cache(self, app_id: str = None):
+    def invalidate_memory_cache(self, app_id: Optional[str] = None):
         """Clears memory cache for a given app_id or all app_ids."""
         if app_id is None:
             self._image_cache.clear()
@@ -574,7 +574,7 @@ class CoverArtManager:
         self,
         app_id: str,
         image_path: Path,
-        steam_root: Path = None,
+        steam_root: Optional[Path] = None,
         *,
         replace: bool = False,
     ) -> bool:
@@ -623,7 +623,7 @@ class CoverArtManager:
         app_id: str,
         asset_type: str,
         image_bytes: bytes,
-        steam_root: Path = None,
+        steam_root: Optional[Path] = None,
         *,
         replace: bool = True,
     ) -> bool:
@@ -732,7 +732,7 @@ class CoverArtManager:
 
     def get_cover_image(self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125)):
         """Retrieves a CTkImage for the given AppID, from disk cache or procedural fallback."""
-        import customtkinter as ctk
+        import customtkinter as ctk  # type: ignore[import-untyped]
 
         cache_key = (str(app_id), size)
         cache_path = self.get_cached_path(str(app_id))

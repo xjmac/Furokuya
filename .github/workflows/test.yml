@@ -47,7 +47,7 @@ jobs:
     - name: Typecheck core modules
       run: mypy
 
-    - name: Typecheck window and cards
+    - name: Typecheck window, cards and the Steam and config writers
       run: pyright
 
     - name: Run tests with coverage

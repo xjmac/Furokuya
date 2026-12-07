@@ -64,6 +64,16 @@ files = [
     "vnpatchmanager/backup_manager.py",
     "vnpatchmanager/ipc_service.py",
     "vnpatchmanager/patch_repository.py",
+    "vnpatchmanager/config_manager.py",
+    "vnpatchmanager/safe_write.py",
+    "vnpatchmanager/steam_paths.py",
+    "vnpatchmanager/steam_guard.py",
+    "vnpatchmanager/steam_launch_options.py",
+    "vnpatchmanager/shortcuts_vdf.py",
+    "vnpatchmanager/non_steam_manager.py",
+    "vnpatchmanager/cover_art_manager.py",
+    "vnpatchmanager/codec_fixer.py",
+    "vnpatchmanager/luna.py",
 ]
 follow_imports = "silent"
 warn_unused_ignores = true
@@ -80,6 +90,16 @@ typeCheckingMode = "basic"
 stubPath = "typings"
 include = [
     "vnpatchmanager/gui",
+    "vnpatchmanager/config_manager.py",
+    "vnpatchmanager/safe_write.py",
+    "vnpatchmanager/steam_paths.py",
+    "vnpatchmanager/steam_guard.py",
+    "vnpatchmanager/steam_launch_options.py",
+    "vnpatchmanager/shortcuts_vdf.py",
+    "vnpatchmanager/non_steam_manager.py",
+    "vnpatchmanager/cover_art_manager.py",
+    "vnpatchmanager/codec_fixer.py",
+    "vnpatchmanager/luna.py",
 ]
 exclude = [
     "**/node_modules",

@@ -153,7 +153,7 @@ def _steam_apps(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return apps
 
 
-def _app_entry(apps: Dict[str, Any], app_id: str) -> Optional[Dict[str, Any]]:
+def _app_entry(apps: Dict[Any, Any], app_id: str) -> Optional[Dict[str, Any]]:
     if app_id in apps and isinstance(apps[app_id], dict):
         return apps[app_id]
     if app_id.isdigit():
