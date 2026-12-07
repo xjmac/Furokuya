@@ -335,12 +335,16 @@ class GamePage(ctk.CTkFrame):
                 is_non_steam=bool(self.game_data.get("is_non_steam")),
                 steam_root=steam_root,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not read the Steam launch options for %s: %s", self.app_id, exc, exc_info=True)
+            self._luna_option_unreadable = True
             return False
 
     def _luna_switch_text(self) -> str:
         """Switch label, with the pending state when a Game Mode change waits for Steam to close."""
         base = "Use LunaTranslator in Steam"
+        if getattr(self, "_luna_option_unreadable", False):
+            base += " (could not read Steam launch options)"
         try:
             from ... import steam_guard
 
@@ -361,6 +365,8 @@ class GamePage(ctk.CTkFrame):
             enabled=can_launch,
         )
         self._luna_toggle_guard = True
+        self._luna_option_unreadable = False
+        option_on = self._luna_option_enabled()
         self.switch_luna_steam = ctk.CTkSwitch(
             parent,
             text=self._luna_switch_text(),
@@ -369,7 +375,6 @@ class GamePage(ctk.CTkFrame):
             progress_color=COLOR_PRIMARY_BLUE,
             command=self._on_luna_option_toggle,
         )
-        option_on = self._luna_option_enabled()
         if option_on:
             self.switch_luna_steam.select()
         else:

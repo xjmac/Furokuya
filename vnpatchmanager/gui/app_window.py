@@ -48,7 +48,7 @@ from .constants import (
     COMPACT_GEOMETRY,
     DEFAULT_GEOMETRY,
 )
-from .action_state import BUSY_MESSAGE, game_action_blocked, show_busy, steam_validate_started
+from .action_state import BUSY_MESSAGE, RESCAN_BUSY_MESSAGE, game_action_blocked, show_busy, steam_validate_started
 from .icons import icon
 from .theme import (
     COLOR_BORDER_2,
@@ -137,6 +137,7 @@ class VNPatchManagerApp(
         self._rescan_pending = False
         self._scan_running = False
         self._scan_requested = False
+        self._settings_save_error: Optional[str] = None
         self._pending_success_message: Optional[Tuple[str, str]] = None
         self.steam_scanner = self.service.steam_scanner
         self.repo = self.service.repo
@@ -567,7 +568,7 @@ class VNPatchManagerApp(
             try:
                 func(*args, **kwargs)
             except Exception as e:
-                logger.error(f"Error executing GUI action on main thread: {e}")
+                logger.error(f"Error executing GUI action on main thread: {e}", exc_info=True)
         else:
             self._gui_queue.put((func, args, kwargs))
 
@@ -579,7 +580,7 @@ class VNPatchManagerApp(
                 try:
                     func(*args, **kwargs)
                 except Exception as e:
-                    logger.error(f"Error executing GUI action on main thread: {e}")
+                    logger.error(f"Error executing GUI action on main thread: {e}", exc_info=True)
         finally:
             try:
                 self.after(50, self._process_gui_queue)
@@ -680,8 +681,8 @@ class VNPatchManagerApp(
                             self.run_on_main_thread(lambda aid=app_id: self._refresh_banner(aid))
                         if hasattr(self.cover_manager, "download_hero"):
                             self.cover_manager.download_hero(app_id, game_data=cast(dict, gdata))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("Cover prefetch failed for app %s: %s", app_id, exc, exc_info=True)
 
                 self.run_on_main_thread(lambda: self._populate_game_list(supported))
 
@@ -780,6 +781,10 @@ class VNPatchManagerApp(
         if pending and show_message:
             text, color = pending
             self.lbl_status.configure(text=text, text_color=color)
+        # A failed Settings save stays visible until a save works.
+        save_error = getattr(self, "_settings_save_error", None)
+        if save_error and show_message:
+            self.lbl_status.configure(text=save_error, text_color=COLOR_STATUS_RED)
 
     def _refresh_open_game_page(self) -> None:
         """Rebuild the open game page from the latest scan so it shows the new state."""
@@ -1080,6 +1085,9 @@ class VNPatchManagerApp(
                 text_color=COLOR_STATUS_RED,
             )
             return
+        if getattr(self, "_rescan_pending", False):
+            show_busy(self, RESCAN_BUSY_MESSAGE)
+            return
         if enabled:
             if not luna_is_installed():
                 messagebox.showinfo(
@@ -1139,7 +1147,7 @@ class VNPatchManagerApp(
     def _run_luna_managed_install(self, *, update: bool):
         from ..luna import install_luna, update_luna
 
-        if self._mutation_in_flight:
+        if game_action_blocked(self):
             return
         self.lbl_status.configure(
             text="Updating LunaTranslator…" if update else "Installing LunaTranslator…",
@@ -1193,7 +1201,7 @@ class VNPatchManagerApp(
         from ..luna import luna_is_running, luna_wrapper_path, remove_luna
         from ..steam_launch_options import clear_luna_launch_options
 
-        if self._mutation_in_flight:
+        if game_action_blocked(self):
             return
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
         wrapper = luna_wrapper_path()
@@ -1342,7 +1350,7 @@ class VNPatchManagerApp(
         The shortcut is found by its app id (computed from its Exe), never by
         name, so another shortcut with the same title stays.
         """
-        if self._mutation_in_flight:
+        if game_action_blocked(self):
             return
         name = game_data.get("name", "")
         confirmed = messagebox.askyesno(
@@ -1367,6 +1375,8 @@ class VNPatchManagerApp(
                     self._stop_progress()
                     if success:
                         self.lbl_status.configure(text=f"✅ {msg}", text_color=COLOR_STATUS_PATCHED)
+                        # Game actions wait for the rescan that shows the new library.
+                        self._rescan_pending = True
                         self.refresh_data()
                     else:
                         self.lbl_status.configure(text=f"❌ {msg}", text_color=COLOR_STATUS_RED)
@@ -1380,7 +1390,7 @@ class VNPatchManagerApp(
                 self.run_on_main_thread(_fail)
 
         def _start() -> None:
-            if self._mutation_in_flight:
+            if game_action_blocked(self):
                 return
             self.lbl_status.configure(text=f"Removing non-Steam game '{name}'...", text_color="gray")
             self.progress_bar.configure(mode="indeterminate")

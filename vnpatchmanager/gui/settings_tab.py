@@ -10,6 +10,7 @@ from typing import Any
 import customtkinter as ctk
 
 from ..version import APP_NAME, APP_VERSION
+from .action_state import game_action_blocked
 from .constants import COLOR_STATUS_RED, MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
 from .mixin_host import MixinHost
 from .theme import (
@@ -433,7 +434,7 @@ class SettingsTabMixin(MixinHost):
             self._btn_luna_remove.configure(state="disabled")
 
     def _luna_busy(self) -> bool:
-        return bool(getattr(self, "_mutation_in_flight", False))
+        return game_action_blocked(self)
 
     def _luna_install_clicked(self):
         if self._luna_busy():
@@ -470,20 +471,42 @@ class SettingsTabMixin(MixinHost):
     def save_settings(self):
         """Commits GUI inputs to the config manager and refreshes the library."""
         mode_val = self.var_mode.get()
-        self.config_manager.config["mode"] = "smb" if mode_val in ("smb", MODE_SMB_DISPLAY, "Network") else "local"
-        self.config_manager.config["local_path"] = self.entry_local_path.get()
-        self.config_manager.config["steamgriddb_api_key"] = self.entry_sgdb_key.get().strip()
-        self.config_manager.config["steamgriddb_nsfw"] = bool(self.switch_sgdb_nsfw.get())
-        self.config_manager.config["steamgriddb_animated"] = bool(self.switch_sgdb_animated.get())
-        self.steamgriddb_client.set_api_key(self.entry_sgdb_key.get().strip())
+        mode = "smb" if mode_val in ("smb", MODE_SMB_DISPLAY, "Network") else "local"
+        local_path = self.entry_local_path.get().strip()
+        folder_problem = (
+            mode == "local" and bool(local_path) and not Path(local_path).expanduser().is_dir()
+        )
+        if local_path != self.entry_local_path.get():
+            self.entry_local_path.delete(0, "end")
+            self.entry_local_path.insert(0, local_path)
+        sgdb_key = self.entry_sgdb_key.get().strip()
+        changes: dict = {
+            "mode": mode,
+            "local_path": local_path,
+            "steamgriddb_api_key": sgdb_key,
+            "steamgriddb_nsfw": bool(self.switch_sgdb_nsfw.get()),
+            "steamgriddb_animated": bool(self.switch_sgdb_animated.get()),
+        }
         for key, entry in self.smb_entries.items():
-            self.config_manager.config[key] = entry.get()
-        # An explicit Settings save may replace a settings file that failed to load.
-        if not self.config_manager.save_config(user_confirmed=True):
+            changes[key] = entry.get()
+        self.steamgriddb_client.set_api_key(sgdb_key)
+        # All keys change together under the config lock, so a scan on a worker
+        # never sees half of them. An explicit Settings save may also replace a
+        # settings file that failed to load.
+        if self.config_manager.update_and_save(changes, user_confirmed=True):
+            self._settings_save_error = None
+        else:
             message = (
                 "Settings could not be saved. They are used until VNPM closes. "
                 "See ~/.local/share/vnpm/vnpm.log for the reason."
             )
+            # Kept so the rescan below does not overwrite it.
+            self._settings_save_error = message
             self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
             messagebox.showerror("Settings", message, parent=self)
         self.refresh_data()
+        if folder_problem and not self._settings_save_error:
+            # Saved as typed, but say why the scan will find nothing.
+            self.lbl_status.configure(
+                text=f"The patch folder does not exist: {local_path}", text_color=COLOR_STATUS_RED
+            )

@@ -166,7 +166,12 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     # Controller Spatial Navigation for Artwork Browser Modal
     modal_card_widgets = []
     loaded_thumb_images = []
-    active_animation_timers = []
+    # One pending timer per animated card (replaced on every frame), so the
+    # table never grows while the browser stays open.
+    active_animation_timers: dict = {}
+    # Bumped on every tab or toggle change; a slower earlier fetch sees a
+    # different number and drops its result instead of filling the new grid.
+    fetch_generation = {"n": 0}
 
     modal_focus_state = {
         "zone": "GRID",
@@ -176,7 +181,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     }
 
     def _cancel_animations():
-        for timer_id in active_animation_timers:
+        for timer_id in list(active_animation_timers.values()):
             try:
                 modal.after_cancel(timer_id)
             except Exception:
@@ -479,11 +484,19 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                         pass
                 lbl_modal_status.configure(text=f"✅ Applied local image as {curr_type}!", text_color=COLOR_STATUS_GREEN)
                 app.lbl_status.configure(text="✅ Updated artwork from local file.", text_color=COLOR_STATUS_GREEN)
+            else:
+                lbl_modal_status.configure(
+                    text=f"❌ Could not use {chosen_p.name} as {curr_type} artwork. Pick a PNG, JPEG, WebP or BMP image.",
+                    text_color="#ff4444",
+                )
         except Exception as e:
+            logger.error("Local artwork upload failed: %s", e, exc_info=True)
             lbl_modal_status.configure(text=f"❌ Error loading local file: {e}", text_color="#ff4444")
 
     def _fetch_and_render_assets():
         _cancel_animations()
+        fetch_generation["n"] += 1
+        generation = fetch_generation["n"]
         for widget in scroll_grid.winfo_children():
             widget.destroy()
         loaded_thumb_images.clear()
@@ -578,6 +591,9 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     logger.warning(f"Error loading thumb from {t_url}: {ex}")
 
             def _populate():
+                if generation != fetch_generation["n"]:
+                    # A newer tab or toggle change replaced this fetch.
+                    return
                 if not rendered_cards:
                     if not app.steamgriddb_client.has_api_key():
                         no_key_frame = ctk.CTkFrame(scroll_grid, fg_color="transparent")
@@ -634,7 +650,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                                         w.configure(image=f_list[frame_i])
                                         next_i = (frame_i + 1) % len(f_list)
                                         tid = modal.after(d_list[frame_i], lambda: _step(next_i))
-                                        active_animation_timers.append(tid)
+                                        active_animation_timers[str(w)] = tid
                                 except Exception:
                                     pass
                             _step(0)
@@ -683,5 +699,8 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     modal._apply_selected_asset = _apply_selected_asset
     modal._fetch_and_render_assets = _fetch_and_render_assets
     modal._on_local_file_upload = _on_local_file_upload
+    modal._card_widgets = modal_card_widgets
+    modal._animation_timers = active_animation_timers
+    modal._fetch_generation = fetch_generation
 
     return modal

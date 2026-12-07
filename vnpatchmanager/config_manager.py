@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import sys
@@ -137,6 +138,18 @@ class ConfigManager:
                 backup = _read_config_object(bak)
             except Exception as exc:
                 logger.warning("The config backup %s is not usable either: %s", bak, exc)
+                # A damaged backup is moved aside too, so a later save does not
+                # leave it sitting where a recovery would look for a good one.
+                bak_quarantine = bak.with_name(f"{bak.name}.corrupt-{stamp}")
+                k = 1
+                while bak_quarantine.exists():
+                    bak_quarantine = bak.with_name(f"{bak.name}.corrupt-{stamp}-{k}")
+                    k += 1
+                try:
+                    os.replace(bak, bak_quarantine)
+                    kept += f" The backup was damaged too and was moved to {bak_quarantine.name}."
+                except OSError as move_exc:
+                    logger.error("Could not move the damaged config backup aside: %s", move_exc)
 
         if backup is not None:
             self.config.update(backup)
@@ -199,10 +212,28 @@ class ConfigManager:
                 logger.warning(f"Saved config, but could not update its backup: {e}")
             return True
 
-    def update_and_save(self, changes: Dict[str, Any], remove: tuple = ()) -> bool:
+    def snapshot(self) -> Dict[str, Any]:
+        """A deep copy of the config taken under the save lock.
+
+        Worker threads read this instead of the live dict, so one scan or apply
+        sees one consistent set of settings even while Settings is saved.
+        """
+        with self._lock:
+            return copy.deepcopy(self.config)
+
+    def update_and_save(
+        self, changes: Dict[str, Any], remove: tuple = (), *, user_confirmed: bool = False
+    ) -> bool:
         """Apply ``changes`` and drop ``remove`` keys under the save lock, then save."""
         with self._lock:
             for key in remove:
                 self.config.pop(key, None)
             self.config.update(changes)
-            return self.save_config()
+            return self.save_config(user_confirmed=user_confirmed)
+
+
+def config_snapshot(config_manager: Any) -> Dict[str, Any]:
+    """Locked copy of a ``ConfigManager``'s settings; the live dict for other stand-ins."""
+    if isinstance(config_manager, ConfigManager):
+        return config_manager.snapshot()
+    return config_manager.config

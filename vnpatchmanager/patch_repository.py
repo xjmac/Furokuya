@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from typing import Dict, Optional, cast
 
+from .config_manager import config_snapshot
 from .types import PatchData
 from .utils import extract_part_numbers, find_database_file as _find_db
 
@@ -34,6 +35,7 @@ class PatchRepository:
         self._refresh_lock = threading.Lock()
         self._title_map: Optional[Dict[str, tuple[str, str]]] = None
         self._blank_local_logged = False
+        self._scan_config: Optional[Dict[str, object]] = None
 
     ROMAN_NUMERAL_MAP = {
         "x": "10", "ix": "9", "viii": "8", "vii": "7", "vi": "6",
@@ -189,7 +191,10 @@ class PatchRepository:
             self._title_map = None
             building: Dict[str, PatchData] = {}
             self._building_patches = building
-            mode = self.cm.config.get("mode")
+            # One locked copy for the whole scan, so a Settings save on the main
+            # thread cannot change the mode, path or SMB login halfway through.
+            self._scan_config = config_snapshot(self.cm)
+            mode = self._scan_config.get("mode")
 
             try:
                 if mode == "local":
@@ -198,6 +203,7 @@ class PatchRepository:
                     self._scan_smb()
             finally:
                 self._building_patches = None
+                self._scan_config = None
             self.available_patches = building
 
     def _extract_readme_candidates(self, files: list[str], read_func) -> list[str]:
@@ -371,8 +377,12 @@ class PatchRepository:
 
         visit(root)
 
+    def _current_config(self):
+        """The scan's own settings copy, or a fresh locked copy outside a scan."""
+        return self._scan_config if self._scan_config is not None else config_snapshot(self.cm)
+
     def _scan_local(self):
-        raw = self.cm.config.get("local_path")
+        raw = self._current_config().get("local_path")
         if raw is None or not str(raw).strip():
             if not self._blank_local_logged:
                 logger.info("Local patch directory is not configured")
@@ -390,7 +400,7 @@ class PatchRepository:
             logger.error("SMB mode requires 'smbprotocol' package. Install with: pip install smbprotocol")
             return
 
-        config = self.cm.config
+        config = self._current_config()
         if not config.get("smb_server") or not config.get("smb_share"):
             return
 

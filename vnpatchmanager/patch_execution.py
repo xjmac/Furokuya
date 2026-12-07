@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple, 
 
 from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
+from .config_manager import config_snapshot
 from .exceptions import BackupError, PatchSecurityError, PatchExtractionError, ProtonExecutionError
 from .types import GameData, PatchData
 from .utils import ensure_private_cache_dir
@@ -1505,7 +1506,8 @@ class PatchExecutionEngine:
         source_dir = patch_data.get('patch_source_dir')
         if not isinstance(source_dir, str) or not source_dir:
             raise BackupError("Patch source directory is missing")
-        mode = config_manager.config.get('mode')
+        settings = config_snapshot(config_manager)
+        mode = settings.get('mode')
         actions = patch_data.get('actions', [])
 
         temp_dir = None
@@ -1555,7 +1557,7 @@ class PatchExecutionEngine:
             if mode == 'smb':
                 import smbclient.shutil
                 from .patch_repository import redact_secret, register_smb_session
-                smb_config = config_manager.config
+                smb_config = settings
                 if smb_config.get('smb_server') and smb_config.get('smb_share'):
                     # Do not rely on a session an earlier scan may have opened.
                     try:

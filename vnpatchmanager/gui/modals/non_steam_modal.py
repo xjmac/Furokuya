@@ -185,7 +185,7 @@ def show_add_non_steam_modal(app: Any):
             lbl_matched_meta.configure(text=f"❌ Error: Path does not exist:\n{path_str}", text_color="#f87171")
             return
 
-        if getattr(app, "_mutation_in_flight", False):
+        if getattr(app, "_mutation_in_flight", False) or getattr(app, "_rescan_pending", False):
             lbl_matched_meta.configure(
                 text="Another change is still running. Try again when it has finished.", text_color="#f87171"
             )
@@ -222,6 +222,8 @@ def show_add_non_steam_modal(app: Any):
                 def _done():
                     if success:
                         _close_add_modal()
+                        # Game actions wait for the rescan that shows the new shortcut.
+                        app._rescan_pending = True
                         app.refresh_data()
                     else:
                         lbl_matched_meta.configure(text=f"❌ Registration Failed: {msg}", text_color="#f87171")
@@ -233,7 +235,7 @@ def show_add_non_steam_modal(app: Any):
                 )
 
         def _start():
-            if getattr(app, "_mutation_in_flight", False):
+            if getattr(app, "_mutation_in_flight", False) or getattr(app, "_rescan_pending", False):
                 lbl_matched_meta.configure(
                     text="Another change is still running. Try again when it has finished.", text_color="#f87171"
                 )

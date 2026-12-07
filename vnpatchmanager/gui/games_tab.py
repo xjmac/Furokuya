@@ -356,7 +356,7 @@ class GamesTabMixin(MixinHost):
             return bool(status_info.get("is_patched"))
         if active == "Missing 18+ (VNDB)":
             return bool(status_info.get("has_vndb_18_patch")) and not status_info.get("has_local_patch")
-        if active == "Backed Up":
+        if active in ("Backed Up", "backup"):
             return bool(status_info.get("has_clean_backup") or status_info.get("has_backup"))
         word = status_info.get("status_word") or status_word(status_info)
         return word.lower() == active.lower()
