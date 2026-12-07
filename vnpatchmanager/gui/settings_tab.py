@@ -95,6 +95,8 @@ class SettingsTabMixin(MixinHost):
         body = ctk.CTkScrollableFrame(host, fg_color="transparent")
         body.grid(row=1, column=0, sticky="nsew")
         body.grid_columnconfigure(0, weight=1)
+        # Pad focus and the scroll actions move this frame (navigation.py).
+        self._settings_body = body
 
         ctk.CTkLabel(body, text="Connection", text_color=COLOR_TEXT_SECONDARY, font=ctk.CTkFont(size=13), anchor="w").grid(
             row=0, column=0, sticky="w", padx=16, pady=(12, 4)

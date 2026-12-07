@@ -25,7 +25,15 @@ else:
         ctk = type("ctk", (), {"CTk": _FallbackCTk})
 
 from ..config_manager import ConfigManager
-from ..controller_manager import GamepadControllerManager
+from ..controller_manager import (
+    ACTION_DOWN,
+    ACTION_LEFT,
+    ACTION_RIGHT,
+    ACTION_SCROLL_DOWN,
+    ACTION_SCROLL_UP,
+    ACTION_UP,
+    GamepadControllerManager,
+)
 from ..cover_art_manager import CoverArtManager
 from ..ipc_service import BUILD_MISMATCH_ERROR_CODE, VNPMService
 from ..non_steam_manager import NonSteamManager
@@ -169,6 +177,9 @@ class VNPatchManagerApp(
         self._focus_band = "cards"
         self._focused_tab_idx = 0
         self._focused_card_idx = 0
+        # Card focus follows the game, not the slot, across list rebuilds.
+        self._focused_app_id: Optional[str] = None
+        self._card_order: list = []
         self._focused_btn_idx = -1
         self._focused_toolbar_idx = 0
         self._focused_chip_idx = 0
@@ -210,7 +221,7 @@ class VNPatchManagerApp(
         # while a VNPM window has focus (_handle_pad_action).
         try:
             self.controller_manager = GamepadControllerManager(
-                action_callback=lambda act: self.run_on_main_thread(lambda a=act: self._handle_pad_action(a))
+                action_callback=lambda act: self.run_on_main_thread(self._handle_pad_action, act)
             )
             self.controller_manager.start()
         except Exception as e:
@@ -442,7 +453,11 @@ class VNPatchManagerApp(
             if full:
                 self.settings_host.place(in_=self, relx=0, rely=0, relwidth=1, relheight=1)
             else:
-                self.settings_host.place(in_=self.body, relx=1, rely=0, anchor="ne", relheight=1, width=480)
+                # CTk widgets take their width from configure, not from place;
+                # forget first so a relwidth left from the full layout is dropped.
+                self.settings_host.place_forget()
+                self.settings_host.configure(width=480)
+                self.settings_host.place(in_=self.body, relx=1, rely=0, anchor="ne", relheight=1)
             self.settings_host.lift()
         else:
             self.settings_host.place_forget()
@@ -585,11 +600,34 @@ class VNPatchManagerApp(
         else:
             self._gui_queue.put((func, args, kwargs))
 
+    _COALESCED_PAD_ACTIONS = frozenset((ACTION_UP, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_SCROLL_UP, ACTION_SCROLL_DOWN))
+
+    def _coalesce_pad_moves(self, pending: list) -> list:
+        """Drops back-to-back repeats of the same pad move that piled up while Tk was busy.
+
+        A held direction repeats about 14 times a second; when each step is slow
+        (big library, slow CPU) the backlog would keep moving focus after release.
+        """
+        kept: list = []
+        previous_move = None
+        for item in pending:
+            func, args, _kwargs = item
+            move = None
+            if func == self._handle_pad_action and args and args[0] in self._COALESCED_PAD_ACTIONS:
+                move = args[0]
+            if move is not None and move == previous_move:
+                continue
+            previous_move = move
+            kept.append(item)
+        return kept
+
     def _process_gui_queue(self):
         """Processes pending GUI actions dispatched from background worker threads."""
         try:
+            pending = []
             while not self._gui_queue.empty():
-                func, args, kwargs = self._gui_queue.get_nowait()
+                pending.append(self._gui_queue.get_nowait())
+            for func, args, kwargs in self._coalesce_pad_moves(pending):
                 try:
                     func(*args, **kwargs)
                 except Exception as e:

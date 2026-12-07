@@ -19,6 +19,7 @@ from ...controller_manager import (
     ACTION_UP,
 )
 from ..dialogs import STYLE_DANGER, STYLE_NORMAL, dialog_button, dialog_card, paint_focus
+from ..scroll_focus import scroll_into_view
 from ..status import show_backup_mark, status_color, status_word
 from ..theme import (
     COLOR_BORDER_2,
@@ -643,16 +644,23 @@ class GamePage(ctk.CTkFrame):
         self._paint_button_focus()
 
     def _paint_button_focus(self):
+        focused = None
         for idx, button in enumerate(self._action_buttons):
             try:
                 if not button.winfo_exists():
                     continue
+                if idx == self._focused_btn_idx:
+                    focused = button
                 button.configure(
                     border_width=2 if idx == self._focused_btn_idx else 1,
                     border_color=COLOR_BORDER_FOCUSED if idx == self._focused_btn_idx else COLOR_BORDER_2,
                 )
             except Exception:
                 pass
+        if focused is not None:
+            # The hero and a long synopsis push the buttons below the fold on a
+            # 1280x800 screen: never leave the pad focus on a hidden button.
+            scroll_into_view(getattr(self, "_scroll", None), focused)
 
 
 def show_game_detail_modal(

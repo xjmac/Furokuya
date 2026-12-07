@@ -4,7 +4,7 @@ Library toolbar, filtering, sorting, and poster/list rendering.
 
 import logging
 import webbrowser
-from typing import Dict
+from typing import Dict, List, Optional
 
 import customtkinter as ctk
 
@@ -372,9 +372,12 @@ class GamesTabMixin(MixinHost):
                 pass
             self._active_render_job = None
 
+        anchor = self._focused_card_app_id()
+        previous_order = list(getattr(self, "_card_order", []) or [])
         for widget in self.scrollable_games.winfo_children():
             widget.destroy()
         self._card_entries.clear()
+        self._prev_focused_card_idx = None
         self._paint_filter_chips()
         self._paint_view_toggle()
 
@@ -387,6 +390,7 @@ class GamesTabMixin(MixinHost):
             ).pack(pady=40)
             self.lbl_status.configure(text="Scan complete. No patchable visual novels found.", text_color="gray")
             self.lbl_stats.configure(text="0 Patchable VNs Found")
+            self._card_order = []
             return
 
         search_query = self.search_var.get().strip().lower()
@@ -427,6 +431,7 @@ class GamesTabMixin(MixinHost):
                 text_color=COLOR_TEXT_MUTED,
             ).pack(pady=40)
             self.lbl_status.configure(text="Filter active: 0 matches.", text_color="gray")
+            self._card_order = []
             return
 
         sort_mode = self._canonical_sort()
@@ -464,12 +469,55 @@ class GamesTabMixin(MixinHost):
         else:
             sorted_games = dict(sorted(matched_games.items(), key=lambda item: item[1]["name"].lower()))
 
+        order = [str(app_id) for app_id in sorted_games]
+        moved_from = self._restore_card_focus(anchor, previous_order, order)
+
         self._banner_widgets.clear()
         if "List" in view_mode:
             self._render_list_view(sorted_games)
         else:
             self._render_poster_view(sorted_games)
-        self.lbl_status.configure(text=f"Showing {len(matched_games)} of {total_vns} Visual Novel(s).", text_color="gray")
+        status = f"Showing {len(matched_games)} of {total_vns} Visual Novel(s)."
+        if moved_from is not None:
+            gone = (self._all_supported_games.get(moved_from) or {}).get("name") or moved_from
+            status += f" {gone} is no longer in this view; focus moved to the next game."
+        self.lbl_status.configure(text=status, text_color="gray")
+
+    def _focused_card_app_id(self) -> Optional[str]:
+        """App id of the focused card (the shown one, else the one remembered while cards load)."""
+        entries = self._card_entries
+        index = getattr(self, "_focused_card_idx", 0)
+        if 0 <= index < len(entries):
+            return str(entries[index].get("app_id"))
+        remembered = getattr(self, "_focused_app_id", None)
+        return str(remembered) if remembered is not None else None
+
+    def _restore_card_focus(self, anchor: Optional[str], previous_order: List[str], order: List[str]) -> Optional[str]:
+        """Points the card focus at the same game after a rebuild (filter, sort, search, rescan).
+
+        If that game left the list, focus goes to the game that followed it
+        (else the one before it). Returns the app id that left, or None.
+        """
+        self._card_order = order
+        if not order:
+            return None
+        if anchor is not None and anchor in order:
+            index = order.index(anchor)
+            moved_from = None
+        else:
+            index = min(max(getattr(self, "_focused_card_idx", 0), 0), len(order) - 1)
+            moved_from = None
+            if anchor is not None and anchor in previous_order:
+                pos = previous_order.index(anchor)
+                neighbours = previous_order[pos + 1:] + previous_order[:pos][::-1]
+                for candidate in neighbours:
+                    if candidate in order:
+                        index = order.index(candidate)
+                        break
+                moved_from = anchor
+        self._focused_card_idx = index
+        self._focused_app_id = order[index]
+        return moved_from
 
     def _render_poster_view(self, games_dict: Dict[str, LibraryGame]):
         """Batch-renders a responsive poster grid."""

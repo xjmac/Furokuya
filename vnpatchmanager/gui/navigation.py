@@ -3,6 +3,7 @@ Controller spatial navigation, keyboard binding, and focus management for VNPM.
 """
 
 import logging
+import time
 
 import customtkinter as ctk
 
@@ -32,6 +33,7 @@ from .constants import (
 )
 from .dialogs import native_dialog_active
 from .mixin_host import MixinHost
+from .scroll_focus import scroll_into_view
 
 logger = logging.getLogger(__name__)
 
@@ -150,40 +152,36 @@ class NavigationMixin(MixinHost):
                 return True
         return False
 
+    # Keyboard stand-ins for the gamepad. Only keys that an on-screen keyboard
+    # never types: no letters, digits, punctuation, space or BackSpace. The
+    # Steam OSK can type into the window when no entry has focus, and a typed
+    # letter must never move focus, press a button or apply a patch.
+    KEY_BINDINGS = (
+        ("<Up>", ACTION_UP),
+        ("<Down>", ACTION_DOWN),
+        ("<Left>", ACTION_LEFT),
+        ("<Right>", ACTION_RIGHT),
+        ("<KP_Up>", ACTION_UP),
+        ("<KP_Down>", ACTION_DOWN),
+        ("<KP_Left>", ACTION_LEFT),
+        ("<KP_Right>", ACTION_RIGHT),
+        ("<Return>", ACTION_SELECT),
+        ("<KP_Enter>", ACTION_SELECT),
+        ("<Escape>", ACTION_BACK),
+        ("<F1>", ACTION_PREV_TAB),
+        ("<F2>", ACTION_NEXT_TAB),
+        ("<F3>", ACTION_QUICK_ACTION),
+        ("<F4>", ACTION_SEARCH),
+        ("<Control-f>", ACTION_SEARCH),
+        ("<Prior>", ACTION_SCROLL_UP),
+        ("<Next>", ACTION_SCROLL_DOWN),
+        ("<F5>", ACTION_SCAN),
+    )
+
     def _bind_controller_and_keyboard_events(self):
         """Binds keyboard stand-ins for the gamepad."""
-        self.bind_all("<Up>", lambda e: self._on_key_event(ACTION_UP, e))
-        self.bind_all("<Down>", lambda e: self._on_key_event(ACTION_DOWN, e))
-        self.bind_all("<Left>", lambda e: self._on_key_event(ACTION_LEFT, e))
-        self.bind_all("<Right>", lambda e: self._on_key_event(ACTION_RIGHT, e))
-        self.bind_all("<KP_Up>", lambda e: self._on_key_event(ACTION_UP, e))
-        self.bind_all("<KP_Down>", lambda e: self._on_key_event(ACTION_DOWN, e))
-        self.bind_all("<KP_Left>", lambda e: self._on_key_event(ACTION_LEFT, e))
-        self.bind_all("<KP_Right>", lambda e: self._on_key_event(ACTION_RIGHT, e))
-        self.bind_all("<w>", lambda e: self._on_key_event(ACTION_UP, e))
-        self.bind_all("<W>", lambda e: self._on_key_event(ACTION_UP, e))
-        self.bind_all("<s>", lambda e: self._on_key_event(ACTION_DOWN, e))
-        self.bind_all("<S>", lambda e: self._on_key_event(ACTION_DOWN, e))
-        self.bind_all("<a>", lambda e: self._on_key_event(ACTION_LEFT, e))
-        self.bind_all("<A>", lambda e: self._on_key_event(ACTION_LEFT, e))
-        self.bind_all("<d>", lambda e: self._on_key_event(ACTION_RIGHT, e))
-        self.bind_all("<D>", lambda e: self._on_key_event(ACTION_RIGHT, e))
-        self.bind_all("<Return>", lambda e: self._on_key_event(ACTION_SELECT, e))
-        self.bind_all("<KP_Enter>", lambda e: self._on_key_event(ACTION_SELECT, e))
-        self.bind_all("<space>", lambda e: self._on_key_event(ACTION_SELECT, e))
-        self.bind_all("<Escape>", lambda e: self._on_key_event(ACTION_BACK, e))
-        self.bind_all("<BackSpace>", lambda e: self._on_key_event(ACTION_BACK, e))
-        self.bind_all("<F1>", lambda e: self._on_key_event(ACTION_PREV_TAB, e))
-        self.bind_all("<F2>", lambda e: self._on_key_event(ACTION_NEXT_TAB, e))
-        self.bind_all("<bracketleft>", lambda e: self._on_key_event(ACTION_PREV_TAB, e))
-        self.bind_all("<bracketright>", lambda e: self._on_key_event(ACTION_NEXT_TAB, e))
-        self.bind_all("<Prior>", lambda e: self._on_key_event(ACTION_SCROLL_UP, e))
-        self.bind_all("<Next>", lambda e: self._on_key_event(ACTION_SCROLL_DOWN, e))
-        self.bind_all("<F5>", lambda e: self._on_key_event(ACTION_SCAN, e))
-        self.bind_all("<x>", lambda e: self._on_key_event(ACTION_QUICK_ACTION, e))
-        self.bind_all("<X>", lambda e: self._on_key_event(ACTION_QUICK_ACTION, e))
-        self.bind_all("<y>", lambda e: self._on_key_event(ACTION_SEARCH, e))
-        self.bind_all("<Y>", lambda e: self._on_key_event(ACTION_SEARCH, e))
+        for sequence, action in self.KEY_BINDINGS:
+            self.bind_all(sequence, lambda e, a=action: self._on_key_event(a, e))
 
     def _on_key_event(self, action: str, event=None):
         """Lets an entry keep typed characters, and leaves it on Escape, Enter, or vertical arrows.
@@ -225,16 +223,37 @@ class NavigationMixin(MixinHost):
         self._handle_controller_action(action)
         return "break"
 
+    _SEARCH_OSK_DEBOUNCE_S = 0.5
+
     def _on_search_focused(self, event=None):
         """Search focus opens the on-screen keyboard."""
         self._focused_zone = "HEADER"
         self._focused_header_idx = 0
-        SteamOSHelper.show_onscreen_keyboard()
+        # Y focuses the entry and opens the keyboard itself; the FocusIn that
+        # follows must not open it a second time.
+        now = time.monotonic()
+        last = getattr(self, "_search_osk_at", None)
+        if last is None or now - last >= self._SEARCH_OSK_DEBOUNCE_S:
+            self._search_osk_at = now
+            SteamOSHelper.show_onscreen_keyboard()
         self._apply_focus_visuals()
+
+    def _focus_search(self):
+        """Y: put keyboard focus in the search box so typed text lands there."""
+        entry = getattr(self, "entry_search", None)
+        if entry is None:
+            return
+        try:
+            entry.focus_set()
+        except Exception as ex:
+            logger.warning(f"Could not focus the search box: {ex}")
+            return
+        self._on_search_focused()
 
     def _on_search_submit(self):
         """Leaves search and returns to the posters."""
         SteamOSHelper.hide_onscreen_keyboard()
+        self._search_osk_at = None
         self.focus_set()
         self._focused_zone = "LIBRARY"
         self._focus_band = "cards"
@@ -328,30 +347,31 @@ class NavigationMixin(MixinHost):
             page._handle_controller_input(action)
             return
 
+        view = self._visible_view()
         if action == ACTION_SCAN:
             self.refresh_data()
             return
-        if action == ACTION_PREV_TAB:
-            self._cycle_filter(-1)
+        if action in (ACTION_PREV_TAB, ACTION_NEXT_TAB, ACTION_SEARCH):
+            # The filter chips and the search box belong to the library view.
+            # With Settings or a full-window game page open they are hidden
+            # (or covered), so these presses do nothing there.
+            if view != "LIBRARY":
+                logger.debug("Ignored %s: the library header is not shown", action)
+                return
+            if action == ACTION_SEARCH:
+                self._focus_search()
+            else:
+                self._cycle_filter(-1 if action == ACTION_PREV_TAB else 1)
             return
-        if action == ACTION_NEXT_TAB:
-            self._cycle_filter(1)
-            return
-        if action == ACTION_SEARCH:
-            self._on_search_focused()
-            return
-        if action == ACTION_SCROLL_UP:
-            self._scroll_library(-3)
-            return
-        if action == ACTION_SCROLL_DOWN:
-            self._scroll_library(3)
+        if action in (ACTION_SCROLL_UP, ACTION_SCROLL_DOWN):
+            self._scroll_visible_area(-3 if action == ACTION_SCROLL_UP else 3)
             return
 
-        zone = self._focused_zone
+        zone = self._zone_for_view(view)
         if zone in ("DETAIL", "CONFIRM") and page is not None:
             page._handle_controller_input(action)
             return
-        if zone == "SETTINGS" or self._settings_open and zone != "LIBRARY":
+        if zone == "SETTINGS":
             self._handle_settings_action(action)
             return
         if zone == "HEADER":
@@ -361,6 +381,47 @@ class NavigationMixin(MixinHost):
             self._handle_chip_action(action)
             return
         self._handle_library_action(action)
+
+    def _visible_view(self) -> str:
+        """The view the pad drives: SETTINGS, a full-window game page (DETAIL), or LIBRARY.
+
+        In the wide desktop layout the game page sits beside the library and the
+        header stays visible, so that still counts as LIBRARY.
+        """
+        if getattr(self, "_settings_open", False):
+            return "SETTINGS"
+        if getattr(self, "_game_page", None) is not None and self._use_full_page():
+            return "DETAIL"
+        return "LIBRARY"
+
+    def _zone_for_view(self, view: str) -> str:
+        """Moves the focus zone back into the visible view if it was left in a hidden one."""
+        zone = self._focused_zone
+        if view == "SETTINGS" and zone != "SETTINGS":
+            zone = "SETTINGS"
+        elif view == "DETAIL" and zone not in ("DETAIL", "CONFIRM"):
+            zone = "DETAIL"
+        if zone != self._focused_zone:
+            logger.debug("Focus zone %s was hidden; moved to %s", self._focused_zone, zone)
+            self._focused_zone = zone
+            self._apply_focus_visuals()
+        return zone
+
+    def _visible_scroll_frame(self):
+        """The scrollable frame the user is looking at: Settings, the game page, or the library."""
+        view = self._visible_view()
+        if view == "SETTINGS":
+            return getattr(self, "_settings_body", None)
+        page = getattr(self, "_game_page", None)
+        if page is not None and (view == "DETAIL" or self._focused_zone in ("DETAIL", "CONFIRM")):
+            return getattr(page, "_scroll", None)
+        return getattr(self, "scrollable_games", None)
+
+    def _scroll_visible_area(self, steps: int):
+        frame = self._visible_scroll_frame()
+        canvas = getattr(frame, "_parent_canvas", None)
+        if canvas:
+            canvas.yview_scroll(steps, "units")
 
     def _scroll_library(self, steps: int):
         canvas = getattr(self.scrollable_games, "_parent_canvas", None)
@@ -413,6 +474,12 @@ class NavigationMixin(MixinHost):
             if action == ACTION_UP:
                 self._focused_zone = "CHIPS"
                 self._apply_focus_visuals()
+            return
+        if self._focused_card_idx >= count and getattr(self, "_active_render_job", None):
+            # The focused game's card is not drawn yet (rebuild in progress):
+            # never let a press land on whichever card is drawn last.
+            if action == ACTION_BACK and self.search_var.get():
+                self.search_var.set("")
             return
         cols = self._library_columns()
         index = min(self._focused_card_idx, count - 1)
@@ -511,6 +578,8 @@ class NavigationMixin(MixinHost):
     def _paint_card_focus(self, force_all: bool):
         cards_live = self._focused_zone == "LIBRARY"
         current = self._focused_card_idx if cards_live else None
+        if current is not None and 0 <= current < len(self._card_entries):
+            self._focused_app_id = str(self._card_entries[current].get("app_id"))
         previous = getattr(self, "_prev_focused_card_idx", None)
         if force_all or previous is None or not cards_live:
             for idx in range(len(self._card_entries)):
@@ -539,10 +608,13 @@ class NavigationMixin(MixinHost):
             return
         targets = self._settings_targets() if self._settings_open else []
         index = self._settings_index
+        focused_widget = None
         for pos, widget in enumerate(targets):
             if not widget.winfo_exists():
                 continue
             on = self._focused_zone == "SETTINGS" and pos == index
+            if on:
+                focused_widget = widget
             try:
                 widget.configure(
                     border_width=2 if on else 1,
@@ -550,6 +622,10 @@ class NavigationMixin(MixinHost):
                 )
             except Exception:
                 pass
+        if focused_widget is not None:
+            # The Settings list is taller than the window on a Deck: keep the
+            # focused item on screen (Save sits in the footer and never scrolls).
+            scroll_into_view(getattr(self, "_settings_body", None), focused_widget)
 
     def _scroll_card_into_view(self, card_widget):
         """Scrolls the library so the focused card stays visible."""
