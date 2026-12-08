@@ -95,7 +95,7 @@ cd Visual-Novel-Patch-Manager
 ./start.sh
 ```
 
-`./start.sh` creates a repository-local `.venv`, installs `requirements.txt`, and forwards any extra arguments to the app (for example `./start.sh --list`). It does not install pytest. `uv.lock` pins the runtime packages and the dev extra. `./start.sh` still installs the runtime ranges. `./install.sh` installs the runtime versions pinned in `vnpatchmanager/requirements-lock.txt` (kept equal to `uv.lock` by a test) and does not need uv.
+`./start.sh` creates a repository-local `.venv`, installs `requirements.txt`, and forwards any extra arguments to the app (for example `./start.sh --list`). It does not install pytest. `uv.lock` pins the runtime packages and the dev extra. `./start.sh`, `./install.sh` and the installed launcher all install the runtime versions pinned in `vnpatchmanager/requirements-lock.txt` (kept equal to `uv.lock` by a test) and do not need uv. The lock pins versions, not hashes; `pip --require-hashes` is not used. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack does not leave a broken runtime behind.
 
 The installed launcher (`~/.local/share/vnpm/bin/vnpm`) checks a stamp file instead of importing the packages on every start. When the stamp is stale (for example after a SteamOS update removed the Python the environment was built on) it builds a new environment next to the old one and swaps only once the new one works. On SteamOS it always uses VNPM's own Python runtime in `~/.local/share/vnpm/python`. Repair output goes to `~/.local/share/vnpm/vnpm.log`; if the repair cannot download what it needs (offline) and no working environment is left, a window says so.
 
@@ -110,6 +110,75 @@ To cleanly remove VN Patch Manager and its shortcuts:
 ```bash
 curl -sSL https://raw.githubusercontent.com/xjmac/Visual-Novel-Patch-Manager/main/uninstall.sh | bash
 ```
+
+`uninstall.sh` leaves the `luna-launch` passthrough stub in place on purpose, so a Steam launch option that still names it keeps starting the game.
+
+---
+
+## 📝 Behaviour notes and known limits
+
+These are intended behaviours or accepted limits. Each is covered by the tests or was decided by the owner.
+
+### Restore and backups
+
+- Allowlisted save folders (`save`, `saves`, `savedata`, and `*.save`) stay in place in the game folder on restore.
+- A file at a patch-added path that you edited later is still deleted on restore, like any other patch-added file.
+- A restore leaves `.vnpm-old-kept-*` folders next to the install. They are safe to delete by hand; VNPM does not list or clean them.
+- Stale-build detection needs a readable `appmanifest`. A backup taken before build ids were recorded has none, so it is never flagged.
+- After a Steam update, the fresh backup VNPM takes may include files from a patch that is still applied. VNPM warns; it does not block.
+- Daemon/IPC `restore_via_steam` and `fix_codecs` do not confirm. The Decky plugin must ask the user first. Fix video does not trigger a rescan because it does not change the game's library status.
+- Clearing launch options in an unparseable file is a no-op: nothing is written, so no backup is made.
+- If `wineserver` is not found when a Proton installer times out, only the installer's process group is killed, and this is logged.
+- Proton patch installers run against the game's real Proton prefix (no throwaway prefix). The game files are staged and protected, but an installer can still change the prefix (registry, fonts, runtimes). Back up `compatdata/<app id>` for that game first if that worries you.
+
+### Steam changes
+
+- A change queued while Steam runs (Game Mode) that fails when it is later applied with Steam closed is reported once and dropped. There is no retry queue; do the action again from VNPM.
+- A queued `add_shortcut` that meets a same-name shortcut is reported once and dropped. Add it again from the desktop window and confirm the replace.
+- Shortcut `.bak` files are kept next to `shortcuts.vdf` in Steam's `userdata/<id>/config` folder.
+- Luna in `--steam-appid` mode keeps the prefix running, so VNPM closes Luna only after you close it.
+- The running-Luna check uses `pgrep -f` on the managed exe path; it has not been tried against a real process.
+
+### Jobs and the daemon
+
+- Cancel works only while a job waits for the install lock. A job already applying or restoring cannot be cancelled.
+- Time limits are fixed defaults in code: 4 hours for apply and restore, 15 minutes for a scan, 5 minutes for Fix video, 10 minutes for applying Steam changes. They are not settings.
+- After a timeout no new job starts until the timed-out thread has finished.
+- The user unit's `TimeoutStopSec` is a fixed number kept in step with the job limits by a test. Raise it if a job limit is raised.
+- A joined IPC caller may receive a scan that began just before it arrived. The offline window is a fixed 120 s (a manual Scan bypasses it). Luna, non-Steam add/remove and Fix video still use the full scan afterwards. `restore_backup` and `restore_via_steam` refresh patches once per job.
+- The Decky plugin is a separate project and still has to consume the daemon fields `config_warning`, `dismiss_config_warning`, the restore warnings and `backup_build_mismatch`. The daemon's `dismiss_config_warning` sets `load_warning` directly.
+
+### Patch sources and VNDB
+
+- After a VNDB bulk snapshot merge, positive hits are stamped with `cached_at=now` and re-queried after the 7-day TTL. If VNDB is unreachable, the stale cached value is kept. Queries are batched 15 ids per call.
+- An install below any `.backup` path part is not fingerprinted.
+- A failed partial SMB copy relies on the temp-folder cleanup; the game is left untouched.
+- "Keep the password out of logs" covers VNPM's own messages only. `smbprotocol` debug logging is not scrubbed.
+- UNC sources in status rely on `.patch_applied.json` and signature files only.
+- The extract snapshot walks the whole patch-source cache on purpose, so files written through an escaping link anywhere in it are removed. The cache holds only the files a patch needs, so it is small.
+- Payload records with source `.` copy and merge the whole matched payload folder (readmes included). An installer at the top of a flat folder copies that whole folder, because it may need its sibling files. `create_backup` re-hashes the working copy rather than reusing the source hashes.
+
+### Desktop window and Steam Deck
+
+- The GUI queue polls every 50 ms. A 500 ms poll broke GUI tests timed at 100 ms.
+- The game-page confirm covers only the page. In the wide desktop layout the header and library can still be clicked with the mouse.
+- The folder picker shows at most 400 entries, has no type-to-filter and offers no other mounts such as `/mnt` as roots (see Roadmap below).
+- The Luna launch is blocked while VNPM waits for Steam. With a link overlay open, the Luna project link and Get key are not reachable from the pad; B or A closes the overlay first.
+- The Game Mode link QR uses a fixed mask (valid, no penalty scoring) and holds links up to about 270 bytes. The overlay still shows the address if a link is too long.
+- The artwork browser starts its fetch from the tab or toggle, not on open.
+- Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists only, and the icon grid stays at 4 columns at any width.
+- Still on the Tk thread: image decode and resize, `get_steam_root` and `is_steam_running` in the Luna switch and the Steam-write gate, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
+- A hero/header marker means a new SteamGridDB key or new Steam art is picked up only after 7 days, or when the marker is deleted. The game page's own Steam hero search still runs.
+- The Luna result file is plain on disk by design, readable only by its owner.
+
+### Checks on a real Deck (after a run)
+
+Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, suspend. Check by hand:
+
+- `pgrep -f` Luna detection against a real process.
+- Detecting that the game exited so Luna can be closed automatically (and a better game-exit signal under real Proton).
+- How Steam fills `loginusers.vdf` `MostRecent` and `Timestamp`, and whether its modified time changes on each login (the Steam root and active-account choice depend on it).
+- In Game Mode, X opens the game page with its confirm.
 
 ---
 
@@ -166,8 +235,7 @@ Visual-Novel-Patch-Manager/
 │   └── cover_art_manager.py  # Local caching and fetching of game cover art
 ├── scripts/                  # add_to_steam.py and VNDB/license helpers
 ├── tests/                    # Automated unit and integration tests
-├── docs/IPC.md               # JSON-RPC socket contract for vnpm --daemon
-├── install.sh                # User install into ~/.local/share/vnpm/venv
+├── docs/IPC.md               # JSON-RPC socket contract for vnpm --daemon├── install.sh                # User install into ~/.local/share/vnpm/venv
 ├── uninstall.sh              # Remove the app, venv, and Steam shortcuts
 ├── start.sh                  # Dev launcher; creates .venv from requirements.txt
 ├── pyproject.toml            # Package metadata, vnpm script, dev extra
@@ -184,12 +252,28 @@ Visual-Novel-Patch-Manager/
 
 `./start.sh` creates `.venv` and installs runtime packages from `requirements.txt`. That environment does not include pytest. `./install.sh` uses `~/.local/share/vnpm/venv` and also does not include pytest.
 
-Install the `dev` extra (pytest, pytest-cov, ruff, mypy, and pyright), then run the suite with the same interpreter. Python 3.10 through 3.14 are supported. CustomTkinter tests need a display; on a headless machine, `xvfb-run` provides one. CI on Ubuntu 24.04 installs the locked dev set from `uv.lock`, runs this suite for Python 3.10 through 3.14, checks `vnpatchmanager/` and `tests/` with Ruff rules `E`, `F`, and `W`, runs mypy on `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`, and runs pyright on the window and the cards:
+Install the `dev` extra (pytest, pytest-cov, ruff, mypy, and pyright), then run the suite with the same interpreter. Python 3.10 through 3.14 are supported. CustomTkinter tests need a display; on a headless machine, `xvfb-run` provides one. CI on Ubuntu 24.04 installs the locked dev set from `uv.lock`, runs this suite for Python 3.10 through 3.14, checks `vnpatchmanager/`, `tests/` and `scripts/` with Ruff rules `E`, `F`, and `W`, runs mypy on `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`, and runs pyright on the window and the cards:
 
 ```bash
 python -m pip install -e ".[dev]"
 xvfb-run -a python -m pytest --cov=vnpatchmanager --cov-fail-under=80 tests/
 ```
+
+Always run the suite under `xvfb-run`. Tests are isolated from your real home, Steam folders, VNPM config and network, but a GUI test uses whatever display `DISPLAY` points at, so a plain run with `DISPLAY` set opens windows on your real desktop.
+
+`scripts/check_coverage.py` gates the engine modules at 90% and the Steam, config and Luna writers at the floors listed in it (measured with pytest-cov in a local sandbox; CI's xvfb run may differ slightly, so adjust a floor only if CI fails). pyright's include list was extended without a local pyright run; if CI reports new errors, trim the include.
+
+`scripts/check_privacy.py` (run by the git hooks) catches keys, SMB passwords, mount paths and private IPs. Its private-IP allowlist is a fixed set of placeholder addresses in the script; do not add real IPs. Game-title leaks cannot be found by pattern; only the owner's private blocklist catches them.
+
+---
+
+## 🗺️ Roadmap
+
+Later work that is not in the current release:
+
+- **Folder picker:** raise the 400-entry limit, add type-to-filter, and list other mounts such as `/mnt` as roots.
+- **Luna on a real Deck:** detect the game exiting so LunaTranslator can be closed automatically in `--steam-appid` mode.
+- **Deck input:** map View/Select to quit, extend drag scrolling beyond the library lists, and make the icon grid follow the window width.
 
 ---
 

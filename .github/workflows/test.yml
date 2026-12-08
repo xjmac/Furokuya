@@ -42,7 +42,7 @@ jobs:
 
     - name: Lint with ruff
       run: |
-        ruff check vnpatchmanager/ tests/
+        ruff check vnpatchmanager/ tests/ scripts/
 
     - name: Typecheck core modules
       run: mypy

@@ -156,9 +156,21 @@ without waiting:
 | `steam_changes_apply` | none (see "Steam changes") |
 
 The daemon asks no questions: `restore_via_steam` starts at once (it purges
-the patch files and starts a Steam validate). A client such as the Decky
-plugin must ask the user to confirm before it sends `restore_via_steam`,
-and the same goes for `restore_backup` with `allow_build_mismatch`.
+the patch files and starts a Steam validate), and `fix_codecs` has no confirm
+either. A client such as the Decky plugin must ask the user to confirm before
+it sends `restore_via_steam` or `fix_codecs`, and the same goes for
+`restore_backup` with `allow_build_mismatch`. Do not expect a confirm inside the
+daemon.
+
+A plugin should call `cancel_job` to cancel a queued or waiting job. It must
+handle job status `cancelled` and the error codes `cancelled` and
+`install_busy`. A job that is already applying or restoring cannot be
+cancelled.
+
+Not implemented in this repository: the Decky plugin is a separate project. It
+still has to consume `config_warning`, `dismiss_config_warning`, the restore
+warnings (`warning_code`) and the `backup_build_mismatch` result with its
+`actions`.
 
 IPC callers pass `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
@@ -278,6 +290,14 @@ Shortcut rules (the same for the file writer and the plugin):
 3. For each change: apply it through `SteamClient`, then `steam_change_done`.
 4. On any error, or when `SteamClient` is missing, report `ok: false`. The
    change stays pending until Steam is closed and is not offered to the plugin again.
+   If it then fails when applied with Steam closed, it is reported once and
+   dropped; there is no retry queue and the user repeats the action from VNPM.
+   A pending `add_shortcut` that meets a same-name shortcut is handled the same
+   way.
+
+The Game Mode `SteamClient` write path lives in the plugin (separate
+`decky-vnpm` project) and is not implemented in this repository; this section
+is the whole contract.
 
 ### `steam_client_hello` (immediate)
 
@@ -324,7 +344,8 @@ queues this job when it starts and the queue is not empty.
 - `KillMode=mixed`: SIGTERM goes to the daemon only, which then lets the
   running job finish; a patch installer it waits for is not signalled.
 - `TimeoutStopSec=14490`: the longest job limit (4 hours) plus the 30 second
-  stop grace, with a minute to spare. Keep this in step with the job limits.
+  stop grace, with a minute to spare. It is a fixed number; a test keeps it in
+step with the job limits, and it must be raised if a job limit is raised.
 
 ```bash
 systemctl --user status vnpm.service

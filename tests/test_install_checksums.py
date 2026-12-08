@@ -28,10 +28,11 @@ def test_cpython_download_is_checked_before_extract():
     assert 'PY_URL="${PY_URL}"' in INSTALL
     assert 'PY_SHA256="${PY_SHA256}"' in INSTALL
 
-    installer_tar = INSTALL.index('tar -xzf "${PY_TAR}" -C "${INSTALL_DIR}"')
+    extract = 'tar -xzf "${PY_TAR}" -C "${PY_TMP}"'
+    installer_tar = INSTALL.index(extract)
     assert "sha256sum -c" in INSTALL[INSTALL.index(PY_SHA256):installer_tar]
 
-    launcher_tar = INSTALL.index('tar -xzf "${PY_TAR}" -C "${SCRIPT_DIR}"')
+    launcher_tar = INSTALL.index(extract, installer_tar + 1)
     assert "sha256sum -c" in INSTALL[installer_tar:launcher_tar]
 
     start_tar = START.index('tar -xzf "$PY_TAR"')

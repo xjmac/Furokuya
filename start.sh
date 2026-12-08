@@ -48,8 +48,13 @@ fi
 if ! "$VENV_DIR/bin/python" -c "import customtkinter, vdf, smbprotocol, PIL, requests" &>/dev/null; then
     echo "Installing/updating required dependencies (this will only happen once)..."
     "$VENV_DIR/bin/pip" install --upgrade pip
-    if [ -f "$APP_DIR/requirements.txt" ]; then
-        "$VENV_DIR/bin/pip" install -r "$APP_DIR/requirements.txt"
+    # The pinned lock is the same list the installed launcher uses.
+    LOCK_FILE="$APP_DIR/vnpatchmanager/requirements-lock.txt"
+    if [ ! -f "$LOCK_FILE" ]; then
+        LOCK_FILE="$APP_DIR/requirements.txt"
+    fi
+    if [ -f "$LOCK_FILE" ]; then
+        "$VENV_DIR/bin/pip" install -r "$LOCK_FILE"
         if [ $? -ne 0 ]; then
             echo "ERROR: Failed to install dependencies. Please check your internet connection."
             exit 1

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Final audit pass:
+
+- `start.sh` installs the pinned `requirements-lock.txt` like the installed launcher. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack no longer leaves a broken runtime.
+- CI runs Ruff on `scripts/` too. The coverage floors for the Steam, config and Luna writers were raised to just under what the suite reaches (measured with pytest-cov in a local sandbox; CI may differ slightly).
+- README and `docs/IPC.md` now state the known limits: restore keeps save folders and still deletes patch-added files you edited, `.vnpm-old-kept-*` folders are left for you to delete, stale-build detection needs a readable `appmanifest`, a fresh backup after a Steam update may include files of a patch still applied, and Proton installers run against the game's real prefix (back up `compatdata` for that game if worried).
+- A queued Steam change that fails when later applied with Steam closed, including an `add_shortcut` that meets a same-name shortcut, is reported once and dropped. Redo it from VNPM.
+- The daemon's `restore_via_steam` and `fix_codecs` do not confirm; the Decky plugin must ask first. The plugin (separate project) still has to use `cancel_job`, `config_warning`, `dismiss_config_warning`, restore warnings and `backup_build_mismatch`.
+- Job time limits are fixed defaults (4 hours apply and restore, 15 minutes scan); cancel works only while a job waits for the install lock; no job starts after a timeout until the stuck thread ends.
+- Tests should run under `xvfb-run`: a GUI test uses whatever display `DISPLAY` names.
+- A later fix commit described a grid-folder hero copy as "fixed"; that breakage existed only in uncommitted work, not in the earlier commit.
+
 - Optional LunaTranslator support: Settings can download the official x64 GitHub release on request, verify size and sha256, and install it under `~/.local/share/vnpm/lunatranslator/`. A game-page button launches through `~/.local/share/vnpm/bin/luna-launch`, and a confirm-gated per-game toggle can write a Steam launch option (with a timestamped config backup). LunaTranslator is GPLv3, not bundled, and not a VNPM dependency. Update keeps `userconfig`. Tests mock the network.
 - The Decky Loader plugin moved to the standalone local project `decky-vnpm`. This repository keeps `vnpm --daemon` and documents the socket contract in `docs/IPC.md`.
 - pyright checks the window and the cards. mypy still checks `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`.

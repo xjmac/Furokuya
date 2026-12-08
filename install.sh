@@ -167,7 +167,17 @@ else
         echo "❌ Error: Failed to download standalone Python runtime. Please check your internet connection."
         exit 1
     fi
-    tar -xzf "${PY_TAR}" -C "${INSTALL_DIR}"
+    PY_TMP="${INSTALL_DIR}/.python_tmp"
+    rm -rf "${PY_TMP}"
+    mkdir -p "${PY_TMP}"
+    if ! tar -xzf "${PY_TAR}" -C "${PY_TMP}" || [ ! -x "${PY_TMP}/python/bin/python3" ]; then
+        rm -rf "${PY_TMP}" "${PY_TAR}"
+        echo "❌ Error: Failed to unpack the standalone Python runtime."
+        exit 1
+    fi
+    rm -rf "${INSTALL_DIR}/python"
+    mv "${PY_TMP}/python" "${INSTALL_DIR}/python"
+    rm -rf "${PY_TMP}"
     rm -f "${PY_TAR}"
     BASE_PY="${INSTALL_DIR}/python/bin/python3"
     echo "✓ Provisioned standalone Python runtime"
@@ -302,13 +312,23 @@ venv_imports() {
 
 fetch_runtime() {
     local PY_TAR="${SCRIPT_DIR}/python_runtime.tar.gz"
+    local PY_TMP="${SCRIPT_DIR}/.python_tmp"
     echo "Downloading the Python runtime..."
     if curl -fL -o "${PY_TAR}" "${PY_URL}" \
         && echo "${PY_SHA256}  ${PY_TAR}" | sha256sum -c -; then
-        tar -xzf "${PY_TAR}" -C "${SCRIPT_DIR}"
-        rm -f "${PY_TAR}"
-        [ -x "${RUNTIME_PY}" ]
-        return
+        # Extract beside the final place and move it in, so an interrupted
+        # extract never leaves a half-written runtime behind.
+        rm -rf "${PY_TMP}"
+        mkdir -p "${PY_TMP}"
+        if tar -xzf "${PY_TAR}" -C "${PY_TMP}" && [ -x "${PY_TMP}/python/bin/python3" ]; then
+            rm -rf "${SCRIPT_DIR}/python"
+            mv "${PY_TMP}/python" "${SCRIPT_DIR}/python"
+            rm -rf "${PY_TMP}"
+            rm -f "${PY_TAR}"
+            [ -x "${RUNTIME_PY}" ]
+            return
+        fi
+        rm -rf "${PY_TMP}"
     fi
     rm -f "${PY_TAR}"
     return 1

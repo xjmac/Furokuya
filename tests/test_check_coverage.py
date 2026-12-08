@@ -50,7 +50,8 @@ def test_coverage_gate_fails_when_a_writer_drops_under_its_floor(tmp_path, capsy
     path = tmp_path / "coverage.json"
     path.write_text(json.dumps(_report(percents)), encoding="utf-8")
     assert main(["check_coverage.py", str(path)]) == 1
-    assert "steam_launch_options.py: 74.9%" in capsys.readouterr().out
+    below = FLOORS["vnpatchmanager/steam_launch_options.py"] - 0.1
+    assert f"steam_launch_options.py: {below:.1f}%" in capsys.readouterr().out
 
 
 def test_coverage_gate_passes_at_each_floor(tmp_path):

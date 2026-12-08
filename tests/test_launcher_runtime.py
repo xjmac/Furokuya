@@ -242,6 +242,63 @@ def test_offline_without_the_runtime_on_steamos_fails_visibly_and_keeps_the_venv
     assert any(line.startswith("NOTICE ") and "runtime could not be downloaded" in line for line in calls.splitlines())
 
 
+def _serve_runtime_archive(inst: Install, tmp_path: Path) -> None:
+    """Make the stub curl hand out a real runtime archive that the launcher checks by sha256."""
+    import hashlib
+    import tarfile
+
+    src = tmp_path / "archive-src" / "python" / "bin"
+    src.mkdir(parents=True)
+    _stub(src / "python3", STUB_PYTHON)
+    archive = tmp_path / "python_runtime.tar.gz"
+    with tarfile.open(archive, "w:gz") as tf:
+        tf.add(tmp_path / "archive-src" / "python", arcname="python")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    inst.launcher.write_text(
+        inst.launcher.read_text(encoding="utf-8").replace('"0000"', f'"{digest}"'), encoding="utf-8"
+    )
+    _stub(inst.tools / "curl", f'#!/bin/sh\ncp "{archive}" "$3"\n')
+    for name in ("cp", "tar", "gzip"):
+        found = shutil.which(name)
+        assert found, name
+        if not (inst.tools / name).exists():
+            os.symlink(found, inst.tools / name)
+
+
+def test_runtime_download_is_unpacked_aside_and_moved_into_place(tmp_path):
+    inst = Install(tmp_path, runtime=False)
+    _serve_runtime_archive(inst, tmp_path)
+
+    result = inst.run()
+    assert result.returncode == 0, result.stdout + result.stderr + inst.log_text() + inst.calls()
+    assert inst.runtime.exists()
+    assert not (inst.dir / ".python_tmp").exists()
+    assert not (inst.dir / "python_runtime.tar.gz").exists()
+
+
+def test_interrupted_runtime_extract_leaves_no_broken_runtime(tmp_path):
+    inst = Install(tmp_path, runtime=False)
+    _serve_runtime_archive(inst, tmp_path)
+    # A tar that writes part of the runtime and then dies.
+    (inst.tools / "tar").unlink()
+    _stub(
+        inst.tools / "tar",
+        '#!/bin/sh\nmkdir -p "$4/python/bin"\necho partial > "$4/python/bin/python3"\nexit 1\n',
+    )
+
+    inst.run(offline=True)
+    # Nothing half-written is left where the launcher looks for the runtime.
+    assert not (inst.dir / "python").exists()
+    assert not (inst.dir / ".python_tmp").exists()
+    assert "the Python runtime could not be downloaded" in inst.log_text()
+
+
+def test_start_script_installs_the_pinned_lock():
+    text = (ROOT / "start.sh").read_text(encoding="utf-8")
+    assert "vnpatchmanager/requirements-lock.txt" in text
+    assert 'install -r "$LOCK_FILE"' in text
+
+
 def test_steamos_rebuilds_a_venv_made_on_the_system_python(tmp_path):
     inst = Install(tmp_path, steamos=False)
     sysbin = inst.add_system_python()
