@@ -298,6 +298,48 @@ def test_add_to_steam_clears_luna_launch_option(tmp_path):
     assert load_shortcuts_vdf(shortcuts)["shortcuts"]["0"]["LaunchOptions"] == ""
 
 
+def _run_add_to_steam_cli(monkeypatch, *args: str) -> int:
+    """Run scripts/add_to_steam.py main() with argv, returning the exit code."""
+    from scripts import add_to_steam
+
+    monkeypatch.setattr(add_to_steam.sys, "argv", ["add_to_steam.py", *args])
+    with pytest.raises(SystemExit) as exc:
+        add_to_steam.main()
+    return int(exc.value.code or 0)
+
+
+def test_clear_luna_command_line_clears_every_profile(tmp_path, monkeypatch):
+    from scripts import add_to_steam
+
+    wrapper = Path("/home/user/.local/share/vnpm/bin/luna-launch")
+    users = [tmp_path / "userdata" / "10001", tmp_path / "userdata" / "10002"]
+    cfgs = [_localconfig(u, f'"{wrapper}" %command% -windowed') for u in users]
+    monkeypatch.setattr(add_to_steam.steam_guard, "is_steam_running", lambda **_kw: False)
+    monkeypatch.setattr(add_to_steam, "find_steam_userdata_dirs", lambda all_roots=False: users)
+
+    assert _run_add_to_steam_cli(monkeypatch, "--clear-luna", str(wrapper)) == 0
+    assert [_options(c) for c in cfgs] == ["%command% -windowed"] * 2
+
+
+def test_clear_luna_command_line_needs_a_wrapper_path(monkeypatch, capsys):
+    assert _run_add_to_steam_cli(monkeypatch, "--clear-luna") == 1
+    assert "Usage" in capsys.readouterr().out
+
+
+def test_clear_luna_command_line_skips_while_steam_runs(tmp_path, monkeypatch, capsys):
+    from scripts import add_to_steam
+
+    wrapper = Path("/home/user/.local/share/vnpm/bin/luna-launch")
+    user = tmp_path / "userdata" / "10001"
+    cfg = _localconfig(user, f'"{wrapper}" %command%')
+    monkeypatch.setattr(add_to_steam.steam_guard, "is_steam_running", lambda **_kw: True)
+    monkeypatch.setattr(add_to_steam, "find_steam_userdata_dirs", lambda all_roots=False: [user])
+
+    assert _run_add_to_steam_cli(monkeypatch, "--clear-luna", str(wrapper)) == 1
+    assert str(wrapper) in _options(cfg)
+    assert "Steam is running" in capsys.readouterr().out
+
+
 def test_uninstall_script_clears_luna_option_and_leaves_stub():
     text = (REPO / "uninstall.sh").read_text(encoding="utf-8")
     clear = text.index("--clear-luna")

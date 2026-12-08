@@ -503,6 +503,54 @@ vnpm_service_unit_path() {
     printf '%s/systemd/user/%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}" "${VNPM_SERVICE_NAME}"
 }
 
+# Stop a VNPM daemon that was started by hand (not by the user unit) so that
+# only the unit-managed daemon is left running. Only this user's own processes
+# whose command line is the VNPM launcher (or `-m vnpatchmanager`) with
+# --daemon are signalled, and never one that lives in the vnpm.service cgroup.
+# SIGTERM only: the daemon lets a running job finish. VNPM_PROC_DIR is a test
+# hook for a fake /proc.
+stop_hand_started_daemon() {
+    local launcher="$1" proc="${VNPM_PROC_DIR:-/proc}" dir pid i arg matched has_daemon
+    local -a args
+    local -a stopped=()
+    for dir in "${proc}"/[0-9]*; do
+        [ -r "${dir}/cmdline" ] && [ -O "${dir}" ] || continue
+        pid="${dir##*/}"
+        [ "${pid}" = "$$" ] && continue
+        args=()
+        mapfile -d '' -t args < "${dir}/cmdline" 2>/dev/null || continue
+        matched=0
+        has_daemon=0
+        for i in "${!args[@]}"; do
+            arg="${args[$i]}"
+            [ "${arg}" = "--daemon" ] && has_daemon=1
+            if [ "${i}" -le 2 ] && { [ "${arg}" = "${launcher}" ] || [ "${arg##*/}" = "vnpm" ] \
+                || [ "${arg}" = "vnpatchmanager" ]; }; then
+                matched=1
+            fi
+        done
+        [ "${matched}" = 1 ] && [ "${has_daemon}" = 1 ] || continue
+        if [ -r "${dir}/cgroup" ] && [[ "$(< "${dir}/cgroup")" == *"${VNPM_SERVICE_NAME}"* ]]; then
+            continue
+        fi
+        if kill -TERM "${pid}" 2>/dev/null; then
+            stopped+=("${pid}")
+        fi
+    done
+    [ "${#stopped[@]}" -gt 0 ] || return 0
+    echo "• Stopped a VNPM daemon that was started by hand (pid ${stopped[*]}); the user service takes over."
+    for pid in "${stopped[@]}"; do
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            kill -0 "${pid}" 2>/dev/null || break
+            sleep 0.25
+        done
+        if kill -0 "${pid}" 2>/dev/null; then
+            echo "  (pid ${pid} is still finishing a running job and will exit when it is done)"
+        fi
+    done
+    return 0
+}
+
 install_vnpm_service() {
     local launcher="$1" unit
     unit="$(vnpm_service_unit_path)"
@@ -533,6 +581,7 @@ UNIT
         echo "⚠️  systemctl not found; start the daemon by hand with: ${launcher} --daemon"
         return 0
     fi
+    stop_hand_started_daemon "${launcher}"
     # --no-block: a reinstall does not wait for a running job of the old daemon.
     if systemctl --user daemon-reload \
         && systemctl --user enable "${VNPM_SERVICE_NAME}" \

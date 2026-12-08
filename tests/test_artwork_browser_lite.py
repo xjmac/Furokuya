@@ -1,6 +1,7 @@
 """Artwork browser on a Deck: static small previews, only the focused card
 animates, one fetch per tab, and a small download pool."""
 
+import gc
 import io
 import threading
 import time
@@ -28,6 +29,7 @@ def app(temp_config_dir):
         instance.destroy()
     except Exception:
         pass
+    gc.collect()
 
 
 def _png() -> bytes:
@@ -121,6 +123,41 @@ def test_previews_use_small_thumbs_and_only_the_focused_card_downloads_the_full_
         assert len(modal._animation_timers) == 1
     finally:
         _close(modal, patches)
+
+
+def test_animation_decodes_at_most_the_frame_cap(app):
+    """A long animated asset is cut at MAX_ANIMATION_FRAMES decoded frames."""
+    total = artwork_browser.MAX_ANIMATION_FRAMES + 30
+    frames = [Image.new("RGB", (4, 4), color=(i, 255 - i, 0)) for i in range(total)]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=30, loop=0)
+    long_gif = buf.getvalue()
+    assert Image.open(io.BytesIO(long_gif)).n_frames == total
+
+    created = []
+    at_full_download = []
+    real_image = artwork_browser.ctk.CTkImage
+
+    def counting_image(*args, **kwargs):
+        created.append(1)
+        return real_image(*args, **kwargs)
+
+    def download(url, timeout=12):
+        if url.endswith(".gif"):
+            at_full_download.append(len(created))
+            return long_gif
+        return _png()
+
+    modal, patches = _open_browser(app, lambda *a, **k: [_animated_asset(1)], download)
+    try:
+        with patch.object(artwork_browser.ctk, "CTkImage", side_effect=counting_image):
+            assert _until(app, lambda: len(modal._card_widgets) == 1)
+            assert _until(app, lambda: len(modal._animation_timers) == 1, timeout=10)
+            assert len(at_full_download) == 1
+            decoded = len(created) - at_full_download[0]
+    finally:
+        _close(modal, patches)
+    assert decoded == artwork_browser.MAX_ANIMATION_FRAMES
 
 
 def test_animation_off_never_downloads_full_assets(app):

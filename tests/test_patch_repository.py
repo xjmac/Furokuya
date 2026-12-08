@@ -388,7 +388,7 @@ def test_scan_local_multiple_archives_in_same_folder(temp_config_dir, tmp_path):
 def test_match_installed_steam_game_takes_precedence(temp_config_dir, tmp_path):
     cm = ConfigManager()
     mock_installed = {
-        "2552410": {"name": "Liminal Border Part I", "path": "/fake/path", "is_installed": True}
+        "900301": {"name": "Sample Saga Part I", "path": "/fake/path", "is_installed": True}
     }
     fake_db = tmp_path / "vndb_empty.json"
     fake_db.write_text(json.dumps({}))
@@ -396,15 +396,15 @@ def test_match_installed_steam_game_takes_precedence(temp_config_dir, tmp_path):
     with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value=mock_installed), \
          patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
-        aid, title = repo.match_title_to_app_id("Liminal Border Part I")
-        assert aid == "2552410"
-        assert title == "Liminal Border Part I"
+        aid, title = repo.match_title_to_app_id("Sample Saga Part I")
+        assert aid == "900301"
+        assert title == "Sample Saga Part I"
 
 
 def test_match_roman_numeral_and_arabic_digit_variants(temp_config_dir, tmp_path):
     cm = ConfigManager()
     mock_installed = {
-        "2552410": {"name": "Liminal Border Part I", "path": "/fake/path", "is_installed": True}
+        "900301": {"name": "Sample Saga Part I", "path": "/fake/path", "is_installed": True}
     }
     fake_db = tmp_path / "vndb_empty.json"
     fake_db.write_text(json.dumps({}))
@@ -414,13 +414,13 @@ def test_match_roman_numeral_and_arabic_digit_variants(temp_config_dir, tmp_path
         repo = PatchRepository(cm, bundled_db_path=fake_db)
 
         # Query with Arabic numeral '1' instead of Roman 'I'
-        aid, title = repo.match_title_to_app_id("Liminal Border Part 1")
-        assert aid == "2552410"
-        assert title == "Liminal Border Part I"
+        aid, title = repo.match_title_to_app_id("Sample Saga Part 1")
+        assert aid == "900301"
+        assert title == "Sample Saga Part I"
 
         # Query with underscore and suffix
-        aid, title = repo.match_title_to_app_id("Liminal_Border_Part_1_Patch")
-        assert aid == "2552410"
+        aid, title = repo.match_title_to_app_id("Sample_Saga_Part_1_Patch")
+        assert aid == "900301"
 
 
 def test_patch_release_18plus_regex_stripping(temp_config_dir, tmp_path):
@@ -451,17 +451,17 @@ def test_patch_release_18plus_regex_stripping(temp_config_dir, tmp_path):
 def test_multi_release_no_blind_overwrite(temp_config_dir, tmp_path):
     fake_db = tmp_path / "vndb_multi.json"
     fake_db.write_text(json.dumps({
-        "2552410": {
-            "vn_title": "Criminal Border",
-            "steam_title": "Liminal Border Part I",
-            "patch_releases": [{"title": "Liminal Border Part I - 18+ DLC"}]
+        "900301": {
+            "vn_title": "Sample Redux",
+            "steam_title": "Sample Saga Part I",
+            "patch_releases": [{"title": "Sample Saga Part I - 18+ DLC"}]
         },
-        "3591440": {
-            "vn_title": "Criminal Border",
-            "steam_title": "Liminal Border Part IV",
+        "900304": {
+            "vn_title": "Sample Redux",
+            "steam_title": "Sample Saga Part IV",
             "patch_releases": [
-                {"title": "Liminal Border Part I - 18+ DLC"},
-                {"title": "Liminal Border Part IV - 18+ DLC"}
+                {"title": "Sample Saga Part I - 18+ DLC"},
+                {"title": "Sample Saga Part IV - 18+ DLC"}
             ]
         }
     }))
@@ -471,11 +471,11 @@ def test_multi_release_no_blind_overwrite(temp_config_dir, tmp_path):
          patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
 
-        aid_1, _ = repo.match_title_to_app_id("Liminal Border Part I")
-        assert aid_1 == "2552410"
+        aid_1, _ = repo.match_title_to_app_id("Sample Saga Part I")
+        assert aid_1 == "900301"
 
-        aid_4, _ = repo.match_title_to_app_id("Liminal Border Part IV")
-        assert aid_4 == "3591440"
+        aid_4, _ = repo.match_title_to_app_id("Sample Saga Part IV")
+        assert aid_4 == "900304"
 
 
 def test_scan_smb_engine_payload_and_archive_auto_detection(temp_config_dir):
@@ -533,42 +533,57 @@ def test_scan_smb_engine_payload_and_archive_auto_detection(temp_config_dir):
         assert repo.available_patches["900022"]["actions"][0]["source"] == "Kanon_Patch.7z"
 
 
-def test_liminal_border_all_parts_match_and_number_variants(temp_config_dir):
+def _write_saga_db(path):
+    """Four-part fake catalog (placeholder ids), so no test relies on the bundled database."""
+    numerals = {"900301": "I", "900302": "II", "900303": "III", "900304": "IV"}
+    path.write_text(json.dumps({
+        app_id: {
+            "vn_title": "Sample Redux",
+            "steam_title": f"Sample Saga Part {numeral}",
+            "patch_releases": [{"title": f"Sample Saga Part {numeral} - 18+ DLC"}],
+        }
+        for app_id, numeral in numerals.items()
+    }))
+    return path
+
+
+def test_sample_saga_all_parts_match_and_number_variants(temp_config_dir, tmp_path):
     cm = ConfigManager()
+    fake_db = _write_saga_db(tmp_path / "vndb_saga.json")
     with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
          patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
-        repo = PatchRepository(cm)
+        repo = PatchRepository(cm, bundled_db_path=fake_db)
 
         # Roman numeral tests
-        assert repo.match_title_to_app_id("Liminal Border Part I")[0] == "2552410"
-        assert repo.match_title_to_app_id("Liminal Border Part II")[0] == "2730350"
-        assert repo.match_title_to_app_id("Liminal Border Part III")[0] == "3094040"
-        assert repo.match_title_to_app_id("Liminal Border Part IV")[0] == "3591440"
+        assert repo.match_title_to_app_id("Sample Saga Part I")[0] == "900301"
+        assert repo.match_title_to_app_id("Sample Saga Part II")[0] == "900302"
+        assert repo.match_title_to_app_id("Sample Saga Part III")[0] == "900303"
+        assert repo.match_title_to_app_id("Sample Saga Part IV")[0] == "900304"
 
         # Arabic numeral tests
-        assert repo.match_title_to_app_id("Liminal Border Part 1")[0] == "2552410"
-        assert repo.match_title_to_app_id("Liminal Border Part 2")[0] == "2730350"
-        assert repo.match_title_to_app_id("Liminal Border Part 3")[0] == "3094040"
-        assert repo.match_title_to_app_id("Liminal Border Part 4")[0] == "3591440"
+        assert repo.match_title_to_app_id("Sample Saga Part 1")[0] == "900301"
+        assert repo.match_title_to_app_id("Sample Saga Part 2")[0] == "900302"
+        assert repo.match_title_to_app_id("Sample Saga Part 3")[0] == "900303"
+        assert repo.match_title_to_app_id("Sample Saga Part 4")[0] == "900304"
 
 
-def test_liminal_border_no_cross_part_contamination(temp_config_dir, tmp_path):
+def test_sample_saga_no_cross_part_contamination(temp_config_dir, tmp_path):
     fake_db = tmp_path / "vndb_conflict.json"
     fake_db.write_text(json.dumps({
-        "3094040": {
-            "vn_title": "Criminal Border",
-            "steam_title": "Liminal Border Part III",
+        "900303": {
+            "vn_title": "Sample Redux",
+            "steam_title": "Sample Saga Part III",
             "patch_releases": [
-                {"title": "Liminal Border Part II - 18+ DLC"},
-                {"title": "Liminal Border Part III - 18+ DLC"},
-                {"title": "Liminal Border Part IV - 18+ DLC"}
+                {"title": "Sample Saga Part II - 18+ DLC"},
+                {"title": "Sample Saga Part III - 18+ DLC"},
+                {"title": "Sample Saga Part IV - 18+ DLC"}
             ]
         },
-        "3591440": {
-            "vn_title": "Criminal Border",
-            "steam_title": "Liminal Border Part IV",
+        "900304": {
+            "vn_title": "Sample Redux",
+            "steam_title": "Sample Saga Part IV",
             "patch_releases": [
-                {"title": "Liminal Border Part IV - 18+ DLC"}
+                {"title": "Sample Saga Part IV - 18+ DLC"}
             ]
         }
     }))
@@ -578,25 +593,25 @@ def test_liminal_border_no_cross_part_contamination(temp_config_dir, tmp_path):
          patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
 
-        # Part IV must NOT be hijacked by 3094040
-        aid_4, _ = repo.match_title_to_app_id("Liminal Border Part IV")
-        assert aid_4 == "3591440"
+        # Part IV must NOT be hijacked by 900303
+        aid_4, _ = repo.match_title_to_app_id("Sample Saga Part IV")
+        assert aid_4 == "900304"
 
-        # Part III must match 3094040
-        aid_3, _ = repo.match_title_to_app_id("Liminal Border Part III")
-        assert aid_3 == "3094040"
+        # Part III must match 900303
+        aid_3, _ = repo.match_title_to_app_id("Sample Saga Part III")
+        assert aid_3 == "900303"
 
 
 def test_readme_metadata_inspection_utf16_crbd2(temp_config_dir, tmp_path):
-    patch_dir = tmp_path / "Liminal Border Part IV"
+    patch_dir = tmp_path / "Sample Saga Part IV"
     patch_dir.mkdir()
     (patch_dir / "patch.xp3").write_bytes(b"dummy payload")
 
     # Write UTF-16 LE readme with BOM
     readme_content = (
         'This file is the R-18 upgrade patch for the STEAM version of '
-        '"Liminal Border Part 2 / Criminal Border 2nd offence".\n'
-        'Move "patch.xp3" to the installation folder of "Liminal Border Part 2".'
+        '"Sample Saga Part 2 / Sample Redux 2nd offence".\n'
+        'Move "patch.xp3" to the installation folder of "Sample Saga Part 2".'
     )
     (patch_dir / "readme_CRBD2.txt").write_bytes(b"\xff\xfe" + readme_content.encode("utf-16-le"))
 
@@ -604,15 +619,16 @@ def test_readme_metadata_inspection_utf16_crbd2(temp_config_dir, tmp_path):
     cm.config["mode"] = "local"
     cm.config["local_path"] = str(tmp_path)
 
+    fake_db = _write_saga_db(tmp_path / "vndb_saga.json")
     with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
          patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
-        repo = PatchRepository(cm)
+        repo = PatchRepository(cm, bundled_db_path=fake_db)
         repo.refresh_patches()
 
-        # The patch should be attached to Part II (2730350) despite the folder name being Part IV
-        assert "2730350" in repo.available_patches
-        assert repo.available_patches["2730350"]["steam_app_id"] == "2730350"
-        assert repo.available_patches["2730350"]["game_name"] == "Liminal Border Part II"
+        # The patch should be attached to Part II (900302) despite the folder name being Part IV
+        assert "900302" in repo.available_patches
+        assert repo.available_patches["900302"]["steam_app_id"] == "900302"
+        assert repo.available_patches["900302"]["game_name"] == "Sample Saga Part II"
 
 
 def test_title_map_logs_steam_and_database_failures(tmp_path, temp_config_dir, caplog):

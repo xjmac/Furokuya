@@ -145,7 +145,7 @@ def test_daemon_refuses_root_even_with_a_server_given():
 def _tool_bin(tmp_path, with_systemctl=True):
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for tool in ("bash", "cat", "dirname", "mkdir", "rm"):
+    for tool in ("bash", "cat", "dirname", "mkdir", "rm", "sleep"):
         found = shutil.which(tool)
         assert found, tool
         (bindir / tool).symlink_to(found)
@@ -196,6 +196,66 @@ def test_install_writes_and_enables_the_user_unit(tmp_path):
         "--user --no-block restart vnpm.service",
     ]
     assert "installed as the user service" in out
+
+
+HAND_STARTED_SCRIPT = r"""
+export VNPM_PROC_DIR="{proc}"
+mkdir -p "$VNPM_PROC_DIR"
+fake() {{  # fake <pid> <cgroup text> <argv...>
+    local pid="$1" cgroup="$2"
+    shift 2
+    mkdir -p "$VNPM_PROC_DIR/$pid"
+    printf '%s\0' "$@" > "$VNPM_PROC_DIR/$pid/cmdline"
+    printf '%s' "$cgroup" > "$VNPM_PROC_DIR/$pid/cgroup"
+}}
+sleep 60 & hand=$!
+sleep 60 & via_python=$!
+sleep 60 & unit=$!
+sleep 60 & other_tool=$!
+sleep 60 & not_daemon=$!
+fake "$hand" "0::/user.slice/app.slice" "{launcher}" --daemon
+fake "$via_python" "0::/user.slice/app.slice" python3 -m vnpatchmanager --daemon
+fake "$unit" "0::/user.slice/user@1000.service/app.slice/vnpm.service" "{launcher}" --daemon
+fake "$other_tool" "0::/user.slice" /usr/bin/other-tool --daemon
+fake "$not_daemon" "0::/user.slice" "{launcher}" --version
+stop_hand_started_daemon "{launcher}"
+for name in hand via_python unit other_tool not_daemon; do
+    if kill -0 "${{!name}}" 2>/dev/null; then echo "alive $name"; else echo "stopped $name"; fi
+done
+kill "$unit" "$other_tool" "$not_daemon" 2>/dev/null
+"""
+
+
+def test_install_stops_only_a_hand_started_vnpm_daemon(tmp_path):
+    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
+    launcher = "/home/user/.local/share/vnpm/bin/vnpm"
+    script = func + HAND_STARTED_SCRIPT.format(proc=tmp_path / "proc", launcher=launcher)
+    _home, out, calls = _run(tmp_path, script, _tool_bin(tmp_path))
+
+    states = dict(line.split()[::-1] for line in out.splitlines() if line.startswith(("alive ", "stopped ")))
+    assert states == {
+        "hand": "stopped",
+        "via_python": "stopped",
+        "unit": "alive",  # the unit-managed daemon is left to systemd
+        "other_tool": "alive",  # another program that merely takes --daemon
+        "not_daemon": "alive",  # the VNPM launcher without --daemon (the app itself)
+    }
+    assert "Stopped a VNPM daemon that was started by hand" in out
+    assert calls == []
+
+
+def test_install_says_nothing_when_no_hand_started_daemon_runs(tmp_path):
+    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
+    script = func + f'\nVNPM_PROC_DIR="{tmp_path / "empty-proc"}" stop_hand_started_daemon "/home/user/vnpm"\n'
+    (tmp_path / "empty-proc").mkdir()
+    _home, out, _calls = _run(tmp_path, script, _tool_bin(tmp_path))
+    assert "Stopped" not in out
+
+
+def test_install_stops_the_hand_started_daemon_before_restarting_the_unit():
+    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
+    body = func[func.index("install_vnpm_service() {"):]
+    assert body.index("stop_hand_started_daemon") < body.index("systemctl --user daemon-reload")
 
 
 def test_unit_stop_timeout_covers_the_longest_job_and_the_stop_grace():

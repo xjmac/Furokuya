@@ -1,3 +1,4 @@
+import gc
 import threading
 import time
 import pytest
@@ -20,6 +21,20 @@ def app_instance(temp_config_dir, mock_steam_structure, mock_patch_repo):
         app.destroy()
     except Exception:
         pass
+    # Finalise leftover Tk fonts here, not in a later test's worker thread.
+    gc.collect()
+
+
+def run_refresh(app, timeout=10.0):
+    """Run refresh_data through its real worker thread and wait for it to finish."""
+    app.refresh_data()
+    end = time.time() + timeout
+    while time.time() < end:
+        app.update()
+        if not app._scan_running:
+            return
+        time.sleep(0.01)
+    raise AssertionError("refresh_data worker did not finish")
 
 
 def test_app_init_and_layout(app_instance):
@@ -182,29 +197,29 @@ def test_refresh_data_filtering(app_instance, mock_steam_structure, mock_patch_r
     app_instance.vndb_scanner.check_app_ids = MagicMock(return_value=mock_vndb_data)
     app_instance.vndb_scanner.sync_vndb_snapshot = MagicMock(return_value=True)
 
-    # Synchronous thread runner to execute thread target immediately
-    def sync_thread(target, daemon=None):
-        target()
-        mock_thread = MagicMock()
-        return mock_thread
-
     app_instance.config_manager.config["local_path"] = mock_steam_structure["game1"]["path"]
-    with patch("vnpatchmanager.gui.threading.Thread", side_effect=sync_thread):
-        app_instance.refresh_data()
+    run_refresh(app_instance)
 
-        filtered = app_instance._all_supported_games
+    filtered = app_instance._all_supported_games
 
-        # 905555 is an uninstalled visual novel with an English 18+ patch.
-        assert "905555" in filtered
-        assert filtered["905555"]["name"] == "Synthetic Uninstalled VN"
+    # 905555 is an uninstalled visual novel with an English 18+ patch.
+    assert "905555" in filtered
+    assert filtered["905555"]["name"] == "Synthetic Uninstalled VN"
 
-        # Local patches do not add a visual novel that lacks the English 18+ flag.
-        assert "900001" not in filtered
-        assert "900002" not in filtered
-        assert "907777" not in filtered
-        assert "909999" not in filtered
-        assert "900003" not in filtered
+    # Local patches do not add a visual novel that lacks the English 18+ flag.
+    assert "900001" not in filtered
+    assert "900002" not in filtered
+    assert "907777" not in filtered
+    assert "909999" not in filtered
+    assert "900003" not in filtered
 
+    # The cover prefetch pool runs on its own threads; wait for the hero request.
+    end = time.time() + 5
+    while time.time() < end and "905555" not in [
+        c.args[0] for c in app_instance.cover_manager.download_hero.call_args_list
+    ]:
+        app_instance.update()
+        time.sleep(0.01)
     hero_ids = [c.args[0] for c in app_instance.cover_manager.download_hero.call_args_list]
     assert "905555" in hero_ids
 
@@ -257,12 +272,7 @@ def test_refresh_data_matches_scan_games(app_instance, tmp_path):
     app_instance.cover_manager.download_hero = MagicMock(return_value=False)
     app_instance.config_manager.config["local_path"] = str(tmp_path)
 
-    def sync_thread(target, daemon=None):
-        target()
-        return MagicMock()
-
-    with patch("vnpatchmanager.gui.threading.Thread", side_effect=sync_thread):
-        app_instance.refresh_data()
+    run_refresh(app_instance)
 
     desktop_ids = {str(aid) for aid in app_instance._all_supported_games}
     daemon_ids = set(app_instance.service.scan_games())
@@ -294,15 +304,10 @@ def test_refresh_data_strictly_excludes_natively_adult_and_non_patch_games(app_i
     })
     app_instance.vndb_scanner.sync_vndb_snapshot = MagicMock(return_value=True)
 
-    def sync_thread(target, daemon=None):
-        target()
-        return MagicMock()
-
     app_instance.config_manager.config["local_path"] = str(tmp_path)
-    with patch("vnpatchmanager.gui.threading.Thread", side_effect=sync_thread):
-        app_instance.refresh_data()
-        assert "906440" not in app_instance._all_supported_games
-        assert "901770" not in app_instance._all_supported_games
+    run_refresh(app_instance)
+    assert "906440" not in app_instance._all_supported_games
+    assert "901770" not in app_instance._all_supported_games
 
 
 def test_populate_game_list_empty(app_instance):

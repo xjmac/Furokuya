@@ -11,6 +11,32 @@ def pytest_configure(config):
     register_markers(config)
 
 
+@pytest.fixture(autouse=True)
+def collect_garbage_after_tk_destroy(monkeypatch):
+    """Finalise leftover Tk fonts and variables right after a root is destroyed.
+
+    Without this, their finalisers can run later in another test's worker
+    thread and hang. It covers every GUI fixture and every inline destroy().
+    """
+    import gc
+    import tkinter
+
+    original = tkinter.Tk.destroy
+    destroyed = []
+
+    def destroy_and_note(self):
+        try:
+            original(self)
+        finally:
+            destroyed.append(True)
+
+    monkeypatch.setattr(tkinter.Tk, "destroy", destroy_and_note)
+    yield
+    if destroyed:
+        # After the test and its fixtures dropped their references.
+        gc.collect()
+
+
 @pytest.fixture
 def temp_config_dir(tmp_path, monkeypatch):
     """Overrides CONFIG_DIR and CONFIG_FILE in vnpatchmanager with a temporary folder."""

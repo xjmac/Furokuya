@@ -4,7 +4,9 @@ Covers A3-H1, A3-M6 and the test gap A4-M5. The fake Proton is a real shell
 script under tmp_path, so the process handling is exercised for real.
 """
 
+import errno
 import os
+import shutil
 import signal
 import time
 from pathlib import Path
@@ -107,6 +109,41 @@ def test_clone_tree_copy_mode_does_not_share_inodes(tmp_path):
         handle.write(b"PATCHED!")
     assert (live / "game.exe").read_bytes() == b"ORIGINAL"
     assert (stage / "data" / "script.bin").read_bytes() == b"SCRIPT"
+
+
+def test_clone_tree_falls_back_to_copies_when_hardlinks_are_refused(tmp_path, monkeypatch):
+    live = tmp_path / "live"
+    live.mkdir()
+    (live / "game.exe").write_bytes(b"ORIGINAL")
+    stage = tmp_path / "stage"
+
+    def refuse(*_args, **_kwargs):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "link", refuse)
+    BackupManager._clone_tree(live, stage)
+
+    assert (stage / "game.exe").read_bytes() == b"ORIGINAL"
+    assert (stage / "game.exe").stat().st_ino != (live / "game.exe").stat().st_ino
+
+
+def test_clone_tree_out_of_space_raises_and_leaves_the_source_alone(tmp_path, monkeypatch):
+    live = tmp_path / "live"
+    live.mkdir()
+    (live / "game.exe").write_bytes(b"ORIGINAL")
+    stage = tmp_path / "stage"
+
+    def full_disk(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", full_disk)
+    with pytest.raises(OSError) as exc:
+        BackupManager._clone_tree(live, stage, link_files=False)
+
+    assert exc.value.errno == errno.ENOSPC
+    assert (live / "game.exe").read_bytes() == b"ORIGINAL"
+    assert not (stage / "game.exe").exists()
+    assert not list(stage.rglob("*.vnpm-partial"))
 
 
 def test_proton_in_place_write_never_reaches_live_install(tmp_path):
