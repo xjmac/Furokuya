@@ -276,6 +276,10 @@ Shortcut rules (the same for the file writer and the plugin):
   The plugin must not replace such a shortcut on its own; report `ok: false`.
 - `remove_shortcut` removes only the shortcut with that `appid_32` or
   `exe_path`. Another shortcut with the same name stays.
+- The file writer changes only the active Steam account's profile (the most
+  recently logged-in one); other profiles are never touched. With several
+  profiles and no recorded login it writes nothing and the change fails.
+  Grid art for the shortcut is replaced in place, without a backup.
 - VNPM copies `shortcuts.vdf` to `shortcuts.vdf.vnpm-<time>.bak` (newest five
   kept) before each write.
 

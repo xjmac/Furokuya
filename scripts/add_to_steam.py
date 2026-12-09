@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Steam Game Mode Shortcut & Artwork Registration Helper for VN Patch Manager.
 
-Safely registers VNPM into Steam's shortcuts.vdf and deploys custom grid artwork
-(vertical capsule, wide capsule, hero banner, and app icon).
+Safely registers VNPM into the active Steam account's shortcuts.vdf and deploys
+custom grid artwork (vertical capsule, wide capsule, hero banner, and app icon).
 """
 
 import sys
-import shutil
 import zlib
 from pathlib import Path
 from typing import List, Optional
@@ -22,6 +21,7 @@ if getattr(vdf, "binary_dumps", None) is None:
     sys.exit(0)
 
 from vnpatchmanager import steam_guard, steam_paths
+from vnpatchmanager.safe_write import atomic_write_bytes
 from vnpatchmanager.shortcuts_vdf import (
     ShortcutsVdfError,
     backup_shortcuts_vdf,
@@ -76,10 +76,34 @@ def calculate_shortcut_appid(exe_path: str, app_name: str) -> tuple[int, str]:
 def find_steam_userdata_dirs(all_roots: bool = False) -> List[Path]:
     """Steam profile folders of the Steam root VNPM uses (the same resolver as the app).
 
-    ``all_roots`` takes every native and Flatpak tree; removal and the
-    LunaTranslator clear use it so no copy is missed.
+    ``all_roots`` takes every native and Flatpak tree; the LunaTranslator
+    clear uses it so no copy is missed. Shortcuts use
+    ``find_active_userdata_dir`` instead.
     """
     return steam_paths.userdata_dirs(all_roots=all_roots)
+
+
+def find_active_userdata_dir() -> Optional[Path]:
+    """The active Steam account's profile folder of the Steam root VNPM uses, or None.
+
+    The same choice the app makes for cover art and game shortcuts
+    (``steam_paths.active_userdata_dir``): the most recently logged-in account.
+    """
+    return steam_paths.active_userdata_dir(steam_paths.resolve_steam_root())
+
+
+def _active_profile(step: str, rerun: str) -> Optional[Path]:
+    """The active profile, or None after printing why ``step`` was skipped."""
+    user_dir = find_active_userdata_dir()
+    if user_dir is not None:
+        return user_dir
+    if find_steam_userdata_dirs():
+        print(f"⚠️  Could not tell which Steam account is in use, so {step} was skipped.")
+        print("    VNPM only changes the active account's Steam profile, never every profile.")
+        print(f"    Log in to Steam with the account you play on, exit Steam, then run: {rerun}")
+    else:
+        print(f"ℹ️ No Steam profiles found in userdata, so {step} was skipped.")
+    return None
 
 
 def register_shortcut(
@@ -87,15 +111,19 @@ def register_shortcut(
     assets_dir: Path,
     userdata_dirs: Optional[List[Path]] = None
 ) -> int:
-    """Registers VNPM as a Non-Steam Game and deploys grid artwork for all Steam profiles."""
+    """Registers VNPM as a Non-Steam Game and deploys its grid artwork.
+
+    Only the active Steam account's profile is written (``userdata_dirs``
+    overrides the lookup). Existing art files are replaced in place.
+    """
+    rerun = _rerun_command(str(exe_path), str(assets_dir))
     if userdata_dirs is None:
-        userdata_dirs = find_steam_userdata_dirs()
+        active = _active_profile("adding VN Patch Manager to Steam", rerun)
+        if active is None:
+            return 0
+        userdata_dirs = [active]
 
-    if not userdata_dirs:
-        print("ℹ️ No active Steam profiles found in userdata. (Steam will register on next launch).")
-        return 0
-
-    if steam_running_skip("adding VN Patch Manager to Steam", _rerun_command(str(exe_path), str(assets_dir))):
+    if steam_running_skip("adding VN Patch Manager to Steam", rerun):
         return 0
 
     signed_appid, appid_32 = calculate_shortcut_appid(str(exe_path), APP_NAME)
@@ -170,16 +198,15 @@ def register_shortcut(
         logo_src = assets_dir / "steam_logo.png"
         icon_src = assets_dir / "steam_icon.jpg"
 
-        if portrait_src.exists():
-            shutil.copy2(portrait_src, grid_dir / f"{appid_32}p.jpg")
-        if landscape_src.exists():
-            shutil.copy2(landscape_src, grid_dir / f"{appid_32}.jpg")
-        if hero_src.exists():
-            shutil.copy2(hero_src, grid_dir / f"{appid_32}_hero.jpg")
-        if logo_src.exists():
-            shutil.copy2(logo_src, grid_dir / f"{appid_32}_logo.png")
-        if icon_src.exists():
-            shutil.copy2(icon_src, grid_dir / f"{appid_32}_icon.jpg")
+        for src, name in (
+            (portrait_src, f"{appid_32}p.jpg"),
+            (landscape_src, f"{appid_32}.jpg"),
+            (hero_src, f"{appid_32}_hero.jpg"),
+            (logo_src, f"{appid_32}_logo.png"),
+            (icon_src, f"{appid_32}_icon.jpg"),
+        ):
+            if src.is_file():
+                atomic_write_bytes(grid_dir / name, src.read_bytes())
 
         registered_count += 1
         print(f"✅ Added '{APP_NAME}' to Steam profile {user_dir.name} with custom grid artwork.")
@@ -199,7 +226,9 @@ def _art_names(appid_32: str) -> List[str]:
 def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[List[Path]] = None) -> int:
     """Remove VNPM's own shortcut (exact launcher ``Exe`` or its appid) and its grid artwork.
 
-    Another shortcut named "VN Patch Manager" that starts something else is left alone.
+    Only the active Steam account's profile is changed (``userdata_dirs``
+    overrides the lookup). Another shortcut named "VN Patch Manager" that
+    starts something else is left alone.
     """
     exe = Path(exe_path) if exe_path is not None else default_launcher_path()
     candidates = {str(exe)}
@@ -210,9 +239,16 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
     appids = {int(calculate_shortcut_appid(path, APP_NAME)[1]) for path in candidates}
 
     removed_count = 0
-    if steam_running_skip(f"removing '{APP_NAME}' from Steam", _rerun_command("--remove", str(exe))):
+    step = f"removing '{APP_NAME}' from Steam"
+    rerun = _rerun_command("--remove", str(exe))
+    if steam_running_skip(step, rerun):
         return 0
-    for user_dir in (userdata_dirs if userdata_dirs is not None else find_steam_userdata_dirs(all_roots=True)):
+    if userdata_dirs is None:
+        active = _active_profile(step, rerun)
+        if active is None:
+            return 0
+        userdata_dirs = [active]
+    for user_dir in userdata_dirs:
         config_dir = user_dir / "config"
         shortcuts_file = config_dir / "shortcuts.vdf"
         grid_dir = config_dir / "grid"

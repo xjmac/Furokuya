@@ -19,6 +19,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 - **📖 VNDB Integration & Cover Art**
   - Matches Steam App IDs against VNDB (Visual Novel Database) metadata.
   - Automatically downloads and caches high-quality cover art and game information locally.
+  - Steam grid art is written only to the active Steam account (the most recently logged-in one). Automatic art fills empty slots only. Art you pick yourself replaces the existing grid file in place, with no backup: the new file is written to a temporary file in the same folder and renamed over the old one. Old `grid-backups` folders from earlier versions are left on disk for you to delete.
 
 - **📁 Flexible Patch Sources (Local & SMB / Network Shares)**
   - Scan local directories or SMB network storage for patches.
@@ -43,6 +44,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 - **🎯 Non-Steam Shortcuts**
   - The installer adds VN Patch Manager itself as a non-Steam game, with portrait, wide capsule, hero, and icon art.
   - The app can also register a visual novel in Steam's `shortcuts.vdf`. The update is written to a temporary file and moved into place with `os.replace`. Steam rewrites `shortcuts.vdf` when it exits.
+  - Shortcuts and their art (VNPM's own and the ones added from the app) go only to the active Steam account's profile, never to every profile under the Steam folder. Removing a shortcut also changes only that profile. If several profiles exist and Steam has not recorded which one logged in last, nothing is written and VNPM asks you to log in to Steam with the account you play on and try again.
 
 - **📱 Steam Deck & Touch-Friendly UI**
   - Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.

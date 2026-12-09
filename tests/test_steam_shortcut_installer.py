@@ -168,12 +168,13 @@ def test_remove_shortcut_leaves_corrupt_vdf_unchanged(tmp_path):
     original = b"not-a-shortcuts-vdf"
     shortcuts_file.write_bytes(original)
 
-    with patch("scripts.add_to_steam.find_steam_userdata_dirs", return_value=[user_dir]):
+    with patch("scripts.add_to_steam.find_active_userdata_dir", return_value=user_dir):
         assert remove_shortcut() == 0
     assert shortcuts_file.read_bytes() == original
 
 
 def test_register_shortcut_no_profiles():
-    with patch("scripts.add_to_steam.find_steam_userdata_dirs", return_value=[]):
+    with patch("scripts.add_to_steam.find_active_userdata_dir", return_value=None), \
+         patch("scripts.add_to_steam.find_steam_userdata_dirs", return_value=[]):
         registered = register_shortcut(Path("/bin/vnpm"), Path("/assets"))
         assert registered == 0

@@ -1,5 +1,6 @@
 """Steam file writes stay in scope: one Steam root, the active account's grid,
-no automatic overwrite of custom art, bounded backups, unique temp files."""
+no automatic overwrite of custom art, grid art replaced in place without a
+backup, bounded config backups, unique temp files."""
 
 import io
 import json
@@ -161,25 +162,33 @@ def test_automatic_artwork_fills_empty_slots_only(tmp_path, two_account_root):
     assert (grid / f"{APP_ID}_icon.jpg").is_file()
 
 
-def test_manual_pick_replaces_the_slot_and_keeps_bounded_backups(tmp_path, two_account_root, vnpm_isolation):
+def test_manual_pick_replaces_the_slot_in_place_without_backup(tmp_path, two_account_root, vnpm_isolation):
     grid = _grid(two_account_root, USER_A)
     grid.mkdir(parents=True)
     (grid / f"{APP_ID}p.png").write_bytes(b"old animated portrait")
     (grid / f"{APP_ID}p.jpg").write_bytes(b"old portrait")
+    # A backup folder left by an older VNPM is not touched.
+    old_backups = vnpm_isolation.share_dir / "grid-backups" / USER_A
+    old_backups.mkdir(parents=True)
+    (old_backups / f"{APP_ID}p.jpg.vnpm-20250101-000000-000000.bak").write_bytes(b"older portrait")
     mgr = CoverArtManager(cache_dir=tmp_path / "covers")
 
     assert mgr.set_specific_grid_asset(APP_ID, "capsule", _jpeg(), steam_root=two_account_root) is True
 
     assert sorted(p.name for p in grid.iterdir()) == [f"{APP_ID}p.jpg"]
+    assert (grid / f"{APP_ID}p.jpg").read_bytes()[:2] == b"\xff\xd8"  # the new JPEG
     assert (grid / f"{APP_ID}p.jpg").read_bytes() != b"old portrait"
-    backup_dir = vnpm_isolation.share_dir / "grid-backups" / USER_A
-    saved = sorted(p.read_bytes() for p in backup_dir.iterdir())
-    assert saved == [b"old animated portrait", b"old portrait"]
+    assert [p.name for p in old_backups.iterdir()] == [f"{APP_ID}p.jpg.vnpm-20250101-000000-000000.bak"]
+    assert not list(vnpm_isolation.share_dir.rglob(f"{APP_ID}p.png*"))
 
-    for _ in range(CoverArtManager.GRID_BACKUP_KEEP + 2):
-        assert mgr.set_specific_grid_asset(APP_ID, "capsule", _jpeg(), steam_root=two_account_root) is True
-    jpg_backups = list(backup_dir.glob(f"{APP_ID}p.jpg.vnpm-*.bak"))
-    assert len(jpg_backups) == CoverArtManager.GRID_BACKUP_KEEP
+    image = tmp_path / "art.jpg"
+    image.write_bytes(_jpeg())
+    assert mgr.set_custom_artwork(APP_ID, image, steam_root=two_account_root, replace=True) is True
+    assert sorted(p.name for p in grid.iterdir()) == sorted(
+        [f"{APP_ID}.jpg", f"{APP_ID}p.jpg", f"{APP_ID}_hero.jpg", f"{APP_ID}_icon.jpg"]
+    )
+    assert len(list(old_backups.iterdir())) == 1
+    assert not list(grid.glob("*.bak"))
     assert not list(grid.glob("*.vnpm-partial"))
 
 

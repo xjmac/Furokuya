@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Optional, Any
 from PIL import Image, ImageDraw, ImageOps
-from .safe_write import atomic_write_bytes, bounded_backup
+from .safe_write import atomic_write_bytes
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -620,8 +620,8 @@ class CoverArtManager:
     # Grid art goes only to the most recently logged-in Steam account
     # (steam_paths.active_userdata_dir); other people's profiles on the same
     # machine are never touched. Automatic art (download_cover) only fills
-    # empty slots. A manual pick in the artwork browser replaces a slot and
-    # moves the old file to $VNPM_SHARE_DIR/grid-backups/<account>/ first.
+    # empty slots. A manual pick in the artwork browser replaces the slot in
+    # place (atomic write, no backup kept).
     # Grid writes are not gated on a running Steam: Steam does not rewrite
     # grid files when it exits (owner decision).
 
@@ -632,7 +632,6 @@ class CoverArtManager:
         "logo": ("{app_id}_logo.*",),
         "icon": ("{app_id}_icon.*",),
     }
-    GRID_BACKUP_KEEP = 3
 
     @staticmethod
     def _valid_app_id(app_id: Any) -> Optional[str]:
@@ -663,30 +662,25 @@ class CoverArtManager:
                     found.append(path)
         return found
 
-    @staticmethod
-    def _grid_backup_dir(grid_dir: Path) -> Path:
-        from .luna import vnpm_share_dir
-
-        account = grid_dir.parent.parent.name
-        return vnpm_share_dir() / "grid-backups" / account
-
     def _replace_slot(self, grid_dir: Path, app_id: str, slot: str, target: Path, data: bytes, replace: bool) -> bool:
         """Write ``data`` to ``target`` for one grid slot. Returns False when the slot was kept.
 
-        An occupied slot is kept unless ``replace``; then each existing file of
-        the slot is moved to the backup folder (newest ``GRID_BACKUP_KEEP`` per
-        name are kept) before the new file is written atomically.
+        An occupied slot is kept unless ``replace``; then the new file is
+        written atomically over ``target`` (temp file in the grid folder, then
+        rename) and other formats of the same slot are deleted so Steam sees
+        one. No backup is kept.
         """
         existing = self._slot_files(grid_dir, app_id, slot)
         if existing and not replace:
             logger.info("Kept existing Steam %s art for app %s", slot, app_id)
             return False
-        backup_dir = self._grid_backup_dir(grid_dir)
-        for old in existing:
-            # The file being replaced is copied (the atomic write swaps it);
-            # other formats of the same slot are moved out so Steam sees one.
-            bounded_backup(old, keep=self.GRID_BACKUP_KEEP, backup_dir=backup_dir, move=(old != target))
         atomic_write_bytes(target, data)
+        for old in existing:
+            if old != target:
+                try:
+                    old.unlink()
+                except OSError as exc:
+                    logger.warning("Could not remove old Steam %s art %s: %s", slot, old.name, exc)
         return True
 
     @staticmethod
@@ -710,7 +704,7 @@ class CoverArtManager:
         Sets a cover artwork for an app: the local cache plus the active
         account's empty Steam grid slots (landscape, portrait, hero, icon).
         Occupied slots are kept unless ``replace`` (an explicit user choice),
-        which backs the old files up first.
+        which overwrites them in place without a backup.
         """
         if not image_path or not image_path.exists():
             return False
@@ -759,8 +753,8 @@ class CoverArtManager:
         Sets a specific Steam grid asset (capsule, wide, hero, logo, or icon) from raw image bytes.
 
         This is the artwork browser's explicit choice, so by default it
-        replaces the slot in the active account's grid after backing up the
-        old file. ``replace=False`` only fills an empty slot.
+        replaces the slot in the active account's grid (no backup is kept).
+        ``replace=False`` only fills an empty slot.
         """
         if not image_bytes:
             return False

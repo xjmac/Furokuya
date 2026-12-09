@@ -1,6 +1,5 @@
 import re
 import logging
-import shutil
 import struct
 import zlib
 from pathlib import Path
@@ -11,7 +10,7 @@ try:
 except ImportError:
     vdf = None
 
-from . import steam_guard
+from . import steam_guard, steam_paths
 from .shortcuts_vdf import (
     ShortcutsVdfError,
     backup_shortcuts_vdf,
@@ -28,6 +27,7 @@ from .shortcuts_vdf import (
     shortcuts_write_lock,
     write_shortcuts_vdf,
 )
+from .safe_write import atomic_write_bytes
 from .steam_scanner import SteamScanner
 from .vndb_scanner import VNDBScanner
 from .cover_art_manager import CoverArtManager
@@ -233,13 +233,26 @@ class NonSteamManager:
             "matched_app_id": None
         }
 
-    def _user_dirs(self) -> list[Path]:
+    NO_ACTIVE_ACCOUNT_MESSAGE = (
+        "Could not tell which Steam account is in use, so nothing was changed. "
+        "Log in to Steam with the account you play on, exit Steam, then try again."
+    )
+
+    def _active_user_dir(self) -> tuple[Optional[Path], str]:
+        """``userdata/<active account>`` of this Steam root, or None and the reason.
+
+        Shortcuts and their art go to the active account only, the same one
+        the cover art uses (``steam_paths.active_userdata_dir``). Other
+        profiles on the machine are never touched.
+        """
         if not self.steam_root:
-            return []
-        userdata_dir = Path(self.steam_root) / "userdata"
-        if not userdata_dir.is_dir():
-            return []
-        return sorted(d for d in userdata_dir.iterdir() if d.is_dir() and d.name.isdigit())
+            return None, "Steam installation directory not found"
+        if not steam_paths.profile_dirs(Path(self.steam_root)):
+            return None, f"No Steam user profiles found in {Path(self.steam_root) / 'userdata'}"
+        user_dir = steam_paths.active_userdata_dir(Path(self.steam_root))
+        if user_dir is None:
+            return None, self.NO_ACTIVE_ACCOUNT_MESSAGE
+        return user_dir, ""
 
     def find_same_name_shortcuts(self, game_path: Path, app_name: str) -> list[dict]:
         """Shortcuts named ``app_name`` that point at a different executable.
@@ -251,24 +264,26 @@ class NonSteamManager:
         exe_file = self.find_game_executable(Path(game_path))
         if not exe_file:
             return []
-        # An exact Exe match in a profile means register updates that entry instead.
+        user_dir, _reason = self._active_user_dir()
+        if user_dir is None:
+            return []
+        try:
+            shortcuts = load_shortcuts_vdf(user_dir / "config" / "shortcuts.vdf").get("shortcuts", {})
+        except ShortcutsVdfError:
+            return []
+        # An exact Exe match means register updates that entry instead.
+        _, appid_32 = calculate_shortcut_appid(str(exe_file), app_name)
+        if find_entry_by_exe(shortcuts, str(exe_file), appid_32) is not None:
+            return []
         found: list[dict] = []
-        for user_dir in self._user_dirs():
-            try:
-                shortcuts = load_shortcuts_vdf(user_dir / "config" / "shortcuts.vdf").get("shortcuts", {})
-            except ShortcutsVdfError:
-                continue
-            _, appid_32 = calculate_shortcut_appid(str(exe_file), app_name)
-            if find_entry_by_exe(shortcuts, str(exe_file), appid_32) is not None:
-                continue
-            for idx in find_same_name_entries(shortcuts, app_name, str(exe_file)):
-                entry = shortcuts[idx]
-                found.append({
-                    "user": user_dir.name,
-                    "index": idx,
-                    "AppName": entry.get("AppName", ""),
-                    "Exe": normalize_exe(entry.get("Exe")),
-                })
+        for idx in find_same_name_entries(shortcuts, app_name, str(exe_file)):
+            entry = shortcuts[idx]
+            found.append({
+                "user": user_dir.name,
+                "index": idx,
+                "AppName": entry.get("AppName", ""),
+                "Exe": normalize_exe(entry.get("Exe")),
+            })
         return found
 
     def register_non_steam_game(
@@ -281,12 +296,14 @@ class NonSteamManager:
         """
         Creates or updates the Steam shortcut for the game's executable and deploys grid artwork.
 
+        Only the active Steam account's profile is written; with no active
+        account (several profiles and no recorded login) nothing is written.
         The shortcut is found by its exact ``Exe`` (or the appid computed from it).
         Updating it changes only the fields VNPM owns and keeps the user's launch
         options, play time and tags. A different shortcut with the same name is
-        left alone and the profile is refused, unless ``replace_same_name`` is True
+        left alone and the write is refused, unless ``replace_same_name`` is True
         (the user was asked first); then the first such entry is updated in place.
-        shortcuts.vdf is backed up before each write.
+        shortcuts.vdf is backed up before each write; grid art is replaced in place.
         Returns: (success: bool, message: str, appid_32: Optional[int])
         """
         if vdf is None:
@@ -302,113 +319,101 @@ class NonSteamManager:
         if steam_guard.is_steam_running(steam_root=self.steam_root):
             return False, steam_guard.STEAM_RUNNING_MESSAGE, None
 
-        userdata_dir = self.steam_root / "userdata"
-        if not userdata_dir.exists():
-            return False, f"Steam userdata directory not found at {userdata_dir}", None
+        user_dir, reason = self._active_user_dir()
+        if user_dir is None:
+            return False, reason, None
 
         signed_crc, appid_32 = calculate_shortcut_appid(str(exe_file), app_name)
         start_dir = str(exe_file.parent) + "/"
+        refused = (
+            False,
+            f"Refused to update shortcuts.vdf for '{app_name}': existing file could not be updated safely.",
+            appid_32,
+        )
 
-        user_dirs = self._user_dirs()
-        if not user_dirs:
-            return False, "No active Steam user profiles found in userdata/", None
+        config_dir = user_dir / "config"
+        grid_dir = config_dir / "grid"
+        shortcuts_file = config_dir / "shortcuts.vdf"
 
-        added_profiles = 0
-        conflicts: list[str] = []
-        for user_dir in user_dirs:
-            config_dir = user_dir / "config"
-            grid_dir = config_dir / "grid"
-            shortcuts_file = config_dir / "shortcuts.vdf"
+        with shortcuts_write_lock():
+            try:
+                shortcuts_dict = load_shortcuts_vdf(shortcuts_file)
+            except ShortcutsVdfError as e:
+                logger.warning(f"Failed to read existing shortcuts.vdf in {user_dir}: {e}")
+                return refused
 
-            with shortcuts_write_lock():
-                try:
-                    shortcuts_dict = load_shortcuts_vdf(shortcuts_file)
-                except ShortcutsVdfError as e:
-                    logger.warning(f"Failed to read existing shortcuts.vdf in {user_dir}: {e}")
-                    continue
+            shortcuts = shortcuts_dict.get("shortcuts", {})
 
-                shortcuts = shortcuts_dict.get("shortcuts", {})
+            target_idx = find_entry_by_exe(shortcuts, str(exe_file), appid_32)
+            if target_idx is None:
+                same_name = find_same_name_entries(shortcuts, app_name, str(exe_file))
+                if same_name and not replace_same_name:
+                    logger.warning(
+                        "Left shortcut '%s' in profile %s alone: it points at %s, not %s",
+                        app_name, user_dir.name, normalize_exe(shortcuts[same_name[0]].get("Exe")), exe_file,
+                    )
+                    return (
+                        False,
+                        f"A different Steam shortcut named '{app_name}' already exists. VNPM left it alone; "
+                        "choose another title or confirm replacing it.",
+                        appid_32,
+                    )
+                if same_name:
+                    target_idx = same_name[0]
 
-                target_idx = find_entry_by_exe(shortcuts, str(exe_file), appid_32)
-                if target_idx is None:
-                    same_name = find_same_name_entries(shortcuts, app_name, str(exe_file))
-                    if same_name and not replace_same_name:
-                        conflicts.append(user_dir.name)
-                        logger.warning(
-                            "Left shortcut '%s' in profile %s alone: it points at %s, not %s",
-                            app_name, user_dir.name, normalize_exe(shortcuts[same_name[0]].get("Exe")), exe_file,
-                        )
-                        continue
-                    if same_name:
-                        target_idx = same_name[0]
+            existing = shortcuts.get(target_idx) if target_idx is not None else None
+            if target_idx is None:
+                target_idx = next_shortcut_index(shortcuts)
 
-                existing = shortcuts.get(target_idx) if target_idx is not None else None
-                if target_idx is None:
-                    target_idx = next_shortcut_index(shortcuts)
+            owned = {
+                "appid": signed_crc,
+                "AppName": app_name,
+                "Exe": quote_path(str(exe_file)),
+                "StartDir": quote_path(start_dir),
+            }
+            defaults = {
+                "icon": str(grid_dir / f"{appid_32}_icon.jpg"),
+                "ShortcutPath": "",
+                "LaunchOptions": "",
+                "IsHidden": 0,
+                "AllowDesktopConfig": 0,
+                "AllowOverlay": 1,
+                "OpenVR": 0,
+                "Devkit": 0,
+                "DevkitGameID": "",
+                "DevkitOverrideAppId": 0,
+                "LastPlayTime": 0,
+                "FlatpakAppID": "",
+                "tags": {"0": "Visual Novel", "1": "VNPM"},
+            }
+            if existing is not None and not same_exe(existing.get("Exe"), str(exe_file)):
+                # A replaced entry gets the icon slot of the new appid.
+                owned["icon"] = defaults["icon"]
+            shortcuts[target_idx] = merge_vnpm_entry(existing, owned, defaults)
+            shortcuts_dict["shortcuts"] = shortcuts
 
-                owned = {
-                    "appid": signed_crc,
-                    "AppName": app_name,
-                    "Exe": quote_path(str(exe_file)),
-                    "StartDir": quote_path(start_dir),
-                }
-                defaults = {
-                    "icon": str(grid_dir / f"{appid_32}_icon.jpg"),
-                    "ShortcutPath": "",
-                    "LaunchOptions": "",
-                    "IsHidden": 0,
-                    "AllowDesktopConfig": 0,
-                    "AllowOverlay": 1,
-                    "OpenVR": 0,
-                    "Devkit": 0,
-                    "DevkitGameID": "",
-                    "DevkitOverrideAppId": 0,
-                    "LastPlayTime": 0,
-                    "FlatpakAppID": "",
-                    "tags": {"0": "Visual Novel", "1": "VNPM"},
-                }
-                if existing is not None and not same_exe(existing.get("Exe"), str(exe_file)):
-                    # A replaced entry gets the icon slot of the new appid.
-                    owned["icon"] = defaults["icon"]
-                shortcuts[target_idx] = merge_vnpm_entry(existing, owned, defaults)
-                shortcuts_dict["shortcuts"] = shortcuts
+            try:
+                config_dir.mkdir(parents=True, exist_ok=True)
+                backup_shortcuts_vdf(shortcuts_file)
+                write_shortcuts_vdf(shortcuts_file, shortcuts_dict)
+            except OSError as e:
+                logger.error(f"Error saving {shortcuts_file}: {e}")
+                return refused
+        grid_dir.mkdir(parents=True, exist_ok=True)
 
-                try:
-                    config_dir.mkdir(parents=True, exist_ok=True)
-                    backup_shortcuts_vdf(shortcuts_file)
-                    write_shortcuts_vdf(shortcuts_file, shortcuts_dict)
-                except OSError as e:
-                    logger.error(f"Error saving {shortcuts_file}: {e}")
-                    continue
-            added_profiles += 1
-            grid_dir.mkdir(parents=True, exist_ok=True)
-
-            # Deploy Artwork (Default or Custom) only after the shortcut file is in place.
-            if custom_artwork:
-                if custom_artwork.get("portrait") and Path(custom_artwork["portrait"]).exists():
-                    shutil.copy2(custom_artwork["portrait"], grid_dir / f"{appid_32}p.jpg")
-                if custom_artwork.get("landscape") and Path(custom_artwork["landscape"]).exists():
-                    shutil.copy2(custom_artwork["landscape"], grid_dir / f"{appid_32}.jpg")
-                if custom_artwork.get("hero") and Path(custom_artwork["hero"]).exists():
-                    shutil.copy2(custom_artwork["hero"], grid_dir / f"{appid_32}_hero.jpg")
-                if custom_artwork.get("logo") and Path(custom_artwork["logo"]).exists():
-                    shutil.copy2(custom_artwork["logo"], grid_dir / f"{appid_32}_logo.png")
-                if custom_artwork.get("icon") and Path(custom_artwork["icon"]).exists():
-                    shutil.copy2(custom_artwork["icon"], grid_dir / f"{appid_32}_icon.jpg")
-
-        if added_profiles == 0 and conflicts:
-            return (
-                False,
-                f"A different Steam shortcut named '{app_name}' already exists. VNPM left it alone; "
-                "choose another title or confirm replacing it.",
-                appid_32,
-            )
-        if added_profiles == 0:
-            return (
-                False,
-                f"Refused to update shortcuts.vdf for '{app_name}': existing file could not be updated safely.",
-                appid_32,
-            )
+        # Deploy the art picked in the Add modal only after the shortcut file is in place.
+        # Existing files are replaced in place (atomically, no backup).
+        if custom_artwork:
+            for key, name in (
+                ("portrait", f"{appid_32}p.jpg"),
+                ("landscape", f"{appid_32}.jpg"),
+                ("hero", f"{appid_32}_hero.jpg"),
+                ("logo", f"{appid_32}_logo.png"),
+                ("icon", f"{appid_32}_icon.jpg"),
+            ):
+                source = custom_artwork.get(key)
+                if source and Path(source).is_file():
+                    atomic_write_bytes(grid_dir / name, Path(source).read_bytes())
 
         # Auto-fetch VNDB/Steam cover artwork if no custom artwork provided
         if not custom_artwork and appid_32:
@@ -427,12 +432,7 @@ class NonSteamManager:
             except Exception as ex:
                 logger.warning(f"Failed to auto-fetch cover art for non-Steam game '{app_name}': {ex}")
 
-        message = f"Successfully registered '{app_name}' into {added_profiles} Steam profile(s)."
-        if conflicts:
-            message += (
-                f" Skipped {len(conflicts)} profile(s) that already have a different shortcut with this name."
-            )
-        return True, message, appid_32
+        return True, f"Successfully registered '{app_name}' in Steam profile {user_dir.name}.", appid_32
 
     @staticmethod
     def _matches_key(entry: dict, appid_32: Optional[int], exe_path: Optional[str]) -> bool:
@@ -457,7 +457,9 @@ class NonSteamManager:
         exe_path: Optional[str] = None,
     ) -> tuple[bool, str]:
         """
-        Removes the non-Steam shortcut with this appid (or exact Exe) from every profile.
+        Removes the non-Steam shortcut with this appid (or exact Exe) from the active profile.
+
+        Other Steam profiles are left alone; with no active account nothing is removed.
 
         ``app_name`` is only used in messages: another shortcut with the same
         name is never removed. shortcuts.vdf is backed up before each write.
@@ -474,72 +476,64 @@ class NonSteamManager:
         if steam_guard.is_steam_running(steam_root=self.steam_root):
             return False, steam_guard.STEAM_RUNNING_MESSAGE
 
-        userdata_dir = self.steam_root / "userdata"
-        if not userdata_dir.exists():
-            return False, f"Steam userdata directory not found at {userdata_dir}"
+        user_dir, reason = self._active_user_dir()
+        if user_dir is None:
+            return False, reason
 
-        user_dirs = self._user_dirs()
-        if not user_dirs:
-            return False, "No active Steam user profiles found in userdata/"
+        config_dir = user_dir / "config"
+        shortcuts_file = config_dir / "shortcuts.vdf"
+        grid_dir = config_dir / "grid"
+        not_found = (False, f"Shortcut for '{app_name}' not found in Steam profile {user_dir.name}.")
 
-        removed_profiles = 0
-        for user_dir in user_dirs:
-            config_dir = user_dir / "config"
-            shortcuts_file = config_dir / "shortcuts.vdf"
-            grid_dir = config_dir / "grid"
+        if not shortcuts_file.exists():
+            return not_found
 
-            if not shortcuts_file.exists():
-                continue
+        with shortcuts_write_lock():
+            try:
+                shortcuts_dict = load_shortcuts_vdf(shortcuts_file)
+            except ShortcutsVdfError as e:
+                logger.warning(f"Failed to read {shortcuts_file}: {e}")
+                return not_found
 
-            with shortcuts_write_lock():
-                try:
-                    shortcuts_dict = load_shortcuts_vdf(shortcuts_file)
-                except ShortcutsVdfError as e:
-                    logger.warning(f"Failed to read {shortcuts_file}: {e}")
-                    continue
+            shortcuts = shortcuts_dict.get("shortcuts", {})
+            drop = [
+                str(idx) for idx, entry in shortcuts.items()
+                if isinstance(entry, dict) and self._matches_key(entry, appid_32, exe_path)
+            ]
+            if not drop:
+                return not_found
 
-                shortcuts = shortcuts_dict.get("shortcuts", {})
-                drop = [
-                    str(idx) for idx, entry in shortcuts.items()
-                    if isinstance(entry, dict) and self._matches_key(entry, appid_32, exe_path)
-                ]
-                if not drop:
-                    continue
+            shortcuts_dict["shortcuts"] = renumber_shortcuts(shortcuts, drop)
+            try:
+                backup_shortcuts_vdf(shortcuts_file)
+                write_shortcuts_vdf(shortcuts_file, shortcuts_dict)
+            except OSError as e:
+                logger.error(f"Failed to write updated {shortcuts_file}: {e}")
+                return not_found
 
-                shortcuts_dict["shortcuts"] = renumber_shortcuts(shortcuts, drop)
-                try:
-                    backup_shortcuts_vdf(shortcuts_file)
-                    write_shortcuts_vdf(shortcuts_file, shortcuts_dict)
-                except OSError as e:
-                    logger.error(f"Failed to write updated {shortcuts_file}: {e}")
-                    continue
-            removed_profiles += 1
+        art_ids = {appid_32} if appid_32 is not None else set()
+        for idx in drop:
+            entry = shortcuts[idx]
+            stored = entry_appid32(entry)
+            if stored is not None:
+                art_ids.add(stored)
+            entry_exe = normalize_exe(entry.get("Exe"))
+            if entry_exe and isinstance(entry.get("AppName"), str):
+                art_ids.add(calculate_shortcut_appid(entry_exe, entry["AppName"])[1])
+        if grid_dir.exists():
+            for art_id in art_ids:
+                for art_pattern in (
+                    f"{art_id}p.jpg",
+                    f"{art_id}.jpg",
+                    f"{art_id}_hero.jpg",
+                    f"{art_id}_logo.png",
+                    f"{art_id}_icon.jpg"
+                ):
+                    art_f = grid_dir / art_pattern
+                    if art_f.exists():
+                        try:
+                            art_f.unlink()
+                        except OSError:
+                            pass
 
-            art_ids = {appid_32} if appid_32 is not None else set()
-            for idx in drop:
-                entry = shortcuts[idx]
-                stored = entry_appid32(entry)
-                if stored is not None:
-                    art_ids.add(stored)
-                entry_exe = normalize_exe(entry.get("Exe"))
-                if entry_exe and isinstance(entry.get("AppName"), str):
-                    art_ids.add(calculate_shortcut_appid(entry_exe, entry["AppName"])[1])
-            if grid_dir.exists():
-                for art_id in art_ids:
-                    for art_pattern in (
-                        f"{art_id}p.jpg",
-                        f"{art_id}.jpg",
-                        f"{art_id}_hero.jpg",
-                        f"{art_id}_logo.png",
-                        f"{art_id}_icon.jpg"
-                    ):
-                        art_f = grid_dir / art_pattern
-                        if art_f.exists():
-                            try:
-                                art_f.unlink()
-                            except OSError:
-                                pass
-
-        if removed_profiles > 0:
-            return True, f"Successfully removed '{app_name}' from {removed_profiles} Steam profile(s)."
-        return False, f"Shortcut for '{app_name}' not found in Steam profiles."
+        return True, f"Successfully removed '{app_name}' from Steam profile {user_dir.name}."

@@ -88,11 +88,10 @@ def atomic_write_text(
     atomic_write_bytes(path, text.encode(encoding), mode=mode)
 
 
-def prune_backups(path: Path, keep: int, *, backup_dir: Optional[Path] = None) -> None:
+def prune_backups(path: Path, keep: int) -> None:
     """Delete all but the newest ``keep`` ``<name>.vnpm-*.bak`` copies of ``path``."""
     path = Path(path)
-    directory = Path(backup_dir) if backup_dir is not None else path.parent
-    olds = sorted(directory.glob(f"{path.name}.vnpm-*.bak"))
+    olds = sorted(path.parent.glob(f"{path.name}.vnpm-*.bak"))
     if keep <= 0:
         return
     for old in olds[:-keep]:
@@ -102,33 +101,22 @@ def prune_backups(path: Path, keep: int, *, backup_dir: Optional[Path] = None) -
             pass
 
 
-def bounded_backup(
-    path: Path,
-    *,
-    keep: int,
-    backup_dir: Optional[Path] = None,
-    move: bool = False,
-) -> Optional[Path]:
-    """Copy (or move) ``path`` to ``<name>.vnpm-<stamp>.bak`` and keep only the newest ``keep``.
+def bounded_backup(path: Path, *, keep: int) -> Optional[Path]:
+    """Copy ``path`` to ``<name>.vnpm-<stamp>.bak`` beside it and keep only the newest ``keep``.
 
-    The backup goes next to ``path`` unless ``backup_dir`` is given. Returns the
-    backup path, or None when ``path`` is not a file. Raises OSError when the
-    copy fails, so the caller can skip its write.
+    Returns the backup path, or None when ``path`` is not a file. Raises
+    OSError when the copy fails, so the caller can skip its write.
     """
     path = Path(path)
     if not path.is_file():
         return None
-    directory = Path(backup_dir) if backup_dir is not None else path.parent
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = path.parent
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     backup = directory / f"{path.name}.vnpm-{stamp}.bak"
     extra = 1
     while backup.exists():
         backup = directory / f"{path.name}.vnpm-{stamp}-{extra}.bak"
         extra += 1
-    if move:
-        shutil.move(str(path), str(backup))
-    else:
-        shutil.copy2(path, backup)
-    prune_backups(path, keep, backup_dir=directory)
+    shutil.copy2(path, backup)
+    prune_backups(path, keep)
     return backup
