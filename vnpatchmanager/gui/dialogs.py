@@ -328,6 +328,8 @@ class OverlayDialog:
 class ButtonDialog(OverlayDialog):
     """Title, text and a row of buttons; each button answers with its value."""
 
+    qr_label: Optional[ctk.CTkLabel] = None
+
     def __init__(
         self,
         app: Any,

@@ -289,7 +289,7 @@ class GamePage(ctk.CTkFrame):
             label._keep_image = image
             label.grid(row=0, column=0, sticky="ew", pady=(0, 8))
             self._hero_label = label
-        if searchable and cover_mgr.hero_needs_steam_lookup(self.app_id) is True:
+        if searchable and cover_mgr is not None and cover_mgr.hero_needs_steam_lookup(self.app_id) is True:
             from ...cover_art_manager import CoverArtManager
 
             # Plain values only: the worker must hold no Tk object.
