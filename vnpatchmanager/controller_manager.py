@@ -5,6 +5,7 @@ import select
 import struct
 import threading
 import time
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,7 @@ ACTION_PREV_TAB = "PREV_TAB"      # L1 bumper
 ACTION_NEXT_TAB = "NEXT_TAB"      # R1 bumper
 ACTION_SCROLL_UP = "SCROLL_UP"    # L2 / Right Stick Up
 ACTION_SCROLL_DOWN = "SCROLL_DOWN"# R2 / Right Stick Down
-ACTION_SCAN = "SCAN"              # Start / menu button (joystick button 7)
+ACTION_SCAN = "SCAN"              # Start / menu button
 
 # Linux JS Event Spec: 32-bit time, 16-bit value, 8-bit type, 8-bit number
 JS_EVENT_FORMAT = "IhBB"
@@ -31,7 +32,124 @@ JS_EVENT_BUTTON = 0x01
 JS_EVENT_AXIS = 0x02
 JS_EVENT_INIT = 0x80
 
+# A stick counts as pushed from the first value and as let go below the second,
+# so one held near the limit does not flicker.
 AXIS_DEADZONE = 16000
+AXIS_RELEASE = 10000
+OPPOSITE = {ACTION_UP: ACTION_DOWN, ACTION_DOWN: ACTION_UP, ACTION_LEFT: ACTION_RIGHT, ACTION_RIGHT: ACTION_LEFT}
+
+_X_AXIS = (ACTION_LEFT, ACTION_RIGHT)
+_Y_AXIS = (ACTION_UP, ACTION_DOWN)
+_SCROLL_AXIS = (ACTION_SCROLL_UP, ACTION_SCROLL_DOWN)
+_LEFT_TRIGGER = (None, ACTION_SCROLL_UP)
+_RIGHT_TRIGGER = (None, ACTION_SCROLL_DOWN)
+
+
+@dataclass(frozen=True)
+class PadLayout:
+    """What the joystick numbers of one pad mean."""
+
+    buttons: dict[int, str]
+    # Axis number -> the actions of its negative and its positive side.
+    axes: dict[int, tuple[Optional[str], str]]
+
+
+# The numbers of an Xbox pad with the kernel's own driver, for a pad that cannot be asked.
+GUESSED_LAYOUT = PadLayout(
+    buttons={
+        0: ACTION_SELECT, 1: ACTION_BACK, 2: ACTION_QUICK_ACTION, 3: ACTION_SEARCH,
+        4: ACTION_PREV_TAB, 5: ACTION_NEXT_TAB, 7: ACTION_SCAN,
+        11: ACTION_UP, 13: ACTION_UP, 12: ACTION_DOWN, 14: ACTION_DOWN, 15: ACTION_LEFT, 16: ACTION_RIGHT,
+    },
+    axes={
+        0: _X_AXIS, 1: _Y_AXIS, 6: _X_AXIS, 7: _Y_AXIS,
+        4: _SCROLL_AXIS, 2: _LEFT_TRIGGER, 5: _RIGHT_TRIGGER,
+    },
+)
+
+# From linux/joystick.h: the kernel's code for each button and axis number.
+JSIOCGAXES = 0x80016A11
+JSIOCGBUTTONS = 0x80016A12
+JSIOCGAXMAP = 0x80406A32  # 64 x __u8
+JSIOCGBTNMAP = 0x84006A34  # 512 x __u16
+
+# From linux/input-event-codes.h.
+BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST = 0x130, 0x131, 0x133, 0x134
+BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_START = 0x136, 0x137, 0x138, 0x139, 0x13B
+BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT = 0x220, 0x221, 0x222, 0x223
+ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_GAS, ABS_BRAKE = 0, 1, 2, 3, 4, 5, 9, 10
+ABS_HAT0X, ABS_HAT0Y, ABS_HAT2X, ABS_HAT2Y = 0x10, 0x11, 0x14, 0x15
+
+# Sony and Nintendo drivers use BTN_NORTH and BTN_WEST for the place of the button.
+# The others use them for the letters X and Y of an Xbox pad, whose X is on the left.
+_VENDORS_BY_PLACE = ("054c", "057e")
+
+
+def layout_from_codes(button_codes: list[int], axis_codes: list[int], vendor: str = "") -> PadLayout:
+    """The layout of a pad from the kernel codes of its buttons and axes, in joystick order."""
+    if BTN_SOUTH not in button_codes:
+        return GUESSED_LAYOUT  # not described as a gamepad
+    by_place = vendor in _VENDORS_BY_PLACE
+    actions = {
+        BTN_SOUTH: ACTION_SELECT,
+        BTN_EAST: ACTION_BACK,
+        BTN_NORTH: ACTION_SEARCH if by_place else ACTION_QUICK_ACTION,
+        BTN_WEST: ACTION_QUICK_ACTION if by_place else ACTION_SEARCH,
+        BTN_TL: ACTION_PREV_TAB,
+        BTN_TR: ACTION_NEXT_TAB,
+        BTN_START: ACTION_SCAN,
+        BTN_DPAD_UP: ACTION_UP,
+        BTN_DPAD_DOWN: ACTION_DOWN,
+        BTN_DPAD_LEFT: ACTION_LEFT,
+        BTN_DPAD_RIGHT: ACTION_RIGHT,
+    }
+    sides: dict[int, tuple[Optional[str], str]] = {ABS_X: _X_AXIS, ABS_Y: _Y_AXIS}
+    if BTN_DPAD_UP not in button_codes:
+        # With D-pad buttons this is something else, such as the Steam Deck's left trackpad.
+        sides.update({ABS_HAT0X: _X_AXIS, ABS_HAT0Y: _Y_AXIS})
+    triggers = {ABS_BRAKE: _LEFT_TRIGGER, ABS_GAS: _RIGHT_TRIGGER, ABS_HAT2Y: _LEFT_TRIGGER, ABS_HAT2X: _RIGHT_TRIGGER}
+    if ABS_RY in axis_codes:
+        sides[ABS_RY] = _SCROLL_AXIS
+        triggers.update({ABS_Z: _LEFT_TRIGGER, ABS_RZ: _RIGHT_TRIGGER})
+    else:
+        sides[ABS_RZ] = _SCROLL_AXIS  # the right stick is on Z and RZ
+    sides.update(triggers)
+    if not any(code in triggers for code in axis_codes):
+        actions.update({BTN_TL2: ACTION_SCROLL_UP, BTN_TR2: ACTION_SCROLL_DOWN})
+    return PadLayout(
+        buttons={number: actions[code] for number, code in enumerate(button_codes) if code in actions},
+        axes={number: sides[code] for number, code in enumerate(axis_codes) if code in sides},
+    )
+
+
+def read_layout(fd: int, dev_path: str) -> PadLayout:
+    """Ask the kernel what the buttons and axes of an open pad are. ``GUESSED_LAYOUT`` when it does not say."""
+    try:
+        import fcntl
+
+        count = bytearray(1)
+        fcntl.ioctl(fd, JSIOCGBUTTONS, count)
+        buttons = bytearray(1024)
+        fcntl.ioctl(fd, JSIOCGBTNMAP, buttons)
+        button_codes = list(struct.unpack("512H", buttons)[:count[0]])
+        fcntl.ioctl(fd, JSIOCGAXES, count)
+        axes = bytearray(64)
+        fcntl.ioctl(fd, JSIOCGAXMAP, axes)
+        return layout_from_codes(button_codes, list(axes[:count[0]]), _vendor(dev_path))
+    except Exception as e:
+        logger.debug(f"Could not read the button layout of {dev_path}: {e}")
+        return GUESSED_LAYOUT
+
+
+def _vendor(dev_path: str) -> str:
+    """The USB or Bluetooth vendor id of a pad, or ""."""
+    try:
+        with open(f"/sys/class/input/{os.path.basename(dev_path)}/device/id/vendor", encoding="ascii") as f:
+            return f.read().strip().lower()
+    except (OSError, ValueError):
+        return ""
+
+
 REPEAT_DELAY = 0.25
 REPEAT_INTERVAL = 0.07
 SCROLL_REPEAT_INTERVAL = 0.12
@@ -52,8 +170,17 @@ class GamepadControllerManager:
     # Device pattern; tests point it at a temp dir so a real pad never reaches them.
     JOYSTICK_GLOB = "/dev/input/js*"
 
-    def __init__(self, action_callback: Optional[Callable[[str], None]] = None):
+    def __init__(
+        self,
+        action_callback: Optional[Callable[[str], None]] = None,
+        connection_callback: Optional[Callable[[bool], None]] = None,
+    ):
         self.action_callback = action_callback
+        # Called from the listener thread when the first pad is plugged in or the last one is gone.
+        self.connection_callback = connection_callback
+        # Whether the last scan found a pad. Unlike ``has_device``, this stays while
+        # the pads are closed because the window lost focus.
+        self.pad_connected = False
         self._thread: Optional[threading.Thread] = None
         self._running = False
         self._device_lock = threading.Lock()
@@ -62,8 +189,14 @@ class GamepadControllerManager:
         self._open_devices: dict[str, int] = {}
         self._fd_to_path: dict[int, str] = {}
 
+        # What the buttons and axes of each open pad are.
+        self._layouts: dict[str, PadLayout] = {}
+
         # State tracking for axis D-pad / sticks: (dev_path, axis_num) -> val
         self._axis_values: dict[tuple[str, int], int] = {}
+        # What holds a direction now, oldest first: (dev_path, JS_EVENT_BUTTON or _AXIS, number)
+        # -> direction. The newest one counts; the others wait until it is let go.
+        self._direction_sources: dict[tuple[str, int, int], str] = {}
         self._held_direction: Optional[str] = None
         self._held_since: float = 0.0
         self._last_repeat: float = 0.0
@@ -73,6 +206,7 @@ class GamepadControllerManager:
         self._last_emitted_dev: Optional[str] = None
         self._last_emitted_time: float = 0.0
         # Right stick / trigger scroll, repeated while held.
+        self._scroll_sources: dict[tuple[str, int, int], str] = {}
         self._held_scroll: Optional[str] = None
         self._scroll_since: float = 0.0
         self._scroll_last: float = 0.0
@@ -161,6 +295,8 @@ class GamepadControllerManager:
 
     def _reset_input_state_locked(self):
         self._axis_values.clear()
+        self._direction_sources.clear()
+        self._scroll_sources.clear()
         self._held_direction = None
         self._held_scroll = None
 
@@ -238,9 +374,21 @@ class GamepadControllerManager:
                         dev_name = self._get_device_name(fd)
                         self._open_devices[dev_path] = fd
                         self._fd_to_path[fd] = dev_path
-                        logger.info(f"Connected to gamepad device: {dev_path} ({dev_name})")
+                        layout = self._layouts[dev_path] = read_layout(fd, dev_path)
+                        logger.info(
+                            "Connected to gamepad device: %s (%s)%s",
+                            dev_path, dev_name, ", button layout unknown" if layout is GUESSED_LAYOUT else "",
+                        )
                     except Exception as e:
                         logger.debug(f"Could not open {dev_path}: {e}")
+            connected = bool(self._open_devices)
+            changed = connected != self.pad_connected
+            self.pad_connected = connected
+        if changed and self.connection_callback:
+            try:
+                self.connection_callback(connected)
+            except Exception as e:
+                logger.error(f"Error in gamepad connection callback: {e}")
 
     def _close_device(self, dev_path: str):
         """Safely closes an open joystick device."""
@@ -249,12 +397,15 @@ class GamepadControllerManager:
 
     def _close_device_locked(self, dev_path: str):
         fd = self._open_devices.pop(dev_path, None)
+        self._layouts.pop(dev_path, None)
         # A direction held on a pad that drops (Bluetooth, suspend) must not
         # keep repeating with nothing left to release it.
         for key in [k for k in self._axis_values if k[0] == dev_path]:
             del self._axis_values[key]
-        self._held_direction = None
-        self._held_scroll = None
+        for sources in (self._direction_sources, self._scroll_sources):
+            for source in [s for s in sources if s[0] == dev_path]:
+                del sources[source]
+        self._follow_sources()
         if fd is not None:
             self._fd_to_path.pop(fd, None)
             try:
@@ -271,7 +422,7 @@ class GamepadControllerManager:
             # Input read just before the window lost focus is dropped too.
             return
 
-        now = time.time()
+        now = time.monotonic()
         # Debounce the same press mirrored by a second device within 40ms. Two
         # quick presses on one pad are both real and are kept.
         if (
@@ -348,7 +499,7 @@ class GamepadControllerManager:
         last_scan: Optional[float] = None
 
         while self._running:
-            now = time.time()
+            now = time.monotonic()
             if self._active and (
                 self._rescan_now or last_scan is None or now - last_scan >= HOTPLUG_INTERVAL
             ):
@@ -367,7 +518,7 @@ class GamepadControllerManager:
             wake_r = self._wake_r
             if wake_r is not None:
                 wait_fds.append(wake_r)
-            timeout = self._wait_timeout(time.time(), last_scan if last_scan is not None else now)
+            timeout = self._wait_timeout(time.monotonic(), last_scan if last_scan is not None else now)
 
             if not wait_fds:
                 # No wake pipe and no pad: fall back to a plain sleep.
@@ -392,36 +543,57 @@ class GamepadControllerManager:
                 for val, event_type, number in self._read_device_events(fd, dev_path):
                     self._handle_raw_event(val, event_type, number, dev_path=dev_path)
 
-    def _scroll_direction(self) -> Optional[str]:
-        """Scroll action implied by the right stick and triggers of any open pad."""
-        up = down = False
-        for (_dev, axis), val in self._axis_values.items():
-            if axis == 2 and val > AXIS_DEADZONE:
-                up = True
-            elif axis == 5 and val > AXIS_DEADZONE:
-                down = True
-            elif axis == 4:
-                if val < -AXIS_DEADZONE:
-                    up = True
-                elif val > AXIS_DEADZONE:
-                    down = True
-        if up and not down:
-            return ACTION_SCROLL_UP
-        if down and not up:
-            return ACTION_SCROLL_DOWN
-        return None
+    @staticmethod
+    def _axis_direction(sources: dict, dev_path: str, number: int, val: int, pair: tuple) -> Optional[str]:
+        """The direction this axis holds at ``val``; ``pair`` names its negative and positive side."""
+        direction = pair[0] if val < 0 else pair[1]
+        held = sources.get((dev_path, JS_EVENT_AXIS, number))
+        limit = AXIS_RELEASE if held is not None and held == direction else AXIS_DEADZONE
+        return direction if abs(val) > limit else None
 
-    def _set_held_scroll(self, direction: Optional[str]):
+    def _hold(self, sources: dict, source: tuple, direction: Optional[str]):
+        """Note that ``source`` holds ``direction`` now, or nothing. A new press is acted on at once."""
+        if sources.get(source) == direction:
+            return
+        sources.pop(source, None)
+        if direction is None:
+            self._follow_sources()
+            return
+        sources[source] = direction
+        if sources is self._scroll_sources:
+            self._set_held_scroll(direction)
+        else:
+            self._set_held_direction(direction)
+
+    def _press_dpad(self, dev_path: str, number: int, direction: str):
+        buttons = {s: d for s, d in self._direction_sources.items() if s[:2] == (dev_path, JS_EVENT_BUTTON)}
+        if OPPOSITE[direction] in buttons.values():
+            # A D-pad cannot hold both sides: the release of the others was missed.
+            for source in buttons:
+                self._direction_sources.pop(source, None)
+        self._hold(self._direction_sources, (dev_path, JS_EVENT_BUTTON, number), direction)
+
+    def _follow_sources(self):
+        """After a release: go on with the newest direction still held, once its repeat is due."""
+        now = time.monotonic()
+        direction = (list(self._direction_sources.values()) or [None])[-1]
+        if direction != self._held_direction:
+            self._held_direction = direction
+            self._held_since = self._last_repeat = now
+        scroll = (list(self._scroll_sources.values()) or [None])[-1]
+        if scroll != self._held_scroll:
+            self._held_scroll = scroll
+            self._scroll_since = self._scroll_last = now
+
+    def _set_held_scroll(self, direction: str):
         if self._held_scroll != direction:
             self._held_scroll = direction
-            if direction:
-                self._scroll_since = time.time()
-                self._scroll_last = self._scroll_since
-                self._emit(direction)
+            self._scroll_since = self._scroll_last = time.monotonic()
+            self._emit(direction)
 
     def _process_repeat(self):
         """Emits repeated directional actions when D-pad or stick is held."""
-        now = time.time()
+        now = time.monotonic()
         if self._held_direction:
             if now - self._held_since >= REPEAT_DELAY:
                 if now - self._last_repeat >= REPEAT_INTERVAL:
@@ -433,13 +605,11 @@ class GamepadControllerManager:
                     self._scroll_last = now
                     self._emit(self._held_scroll)
 
-    def _set_held_direction(self, direction: Optional[str]):
+    def _set_held_direction(self, direction: str):
         if self._held_direction != direction:
             self._held_direction = direction
-            if direction:
-                self._held_since = time.time()
-                self._last_repeat = self._held_since
-                self._emit(direction)
+            self._held_since = self._last_repeat = time.monotonic()
+            self._emit(direction)
 
     def _handle_raw_event(self, val: int, event_type: int, number: int, dev_path: str = "default"):
         """Parses raw Linux joystick events into high-level gamepad actions."""
@@ -452,69 +622,23 @@ class GamepadControllerManager:
                 self._axis_values[(dev_path, number)] = val
             return
 
+        layout = self._layouts.get(dev_path, GUESSED_LAYOUT)
         if event_type == JS_EVENT_BUTTON:
-            # Button press (val == 1)
-            if val == 1:
-                button_action = {
-                    0: ACTION_SELECT,        # A (South)
-                    1: ACTION_BACK,          # B (East)
-                    2: ACTION_QUICK_ACTION,  # X (West)
-                    3: ACTION_SEARCH,        # Y (North)
-                    4: ACTION_PREV_TAB,      # L1
-                    5: ACTION_NEXT_TAB,      # R1
-                    7: ACTION_SCAN,          # Start / menu
-                }.get(number)
-                if button_action:
-                    self._emit(button_action, dev_path)
-                # Support digital D-pad buttons (common on some pads/drivers)
-                elif number in (11, 13):  # D-Pad Up
-                    self._set_held_direction(ACTION_UP)
-                elif number in (12, 14):  # D-Pad Down
-                    self._set_held_direction(ACTION_DOWN)
-                elif number in (15,):      # D-Pad Left
-                    self._set_held_direction(ACTION_LEFT)
-                elif number in (16,):      # D-Pad Right
-                    self._set_held_direction(ACTION_RIGHT)
-            elif val == 0:
-                # Button release for D-pad buttons
-                if number in (11, 12, 13, 14, 15, 16):
-                    self._set_held_direction(None)
+            action = layout.buttons.get(number)
+            if action in OPPOSITE:
+                if val:
+                    self._press_dpad(dev_path, number, action)
+                else:
+                    self._hold(self._direction_sources, (dev_path, JS_EVENT_BUTTON, number), None)
+            elif action in (ACTION_SCROLL_UP, ACTION_SCROLL_DOWN):
+                self._hold(self._scroll_sources, (dev_path, JS_EVENT_BUTTON, number), action if val else None)
+            elif action and val == 1:
+                self._emit(action, dev_path)
 
         elif event_type == JS_EVENT_AXIS:
             self._axis_values[(dev_path, number)] = val
-
-            # Left Stick X (Axis 0) or D-Pad X (Axis 6)
-            if number in (0, 6):
-                if val < -AXIS_DEADZONE:
-                    self._set_held_direction(ACTION_LEFT)
-                elif val > AXIS_DEADZONE:
-                    self._set_held_direction(ACTION_RIGHT)
-                else:
-                    # Check if vertical axis is still pressed before clearing
-                    vert_val = self._axis_values.get((dev_path, 1 if number == 0 else 7), 0)
-                    if vert_val < -AXIS_DEADZONE:
-                        self._set_held_direction(ACTION_UP)
-                    elif vert_val > AXIS_DEADZONE:
-                        self._set_held_direction(ACTION_DOWN)
-                    else:
-                        self._set_held_direction(None)
-
-            # Left Stick Y (Axis 1) or D-Pad Y (Axis 7)
-            elif number in (1, 7):
-                if val < -AXIS_DEADZONE:
-                    self._set_held_direction(ACTION_UP)
-                elif val > AXIS_DEADZONE:
-                    self._set_held_direction(ACTION_DOWN)
-                else:
-                    horiz_val = self._axis_values.get((dev_path, 0 if number == 1 else 6), 0)
-                    if horiz_val < -AXIS_DEADZONE:
-                        self._set_held_direction(ACTION_LEFT)
-                    elif horiz_val > AXIS_DEADZONE:
-                        self._set_held_direction(ACTION_RIGHT)
-                    else:
-                        self._set_held_direction(None)
-
-            # Right Stick Y (Axis 4) / Triggers (Axis 2 = L2, 5 = R2): page scroll,
-            # repeated while held.
-            elif number in (2, 4, 5):
-                self._set_held_scroll(self._scroll_direction())
+            pair = layout.axes.get(number)
+            if pair:
+                sources = self._direction_sources if pair[1] in OPPOSITE else self._scroll_sources
+                direction = self._axis_direction(sources, dev_path, number, val, pair)
+                self._hold(sources, (dev_path, JS_EVENT_AXIS, number), direction)

@@ -13,7 +13,7 @@ from ..ipc_service import (
     FOLDER_UNCONFIRMED_ERROR_CODE,
     GAME_RUNNING_ERROR_CODE,
 )
-from . import dialogs
+from . import closing, dialogs, jobs
 from .theme import COLOR_STATUS_READY
 
 logger = logging.getLogger(__name__)
@@ -33,12 +33,14 @@ def handle_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[
     code = result.get("error_code")
     if code != FOLDER_UNCONFIRMED_ERROR_CODE and code not in _TITLES:
         return False
-    app._mutation_in_flight = False
+    jobs.release(app)
     app.run_on_main_thread(lambda: _show_refusal(app, result, name, retry))
     return True
 
 
 def _show_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[[], None]) -> None:
+    jobs.over(app)  # the answer may start it again
+    closing.keep_open(app)
     app._stop_progress()
     code = result.get("error_code")
     if code == FOLDER_UNCONFIRMED_ERROR_CODE:

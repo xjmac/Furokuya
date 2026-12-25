@@ -5,6 +5,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 import customtkinter as ctk
 from vnpatchmanager import VNPatchManagerApp, PatchExecutionEngine, BackupManager
+from vnpatchmanager.gui import dialogs
 
 
 @pytest.fixture
@@ -52,14 +53,51 @@ def test_steam_deck_screen_aware_geometry(app_instance):
     # Tests that the application properly initializes with compact handheld/deck minimum dimensions
     assert app_instance._min_width in (760, 800)
     assert app_instance._min_height in (480, 520)
+    # The window really has that limit, and starts no smaller.
+    limit = app_instance.tk.call("wm", "minsize", ".")
+    assert tuple(limit) == (app_instance._min_width, app_instance._min_height)
+    width, height = map(int, app_instance.geometry().split("+")[0].split("x"))
+    assert width >= app_instance._min_width and height >= app_instance._min_height
+
+
+@pytest.mark.parametrize(
+    "game_mode, screen, limit, size",
+    [
+        (True, (1280, 800), (800, 520), "1280x800+0+0"),
+        (False, (1280, 800), (760, 480), "1000x610"),
+        (False, (1920, 1080), (800, 520), "1060x680"),
+    ],
+)
+def test_the_window_size_follows_the_screen(temp_config_dir, game_mode, screen, limit, size):
+    with patch.object(VNPatchManagerApp, "refresh_data"), \
+         patch("vnpatchmanager.gui.app_window.SteamOSHelper.is_game_mode", return_value=game_mode), \
+         patch.object(VNPatchManagerApp, "winfo_screenwidth", return_value=screen[0]), \
+         patch.object(VNPatchManagerApp, "winfo_screenheight", return_value=screen[1]), \
+         patch.object(VNPatchManagerApp, "geometry", autospec=True) as geometry, \
+         patch.object(VNPatchManagerApp, "minsize", autospec=True) as minsize:
+        app = VNPatchManagerApp()
+    try:
+        assert (app._min_width, app._min_height) == limit
+        minsize.assert_called_once_with(app, *limit)
+        wanted = [call.args[1] for call in geometry.call_args_list if len(call.args) > 1]
+        assert wanted == [size]
+    finally:
+        app.destroy()
+        gc.collect()
 
 
 def test_toggle_settings_fields(app_instance):
     from vnpatchmanager.gui import MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
     # Test local mode: frame_local is visible, frame_smb is hidden
+    def shown():
+        return [bool(frame.grid_info()) for frame in (app_instance.frame_local, app_instance.frame_smb)]
+
     app_instance._toggle_settings_fields("local")
+    assert shown() == [True, False]
     app_instance._toggle_settings_fields(MODE_SMB_DISPLAY)
+    assert shown() == [False, True]
     app_instance._toggle_settings_fields(MODE_LOCAL_DISPLAY)
+    assert shown() == [True, False]
 
 
 def test_browse_local_path(app_instance):
@@ -427,6 +465,28 @@ def test_search_debouncing(app_instance):
         app_instance._search_debounce_job = "job_123"
         app_instance._on_search_changed()
         mock_cancel.assert_called_once_with("job_123")
+        assert mock_after.call_count == 2
+
+
+def test_typing_in_the_search_box_filters_once(app_instance, mock_steam_structure):
+    games = {
+        f"90000{n}": {"name": name, "path": mock_steam_structure["game1"]["path"], "is_installed": True}
+        for n, name in enumerate(("Synthetic Alpha", "Synthetic Beta"))
+    }
+    app_instance._populate_game_list(games)
+    app_instance.update()
+    assert len(app_instance._card_entries) == 2
+    with patch.object(
+        app_instance, "_apply_filters_and_render", wraps=app_instance._apply_filters_and_render
+    ) as render:
+        for typed in ("b", "be", "bet", "beta"):
+            app_instance.search_var.set(typed)
+        render.assert_not_called()
+        end = time.monotonic() + 5
+        while len(app_instance._card_entries) != 1 and time.monotonic() < end:
+            app_instance.update()
+        render.assert_called_once()
+    assert [entry["app_id"] for entry in app_instance._card_entries] == ["900001"]
 
 
 def test_library_sorting_modes(app_instance, mock_steam_structure):
@@ -628,6 +688,11 @@ def test_run_patch_success(app_instance, mock_steam_structure, mock_patch_repo):
         app_instance.run_patch(game_data, patch_data)
         mock_apply.assert_called_once()
         mock_after.assert_called_once_with(2000, app_instance._refresh_after_action)
+    # The right patch went to the right game, and the window says so and is free again.
+    game, applied = mock_apply.call_args.args[:2]
+    assert game["path"] == game_data["path"] and applied["actions"] == patch_data["actions"]
+    assert "Patched Synthetic VN Alpha." in app_instance.lbl_status.cget("text")
+    assert not app_instance._mutation_in_flight
 
 
 def test_run_patch_failure(app_instance, mock_steam_structure, mock_patch_repo):
@@ -650,6 +715,9 @@ def test_run_patch_failure(app_instance, mock_steam_structure, mock_patch_repo):
         assert "Patch Failed" in status
         assert "Failed patch" in status
         assert "See ~/.local/share/vnpm/vnpm.log." in status
+        (dialog,) = dialogs.open_dialogs(app_instance)
+        assert dialog.title == "Patch Failed"
+        assert not app_instance._mutation_in_flight
 
 
 def test_run_patch_failure_on_a_tty_points_at_the_terminal(app_instance, mock_steam_structure, mock_patch_repo):
@@ -1449,8 +1517,15 @@ def test_gui_refresh_banner_and_search_handlers(app_instance, mock_steam_structu
 
 def test_gui_destroy_and_refresh_error_handling(app_instance):
     # Test destroy stopping controller manager
+    listener = app_instance.controller_manager._thread
+    assert listener.is_alive()
     app_instance.destroy()
     assert app_instance.controller_manager._running is False
+    listener.join(5)
+    assert not listener.is_alive()
+    # A worker that ends later finds no window, and says nothing about it.
+    app_instance.run_on_main_thread(lambda: None)
+    app_instance._process_gui_queue()
 
 
 def test_gui_controller_filter_and_sort_selection(app_instance, mock_steam_structure):

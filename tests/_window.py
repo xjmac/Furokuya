@@ -1,0 +1,87 @@
+"""A window for the tests that run its real worker threads, and helpers to wait for them."""
+
+import contextlib
+import gc
+import time
+from unittest.mock import MagicMock, patch
+
+from vnpatchmanager import VNPatchManagerApp
+from vnpatchmanager.gui import dialogs
+
+APP_ID = "900001"
+
+
+@contextlib.contextmanager
+def open_window(geometry="1280x800"):
+    """The main window without its start scan. Steam, VNDB and the art sources answer with nothing."""
+    with patch.object(VNPatchManagerApp, "refresh_data"):
+        app = VNPatchManagerApp()
+    app.geometry(geometry)
+    app.steam_scanner.get_steam_root = lambda: None
+    app.steam_scanner.get_installed_games = MagicMock(return_value={})
+    app.steam_scanner.get_owned_games = MagicMock(return_value={})
+    app.vndb_scanner.sync_vndb_snapshot = MagicMock(return_value=False)
+    app.vndb_scanner.check_app_ids = MagicMock(return_value={})
+    app.cover_manager.download_cover = MagicMock(return_value=False)
+    app.cover_manager.download_hero = MagicMock(return_value=False)
+    app.repo.refresh_patches = MagicMock()
+    app._folder_missing = lambda: False
+    app.update()
+    try:
+        yield app
+    finally:
+        if is_open(app):
+            app.destroy()
+        # Finalise leftover Tk fonts here, not in a worker thread of a later test.
+        gc.collect()
+
+
+def is_open(app):
+    try:
+        return bool(app.winfo_exists())
+    except Exception:
+        return False
+
+
+def pump(app, done, seconds=10.0):
+    """Run the window until ``done()``. Fails when that takes too long."""
+    end = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < end, "timed out"
+        if is_open(app):
+            app.update()
+        time.sleep(0.005)
+
+
+def make_game(tmp_path, app_id=APP_ID, name="Sample VN", word="Ready", **status):
+    """A library record with its status, and the folder it names."""
+    folder = tmp_path / f"game_{app_id}"
+    folder.mkdir(exist_ok=True)
+    info = {
+        "status_word": word,
+        "is_installed": True,
+        "has_local_patch": word in ("Ready", "Patched"),
+        "is_patched": word == "Patched",
+        "vn_info": {},
+        **status,
+    }
+    return {"name": name, "path": str(folder), "is_installed": True, "steam_app_id": app_id, "status_info": info}
+
+
+def show_library(app, games):
+    app.repo.available_patches = {key: {"steam_app_id": key, "actions": []} for key in games}
+    app._populate_game_list(games)
+    pump(app, lambda: app._active_render_job is None)
+
+
+def footer(app):
+    return app.lbl_status.cget("text")
+
+
+def only_dialog(app):
+    (dialog,) = dialogs.open_dialogs(app)
+    return dialog
+
+
+def body(dialog):
+    return " ".join(str(child.cget("text")) for child in dialog.card.winfo_children() if hasattr(child, "_label"))

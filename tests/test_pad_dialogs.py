@@ -114,7 +114,10 @@ def test_dialog_survives_a_settings_relayout(app):
 
 
 def test_failing_dialog_handler_does_not_leak_the_press(app):
+    received = []
+
     def broken(action):
+        received.append(action)
         raise RuntimeError("boom")
 
     app.push_modal_controller_handler(broken)
@@ -122,8 +125,32 @@ def test_failing_dialog_handler_does_not_leak_the_press(app):
         with patch.object(app, "_handle_library_action") as library:
             app._handle_controller_action(ACTION_SELECT)
         library.assert_not_called()
+        assert received == [ACTION_SELECT]
+        # The presses that work everywhere belong to the dialog too.
+        with patch.object(app, "manual_scan") as scan, patch.object(app, "_cycle_filter") as cycle:
+            app._handle_controller_action(ACTION_SCAN)
+            app._handle_controller_action(ACTION_NEXT_TAB)
+            scan.assert_not_called()
+            cycle.assert_not_called()
+        assert received == [ACTION_SELECT, ACTION_SCAN, ACTION_NEXT_TAB]
     finally:
         app.pop_modal_controller_handler(broken)
+
+
+def test_only_the_top_handler_gets_a_press(app):
+    lower, upper = [], []
+    app.push_modal_controller_handler(lower.append)
+    app.push_modal_controller_handler(upper.append)
+    with patch.object(app, "_handle_library_action") as library:
+        app._handle_controller_action(ACTION_DOWN)
+        assert (lower, upper) == ([], [ACTION_DOWN])
+        app.pop_modal_controller_handler(upper.append)  # a bound method equals itself, not is itself
+        app._handle_controller_action(ACTION_DOWN)
+        assert (lower, upper) == ([ACTION_DOWN], [ACTION_DOWN])
+        library.assert_not_called()
+        app.pop_modal_controller_handler(lower.append)
+        app._handle_controller_action(ACTION_DOWN)
+        library.assert_called_once_with(ACTION_DOWN)
 
 
 # ------------------------------------------------------------- native dialog guard

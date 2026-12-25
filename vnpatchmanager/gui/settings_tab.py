@@ -32,6 +32,18 @@ SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
 
+def show_folder_error(app: Any, text: str) -> None:
+    """What is wrong with the patch folder, right below its field."""
+    label = getattr(app, "lbl_folder_error", None)
+    if label is None:
+        return
+    label.configure(text=text)
+    if text:
+        label.grid()
+    else:
+        label.grid_remove()
+
+
 class SettingsTabMixin(MixinHost):
     """Settings form, storage configuration, and persistence."""
 
@@ -162,6 +174,13 @@ class SettingsTabMixin(MixinHost):
             command=self._browse_local_path,
         )
         self._btn_browse.grid(row=0, column=1)
+        self.lbl_folder_error = ctk.CTkLabel(
+            self.frame_local, text="", font=ctk.CTkFont(size=13), text_color=COLOR_STATUS_RED,
+            anchor="w", justify="left", wraplength=420,
+        )
+        self.lbl_folder_error.grid(row=4, column=0, sticky="ew", pady=(4, 0))
+        self.lbl_folder_error.grid_remove()
+        dialogs.wrap_to_parent(self.lbl_folder_error)
 
         self.frame_smb = ctk.CTkFrame(body, fg_color="transparent")
         self.frame_smb.grid(row=2, column=0, sticky="ew", padx=16, pady=(16, 0))
@@ -663,8 +682,8 @@ class SettingsTabMixin(MixinHost):
             self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
             dialogs.notify(self, "Settings", message, level="error")
         self.refresh_data()
-        if folder_problem and not self._settings_save_error:
+        problem = f"The patch folder does not exist: {local_path}" if folder_problem else ""
+        show_folder_error(self, problem)
+        if problem and not self._settings_save_error:
             # Saved as typed, but say why the scan will find nothing.
-            self.lbl_status.configure(
-                text=f"The patch folder does not exist: {local_path}", text_color=COLOR_STATUS_RED
-            )
+            self.lbl_status.configure(text=problem, text_color=COLOR_STATUS_RED)

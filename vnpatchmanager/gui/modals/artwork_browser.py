@@ -39,7 +39,7 @@ from ..constants import (
     COLOR_TEXT_MUTED,
 )
 
-from .. import dialogs
+from .. import closing, dialogs, jobs
 from ..theme import MIN_TOUCH_TARGET
 from .non_steam_modal import MODAL_FONT
 
@@ -577,12 +577,17 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
     def _show_not_applied(asset_type: str, otherwise: str):
         """Say why a picture did not reach Steam. VNPM may still have saved it for its own pages."""
+        closing.keep_open(app)
         problem = app.cover_manager.asset_problem(str(app_id), asset_type)
         if problem:
             _refresh_banners()
         lbl_modal_status.configure(text=f"❌ {problem or otherwise}", text_color="#ff4444")
 
     def _apply_selected_asset(asset_url: str, asset_type: str):
+        if jobs.closing(app):
+            lbl_modal_status.configure(text=jobs.CLOSING_MESSAGE, text_color="#fbbf24")
+            return
+        done = closing.start_side_job(app, f"Applying {asset_type} artwork for {game_name}…")
         lbl_modal_status.configure(text=f"Downloading and applying {asset_type}...", text_color="#fbbf24")
 
         def _apply_thread():
@@ -610,9 +615,12 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             except Exception as e:
                 err_msg = str(e)
                 logger.error(f"Error applying asset: {err_msg}", exc_info=True)
+                app.run_on_main_thread(lambda: closing.keep_open(app))
                 app.run_on_main_thread(
                     lambda err=err_msg: lbl_modal_status.configure(text=f"Error: {err}", text_color="#ff4444")
                 )
+            finally:
+                done()
 
         threading.Thread(target=_apply_thread, daemon=True).start()
 

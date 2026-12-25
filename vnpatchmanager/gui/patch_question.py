@@ -11,7 +11,7 @@ from typing import Any, Container, List, Optional, Tuple
 from ..archive_types import later_volume
 from ..scan_status import ScanStatus
 from ..types import PatchQuestion
-from . import dialogs
+from . import closing, dialogs
 from .action_state import SCAN_BUSY_MESSAGE, game_action_blocked, show_busy
 from .theme import COLOR_STATUS_PATCHED, COLOR_STATUS_READY
 
@@ -64,14 +64,19 @@ def scan_note(repo: Any, games: Optional[Container[str]] = None) -> str:
         return status.warnings[0] + (f" ({more} more in the log.)" if more else "")
     if status.message:
         return status.message
-    open_questions = sum(
-        question["answer"] is None
-        and (games is None or any(candidate["app_id"] in games for candidate in question["candidates"]))
+    open_questions = [
+        question
         for question in repo.questions
-    )
+        if question["answer"] is None
+        and (games is None or any(candidate["app_id"] in games for candidate in question["candidates"]))
+    ]
     if open_questions:
-        which = "1 patch fits" if open_questions == 1 else f"{open_questions} patches fit"
-        return f"{which} more than one game. Open the game to choose."
+        count = len(open_questions)
+        which = "1 patch" if count == 1 else f"{count} patches"
+        if any(len(question["candidates"]) == 1 for question in open_questions):
+            # A piece of a split archive, or a part number that the title does not have.
+            return f"{which} may be for a game in your list. Open the game to answer."
+        return f"{which} {'fits' if count == 1 else 'fit'} more than one game. Open the game to choose."
     return ""
 
 
@@ -104,6 +109,7 @@ def _store(app: Any, question: PatchQuestion, choice: Optional[str]) -> None:
         show_busy(app, SCAN_BUSY_MESSAGE)
         return
     games = app._all_supported_games
+    done = closing.start_side_job(app, f"Saving your choice for {question['name']}…")
     asked = {candidate["app_id"] for candidate in question["candidates"]}
 
     def _worker() -> None:
@@ -117,15 +123,17 @@ def _store(app: Any, question: PatchQuestion, choice: Optional[str]) -> None:
 
             def _show() -> None:
                 app._pending_success_message = (message, COLOR_STATUS_PATCHED if saved else COLOR_STATUS_READY)
-                app._apply_status_refresh(games, updated)
+                app._apply_status_refresh(games, updated, generation)
 
             app.run_on_main_thread(_show)
         except Exception as exc:
             logger.warning("The answer for the patch %s was not used: %s", question["name"], exc)
             text = str(exc)
+            app.run_on_main_thread(lambda: closing.keep_open(app))
             app.run_on_main_thread(lambda: show_busy(app, text))
         finally:
-            app.run_on_main_thread(app._scan_worker_done)
+            app.run_on_main_thread(lambda: app._scan_worker_done(generation))
+            done()
 
-    app._scan_running = True
+    generation = app._begin_scan()
     threading.Thread(target=_worker, name="VNPMPatchChoice", daemon=True).start()

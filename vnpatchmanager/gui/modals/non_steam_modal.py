@@ -26,7 +26,7 @@ from ..constants import (
     COLOR_TEXT_WHITE,
     COLOR_TEXT_MUTED,
 )
-from .. import dialogs
+from .. import closing, dialogs, jobs
 from ..steam_gate import finish_steam_change, gate_steam_write, queued_message, write_in_order
 from ..theme import COLOR_STATUS_PATCHED, MIN_TOUCH_TARGET
 
@@ -211,7 +211,7 @@ def show_add_non_steam_modal(app: Any):
             lbl_matched_meta.configure(text=f"❌ Error: Path does not exist:\n{path_str}", text_color="#f87171")
             return
 
-        if getattr(app, "_mutation_in_flight", False) or getattr(app, "_rescan_pending", False):
+        if jobs.busy(app) or jobs.closing(app) or getattr(app, "_rescan_pending", False):
             lbl_matched_meta.configure(
                 text="Another change is still running. Try again when it has finished.", text_color="#f87171"
             )
@@ -301,9 +301,10 @@ def show_add_non_steam_modal(app: Any):
                     if success:
                         _close_add_modal()
                         # Game actions wait for the rescan that shows the new shortcut.
-                        app._rescan_pending = True
+                        jobs.expect_rescan(app, (f"✅ {msg}", COLOR_STATUS_PATCHED))
                         app.refresh_data()
                     else:
+                        closing.keep_open(app)
                         lbl_matched_meta.configure(text=f"❌ Registration Failed: {msg}", text_color="#f87171")
                     finish_steam_change(app)
                 app.run_on_main_thread(_done)
@@ -311,6 +312,7 @@ def show_add_non_steam_modal(app: Any):
                 logger.error(f"Error registering non-steam game: {e}", exc_info=True)
 
                 def _failed(err=e):
+                    closing.keep_open(app)
                     lbl_matched_meta.configure(text=f"❌ Registration Failed: {err}", text_color="#f87171")
                     finish_steam_change(app)
                 app.run_on_main_thread(_failed)
@@ -319,7 +321,7 @@ def show_add_non_steam_modal(app: Any):
             if not modal.winfo_exists():
                 # Closed while VNPM waited for Steam to exit: nothing is added.
                 return
-            if getattr(app, "_mutation_in_flight", False) or getattr(app, "_rescan_pending", False):
+            if jobs.busy(app) or getattr(app, "_rescan_pending", False):
                 lbl_matched_meta.configure(
                     text="Another change is still running. Try again when it has finished.", text_color="#f87171"
                 )
@@ -327,6 +329,7 @@ def show_add_non_steam_modal(app: Any):
             lbl_matched_meta.configure(text="Registering shortcut and deploying artwork...", text_color="#60a5fa")
             modal.update_idletasks()
             # Through the app's mutation guard: one Steam write at a time, a second click is ignored.
+            app._job_text = f"Adding '{title_str}' to Steam…"
             app._start_mutation(_worker)
 
         def _queued(entry):

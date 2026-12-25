@@ -89,10 +89,7 @@ _BUTTON_COLORS = {
 
 
 def dialog_card(parent: Any, title: str, body: str, *, level: str = "info", wraplength: int = 440) -> Tuple[Any, Any, Any]:
-    """Card frame with a title and body. Returns (card, content frame, button row).
-
-    Also used by the game page's own confirm, so every dialog looks the same.
-    """
+    """Card frame with a title and body. Returns (card, content frame, button row)."""
     card = ctk.CTkFrame(parent, fg_color=COLOR_ELEVATION_1, border_color=COLOR_BORDER_1, border_width=1, corner_radius=12)
     ctk.CTkLabel(
         card,
@@ -706,10 +703,10 @@ class PathPicker(OverlayDialog):
             add("Use this folder", self.use_folder, STYLE_PRIMARY)
         if self.allow_system:
             if self.mode == PICK_FOLDER_OR_FILE:
-                add("System folder picker…", lambda: self.system_pick(PICK_FOLDER))
-                add("System file picker…", lambda: self.system_pick(PICK_FILE))
+                add("System folder picker…", lambda: self.open_system_picker(PICK_FOLDER))
+                add("System file picker…", lambda: self.open_system_picker(PICK_FILE))
             else:
-                add("System picker…", lambda: self.system_pick(self.mode))
+                add("System picker…", lambda: self.open_system_picker(self.mode))
         add("Cancel", self.cancel)
 
     def entries(self) -> List[Tuple[str, str, Optional[Path]]]:
@@ -764,6 +761,26 @@ class PathPicker(OverlayDialog):
         if self.patterns:
             return [("Matching files", " ".join(self.patterns)), ("All files", "*")]
         return [("All files", "*")]
+
+    def open_system_picker(self, kind: str) -> None:
+        """Open the native picker once the press that asked for it is handled.
+
+        A pad press is handled by the reader of the window's queue. The picker blocks
+        its caller, so the presses made meanwhile would wait there and act afterwards.
+        """
+        if native_dialog_active(self.app):
+            return
+        opening = native_dialog(self.app)
+        opening.__enter__()  # from now on presses are dropped
+
+        def _open() -> None:
+            try:
+                if not self.closed:
+                    self.system_pick(kind)
+            finally:
+                opening.__exit__(None, None, None)
+
+        self.app.after(1, _open)
 
     def system_pick(self, kind: str) -> None:
         """Native picker (Desktop Mode only). Cancelling it returns here."""

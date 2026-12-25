@@ -160,7 +160,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 
 ### Steam changes
 
-- A change queued while Steam runs (Game Mode) is applied once Steam is closed: by the daemon, which looks every 30 seconds, or by the window when it starts. It waits for the Steam account that was in use when you made it, except for switching LunaTranslator off or removing it, which covers every account.
+- A change queued while Steam runs (Game Mode) is applied once Steam is closed: by the daemon, which looks every 30 seconds, or by the window when it starts. An open window notices within half a minute what the daemon applied. It waits for the Steam account that was in use when you made it, except for switching LunaTranslator off or removing it, which covers every account.
 - It stays queued until it worked. If it fails for good, it is dropped and the window says why the next time it is open; do the action again from VNPM.
 - VNPM checks that Steam is closed and that the file has not changed right before it replaces a Steam file. If Steam starts in the instant after that check, a change can still be lost.
 - A Steam file that VNPM could not write back without losing something (text that is not UTF-8, the same entry twice) is left alone, and the message says so.
@@ -214,11 +214,17 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 ### Desktop window and Steam Deck
 
 - The GUI queue polls every 50 ms. A 500 ms poll broke GUI tests timed at 100 ms.
-- The game-page confirm covers only the page. In the wide desktop layout the header and library can still be clicked with the mouse.
+- Closing the window while a job runs asks first: "Keep open" or "Close when finished". The window then closes by itself, unless the job failed or VNPM has a question or a note for you. There is no button that cuts a job off. SIGTERM, SIGINT (Ctrl-C) and SIGHUP also wait for the job. While VNPM waits, a second SIGTERM or SIGINT ends it at once, if it comes at least a second after the first: a logout sends several signals together. SIGHUP never ends it at once.
+- "Launch with LunaTranslator" does not count as a job: the window can be closed while the game runs.
+- Closing the window while a change waits for Steam to exit names that change. Closing then drops it.
+- A question on the game page ("Apply patch", "Restore backup" and so on) covers the whole window until you answer it.
 - The folder picker shows at most 400 entries, has no type-to-filter and offers no other mounts such as `/mnt` as roots (see Roadmap below).
 - The Luna launch is blocked while VNPM waits for Steam. With a link overlay open, the Luna project link and Get key are not reachable from the pad; B or A closes the overlay first.
 - The Game Mode link QR uses a fixed mask (valid, no penalty scoring) and holds links up to about 270 bytes. The overlay still shows the address if a link is too long.
 - The artwork browser starts its fetch from the tab or toggle, not on open.
+- With the game page open beside the library, Right at the end of a row or B moves the pad back to the page. Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
+- The button hints show in Game Mode, and otherwise while a pad is connected.
+- The meaning of a pad's buttons is read from the kernel. X and Y go by the letter on the pad, but by the place of the button on Sony and Nintendo pads: the left one is X. A pad that the kernel does not describe as a gamepad gets the numbers of an Xbox pad.
 - Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists only, and the icon grid stays at 4 columns at any width.
 - Still on the Tk thread: image decode and resize, `get_steam_root` and `is_steam_running` in the Luna switch and the Steam-write gate, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
 - A hero/header marker means a new SteamGridDB key or new Steam art is picked up only after 7 days, or when the marker is deleted. The game page's own Steam hero search still runs.
@@ -232,6 +238,10 @@ Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, susp
 - Detecting that the game exited so Luna can be closed automatically (and a better game-exit signal under real Proton).
 - How Steam fills `loginusers.vdf` `MostRecent` and `Timestamp`, and whether its modified time changes on each login (the Steam root and active-account choice depend on it).
 - In Game Mode, X opens the game page with its confirm.
+- What "Exit game" in the Steam menu sends to VNPM while a job runs, and how long Steam waits before it ends the program.
+- X, Y, the triggers and the D-pad on PlayStation, Nintendo and Bluetooth pads, and on the Deck's own controls without Steam Input.
+- The on-screen keyboard: it closes when the pad leaves the search box, and stays closed after the Steam menu was open.
+- The button hints when a pad is plugged in or its Bluetooth connection drops.
 
 ---
 
@@ -274,6 +284,7 @@ The full contract is in [docs/IPC.md](docs/IPC.md). The Quick Access plugin that
 Visual-Novel-Patch-Manager/
 ├── vnpatchmanager/           # Core application package
 │   ├── gui/                  # CustomTkinter window, gamepad navigation, modals
+│   ├── controller_manager.py # Gamepad listener and button layouts
 │   ├── cli.py                # vnpm entry: GUI, --list, --daemon, VNDB, licenses
 │   ├── ipc_service.py        # JSON-RPC daemon and job queue
 │   ├── patch_execution.py    # Staging apply, confinement, Proton, Steam verify

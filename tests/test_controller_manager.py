@@ -26,8 +26,15 @@ def test_controller_manager_lifecycle():
         mgr = GamepadControllerManager()
         mgr.start()
         assert mgr._running is True
+        listener = mgr._thread
+        assert listener.is_alive()
+        mgr.start()
+        assert mgr._thread is listener  # one listener, however often it is started
         mgr.stop()
         assert mgr._running is False
+        listener.join(5)
+        assert not listener.is_alive()
+        assert mgr._wake_r is None and mgr._wake_w is None
 
 
 def test_handle_raw_event_buttons():
@@ -122,12 +129,12 @@ def test_axis_hold_repeat_timing():
     assert emitted == [ACTION_DOWN]
 
     # Advance time slightly before repeat delay -> should not repeat
-    with patch("time.time", return_value=mgr._last_repeat + 0.1):
+    with patch("time.monotonic", return_value=mgr._last_repeat + 0.1):
         mgr._process_repeat()
         assert len(emitted) == 1
 
     # Advance time past repeat delay -> should emit second repeat
-    with patch("time.time", return_value=mgr._last_repeat + 0.35):
+    with patch("time.monotonic", return_value=mgr._last_repeat + 0.35):
         mgr._process_repeat()
         assert len(emitted) == 2
         assert emitted[-1] == ACTION_DOWN
@@ -263,6 +270,14 @@ def test_digital_dpad_buttons():
     # Release D-Pad button clears held direction
     mgr._handle_raw_event(0, JS_EVENT_BUTTON, 16)
     assert mgr._held_direction is None
+    # Each press acted once, and a release does nothing.
+    assert emitted == [ACTION_UP, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT]
+    # Numbers 13 and 14 are the D-pad of other drivers.
+    for number, action in ((13, ACTION_UP), (14, ACTION_DOWN)):
+        mgr._handle_raw_event(1, JS_EVENT_BUTTON, number)
+        assert emitted[-1] == action and mgr._held_direction == action
+        mgr._handle_raw_event(0, JS_EVENT_BUTTON, number)
+        assert mgr._held_direction is None
 
 
 def test_cross_device_debouncing():
@@ -282,7 +297,7 @@ def test_cross_device_debouncing():
     assert emitted == [ACTION_SELECT, ACTION_BACK]
 
     # Same action after debounce delay -> permitted
-    with patch("time.time", return_value=time.time() + 0.1):
+    with patch("time.monotonic", return_value=time.monotonic() + 0.1):
         mgr._emit(ACTION_BACK, "/dev/input/js0")
         assert emitted == [ACTION_SELECT, ACTION_BACK, ACTION_BACK]
 

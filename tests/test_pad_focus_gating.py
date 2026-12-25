@@ -157,7 +157,7 @@ def test_inactive_listener_emits_nothing_and_holds_nothing():
     # Back in focus, nothing held from before is replayed.
     mgr.set_active(True)
     assert mgr._held_direction is None
-    with patch("time.time", return_value=time.time() + 5):
+    with patch("time.monotonic", return_value=time.monotonic() + 5):
         mgr._process_repeat()
     assert emitted == []
 
@@ -179,7 +179,7 @@ def test_disconnect_clears_held_direction_and_axis_state():
     assert ("js0", 1) not in mgr._axis_values
     assert mgr._axis_values == {("js1", 0): 5}
     emitted.clear()
-    with patch("time.time", return_value=time.time() + REPEAT_DELAY + 1):
+    with patch("time.monotonic", return_value=time.monotonic() + REPEAT_DELAY + 1):
         mgr._process_repeat()
     assert emitted == []
 

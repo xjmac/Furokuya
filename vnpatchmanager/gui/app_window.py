@@ -37,6 +37,7 @@ from ..controller_manager import (
 from ..cover_art_manager import DOWNLOAD_POOL_SIZE, CoverArtManager
 from ..ipc_service import BUILD_MISMATCH_ERROR_CODE, VNPMService
 from ..non_steam_manager import NonSteamManager
+from ..scan_status import ScanStatus
 from ..steamgriddb_client import SteamGridDBClient
 from ..steamos_helper import SteamOSHelper
 from ..version import APP_NAME
@@ -55,11 +56,12 @@ from .constants import (
     COMPACT_GEOMETRY,
     DEFAULT_GEOMETRY,
 )
-from . import dialogs, patch_question
+from . import closing, dialogs, jobs, outside_changes, patch_question
 from .action_state import (
     BUSY_MESSAGE,
+    LAUNCHING_MESSAGE,
     RESCAN_BUSY_MESSAGE,
-    WAITING_FOR_STEAM_MESSAGE,
+    SCAN_QUEUED_MESSAGE,
     game_action_blocked,
     show_busy,
     steam_validate_started,
@@ -80,7 +82,7 @@ from .games_tab import GamesTabMixin
 from .modals.artwork_browser import show_artwork_browser_modal
 from .modals.non_steam_modal import show_add_non_steam_modal
 from .navigation import NavigationMixin
-from .settings_tab import SettingsTabMixin
+from .settings_tab import SettingsTabMixin, show_folder_error
 from .status import status_color, status_word
 from .steam_gate import (
     finish_steam_change,
@@ -89,11 +91,15 @@ from .steam_gate import (
     queued_message,
     rescan_if_applied,
     show_steam_failures,
-    steam_wait_active,
     write_in_order,
 )
 
 logger = logging.getLogger(__name__)
+
+# From this window width on, the game page and Settings sit beside the library.
+WIDE_LAYOUT_MIN = 1100
+DETAIL_WIDTH = 420
+SETTINGS_WIDTH = 480
 
 CONFIG_NOT_SAVED_NOTE = " VNPM's settings could not be saved; see ~/.local/share/vnpm/vnpm.log."
 
@@ -126,6 +132,7 @@ class VNPatchManagerApp(
         super().__init__(className="VNPatchManager")
 
         self.title(f"{APP_NAME} - Steam Deck & Linux Native")
+        self.protocol("WM_DELETE_WINDOW", lambda: closing.request_close(self))
         self._setup_window_icon()
 
         # Screen-aware responsive geometry (optimized for Steam Deck 1280x800 and handhelds)
@@ -158,10 +165,20 @@ class VNPatchManagerApp(
         self.config_manager = ConfigManager()
         self.service = VNPMService(config_manager=self.config_manager)
         self._mutation_in_flight = False
+        self._job: Optional[jobs.Job] = None
+        self._job_text = ""
+        self._luna_launching = False
+        self._close_requested = False
+        self._destroyed = False
         # Set after a game action succeeds until the rescan that follows it lands,
         # so the old page cannot start a second action on stale state.
         self._rescan_pending = False
         self._scan_running = False
+        # Every scan or status refresh gets a number. One that began before the
+        # last change (below the floor) neither unblocks actions nor ends its message.
+        self._scan_generation = 0
+        self._rescan_floor = 0
+        self._cover_cancel: Optional[threading.Event] = None
         self._action_app_id: Optional[str] = None
         self._scan_requested = False
         self._scan_requested_manual = False
@@ -181,6 +198,7 @@ class VNPatchManagerApp(
         )
 
         # UI State Variables
+        self._status_stamps: Dict[str, outside_changes.Stamp] = {}
         self._all_supported_games: Dict[str, LibraryGame] = {}
         self._banner_widgets: Dict[str, list] = {}
         self.search_var = ctk.StringVar(value="")
@@ -210,7 +228,8 @@ class VNPatchManagerApp(
         self._selected_app_id: Optional[str] = None
         self._selected_game: Optional[LibraryGame] = None
         self._selected_status: Optional[LibraryStatusInfo] = None
-        self._library_scroll = (0.0, 1.0)
+        self._library_scroll: Optional[Tuple[float, float]] = None
+        self._scroll_to_focus = False
         self._empty_folder = False
         self._last_full = None
         self._search_frame = None
@@ -241,7 +260,8 @@ class VNPatchManagerApp(
         # while a VNPM window has focus (_handle_pad_action).
         try:
             self.controller_manager = GamepadControllerManager(
-                action_callback=lambda act: self.run_on_main_thread(self._handle_pad_action, act)
+                action_callback=lambda act: self.run_on_main_thread(self._handle_pad_action, act),
+                connection_callback=lambda _connected: self.run_on_main_thread(self._sync_hint_bar),
             )
             self.controller_manager.start()
         except Exception as e:
@@ -254,6 +274,7 @@ class VNPatchManagerApp(
         # Match the pads to the real focus once the window has had its chance to get it.
         self.after(900, self._schedule_pad_focus_sync)
         self.after(800, self._apply_pending_steam_changes)
+        outside_changes.start(self)
         if getattr(self.config_manager, "load_warning", None):
             self.after(300, self._show_config_load_warning)
 
@@ -273,6 +294,9 @@ class VNPatchManagerApp(
         else:
             self.config_manager.load_warning = None
         self.config_banner.grid_remove()
+        if self._focused_zone == "NOTICE":
+            self._focused_zone = "LIBRARY"
+            self._apply_focus_visuals()
 
     def _setup_window_icon(self):
         """Sets high-resolution window titlebar and taskbar icon for Linux/Steam Deck."""
@@ -331,6 +355,9 @@ class VNPatchManagerApp(
         )
         self.entry_search.grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=4)
         self.entry_search.bind("<FocusIn>", self._on_search_focused)
+        self.entry_search.bind("<FocusOut>", self._on_search_unfocused)
+        # A tap opens the keyboard also when the box has the focus already.
+        self.entry_search.bind("<Button-1>", self._on_search_focused)
 
         actions = ctk.CTkFrame(self.header, fg_color="transparent")
         actions.grid(row=0, column=2, sticky="e", padx=(12, 0))
@@ -388,8 +415,10 @@ class VNPatchManagerApp(
 
         self.library_host = ctk.CTkFrame(self.body, fg_color=COLOR_BG_BLACK, corner_radius=0)
         self.library_host.grid(row=0, column=0, sticky="nsew")
-        self.detail_host = ctk.CTkFrame(self.body, fg_color=COLOR_ELEVATION_1, corner_radius=0, width=420)
-        self.settings_host = ctk.CTkFrame(self, fg_color=COLOR_ELEVATION_1, corner_radius=0)
+        self.detail_host = ctk.CTkFrame(self.body, fg_color=COLOR_ELEVATION_1, corner_radius=0, width=DETAIL_WIDTH)
+        self.settings_host = ctk.CTkFrame(self, fg_color=COLOR_ELEVATION_1, corner_radius=0, width=SETTINGS_WIDTH)
+        # Beside the library they keep that width instead of shrinking to what is in them (Settings: _sync_layout).
+        self.detail_host.pack_propagate(False)
 
         self.status_row = ctk.CTkFrame(self, fg_color="transparent")
         self.status_row.grid(row=3, column=0, sticky="ew", padx=16, pady=(4, 0))
@@ -413,8 +442,13 @@ class VNPatchManagerApp(
             justify="left",
         )
         self.lbl_config_warning.grid(row=0, column=0, sticky="w", padx=10, pady=6)
+        dialogs.wrap_to_parent(self.lbl_config_warning, padding=140)  # "Dismiss" and the gaps
         self.btn_dismiss_config_warning = ctk.CTkButton(
-            self.config_banner, text="Dismiss", width=80, height=32, command=self._dismiss_config_warning
+            self.config_banner,
+            text="Dismiss",
+            width=100,
+            height=MIN_TOUCH_TARGET,
+            command=self._dismiss_config_warning,
         )
         self.btn_dismiss_config_warning.grid(row=0, column=1, padx=(0, 8), pady=6)
 
@@ -448,13 +482,20 @@ class VNPatchManagerApp(
                 width = self.winfo_screenwidth()
             except Exception:
                 width = 1280
-        return width < 1100
+        return width / self.body._get_widget_scaling() < WIDE_LAYOUT_MIN
 
     def _should_show_hints(self) -> bool:
         if SteamOSHelper.is_game_mode():
             return True
         manager = getattr(self, "controller_manager", None)
-        return bool(manager and manager.has_device())
+        return bool(manager and manager.pad_connected)
+
+    def _sync_hint_bar(self):
+        """Show the button hints while there is a pad to use them with."""
+        if self._should_show_hints():
+            self.hint_bar.grid()
+        else:
+            self.hint_bar.grid_remove()
 
     def _on_root_configure(self, event):
         if event.widget is not self:
@@ -489,29 +530,28 @@ class VNPatchManagerApp(
                 self.detail_host.grid(row=0, column=0, columnspan=2, sticky="nsew")
             else:
                 self.library_host.grid(row=0, column=0, sticky="nsew")
-                self.detail_host.grid(row=0, column=1, sticky="nsew")
-                self.detail_host.configure(width=420)
+                self.detail_host.grid(row=0, column=1, columnspan=1, sticky="nsew")
         else:
             self.detail_host.grid_remove()
             self.library_host.grid(row=0, column=0, sticky="nsew")
         if show_settings:
             if full:
-                self.settings_host.place(in_=self, relx=0, rely=0, relwidth=1, relheight=1)
-            else:
-                # CTk widgets take their width from configure, not from place;
-                # forget first so a relwidth left from the full layout is dropped.
+                # Everything but the status line and the hints.
                 self.settings_host.place_forget()
-                self.settings_host.configure(width=480)
+                self.settings_host.grid(row=0, column=0, rowspan=3, sticky="nsew")
+            else:
+                self.settings_host.grid_forget()
                 self.settings_host.place(in_=self.body, relx=1, rely=0, anchor="ne", relheight=1)
+            # Tk forgets this for a frame that was itself in a grid. Setting the width asks for it again.
+            self.settings_host.grid_propagate(False)
+            self.settings_host.configure(width=SETTINGS_WIDTH)
             self.settings_host.lift()
         else:
             self.settings_host.place_forget()
+            self.settings_host.grid_forget()
         # An open dialog stays above the Settings panel lifted just now.
         dialogs.raise_open(self)
-        if self._should_show_hints():
-            self.hint_bar.grid()
-        else:
-            self.hint_bar.grid_remove()
+        self._sync_hint_bar()
         self._apply_header_compact()
 
     def _folder_missing(self) -> bool:
@@ -521,10 +561,11 @@ class VNPatchManagerApp(
         return not str(config.get("local_path", "")).strip()
 
     def _open_game_page(self, app_id: str, game_data: LibraryGame, status_info: LibraryStatusInfo):
-        if self._use_full_page():
-            canvas = getattr(self.scrollable_games, "_parent_canvas", None)
-            if canvas:
-                self._library_scroll = canvas.yview()
+        # Only a page that replaces the library must bring its place in the list back.
+        canvas = getattr(self.scrollable_games, "_parent_canvas", None)
+        self._library_scroll = canvas.yview() if canvas and self._use_full_page() else None
+        # Back leads to this card, also when it was opened with the mouse.
+        self._focus_card_of(str(app_id))
         self._selected_app_id = str(app_id)
         self._selected_game = game_data
         self._selected_status = status_info
@@ -557,8 +598,24 @@ class VNPatchManagerApp(
         self._game_page = page
 
     def _remount_game_page(self):
-        if self._selected_app_id and self._selected_game is not None:
+        """Build the open page again. While it asks something, that waits for the answer."""
+        page = self._game_page
+        if page is not None and page.confirming:
+            page.refresh_due = True
+        elif self._selected_app_id and self._selected_game is not None:
+            place = page.focus_place() if page is not None else ([], 0)
             self._mount_game_page()
+            if self._game_page is not None:
+                self._game_page.restore_focus(place)
+
+    def _game_page_answered(self, page: GamePage) -> None:
+        """The question of ``page`` was answered: now do what had to wait for it."""
+        if self._game_page is not page:
+            return
+        if page.game_gone:
+            self._close_game_page()
+        else:
+            self._remount_game_page()
 
     def _close_game_page(self):
         if self._game_page is not None:
@@ -566,8 +623,9 @@ class VNPatchManagerApp(
             self._game_page = None
             page.destroy()
         self._selected_app_id = None
-        self._focused_zone = "LIBRARY"
-        self._focus_band = "cards"
+        if not self._settings_open:
+            self._focused_zone = "LIBRARY"
+            self._focus_band = "cards"
         self._sync_layout()
         canvas = getattr(self.scrollable_games, "_parent_canvas", None)
         if canvas and self._library_scroll:
@@ -581,6 +639,10 @@ class VNPatchManagerApp(
         self._settings_open = True
         self._settings_index = 0
         self._focused_zone = "SETTINGS"
+        status = getattr(self.repo, "scan_status", None)
+        local = self.config_manager.config.get("mode", "local") != "smb"
+        failed = status.message if local and isinstance(status, ScanStatus) and status.failed else ""
+        show_folder_error(self, failed)
         if hasattr(self, "_refresh_luna_settings"):
             self._refresh_luna_settings()
         self._sync_layout()
@@ -609,15 +671,23 @@ class VNPatchManagerApp(
                 hints = "A  Settings     B  Back"
             else:
                 hints = "A  Select     B  Back"
+        elif active_zone == "NOTICE":
+            hints = "A  Dismiss     B  Back"
+        elif self._empty_folder:
+            hints = "A  Choose folder     Start  Scan"
         else:
             hints = (
                 "A  View     X  Apply     Y  Search     L1/R1  Filter     "
                 "R-stick/L2/R2  Scroll     Start  Scan"
             )
+            if self._game_page is not None:
+                hints = "B  Game page     " + hints
         self.lbl_prompt_hints.configure(text=hints)
 
     def destroy(self):
-        """Cleanly stops background controller listener before closing."""
+        """Tear the window down at once. The user's ways to close it go through ``closing.request_close``."""
+        self._destroyed = True
+        self._stop_cover_prefetch()
         try:
             job = getattr(self, "_pad_focus_job", None)
             if job is not None:
@@ -676,18 +746,21 @@ class VNPatchManagerApp(
             while not self._gui_queue.empty():
                 pending.append(self._gui_queue.get_nowait())
             for func, args, kwargs in self._coalesce_pad_moves(pending):
+                if self._destroyed:
+                    return  # a planned close was carried out
                 try:
                     func(*args, **kwargs)
                 except Exception as e:
                     logger.error(f"Error executing GUI action on main thread: {e}", exc_info=True)
         finally:
-            try:
+            if not self._destroyed:
                 self.after(50, self._process_gui_queue)
-            except Exception:
-                pass
 
     def manual_scan(self):
         """Scan started by the owner (Scan button or pad): retry an offline share or VNDB at once."""
+        if jobs.closing(self):
+            show_busy(self, jobs.CLOSING_MESSAGE)
+            return
         self.refresh_data(manual=True)
 
     def refresh_data(self, manual: bool = False):
@@ -701,21 +774,25 @@ class VNPatchManagerApp(
             self._scan_requested = True
             if manual:
                 self._scan_requested_manual = True
+                show_busy(self, SCAN_QUEUED_MESSAGE)
             return
+        self._stop_cover_prefetch()
         if self._folder_missing():
             self._show_empty_folder()
-            self._stop_progress()
+            self._stop_progress(scan=True)
             self._sync_layout()
             self._rescan_finished(refreshed=False)
             return
         self._hide_empty_folder()
         self._sync_layout()
-        self.lbl_status.configure(text="Scanning Steam library & patch repository...", text_color="gray")
+        jobs.library_status(self, "Scanning Steam library & patch repository...", "gray")
+        generation = self._begin_scan()
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
 
         def _worker():
             try:
+                outside_changes.note_waiting(self)
                 # 1. Scan Installed & Owned Steam Games
                 installed_games = self.steam_scanner.get_installed_games()
                 owned_games = self.steam_scanner.get_owned_games()
@@ -759,30 +836,43 @@ class VNPatchManagerApp(
                 # 4. Same short list as VNPMService.scan_games.
                 supported = self._build_supported_games(all_games)
 
-                # Show the final library now; cover downloads below fill in
-                # the art card by card instead of delaying the list.
-                self.run_on_main_thread(lambda: self._show_scan_result(supported))
-
-                # Pre-fetch cover arts (skipped while the network is known to be down)
-                self._prefetch_covers(supported)
+                self.run_on_main_thread(lambda: self._show_scan_result(supported, generation))
+                # The scan is over; missing art fills in card by card.
+                self.run_on_main_thread(lambda: self._start_cover_prefetch(supported))
 
             except Exception as e:
                 err_msg = str(e)
                 logger.error(f"Error during refresh: {err_msg}", exc_info=True)
                 self.run_on_main_thread(self._clear_checking)
-                self.run_on_main_thread(lambda: self._rescan_finished(refreshed=False, show_message=False))
-                self.run_on_main_thread(
-                    lambda err=err_msg: self.lbl_status.configure(text=f"Error: {err}", text_color=COLOR_STATUS_RED)
-                )
+                self.run_on_main_thread(lambda: self._rescan_finished(False, show_message=False, generation=generation))
+                self.run_on_main_thread(lambda: jobs.library_status(self, f"Error: {err_msg}", COLOR_STATUS_RED))
             finally:
-                self.run_on_main_thread(self._stop_progress)
-                self.run_on_main_thread(self._scan_worker_done)
+                self.run_on_main_thread(lambda: self._scan_worker_done(generation))
 
-        self._scan_running = True
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _prefetch_covers(self, supported: Dict[str, LibraryGame]) -> None:
+    def _begin_scan(self) -> int:
+        """Main thread: a scan or status refresh starts now. Returns its number."""
+        self._scan_running = True
+        self._scan_generation += 1
+        return self._scan_generation
+
+    def _start_cover_prefetch(self, supported: Dict[str, LibraryGame]) -> None:
+        """Main thread: fetch missing art in the background, without holding up scans or game actions."""
+        self._stop_cover_prefetch()
+        cancel = self._cover_cancel = threading.Event()
+        threading.Thread(target=lambda: self._prefetch_covers(supported, cancel), daemon=True).start()
+
+    def _stop_cover_prefetch(self) -> None:
+        """Start no further download; one that is under way ends by itself."""
+        if self._cover_cancel is not None:
+            self._cover_cancel.set()
+
+    def _prefetch_covers(self, supported: Dict[str, LibraryGame], cancel: Optional[threading.Event] = None) -> None:
         """Download missing covers and heroes on a small pool (not one game at a time)."""
+
+        def _cancelled() -> bool:
+            return cancel is not None and cancel.is_set()
 
         def _fetch(item: Tuple[str, Any]) -> None:
             app_id, gdata = item
@@ -792,7 +882,7 @@ class VNPatchManagerApp(
                 is_new = self.cover_manager.download_cover(app_id, game_data=cast(dict, gdata))
                 if is_new:
                     self.run_on_main_thread(lambda aid=app_id: self._refresh_banner(aid))
-                if hasattr(self.cover_manager, "download_hero"):
+                if hasattr(self.cover_manager, "download_hero") and not _cancelled():
                     self.cover_manager.download_hero(app_id, game_data=cast(dict, gdata))
             except Exception as exc:
                 logger.warning("Cover prefetch failed for app %s: %s", app_id, exc, exc_info=True)
@@ -804,7 +894,7 @@ class VNPatchManagerApp(
             pending.put(item)
 
         def _drain() -> None:
-            while True:
+            while not _cancelled():
                 try:
                     item = pending.get_nowait()
                 except queue.Empty:
@@ -906,17 +996,15 @@ class VNPatchManagerApp(
         if self._all_supported_games:
             return
         self._populate_game_list(saved, final=False)
-        self.lbl_status.configure(
-            text="Showing the saved library while the patch share and VNDB are checked...", text_color="gray"
-        )
+        jobs.library_status(self, "Showing the saved library while the patch share and VNDB are checked...", "gray")
 
     def _is_offline(self) -> bool:
         return getattr(self.repo, "smb_offline", False) is True or self.vndb_scanner.is_offline() is True
 
-    def _show_scan_result(self, supported: Dict[str, LibraryGame]) -> None:
+    def _show_scan_result(self, supported: Dict[str, LibraryGame], generation: Optional[int] = None) -> None:
         """Main thread: show a finished scan. The result of an action matters more than the offline note."""
         has_message = self._pending_success_message is not None
-        self._populate_game_list(supported)
+        self._populate_game_list(supported, generation=generation)
         if not has_message:
             self._show_scan_note()
 
@@ -926,11 +1014,12 @@ class VNPatchManagerApp(
         if not text and self._is_offline():
             text = "Offline: showing saved data (patch share or VNDB not reachable)."
         if text:
-            self.lbl_status.configure(text=text, text_color=COLOR_STATUS_READY)
+            jobs.library_status(self, text, COLOR_STATUS_READY)
 
-    def _scan_worker_done(self) -> None:
+    def _scan_worker_done(self, generation: Optional[int] = None) -> None:
         """Main thread: the scan worker ended. Run one queued rescan, or unblock actions."""
         self._scan_running = False
+        self._stop_progress(scan=True)
         if self._scan_requested:
             self._scan_requested = False
             manual = self._scan_requested_manual
@@ -938,17 +1027,28 @@ class VNPatchManagerApp(
             self.refresh_data(manual=manual)
             return
         # Never leave game actions blocked if the scan result could not be shown.
-        self._rescan_pending = False
+        if not self._began_before_change(generation):
+            self._rescan_pending = False
 
-    def _stop_progress(self):
-        """Stops progress bar activity."""
+    def _began_before_change(self, generation: Optional[int]) -> bool:
+        """True for a scan that may have read the disk before the last change. The next one is on its way."""
+        return generation is not None and generation < self._rescan_floor
+
+    def _stop_progress(self, scan: bool = False):
+        """Stop the bar that jobs and scans share, unless the other one is still running."""
+        if jobs.busy(self) if scan else self._scan_running:
+            return
         self.progress_bar.stop()
         self.progress_bar.configure(mode="determinate")
         self.progress_bar.set(0)
 
     def _status_log(self, message: str) -> None:
         """Mirror an engine log line onto the footer from a worker thread."""
-        self.run_on_main_thread(lambda m=message: self.lbl_status.configure(text=m))
+
+        def _show() -> None:
+            self.lbl_status.configure(text=f"{jobs.CLOSING_MESSAGE} {message}" if jobs.closing(self) else message)
+
+        self.run_on_main_thread(_show)
 
     def _stdout_is_tty(self) -> bool:
         stdout = sys.stdout
@@ -981,11 +1081,18 @@ class VNPatchManagerApp(
         return f"{body}. See ~/.local/share/vnpm/vnpm.log."
 
     def _show_mutation_failure(self, title: str, detail: str) -> None:
+        """A failed patch or restore: a dialog, the footer, and the game's status as it is now.
+
+        It may have changed files before it failed, or been rolled back.
+        """
+        closing.keep_open(self)
         self._stop_progress()
-        self.lbl_status.configure(
-            text=self._mutation_failure_text(title, detail),
-            text_color=COLOR_STATUS_RED,
-        )
+        text = self._mutation_failure_text(title, detail)
+        self.lbl_status.configure(text=text, text_color=COLOR_STATUS_RED)
+        dialogs.notify(self, title, detail.strip() or text, level="error")
+        if self._all_supported_games:
+            jobs.expect_rescan(self, (text, COLOR_STATUS_RED))
+            self._refresh_after_action()
 
     def _mutation_succeeded(self, message: str, warning: bool = False, app_id: Optional[str] = None) -> None:
         """Show the result of a game action, then re-read its status and rebuild the open page.
@@ -996,10 +1103,11 @@ class VNPatchManagerApp(
         (see ``_refresh_after_action``), not a library scan.
         """
         self._stop_progress()
+        if warning:
+            closing.keep_open(self)
         color = COLOR_STATUS_READY if warning else COLOR_STATUS_PATCHED
         self.lbl_status.configure(text=message, text_color=color)
-        self._pending_success_message = (message, color)
-        self._rescan_pending = True
+        jobs.expect_rescan(self, (message, color))
         self._action_app_id = str(app_id or getattr(self, "_selected_app_id", None) or "") or None
         self.after(2000, self._refresh_after_action)
 
@@ -1019,92 +1127,124 @@ class VNPatchManagerApp(
         wanted = getattr(self, "_action_app_id", None)
         self._action_app_id = None
         targets = {str(key): key for key in games}
-        keys = [targets[wanted]] if wanted in targets else list(games)
+        self._refresh_status([targets[wanted]] if wanted in targets else list(games))
+
+    def _refresh_status(self, keys: List[str]) -> None:
+        """Main thread, with no scan running: read the status of these games again, and redraw."""
+        games = self._all_supported_games
 
         def _worker() -> None:
             try:
                 updated = {key: self._compute_status_info(str(key), games[key]) for key in keys}
-                self.run_on_main_thread(lambda: self._apply_status_refresh(games, updated))
+                self.run_on_main_thread(lambda: self._apply_status_refresh(games, updated, generation))
             except Exception:
                 logger.warning("Could not refresh the game status after an action", exc_info=True)
-                self.run_on_main_thread(lambda: self._rescan_finished(refreshed=False, show_message=False))
+                self.run_on_main_thread(lambda: self._rescan_finished(refreshed=False, generation=generation))
             finally:
-                self.run_on_main_thread(self._scan_worker_done)
+                self.run_on_main_thread(lambda: self._scan_worker_done(generation))
 
-        self._scan_running = True
+        generation = self._begin_scan()
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _apply_status_refresh(self, games: Dict[str, LibraryGame], updated: Dict[Any, Any]) -> None:
+    def _apply_status_refresh(
+        self, games: Dict[str, LibraryGame], updated: Dict[Any, Any], generation: Optional[int] = None
+    ) -> None:
         """Main thread: store the recomputed statuses and redraw."""
         if games is not self._all_supported_games:
             # A scan replaced the library meanwhile; it already has fresh status.
-            self._rescan_finished(refreshed=False, show_message=False)
+            self._rescan_finished(refreshed=False, generation=generation)
             return
         for key, info in updated.items():
             games[key]["status_info"] = info
-        self._populate_game_list(games)
+        self._populate_game_list(games, generation=generation)
 
-    def _rescan_finished(self, refreshed: bool = True, show_message: bool = True) -> None:
+    def _rescan_finished(
+        self, refreshed: bool = True, show_message: bool = True, generation: Optional[int] = None
+    ) -> None:
         """A library scan ended: unblock game actions and refresh the open page.
 
         With another scan already asked for, that one unblocks them and shows
-        the message: this one may have read the library before the change.
+        the message: this one may have read the library before the change. The
+        same goes for a scan that began before the change (its ``generation``).
         """
         if self._scan_requested:
             if refreshed:
                 self._refresh_open_game_page()
             return
-        self._rescan_pending = False
-        pending = getattr(self, "_pending_success_message", None)
-        self._pending_success_message = None
+        pending = self._pending_success_message
+        if not self._began_before_change(generation):
+            self._rescan_pending = False
+            self._pending_success_message = None
         if refreshed:
             self._refresh_open_game_page()
         if pending and show_message:
-            text, color = pending
-            self.lbl_status.configure(text=text, text_color=color)
+            jobs.library_status(self, *pending)
         # A failed Settings save stays visible until a save works.
-        save_error = getattr(self, "_settings_save_error", None)
-        if save_error and show_message:
-            self.lbl_status.configure(text=save_error, text_color=COLOR_STATUS_RED)
+        if self._settings_save_error and show_message:
+            jobs.library_status(self, self._settings_save_error, COLOR_STATUS_RED)
 
     def _refresh_open_game_page(self) -> None:
         """Rebuild the open game page from the latest scan so it shows the new state."""
         page = getattr(self, "_game_page", None)
         app_id = getattr(self, "_selected_app_id", None)
-        if page is None or not app_id or getattr(page, "confirming", False):
+        if page is None or not app_id:
             return
         games = getattr(self, "_all_supported_games", None) or {}
         game = games.get(app_id)
         if game is None:
             game = next((g for key, g in games.items() if str(key) == str(app_id)), None)
         if game is None:
+            self._selected_game_is_gone(page)
             return
-        focused = getattr(page, "_focused_btn_idx", 0)
+        page.game_gone = False
         self._selected_game = game
         self._selected_status = self._get_game_status_info(app_id, game)
-        self._mount_game_page()
-        new_page = self._game_page
-        if new_page is not None and new_page._action_buttons:
-            new_page._focused_btn_idx = min(focused, len(new_page._action_buttons) - 1)
-            new_page._paint_button_focus()
+        self._remount_game_page()
+
+    def _selected_game_is_gone(self, page: GamePage) -> None:
+        """The scan no longer lists the game of the open page, so its buttons would act on nothing.
+
+        A scan that could not read the patch folder or VNDB does not count: the
+        game may be missing only because of that.
+        """
+        status = getattr(self.repo, "scan_status", None)
+        if self._is_offline() or (isinstance(status, ScanStatus) and status.failed):
+            return
+        if page.confirming:
+            page.refresh_due = page.game_gone = True
+            return
+        name = page.game_data.get("name", "The game")
+        self._close_game_page()
+        jobs.library_status(self, f"{name} is no longer in the library.", COLOR_STATUS_READY)
 
     def _start_mutation(self, task: Callable[[], None]) -> None:
-        """Run one install mutation. A second click while it runs is refused with a note."""
-        if self._mutation_in_flight:
-            show_busy(self, BUSY_MESSAGE)
+        """Run one install mutation. A second click while it runs is refused with a note.
+
+        The job lasts until the main thread has handled everything the task
+        handed to it (see ``jobs``).
+        """
+        if jobs.busy(self) or jobs.closing(self):
+            show_busy(self, BUSY_MESSAGE if jobs.busy(self) else jobs.CLOSING_MESSAGE)
             return
-        self._mutation_in_flight = True
+        job = jobs.begin(self)
+
+        def _finished() -> None:
+            jobs.finished(self, job)
+            outside_changes.forget_waiting(self)
+            closing.close_if_done(self)
 
         def _run() -> None:
             try:
                 task()
             finally:
-                self._mutation_in_flight = False
+                # Queued behind the results of the task, and before the flag drops.
+                self.run_on_main_thread(_finished)
+                job.release(self)
 
         try:
             threading.Thread(target=_run, daemon=True).start()
         except Exception:
-            self._mutation_in_flight = False
+            jobs.finished(self, job)
             raise
 
     def run_patch(self, game_data: LibraryGame, patch_data: Optional[PatchData]):
@@ -1123,11 +1263,10 @@ class VNPatchManagerApp(
             self.lbl_status.configure(text=f"Cannot patch '{name}': Game not installed.", text_color="#f87171")
             return
 
-        self.lbl_status.configure(text=f"Patching {name}...", text_color="gray")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
+        jobs.announce(self, f"Patching {name}...")
 
         app_id = str((patch_data or {}).get("steam_app_id") or game_data.get("steam_app_id") or "")
+        self._action_app_id = app_id or None
 
         def _patch_task():
             try:
@@ -1164,11 +1303,10 @@ class VNPatchManagerApp(
             dialogs.notify(self, "Game not installed", f"'{name}' is not installed.", level="warning")
             return
 
-        self.lbl_status.configure(text=f"Restoring original {name} from backup...", text_color="gray")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
+        jobs.announce(self, f"Restoring original {name} from backup...")
 
         app_id = str(game_data.get("steam_app_id") or "")
+        self._action_app_id = app_id or None
 
         def _rollback_task():
             try:
@@ -1179,9 +1317,8 @@ class VNPatchManagerApp(
                     allow_build_mismatch=allow_build_mismatch,
                 )
                 if result.get("error_code") == BUILD_MISMATCH_ERROR_CODE and not allow_build_mismatch:
-                    # Nothing changed and this task is done, so the choice below
-                    # may start the next mutation.
-                    self._mutation_in_flight = False
+                    # Nothing changed and this task is done.
+                    jobs.release(self)
                     self.run_on_main_thread(
                         lambda: self._offer_build_mismatch_choice(game_data, result)
                     )
@@ -1210,6 +1347,8 @@ class VNPatchManagerApp(
     def _offer_build_mismatch_choice(self, game_data: LibraryGame, result: Dict[str, Any]) -> None:
         """Steam updated the game after the backup: offer Restore via Steam, or
         restore the older backup only after a second, explicit confirm."""
+        jobs.over(self)  # the choice may start the next one
+        closing.keep_open(self)
         self._stop_progress()
         name = game_data.get("name", "")
         backup_build = result.get("backup_build") or "?"
@@ -1286,11 +1425,10 @@ class VNPatchManagerApp(
             if patch_data is None and hasattr(self, "repo") and self.repo.available_patches:
                 patch_data = self.repo.available_patches.get(str(resolved_app_id))
 
-        self.lbl_status.configure(text=f"Restoring original {game_data.get('name', 'Game')} via Steam...", text_color="gray")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
+        jobs.announce(self, f"Restoring original {game_data.get('name', 'Game')} via Steam...")
 
         name = game_data.get("name", "Game")
+        self._action_app_id = str(resolved_app_id or "") or None
 
         def _steam_task():
             try:
@@ -1344,9 +1482,7 @@ class VNPatchManagerApp(
         """Applies video codec / Media Foundation / Quartz fixes to the game's Proton prefix."""
         if game_action_blocked(self):
             return
-        self.lbl_status.configure(text=f"Applying video fixes for {game_data.get('name', '')} (App #{app_id})...", text_color="gray")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
+        jobs.announce(self, f"Applying video fixes for {game_data.get('name', '')} (App #{app_id})...")
 
         def _fix_task():
             try:
@@ -1361,12 +1497,16 @@ class VNPatchManagerApp(
             except Exception as e:
                 err_msg = str(e)
                 logger.error(f"Error applying video fixes: {err_msg}", exc_info=True)
-                self.run_on_main_thread(self._stop_progress)
-                self.run_on_main_thread(
-                    lambda err=err_msg: self.lbl_status.configure(
-                        text=f"Failed to apply video fixes: {err}", text_color=COLOR_STATUS_RED
+
+                def _fail() -> None:
+                    closing.keep_open(self)
+                    self._stop_progress()
+                    self.lbl_status.configure(
+                        text=f"Failed to apply video fixes: {err_msg}", text_color=COLOR_STATUS_RED
                     )
-                )
+                    dialogs.notify(self, "Video fix failed", err_msg, level="error")
+
+                self.run_on_main_thread(_fail)
 
         self._start_mutation(_fix_task)
 
@@ -1374,33 +1514,41 @@ class VNPatchManagerApp(
         """Start the game and schedule LunaTranslator through the VNPM wrapper."""
         from ..luna import launch_game_with_luna, launch_disabled_reason
 
-        # While VNPM asks Steam to exit (or waits for it), starting the game
-        # through Steam would race that shutdown.
-        if steam_wait_active(self):
-            show_busy(self, WAITING_FOR_STEAM_MESSAGE)
+        # A patch or restore must not meet a running game, and while VNPM waits
+        # for Steam to exit, starting the game through Steam would race that.
+        if game_action_blocked(self):
             return
         name = game_data.get("name", "game")
+        if getattr(self, "_luna_launching", False):
+            show_busy(self, LAUNCHING_MESSAGE)
+            return
         data = dict(game_data)
+        self._luna_launching = True
+        self.lbl_status.configure(text=f"Starting {name} with LunaTranslator…", text_color="gray")
 
-        def _status(text: str, color: str) -> None:
-            self.lbl_status.configure(text=text, text_color=color)
+        def _show(problem: str) -> None:
+            self._luna_launching = False
+            if problem:
+                self.lbl_status.configure(text=problem, text_color=COLOR_STATUS_RED)
+                dialogs.notify(self, "LunaTranslator", problem, level="error")
+            else:
+                self.lbl_status.configure(
+                    text=f"Launching {name} with LunaTranslator…", text_color=COLOR_STATUS_PATCHED
+                )
 
         def _launch() -> None:
             # The checks look up the Proton prefix (libraryfolders.vdf) and
             # protontricks, so they run here rather than on the Tk thread.
+            problem = ""
             try:
-                reason = launch_disabled_reason(app_id, data)
-                if reason:
-                    self.run_on_main_thread(lambda: _status(reason, COLOR_STATUS_RED))
-                    return
-                launch_game_with_luna(app_id, data)
-                self.run_on_main_thread(
-                    lambda: _status(f"Launching {name} with LunaTranslator…", COLOR_STATUS_PATCHED)
-                )
+                problem = launch_disabled_reason(app_id, data) or ""
+                if not problem:
+                    launch_game_with_luna(app_id, data)
             except Exception as exc:
                 logger.error("LunaTranslator launch failed: %s", exc, exc_info=True)
-                message = str(exc)
-                self.run_on_main_thread(lambda: _status(message, COLOR_STATUS_RED))
+                problem = str(exc) or "LunaTranslator could not be started."
+            finally:
+                self.run_on_main_thread(lambda: _show(problem))
 
         threading.Thread(target=_launch, name="VNPMLunaLaunch", daemon=True).start()
 
@@ -1414,14 +1562,14 @@ class VNPatchManagerApp(
         from ..luna import ensure_wrapper_for_option, luna_is_installed, luna_wrapper_path
         from ..steam_launch_options import apply_luna_launch_option, luna_unsupported_reason
 
-        if getattr(self, "_mutation_in_flight", False):
+        if jobs.busy(self):
             self.lbl_status.configure(
                 text="Another task is running. Try the launch option again when it finishes.",
                 text_color=COLOR_STATUS_RED,
             )
             return
-        if getattr(self, "_rescan_pending", False):
-            show_busy(self, RESCAN_BUSY_MESSAGE)
+        if jobs.closing(self) or getattr(self, "_rescan_pending", False):
+            show_busy(self, jobs.CLOSING_MESSAGE if jobs.closing(self) else RESCAN_BUSY_MESSAGE)
             return
         if enabled:
             if not luna_is_installed():
@@ -1466,6 +1614,7 @@ class VNPatchManagerApp(
                 if hasattr(self, "_remount_game_page"):
                     self._remount_game_page()
                 return
+            closing.keep_open(self)
             dialogs.notify(
                 self,
                 "Steam launch option",
@@ -1504,6 +1653,7 @@ class VNPatchManagerApp(
             self.run_on_main_thread(_show)
 
         def _apply() -> None:
+            self._job_text = "Changing the launch option…"
             self._start_mutation(_write)
 
         def _queued(entry) -> None:
@@ -1532,12 +1682,7 @@ class VNPatchManagerApp(
 
         if game_action_blocked(self):
             return
-        self.lbl_status.configure(
-            text="Updating LunaTranslator…" if update else "Installing LunaTranslator…",
-            text_color="gray",
-        )
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
+        jobs.announce(self, "Updating LunaTranslator…" if update else "Installing LunaTranslator…")
         # The worker writes its record into a scratch dict; the main thread
         # copies it into the live config and saves (no off-thread mutation).
         scratch = _luna_scratch(self.config_manager.config)
@@ -1554,6 +1699,7 @@ class VNPatchManagerApp(
                     self._refresh_luna_settings()
                     label = f"LunaTranslator {version} installed." if version else "LunaTranslator installed."
                     if not saved:
+                        closing.keep_open(self)
                         label += CONFIG_NOT_SAVED_NOTE
                     self.lbl_status.configure(
                         text=label, text_color=COLOR_STATUS_PATCHED if saved else COLOR_STATUS_RED
@@ -1565,6 +1711,7 @@ class VNPatchManagerApp(
                 detail = str(exc)
 
                 def _fail(message=detail):
+                    closing.keep_open(self)
                     self._stop_progress()
                     self._refresh_luna_settings()
                     self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
@@ -1631,6 +1778,8 @@ class VNPatchManagerApp(
                     saved = _commit_luna_record(self.config_manager, scratch)
                     self._stop_progress()
                     self._refresh_luna_settings()
+                    if errors or not saved:
+                        closing.keep_open(self)
                     if errors:
                         summary = (
                             f"LunaTranslator removed, but {len(errors)} Steam file(s) could not be cleared. "
@@ -1674,16 +1823,16 @@ class VNPatchManagerApp(
                         logger.error("Could not take back the queued clear: %s", error)
 
                 def _fail(message=detail):
+                    closing.keep_open(self)
                     self._stop_progress()
                     self._refresh_luna_settings()
                     self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
+                    dialogs.notify(self, "LunaTranslator", message, level="error")
 
                 self.run_on_main_thread(_fail)
 
         def _start(clear_now: bool) -> None:
-            self.lbl_status.configure(text="Removing LunaTranslator…", text_color="gray")
-            self.progress_bar.configure(mode="indeterminate")
-            self.progress_bar.start()
+            jobs.announce(self, "Removing LunaTranslator…")
             self._start_mutation(lambda: _task(clear_now))
 
         def _queue(entry) -> None:
@@ -1743,6 +1892,8 @@ class VNPatchManagerApp(
                     self.lbl_status.configure(
                         text=" ".join(lines), text_color=COLOR_STATUS_PATCHED if applied else "gray"
                     )
+                if error:
+                    closing.keep_open(self)
                 if not show_steam_failures(self) and error:
                     self.lbl_status.configure(text=error, text_color=COLOR_STATUS_RED)
                     dialogs.notify(self, "Pending Steam changes", error, level="error")
@@ -1752,6 +1903,7 @@ class VNPatchManagerApp(
 
             self.run_on_main_thread(_done)
 
+        self._job_text = "Applying the Steam changes that waited…"
         self._start_mutation(_task)
 
     def run_remove_non_steam(self, app_id: str, game_data: LibraryGame):
@@ -1788,9 +1940,10 @@ class VNPatchManagerApp(
                     if success:
                         self.lbl_status.configure(text=f"✅ {msg}", text_color=COLOR_STATUS_PATCHED)
                         # Game actions wait for the rescan that shows the new library.
-                        self._rescan_pending = True
+                        jobs.expect_rescan(self, (f"✅ {msg}", COLOR_STATUS_PATCHED))
                         self.refresh_data()
                     else:
+                        closing.keep_open(self)
                         self.lbl_status.configure(text=f"❌ {msg}", text_color=COLOR_STATUS_RED)
                         dialogs.notify(self, "Could not remove the shortcut", msg, level="error")
                     finish_steam_change(self)
@@ -1798,17 +1951,17 @@ class VNPatchManagerApp(
             except Exception as e:
                 logger.error(f"Error removing non-steam game: {e}", exc_info=True)
                 def _fail(err=e):
+                    closing.keep_open(self)
                     self._stop_progress()
                     self.lbl_status.configure(text=f"❌ Failed to remove game: {err}", text_color=COLOR_STATUS_RED)
+                    dialogs.notify(self, "Could not remove the shortcut", str(err), level="error")
                     finish_steam_change(self)
                 self.run_on_main_thread(_fail)
 
         def _start() -> None:
             if game_action_blocked(self):
                 return
-            self.lbl_status.configure(text=f"Removing non-Steam game '{name}'...", text_color="gray")
-            self.progress_bar.configure(mode="indeterminate")
-            self.progress_bar.start()
+            jobs.announce(self, f"Removing non-Steam game '{name}'...")
             self._start_mutation(_worker)
 
         gate_steam_write(

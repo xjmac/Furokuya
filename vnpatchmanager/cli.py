@@ -189,8 +189,13 @@ def main(argv: Optional[List[str]] = None):
 
         logging.getLogger(__name__).info("VNPM %s starting the GUI", VERSION)
         from .gui import VNPatchManagerApp
+        from .gui.closing import close_on_signals
         app = VNPatchManagerApp()
-        app.mainloop()
+        restore_signals = close_on_signals(app)
+        try:
+            app.mainloop()
+        finally:
+            restore_signals()
 
 
 if __name__ == "__main__":

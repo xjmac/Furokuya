@@ -4,6 +4,7 @@ Controller spatial navigation, keyboard binding, and focus management for VNPM.
 
 import logging
 import time
+import tkinter
 
 import customtkinter as ctk
 
@@ -23,6 +24,7 @@ from ..controller_manager import (
     ACTION_SCAN,
 )
 from ..steamos_helper import SteamOSHelper
+from . import outside_changes
 from .constants import (
     FILTER_ORDER,
     SORT_ORDER,
@@ -108,6 +110,8 @@ class NavigationMixin(MixinHost):
         self._pad_focus_job = None
         focused = self._app_has_focus()
         self._app_focused = focused
+        if focused:
+            outside_changes.check(self)
         manager = getattr(self, "controller_manager", None)
         if manager is not None:
             try:
@@ -119,13 +123,17 @@ class NavigationMixin(MixinHost):
         """Entry point for gamepad actions: dropped unless VNPM has focus.
 
         Also dropped while a native Tk dialog (the optional system file picker)
-        is open: the pad cannot drive it and must not act on the window behind.
+        or the sort menu is open: the pad cannot drive them and must not act on
+        the window behind.
         """
         if not getattr(self, "_app_focused", True):
             logger.debug("Dropped gamepad action %s: VNPM window not focused", action)
             return
         if native_dialog_active(self):
             logger.debug("Dropped gamepad action %s: a system dialog is open", action)
+            return
+        if isinstance(self.grab_current(), tkinter.Menu):
+            logger.debug("Dropped gamepad action %s: a menu is open", action)
             return
         self._handle_controller_action(action)
 
@@ -186,9 +194,11 @@ class NavigationMixin(MixinHost):
     def _on_key_event(self, action: str, event=None):
         """Lets an entry keep typed characters, and leaves it on Escape, Enter, or vertical arrows.
 
-        Keys typed into a native Tk dialog belong to that dialog only.
+        Keys typed into a native Tk dialog or the sort menu belong to it only.
         """
         if native_dialog_active(self) or self._event_from_native_dialog(event):
+            return None
+        if isinstance(getattr(event, "widget", None), tkinter.Menu):
             return None
         focused_widget = self.focus_get()
         if self._is_entry_widget(focused_widget):
@@ -196,6 +206,7 @@ class NavigationMixin(MixinHost):
             if len(keysym) == 1 or keysym in ("space", "BackSpace"):
                 return None
             if keysym == "Escape":
+                SteamOSHelper.hide_onscreen_keyboard()
                 self.focus_set()
                 self._handle_controller_action(ACTION_BACK)
                 return "break"
@@ -217,6 +228,7 @@ class NavigationMixin(MixinHost):
                 self._handle_controller_action(ACTION_SELECT)
                 return "break"
             if action in (ACTION_UP, ACTION_DOWN):
+                SteamOSHelper.hide_onscreen_keyboard()
                 self.focus_set()
                 self._handle_controller_action(action)
                 return "break"
@@ -226,8 +238,15 @@ class NavigationMixin(MixinHost):
 
     _SEARCH_OSK_DEBOUNCE_S = 0.5
 
+    def _on_search_unfocused(self, event=None):
+        self._window_left_in_search = not self._app_has_focus()
+
     def _on_search_focused(self, event=None):
         """Search focus opens the on-screen keyboard."""
+        returned = getattr(self, "_window_left_in_search", False)
+        self._window_left_in_search = False
+        if returned and event is not None and event.type == tkinter.EventType.FocusIn:
+            return  # The whole window got the focus back; nobody chose the search box.
         self._focused_zone = "HEADER"
         self._focused_header_idx = 0
         # Y focuses the entry and opens the keyboard itself; the FocusIn that
@@ -259,7 +278,7 @@ class NavigationMixin(MixinHost):
         self._focused_zone = "LIBRARY"
         self._focus_band = "cards"
         self._focused_card_idx = 0
-        self._apply_focus_visuals()
+        self._show_moved_focus()
 
     def _library_columns(self) -> int:
         if "List" in self.view_var.get():
@@ -283,7 +302,7 @@ class NavigationMixin(MixinHost):
     def _activate_header(self):
         index = self._focused_header_idx
         if index <= 0:
-            self.entry_search.focus_set()
+            self._focus_search()
         elif index == 1:
             self.manual_scan()
         elif index == 2:
@@ -337,6 +356,27 @@ class NavigationMixin(MixinHost):
 
     def _handle_controller_action(self, action: str):
         """Processes gamepad and keyboard navigation."""
+        self._dispatch_action(action)
+        # The search box was left, or something opened over it: typing no longer belongs there.
+        if self._search_has_keyboard() and (
+            self._focused_zone != "HEADER"
+            or self._focused_header_idx != 0
+            or self._visible_view() != "LIBRARY"
+            or getattr(self, "_modal_controller_stack", None)
+        ):
+            SteamOSHelper.hide_onscreen_keyboard()
+            self._search_osk_at = None
+            self.focus_set()
+
+    def _search_has_keyboard(self) -> bool:
+        """True while typed keys go into the search box."""
+        entry = getattr(self, "entry_search", None)
+        if entry is None:
+            return False
+        focused = self.focus_get()
+        return focused is not None and (focused is entry or getattr(focused, "master", None) is entry)
+
+    def _dispatch_action(self, action: str):
         if getattr(self, "_modal_controller_stack", None):
             # The top dialog or modal owns the press, even when its handler
             # fails: it never falls through to the window behind.
@@ -347,10 +387,6 @@ class NavigationMixin(MixinHost):
             return
 
         page = getattr(self, "_game_page", None)
-        if page is not None and page.confirming:
-            page._handle_controller_input(action)
-            return
-
         view = self._visible_view()
         if action == ACTION_SCAN:
             self.manual_scan()
@@ -364,7 +400,7 @@ class NavigationMixin(MixinHost):
                 return
             if action == ACTION_SEARCH:
                 self._focus_search()
-            else:
+            elif not self._empty_folder:
                 self._cycle_filter(-1 if action == ACTION_PREV_TAB else 1)
             return
         if action in (ACTION_SCROLL_UP, ACTION_SCROLL_DOWN):
@@ -383,6 +419,9 @@ class NavigationMixin(MixinHost):
             return
         if zone == "CHIPS":
             self._handle_chip_action(action)
+            return
+        if zone == "NOTICE":
+            self._handle_notice_action(action)
             return
         self._handle_library_action(action)
 
@@ -436,9 +475,11 @@ class NavigationMixin(MixinHost):
         if action == ACTION_LEFT:
             self._focused_header_idx = max(0, self._focused_header_idx - 1)
         elif action == ACTION_RIGHT:
+            if self._focused_header_idx == _HEADER_COUNT - 1 and self._enter_notice():
+                return
             self._focused_header_idx = min(_HEADER_COUNT - 1, self._focused_header_idx + 1)
         elif action == ACTION_DOWN:
-            self._focused_zone = "CHIPS"
+            self._focused_zone = "LIBRARY" if self._empty_folder else "CHIPS"
         elif action == ACTION_UP:
             return
         elif action == ACTION_SELECT:
@@ -449,7 +490,7 @@ class NavigationMixin(MixinHost):
                 self.search_var.set("")
             else:
                 self._focused_zone = "LIBRARY"
-        self._apply_focus_visuals()
+        self._show_moved_focus()
 
     def _handle_chip_action(self, action: str):
         if action == ACTION_LEFT:
@@ -469,15 +510,61 @@ class NavigationMixin(MixinHost):
             if self.search_var.get():
                 self.search_var.set("")
             self._focused_zone = "LIBRARY"
+        self._show_moved_focus()
+
+    def _handle_empty_folder_action(self, action: str):
+        """The first-run page has one button instead of the library."""
+        if action == ACTION_SELECT:
+            self._choose_patch_folder()
+        elif action == ACTION_UP:
+            self._focused_zone = "HEADER"
+            self._focused_header_idx = 1
+            self._apply_focus_visuals()
+        elif action == ACTION_DOWN:
+            self._enter_notice()
+        elif action in (ACTION_RIGHT, ACTION_BACK):
+            self._enter_game_page()
+
+    def _enter_notice(self) -> bool:
+        """Give the pad to "Dismiss" on the notice above the hints, when there is one."""
+        banner = getattr(self, "config_banner", None)
+        if banner is None or not banner.grid_info():
+            return False
+        self._focused_zone = "NOTICE"
         self._apply_focus_visuals()
+        return True
+
+    def _handle_notice_action(self, action: str):
+        if action == ACTION_SELECT:
+            self._dismiss_config_warning()
+        elif action in (ACTION_UP, ACTION_BACK):
+            self._focused_zone = "LIBRARY"
+            self._apply_focus_visuals()
+
+    def _enter_game_page(self) -> bool:
+        """Give the pad to the game page that is open beside the library."""
+        if self._game_page is None:
+            return False
+        self._focused_zone = "DETAIL"
+        self._apply_focus_visuals()
+        return True
 
     def _handle_library_action(self, action: str):
+        if self._empty_folder:
+            self._handle_empty_folder_action(action)
+            return
         cards = self._card_entries
         count = len(cards)
         if count == 0:
             if action == ACTION_UP:
                 self._focused_zone = "CHIPS"
                 self._apply_focus_visuals()
+            elif action == ACTION_BACK and self.search_var.get():
+                self.search_var.set("")
+            elif action == ACTION_DOWN:
+                self._enter_notice()
+            elif action in (ACTION_RIGHT, ACTION_BACK):
+                self._enter_game_page()
             return
         if self._focused_card_idx >= count and getattr(self, "_active_render_job", None):
             # The focused game's card is not drawn yet (rebuild in progress):
@@ -488,6 +575,13 @@ class NavigationMixin(MixinHost):
         cols = self._library_columns()
         index = min(self._focused_card_idx, count - 1)
         self._focused_card_idx = index
+        row_end = index % cols == cols - 1 or index == count - 1
+        if action == ACTION_RIGHT and row_end and self._enter_game_page():
+            return
+        if action == ACTION_BACK and not self.search_var.get() and self._enter_game_page():
+            return
+        if action == ACTION_DOWN and index // cols == (count - 1) // cols and self._enter_notice():
+            return
         if action == ACTION_LEFT and index > 0:
             self._focused_card_idx = index - 1
         elif action == ACTION_RIGHT and index < count - 1:
@@ -510,7 +604,7 @@ class NavigationMixin(MixinHost):
             return
         elif action == ACTION_BACK and self.search_var.get():
             self.search_var.set("")
-        self._apply_focus_visuals()
+        self._show_moved_focus()
 
     def _handle_settings_action(self, action: str):
         targets = self._settings_targets()
@@ -541,6 +635,24 @@ class NavigationMixin(MixinHost):
             return
         self._apply_focus_visuals()
 
+    def _show_moved_focus(self) -> None:
+        """Paint the focus after a pad or key press moved it, and scroll the list to it.
+
+        Nothing else scrolls the list: a rebuild or Back leaves it where the user put it.
+        """
+        self._scroll_to_focus = True
+        try:
+            self._apply_focus_visuals()
+        finally:
+            self._scroll_to_focus = False
+
+    def _focus_card_of(self, app_id: str) -> None:
+        for index, entry in enumerate(self._card_entries):
+            if str(entry.get("app_id")) == app_id:
+                self._focused_card_idx = index
+                self._focused_app_id = app_id
+                return
+
     def _apply_focus_visuals(self, force_all: bool = False):
         """Paints the focus ring for the active zone."""
         if hasattr(self, "update_controller_prompts"):
@@ -549,6 +661,8 @@ class NavigationMixin(MixinHost):
         self._paint_chip_focus()
         self._paint_card_focus(force_all)
         self._paint_settings_focus()
+        self._paint_empty_folder_focus()
+        self._paint_notice_focus()
 
     def _paint_header_focus(self):
         focused = self._focused_zone == "HEADER"
@@ -566,6 +680,18 @@ class NavigationMixin(MixinHost):
                 border_width=2 if on else 1,
                 border_color=COLOR_BORDER_FOCUSED if on else COLOR_BORDER_2,
             )
+
+    def _paint_empty_folder_focus(self):
+        button = getattr(self, "btn_choose_folder", None)
+        if button is not None:
+            on = self._empty_folder and self._focused_zone == "LIBRARY"
+            button.configure(border_width=3 if on else 0, border_color=COLOR_BORDER_FOCUSED)
+
+    def _paint_notice_focus(self):
+        button = getattr(self, "btn_dismiss_config_warning", None)
+        if button is not None:
+            on = self._focused_zone == "NOTICE"
+            button.configure(border_width=3 if on else 0, border_color=COLOR_BORDER_FOCUSED)
 
     def _paint_chip_focus(self):
         if hasattr(self, "_paint_filter_chips"):
@@ -606,7 +732,8 @@ class NavigationMixin(MixinHost):
             return
         if is_focused:
             card.configure(border_color=COLOR_BORDER_FOCUSED, border_width=2, fg_color=COLOR_ELEVATION_3)
-            self._scroll_card_into_view(card)
+            if self._scroll_to_focus:
+                self._scroll_card_into_view(card)
         else:
             card.configure(border_color=COLOR_BORDER_2, border_width=1, fg_color=COLOR_ELEVATION_2)
 

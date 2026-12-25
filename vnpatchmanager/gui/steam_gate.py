@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from .. import steam_guard
-from . import dialogs
+from . import dialogs, jobs
 from .action_state import WAITING_FOR_STEAM_MESSAGE
 from .constants import COLOR_STATUS_RED
 from .theme import COLOR_STATUS_PATCHED
@@ -165,8 +165,7 @@ def rescan_if_applied(app: Any) -> None:
     app._waiting_change_applied = False
     if getattr(app, "_rescan_pending", False) or not hasattr(app, "refresh_data"):
         return  # a scan for the newer change has just been started
-    app._pending_success_message = (app.lbl_status.cget("text"), app.lbl_status.cget("text_color"))
-    app._rescan_pending = True
+    jobs.expect_rescan(app, (app.lbl_status.cget("text"), app.lbl_status.cget("text_color")))
     app.refresh_data()
 
 
@@ -216,6 +215,7 @@ def gate_steam_write(
             _status(app, f"Steam is running and the change could not be queued: {exc}", COLOR_STATUS_RED)
             _cancelled()
             return CANCELLED
+        app._seen_waiting = None  # see outside_changes.forget_waiting
         if on_queued is not None:
             on_queued(entry)
         else:
@@ -224,6 +224,16 @@ def gate_steam_write(
 
     def _release() -> None:
         app._steam_gate_busy = False
+
+    def _give_up_with(dialog: Any, give_up: Callable[[], None]) -> None:
+        """Closing the window gives the change up like the dialog's own button, but asks first (``closing``)."""
+
+        def _cancel() -> None:
+            if dialog is not None:
+                dialog.close()
+            give_up()
+
+        app._steam_gate_cancel = _cancel
 
     def _wait_for_steam() -> None:
         stop = threading.Event()
@@ -236,6 +246,7 @@ def gate_steam_write(
             _cancelled()
 
         waiting = show_waiting(app, _stop, host=host)
+        _give_up_with(waiting, _stop)
 
         def _wait() -> None:
             try:
@@ -272,8 +283,9 @@ def gate_steam_write(
 
     # Held from the question until the change is written or given up.
     app._steam_gate_busy = True
+    app._steam_gate_action = action
     try:
-        ask_exit_steam(app, action, _answered, host=host)
+        _give_up_with(ask_exit_steam(app, action, _answered, host=host), lambda: _answered(False))
     except Exception:
         _release()
         raise

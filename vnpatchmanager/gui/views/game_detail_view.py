@@ -19,8 +19,8 @@ from ...controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from ..dialogs import STYLE_DANGER, STYLE_NORMAL, dialog_button, dialog_card, paint_focus, wrap_to_parent
-from .. import patch_question
+from ..dialogs import wrap_to_parent
+from .. import dialogs, patch_question
 from ..links import open_link
 from ..scroll_focus import scroll_into_view
 from ..status import show_backup_mark, status_color, status_word
@@ -70,6 +70,8 @@ def _format_bytes(size: int) -> str:
     return f"{value:.1f} GB"
 
 
+APPLY = "Apply patch"
+PANEL_HERO_WIDTH = 400
 STEAM_RESTORE_MEASURING = "\n\nMeasuring the install to show the free space it needs…"
 LUNA_SWITCH_CHECKING = "Use LunaTranslator in Steam (checking…)"
 # How often the page looks for a finished background check (Tk thread).
@@ -145,12 +147,16 @@ class GamePage(ctk.CTkFrame):
         self.status_info = status_info
         self.on_back = on_back
         self.pinned = pinned
+        # The panel beside the library is narrower than the banner.
+        width, height = HERO_BANNER_SIZE
+        self._hero_size = (width, height) if pinned else (PANEL_HERO_WIDTH, height * PANEL_HERO_WIDTH // width)
         self._action_buttons: List[Any] = []
         self._focused_btn_idx = 0
         self.confirming = False
-        self._confirm_yes = None
-        self._confirm_buttons: List[Any] = []
-        self._confirm_idx = 0
+        self._confirm: Optional[dialogs.ButtonDialog] = None
+        # Set by the window when it has news for this page that waits for the answer.
+        self.refresh_due = False
+        self.game_gone = False
         self._details_open = False
         self._details_body = None
         self._destroyed = False
@@ -162,6 +168,10 @@ class GamePage(ctk.CTkFrame):
 
     def destroy(self):
         self._destroyed = True
+        if self._confirm is not None:
+            # The question belongs to this page; nobody is left to answer it to.
+            self._confirm.close()
+            self._confirm_closed()
         super().destroy()
 
     def _run_off_tk(self, work: Callable[[], Any], on_done: Callable[[Any], None], name: str) -> threading.Event:
@@ -239,13 +249,17 @@ class GamePage(ctk.CTkFrame):
             text_color=COLOR_TEXT_PRIMARY,
             command=self._go_back,
         ).grid(row=0, column=0, padx=8, pady=6)
-        ctk.CTkLabel(
+        self.lbl_title = ctk.CTkLabel(
             bar,
             text=self.game_data.get("name", "Visual novel"),
             font=ctk.CTkFont(size=20, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
-        ).grid(row=0, column=1, sticky="ew", padx=4)
+            justify="left",
+            wraplength=300,
+        )
+        self.lbl_title.grid(row=0, column=1, sticky="ew", padx=4, pady=4)
+        wrap_to_parent(self.lbl_title, padding=104)  # the Back button and the gaps
 
         scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
         scroll.grid(row=1, column=0, sticky="nsew")
@@ -275,14 +289,14 @@ class GamePage(ctk.CTkFrame):
         # The Steam library cache is searched on a worker (below), never here.
         searchable = cover_mgr is not None and getattr(cover_mgr, "hero_needs_steam_lookup", None) is not None
         if cover_mgr is not None and hasattr(cover_mgr, "get_hero_image"):
-            kwargs: Dict[str, Any] = {"title": title, "size": HERO_BANNER_SIZE, "game_data": self.game_data}
+            kwargs: Dict[str, Any] = {"title": title, "size": self._hero_size, "game_data": self.game_data}
             if searchable:
                 kwargs["search_steam"] = False
             candidate = cover_mgr.get_hero_image(self.app_id, **kwargs)
             if isinstance(candidate, ctk.CTkImage):
                 image = candidate
         if image is None and cover_mgr is not None and hasattr(cover_mgr, "get_cover_image"):
-            candidate = cover_mgr.get_cover_image(self.app_id, title=title, size=HERO_BANNER_SIZE)
+            candidate = cover_mgr.get_cover_image(self.app_id, title=title, size=self._hero_size)
             if isinstance(candidate, ctk.CTkImage):
                 image = candidate
         self._hero_label = None
@@ -317,7 +331,7 @@ class GamePage(ctk.CTkFrame):
         if not found:
             return
         image = cover_mgr.get_hero_image(
-            self.app_id, title=title, size=HERO_BANNER_SIZE, game_data=self.game_data, search_steam=False
+            self.app_id, title=title, size=self._hero_size, game_data=self.game_data, search_steam=False
         )
         if not isinstance(image, ctk.CTkImage):
             return
@@ -384,7 +398,9 @@ class GamePage(ctk.CTkFrame):
             label.pack(fill="x", pady=(8, 0))
             wrap_to_parent(label)
             text = "Choose its game" if question["answer"] is None else "Change that"
-            self._row_button(parent, text, lambda q=question: patch_question.ask(self.parent, q))
+            self._row_button(
+                parent, text, lambda q=question: patch_question.ask(self.parent, q), name=f"question {question['patch']}"
+            )
 
     def _build_synopsis(self, parent):
         text = ((self.status_info.get("vn_info") or {}).get("description") or "").strip()
@@ -407,9 +423,10 @@ class GamePage(ctk.CTkFrame):
             anchor="w",
         )
         self._lbl_synopsis.pack(fill="x")
+        wrap_to_parent(self._lbl_synopsis)
         self._btn_synopsis_more = None
         if self._synopsis_collapsible:
-            self._btn_synopsis_more = self._row_button(box, "More", self._toggle_synopsis)
+            self._btn_synopsis_more = self._row_button(box, "More", self._toggle_synopsis, name="synopsis")
 
     def _synopsis_text(self) -> str:
         text = getattr(self, "_synopsis_full", "")
@@ -426,7 +443,7 @@ class GamePage(ctk.CTkFrame):
 
     def _primary_spec(self, word: str) -> Optional[Tuple[str, Callable[[], None]]]:
         if word == "Ready":
-            return ("Apply patch", self._apply)
+            return (APPLY, self._apply)
         if word == "Patched":
             return ("Re-apply", self._reapply)
         if word == "Missing":
@@ -444,10 +461,12 @@ class GamePage(ctk.CTkFrame):
             hover_color=COLOR_PRIMARY_HOVER,
             command=command,
         )
+        button._action_name = text
         self._action_buttons.append(button)
         return button
 
-    def _row_button(self, parent, text, command, enabled: bool = True):
+    def _row_button(self, parent, text, command, enabled: bool = True, name: str = ""):
+        """``name`` tells the button apart on the next page when its text does not (``restore_focus``)."""
         button = ctk.CTkButton(
             parent,
             text=text,
@@ -463,6 +482,7 @@ class GamePage(ctk.CTkFrame):
             state="normal" if enabled else "disabled",
         )
         button.pack(fill="x", pady=4)
+        button._action_name = name or text
         self._action_buttons.append(button)
         return button
 
@@ -608,6 +628,7 @@ class GamePage(ctk.CTkFrame):
         self.switch_luna_steam.configure(state="disabled")
         self.switch_luna_steam.pack(fill="x", padx=10, pady=8)
         self.switch_luna_steam._focus_ring = switch_ring
+        self.switch_luna_steam._action_name = "luna option"
         self._action_buttons.append(self.switch_luna_steam)
         self._luna_toggle_guard = False
         self.luna_state_ready = self._run_off_tk(self._read_luna_state, self._show_luna_state, "luna")
@@ -837,71 +858,88 @@ class GamePage(ctk.CTkFrame):
             runner(self.app_id, self.game_data)
 
     def _open_confirm(self, title: str, body: str, on_yes, extra: Optional[str] = None):
-        """Page confirm. ``extra`` is a second line a background check can replace later."""
+        """Ask in a dialog over the whole window, so nothing behind it can be used meanwhile.
+
+        ``extra`` is a second line a background check can replace later.
+        """
+        self._close_confirm()
         self.confirming = True
-        self._confirm_yes = on_yes
-        self._confirm_idx = 0
         self._confirm_token += 1
-        self._confirm_body_label = None
-        # Same card as the app's other in-window dialogs (gui/dialogs.py).
-        overlay, content, actions = dialog_card(self, title, body, wraplength=360)
+        dialog = dialogs.confirm(
+            self.parent,
+            title,
+            body,
+            lambda yes: self._confirm_answered(on_yes if yes else None),
+            yes_text=title.split()[0],
+            danger=True,
+        )
+        self._confirm = dialog
         if extra:
             self._confirm_body_label = ctk.CTkLabel(
-                content,
+                dialog.content,
                 text=extra,
-                wraplength=360,
+                wraplength=440,
                 justify="left",
                 text_color=COLOR_TEXT_MUTED,
                 font=ctk.CTkFont(size=14),
             )
             self._confirm_body_label.pack(padx=4, pady=(0, 8), anchor="w")
-        overlay.place(relx=0.5, rely=0.5, anchor="center")
-        self._confirm_overlay = overlay
-        cancel = dialog_button(actions, "Cancel", self._close_confirm, STYLE_NORMAL)
-        yes = dialog_button(actions, title.split()[0], self._accept_confirm, STYLE_DANGER)
-        self._confirm_buttons = [cancel, yes]
-        self._paint_confirm_focus()
         host = self.parent
         if hasattr(host, "_focused_zone"):
             host._focused_zone = "CONFIRM"
 
-    def _close_confirm(self):
+    def _confirm_closed(self) -> None:
         self.confirming = False
-        self._confirm_yes = None
-        self._confirm_buttons = []
+        self._confirm = None
         self._confirm_body_label = None
-        overlay = getattr(self, "_confirm_overlay", None)
-        if overlay is not None:
-            overlay.destroy()
-            self._confirm_overlay = None
         host = self.parent
-        if hasattr(host, "_focused_zone") and host._focused_zone == "CONFIRM":
+        if getattr(host, "_focused_zone", "") == "CONFIRM":
             host._focused_zone = "DETAIL"
 
-    def _accept_confirm(self):
-        action = self._confirm_yes
-        self._close_confirm()
-        if action:
+    def _confirm_answered(self, action: Optional[Callable[[], None]]) -> None:
+        self._confirm_closed()
+        if action is not None and self.game_gone:
+            name = self.game_data.get("name", "This game")
+            dialogs.notify(self.parent, "Nothing was changed", f"{name} is no longer in the library.", level="warning")
+        elif action is not None:
+            if self.refresh_due:
+                self.game_data, self.status_info = self.parent._selected_game, self.parent._selected_status
             action()
+        if self.refresh_due:
+            self.parent._game_page_answered(self)
 
-    def _handle_confirm(self, action: str):
-        if action in (ACTION_RIGHT, ACTION_DOWN):
-            self._confirm_idx = min(1, self._confirm_idx + 1)
-        elif action in (ACTION_LEFT, ACTION_UP):
-            self._confirm_idx = max(0, self._confirm_idx - 1)
-        elif action == ACTION_SELECT:
-            if self._confirm_idx == 0:
-                self._close_confirm()
-            else:
-                self._accept_confirm()
-            return
-        elif action == ACTION_BACK:
-            self._close_confirm()
-            return
-        self._paint_confirm_focus()
+    def _close_confirm(self):
+        """Answer an open confirm with Cancel."""
+        if self._confirm is not None:
+            self._confirm.choose(False)
 
-    def _paint_confirm_focus(self):
-        paint_focus(self._confirm_buttons, self._confirm_idx)
+    def _accept_confirm(self):
+        if self._confirm is not None:
+            self._confirm.choose(True)
+
+    def focus_place(self) -> Tuple[List[str], int]:
+        """The actions of this page in order, and which one has the focus."""
+        return [button._action_name for button in self._action_buttons], self._focused_btn_idx
+
+    def restore_focus(self, place: Tuple[List[str], int]) -> None:
+        """Focus the action that had it on the page this one replaces.
+
+        When that one is gone, its nearest neighbour gets the focus, but never
+        "Apply patch": the press that was meant for the old button would start it.
+        With nothing else left, no action has the focus until the user moves it.
+        """
+        names, index = place
+        now = [button._action_name for button in self._action_buttons]
+        if not names or not now:
+            return
+        had_focus = 0 <= index < len(names)
+        near = names[index + 1:] + names[:index][::-1] + now if had_focus else now
+        if had_focus and names[index] in now:
+            wanted = names[index]
+        else:
+            wanted = next((name for name in near if name in now and name != APPLY), None)
+        self._focused_btn_idx = -1 if wanted is None else now.index(wanted)
+        self._paint_button_focus()
 
     def _go_back(self):
         callback = self.on_back
@@ -924,8 +962,8 @@ class GamePage(ctk.CTkFrame):
             command()
 
     def _handle_controller_input(self, action: str):
-        if self.confirming:
-            self._handle_confirm(action)
+        if self._confirm is not None:
+            self._confirm.handle_action(action)
             return
         count = len(self._action_buttons)
         if count == 0:

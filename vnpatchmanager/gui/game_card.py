@@ -10,6 +10,7 @@ import customtkinter as ctk
 from ..backup_manager import BackupManager
 from ..patch_execution import PatchExecutionEngine
 from ..types import LibraryGame, LibraryStatusInfo, PatchData, VNInfo
+from . import outside_changes
 from .constants import (
     COLOR_SURFACE_BORDER,
     COLOR_TEXT_MUTED,
@@ -33,6 +34,9 @@ class GameCardMixin(MixinHost):
         install_path = game_data.get("path")
         is_installed = bool(game_data.get("is_installed", True)) and bool(install_path)
         vn_payload = cast(Dict[str, Any], vn_info)
+        if is_installed and install_path:
+            # Taken first: a change while the status is read is then noticed later.
+            self.__dict__.setdefault("_status_stamps", {})[app_id] = outside_changes.game_stamp(install_path)
         is_patched = bool(is_installed and install_path and PatchExecutionEngine.get_patch_status(install_path, patch_info, vn_payload))
         has_backup = bool(is_installed and install_path and BackupManager.has_backup(install_path))
         has_clean_backup = bool(is_installed and install_path and BackupManager.has_clean_backup(install_path))

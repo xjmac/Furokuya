@@ -14,6 +14,7 @@ from vnpatchmanager.gui import dialogs, patch_question
 from vnpatchmanager.ipc_service import IPCServer, VNPMService
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 from vnpatchmanager.patch_repository import PatchRepository
+from vnpatchmanager.scan_status import ScanStatus
 
 SCANNER = "vnpatchmanager.steam_scanner.SteamScanner."
 RED, BLUE = "900001", "900002"
@@ -393,3 +394,34 @@ def test_the_footer_counts_only_patches_for_games_in_the_list(app, library, root
     for show in (app._apply_filters_and_render, app._show_scan_note):
         show()
         assert app.lbl_status.cget("text") == "Showing 2 of 2 Visual Novel(s)."
+
+
+@pytest.mark.parametrize(
+    "fits, line",
+    [
+        ([1], "1 patch may be for a game in your list. Open the game to answer."),
+        ([1, 2], "2 patches may be for a game in your list. Open the game to answer."),
+        ([2, 3], "2 patches fit more than one game. Open the game to choose."),
+    ],
+)
+def test_the_footer_says_more_than_one_game_only_when_it_is_so(fits, line):
+    questions = [
+        {"patch": f"p{n}", "name": f"p{n}", "answer": None,
+         "candidates": [{"app_id": f"90000{i}", "name": f"Sample VN {i}"} for i in range(count)]}
+        for n, count in enumerate(fits)
+    ]
+    repo = SimpleNamespace(scan_status=ScanStatus("complete"), questions=questions, available_patches={})
+    assert patch_question.scan_note(repo) == line
+
+
+def test_the_footer_for_a_lone_later_volume(app, library, root, asked):
+    Path(asked).unlink()
+    database = {RED: {"vn_title": "Sample VN 2", "has_18plus_en_patch": True, "is_vn": True}}
+    (root.parent / "db.json").write_text(json.dumps(database), encoding="utf-8")
+    library[RED]["name"] = "Sample VN 2"
+    (root / "Sample VN.part2.rar").write_bytes(b"rar")
+    open_page(app, library, RED)
+    (question,) = app.repo.questions
+    assert len(question["candidates"]) == 1
+    app._show_scan_note()
+    assert app.lbl_status.cget("text") == "1 patch may be for a game in your list. Open the game to answer."

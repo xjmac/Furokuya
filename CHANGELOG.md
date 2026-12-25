@@ -54,6 +54,19 @@
 - A changed SMB username or password is used at once. The server may be typed as `\\nas` or `smb://nas`.
 - An SMB share needs a username now. For shares without accounts there is the new setting "Guest login", off by default.
 - For the Decky plugin: `patch_source` in `get_status` and in finished scan jobs, `patch_questions` in `scan_games`, the method `choose_patch_game`, and the error codes `patch_ambiguous` and `patch_source_unavailable`. See `docs/IPC.md`.
+- Closing the window while a job runs no longer cuts the job off. VNPM offers to close when the job is finished, and stays open if it fails or has a question. A closed terminal, a logout or Ctrl-C lets the job finish too.
+- A failed patch, restore, video fix or shortcut change opens a dialog instead of only a line in the footer, and the game's status is read again.
+- Scans, cover downloads and jobs no longer get in each other's way: slow covers do not hold up a scan or a patch, a scan that began before a patch does not show the old status, and the messages in the footer stay until you could read them. Pressing Scan during a scan says that another one follows.
+- An open window notices when the daemon patched or restored a game, or applied changes that waited for Steam.
+- "Launch with LunaTranslator" starts the game once, also on a double press, and not during a job. A failed start says why.
+- Questions on the game page cover the whole window, and no longer vanish or start something else when the window is resized or the library is read again. The focus stays on the same action, and never lands on "Apply patch" by itself.
+- The page of a game that is gone from the library closes and says so.
+- Layout: the game page and Settings keep their width beside the library, also with a larger display scale. The footer stays in sight in full-window Settings. List rows fill the window after a change from posters.
+- The library stays where you scrolled it when a page closes or the list is rebuilt, and the game you opened has the focus.
+- Gamepad: "Choose folder" on the first-run page, an open game page beside the library and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.
+- Gamepad: buttons, triggers and sticks are recognised on more pads (PlayStation, Nintendo, Bluetooth). Stick noise, a second pad or a change of the system clock no longer interrupts a held direction.
+- Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu, or pad presses made while the system file picker is open, no longer act on the library.
+- The footer says "more than one game" only about a patch that fits several.
 - Backups now include the game's own links and empty folders, and files with unusual names can be restored. A folder that cannot be read, an empty game folder or a damaged backup list stops the action instead of losing files. Older backups still restore.
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own VNPM shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.

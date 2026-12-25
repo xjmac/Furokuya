@@ -136,6 +136,8 @@ def test_new_scan_result_builds_new_cards_and_banners_follow_them(app, tmp_path)
     app._populate_game_list(_games(tmp_path))  # new dicts for the same games
     _settle(app)
     new = _card_ids(app)
+    assert set(new) == set(old) == set(_games(tmp_path))
+    assert all(not card.winfo_exists() for card in old.values())
     assert all(new[k] is not old[k] for k in new)
     for widgets in app._banner_widgets.values():
         assert all(label.winfo_exists() for label, _name, _size in widgets)
@@ -150,6 +152,7 @@ def test_switching_view_rebuilds_cards_for_the_other_layout(app, tmp_path):
     app._apply_filters_and_render()
     _settle(app)
     after = _card_ids(app)
+    assert len(after) == 3 and set(after) == set(before)
     assert all(after[k] is not before[k] for k in after)
     assert len(app.scrollable_games.winfo_children()) == 3
 

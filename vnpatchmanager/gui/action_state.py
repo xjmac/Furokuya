@@ -7,11 +7,14 @@ they also work on the small stand-in objects the tests use.
 from typing import Any, Dict
 
 from ..patch_execution import STEAM_VALIDATE_STARTED_MESSAGE
+from . import jobs
 from .theme import COLOR_STATUS_READY
 
 BUSY_MESSAGE = "Another job is still running. Try again when it finishes."
 RESCAN_BUSY_MESSAGE = "Updating the library after the last change. Try again in a moment."
 SCAN_BUSY_MESSAGE = "VNPM is still scanning. Try again when that has finished."
+LAUNCHING_MESSAGE = "The game is already being started."
+SCAN_QUEUED_MESSAGE = "Scan queued. It starts when the running one has finished."
 WAITING_FOR_STEAM_MESSAGE = "VNPM is waiting for Steam to exit. Try again when that has finished."
 
 
@@ -27,11 +30,14 @@ def show_busy(app: Any, message: str) -> None:
 
 
 def game_action_blocked(app: Any) -> bool:
-    """True while a job, the rescan after a finished job, or a wait for Steam to exit is running.
+    """True while a job, the rescan after it, or a wait for Steam to exit is running, or VNPM is about to close.
 
     The footer then says why the press was refused instead of ignoring it.
     """
-    if getattr(app, "_mutation_in_flight", False):
+    if jobs.closing(app):
+        show_busy(app, jobs.CLOSING_MESSAGE)
+        return True
+    if jobs.busy(app):
         show_busy(app, BUSY_MESSAGE)
         return True
     if getattr(app, "_rescan_pending", False):
