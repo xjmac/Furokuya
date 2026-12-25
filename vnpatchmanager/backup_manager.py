@@ -110,10 +110,11 @@ class BackupManager:
 
     @staticmethod
     def fingerprint_tree(install_dir: Union[str, Path]) -> Dict[str, tuple]:
-        """Stat fingerprint of the live install, without VNPM's ``<install>/.backup``.
+        """Stat fingerprint of the live install, without VNPM's ``<install>/.backup`` and swap marker.
 
         Two equal fingerprints mean no file or link was added, removed, replaced
-        or written in between.
+        or written in between. The marker is left out because VNPM removes it
+        itself when it deletes the old copy of an earlier swap.
         """
         install_dir = Path(install_dir)
         fingerprint: Dict[str, tuple] = {}
@@ -121,6 +122,7 @@ class BackupManager:
             root_path = Path(root)
             if root_path == install_dir:
                 dirs[:] = [d for d in dirs if d != BackupManager.BACKUP_DIR_NAME]
+                files = [name for name in files if name != BackupManager.SWAP_MARKER_NAME]
             for name in files + [d for d in dirs if (root_path / d).is_symlink()]:
                 path = root_path / name
                 try:
@@ -648,7 +650,11 @@ class BackupManager:
         ))
 
     @staticmethod
-    def commit_directory_swap(staging: Union[str, Path], install_dir: Union[str, Path]) -> List[str]:
+    def commit_directory_swap(
+        staging: Union[str, Path],
+        install_dir: Union[str, Path],
+        last_check: Optional[Callable[[], Any]] = None,
+    ) -> List[str]:
         """Replace ``install_dir`` with ``staging`` via two same-filesystem renames.
 
         On failure of the second rename, the previous tree is moved back when that
@@ -657,6 +663,9 @@ class BackupManager:
         crash after the second rename is told apart from one before it.
         The new tree is flushed to the drive before the first rename, and the
         renames before the previous tree is deleted.
+        The flush can take minutes on a slow drive. ``last_check`` runs after it,
+        directly before the first rename, and raises to stop when the game was
+        started or changed meanwhile; nothing was renamed then.
         Returns sentences for the user, about copies that were kept or are left.
         """
         install_dir = Path(install_dir)
@@ -696,6 +705,8 @@ class BackupManager:
             raise BackupError(
                 f"The drive could not store the changed game: {exc.strerror or exc}. Nothing was changed."
             ) from exc
+        if last_check is not None:
+            last_check()
         os.replace(install_dir, old)
         try:
             os.replace(staging, install_dir)
@@ -1652,8 +1663,9 @@ class BackupManager:
 
         Every original file is copied, so ``NotEnoughSpaceError`` stops it when the
         drive is too full for them. ``ignore_space=True`` tries anyway; pass it
-        only after the user confirmed. ``before_swap`` runs last before the
-        restored tree goes in and may raise to stop.
+        only after the user confirmed. ``before_swap`` runs before the restored
+        tree is written to the drive and again right before it goes in, and may
+        raise to stop.
         """
         install_dir = BackupManager.real_install_dir(game_install_path)
         BackupManager.require_game_closed(install_dir)
@@ -1785,15 +1797,19 @@ class BackupManager:
                     staging / BackupManager.BACKUP_DIR_NAME / latest_dir.name / BackupManager.MANIFEST_NAME,
                     json.dumps({**manifest, BackupManager.RESTORED_OVER_KEY: note}, indent=4),
                 )
-            if BackupManager.fingerprint_tree(install_dir) != live_baseline:
-                raise BackupError(
-                    "The game folder changed while the restore was being prepared, for example "
-                    "by a new save. Nothing was restored. Close the game and try again."
-                )
-            BackupManager.require_game_closed(install_dir)
-            if before_swap is not None:
-                before_swap()
-            after += BackupManager.commit_directory_swap(staging, install_dir) or []
+
+            def last_checks() -> None:
+                if BackupManager.fingerprint_tree(install_dir) != live_baseline:
+                    raise BackupError(
+                        "The game folder changed while the restore was being prepared, for example "
+                        "by a new save. Nothing was restored. Close the game and try again."
+                    )
+                BackupManager.require_game_closed(install_dir)
+                if before_swap is not None:
+                    before_swap()
+
+            last_checks()
+            after += BackupManager.commit_directory_swap(staging, install_dir, last_checks) or []
             swapped = True
             held.release()
         finally:

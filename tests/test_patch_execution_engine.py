@@ -2316,9 +2316,9 @@ def test_restore_via_steam_swaps_before_steam_validate_starts(tmp_path):
     order = []
     real_swap = BackupManager.commit_directory_swap
 
-    def swap(stage, install):
+    def swap(stage, install, last_check):
         order.append("swap")
-        return real_swap(stage, install)
+        return real_swap(stage, install, last_check)
 
     def steam_validates(cmd, *args, **kwargs):
         order.append("validate")

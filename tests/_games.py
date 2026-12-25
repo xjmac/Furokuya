@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from vnpatchmanager import patch_execution
+from vnpatchmanager import backup_manager, patch_execution
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 
 APP_ID = "900001"
@@ -72,6 +72,17 @@ def without_backup(tree: dict) -> dict:
 
 def leftovers(parent: Path) -> list:
     return [p.name for p in parent.iterdir() if ".vnpm-" in p.name]
+
+
+def flushing(monkeypatch, meanwhile) -> None:
+    """``meanwhile`` happens while the changed game is written to the drive, right before the swap."""
+    real_flush = backup_manager.flush_tree
+
+    def flush(*args):
+        real_flush(*args)
+        meanwhile()
+
+    monkeypatch.setattr(backup_manager, "flush_tree", flush)
 
 
 def make_unreadable(monkeypatch, folder: Path) -> None:

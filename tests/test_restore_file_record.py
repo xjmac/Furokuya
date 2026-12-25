@@ -223,9 +223,9 @@ def _steam_restore(game: Path, patch_data, logs=None):
         order.append("validate")
         return True
 
-    def swap(stage, install):
+    def swap(stage, install, last_check):
         order.append("swap")
-        return real_swap(stage, install)
+        return real_swap(stage, install, last_check)
 
     with patch.object(PatchExecutionEngine, "_spawn_steam_validate", side_effect=spawn), \
          patch.object(BackupManager, "commit_directory_swap", side_effect=swap):

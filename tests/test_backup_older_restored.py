@@ -118,7 +118,7 @@ def test_the_live_manifest_is_not_written_when_the_restore_stops(tmp_path, monke
     _set_build(game, "222")
     before = (backup / "manifest.json").read_bytes()
 
-    def refuse(_stage, _install):
+    def refuse(_stage, _install, _last_check):
         raise OSError("disk error")
 
     monkeypatch.setattr(BackupManager, "commit_directory_swap", staticmethod(refuse))

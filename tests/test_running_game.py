@@ -8,7 +8,17 @@ import time
 
 import pytest
 
-from tests._games import APP_ID, apply, game_record, leftovers, make_game, make_patch, snapshot, steam_restore
+from tests._games import (
+    APP_ID,
+    apply,
+    flushing,
+    game_record,
+    leftovers,
+    make_game,
+    make_patch,
+    snapshot,
+    steam_restore,
+)
 from vnpatchmanager import running_game
 from vnpatchmanager.backup_manager import BackupManager
 from vnpatchmanager.exceptions import GameRunningError, PatchExtractionError
@@ -165,6 +175,18 @@ def test_refused_before_the_swap_when_the_game_was_started_meanwhile(tmp_path, p
         return real_make(install_dir)
 
     monkeypatch.setattr(BackupManager, "make_staging_dir", staticmethod(start_game_then_stage))
+    with pytest.raises(GameRunningError):
+        action(tmp_path, game)
+    assert snapshot(game) == before
+    assert leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("action", [_apply, _restore, _steam])
+def test_refused_when_the_game_was_started_during_the_flush(tmp_path, program, monkeypatch, action):
+    game = make_game(tmp_path)
+    BackupManager.create_backup(game, APP_ID, "Sample VN")
+    before = snapshot(game)
+    flushing(monkeypatch, lambda: program(cwd=game))
     with pytest.raises(GameRunningError):
         action(tmp_path, game)
     assert snapshot(game) == before

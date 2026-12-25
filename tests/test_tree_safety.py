@@ -373,7 +373,7 @@ def test_a_second_patch_that_fails_at_the_swap_leaves_the_live_record_alone(tmp_
     assert apply(tmp_path, game, make_patch(tmp_path / "one", {"first.xp3": b"ONE"})) is True
     before = snapshot(game)
 
-    def refuse(_stage, _install):
+    def refuse(_stage, _install, _last_check):
         raise OSError("disk error")
 
     monkeypatch.setattr(BackupManager, "commit_directory_swap", staticmethod(refuse))

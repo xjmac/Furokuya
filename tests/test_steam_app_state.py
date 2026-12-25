@@ -10,6 +10,7 @@ import pytest
 from tests._games import (
     APP_ID,
     apply,
+    flushing,
     game_record,
     leftovers,
     make_game,
@@ -135,6 +136,12 @@ def test_an_update_that_starts_meanwhile_stops_the_change(tmp_path, steam, game,
 
     with patch.object(BackupManager, "make_staging_dir", side_effect=steam_starts):
         _refused(action, tmp_path, game, SteamBusyError)
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+def test_an_update_that_starts_during_the_flush_stops_the_change(tmp_path, monkeypatch, steam, game, action):
+    flushing(monkeypatch, lambda: write_app_manifest(game, flags="1030"))
+    _refused(action, tmp_path, game, SteamBusyError)
 
 
 def test_a_linked_game_is_looked_up_where_steam_has_it(tmp_path, steam, game):
