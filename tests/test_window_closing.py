@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests._isolation import has_display
 from tests._window import APP_ID, body, footer, is_open, make_game, only_dialog, open_window, pump, show_library
 from vnpatchmanager import luna, steam_guard, steam_launch_options
 from vnpatchmanager.config_manager import ConfigManager
@@ -306,6 +307,8 @@ app.mainloop()
 @pytest.fixture
 def waiting_process():
     """A process whose window waits for a job. A signal that ends it would end the tests too."""
+    if not has_display():
+        pytest.skip("no display; this process opens a window")
     process = subprocess.Popen([sys.executable, "-c", WAITING_PROCESS], stdout=subprocess.PIPE, text=True)
     try:
         assert process.stdout.readline() == "ready\n"

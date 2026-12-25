@@ -733,7 +733,7 @@ def test_apply_patch_extract_archive_zip(tmp_path, temp_config_dir):
 
 
 def test_get_patch_status_manual_rpa(tmp_path):
-    game_dir = tmp_path / "SakuraGame"
+    game_dir = tmp_path / "SyntheticRenpyGame"
     game_dir.mkdir()
     game_sub = game_dir / "game"
     game_sub.mkdir()
@@ -749,7 +749,7 @@ def test_get_patch_status_manual_rpa(tmp_path):
 
 
 def test_get_patch_status_manual_pfs_and_xp3(tmp_path):
-    game_dir = tmp_path / "YuzusoftGame"
+    game_dir = tmp_path / "SyntheticXp3Game"
     game_dir.mkdir()
     assert not PatchExecutionEngine.get_patch_status(game_dir)
 
@@ -758,9 +758,9 @@ def test_get_patch_status_manual_pfs_and_xp3(tmp_path):
     assert PatchExecutionEngine.get_patch_status(game_dir) is True
 
     # PFS patch increment
-    pfs_game_dir = tmp_path / "AmanatsuGame"
+    pfs_game_dir = tmp_path / "SyntheticPfsGame"
     pfs_game_dir.mkdir()
-    (pfs_game_dir / "amanatu.pfs.040").write_bytes(b"pfs data")
+    (pfs_game_dir / "samplevn.pfs.040").write_bytes(b"pfs data")
     assert PatchExecutionEngine.get_patch_status(pfs_game_dir) is True
 
 

@@ -32,7 +32,8 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - Names have to match the title of the game. Capitals, punctuation, words such as "patch", "R18", "Uncensor" or "English", version numbers and joined-up words (`SampleVN`) do not matter. Part numbers do, in any form (`Vol. 2`, `Part 2`, `II`, or just `2`): a patch for part 2 is never offered for part 1. A partial title does not match.
   - When a name still fits several games, VNPM asks which one it is for and remembers the answer.
   - Supports standard archive formats (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`, etc.). `7z` listings stop after 5 minutes and extracts after 15. An archive, or the tree it unpacks, is refused when it has more than 100,000 files or more than 32 GiB, when it holds links, or when it needs a password.
-  - Finds the files a patch replaces as Windows does, without regard to case: `Data.xp3` replaces `data.xp3`. In `patch.json`, `\` separates folders like `/`.
+  - Finds the files a patch replaces as Windows does, without regard to case: `Data.xp3` replaces `data.xp3`.
+  - A `patch.json` says exactly what goes where, in several steps if needed. [docs/PATCH_JSON.md](docs/PATCH_JSON.md) has every key and an example of every step.
 
 - **⚙️ Multi-Mode Patch Installer**
   - Direct file extraction & replacement for data/archive patches.
@@ -75,7 +76,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 
 - **🌙 Optional LunaTranslator launch**
   - Settings can download the official x64 [LunaTranslator](https://github.com/HIllya51/LunaTranslator) release (GPLv3) on request, verify its size and sha256 digest, and store it under `~/.local/share/vnpm/lunatranslator/`. It is not bundled, not a VNPM dependency, and is not downloaded until you ask.
-  - A game page button starts the game and schedules LunaTranslator in that Proton prefix through `~/.local/share/vnpm/bin/luna-launch`. The button stays disabled until LunaTranslator is installed, protontricks is found, and a Proton prefix exists. VNPM looks for `protontricks-launch` on `PATH` and in `~/.local/bin`, and for the protontricks Flatpak. It does not install protontricks. If the game then runs without LunaTranslator, the window says why.
+  - A game page button starts the game and schedules LunaTranslator in that Proton prefix through `~/.local/share/vnpm/bin/luna-launch`. The button stays disabled until LunaTranslator is installed, protontricks is found, and a Proton prefix exists. VNPM looks for `protontricks-launch` on `PATH` and in `~/.local/bin`, then for the protontricks Flatpak, and last where it found it before. It does not install protontricks. If the game then runs without LunaTranslator, the window says why.
   - A separate per-game toggle can write a Steam launch option after a confirm dialog. VNPM copies the Steam config it is about to edit, keeps other launch-option text, and never adds a game to the library. The option is added only in the active Steam account's profile. It is refused on the Flatpak version of Steam, which cannot see VNPM's folder; switching it off still works there.
   - An update keeps LunaTranslator's settings and history: its `userconfig` and `cache` folders, with the translation history, downloaded models and dictionaries, and logins (`cache/temp` and `cache/update*` are cleared). Removing it asks whether to keep or delete them; "Delete settings" deletes the history too. Settings you kept can be deleted later with the same button in Settings. Removal always clears VNPM's wrapper from the launch options of every Steam profile. The wrapper file itself stays as a small stub that only starts the game, for a launch option that still names it.
   - An update or removal that was interrupted loses nothing: the next one brings the settings back first. When there are two versions of a file, the one in use stays and the other is kept in `~/.local/share/vnpm/lunatranslator-settings.vnpm-found`, and VNPM says so. VNPM does not update or remove a `lunatranslator` folder that you replaced with a link.
@@ -122,7 +123,7 @@ cd Visual-Novel-Patch-Manager
 ./start.sh
 ```
 
-`./start.sh` creates a repository-local `.venv`, installs the pinned runtime packages, and forwards any extra arguments to the app (for example `./start.sh --list`). Its own messages go to standard error, and stopping the script stops the app. It does not install pytest. A `.venv` that has every pinned package is left alone, also when you added others such as pytest. It is built again when a package is missing or has another version, or when the Python it was made with is gone. The new one is made beside the old one, so without internet the old one goes on working. Packages you had added are named and the old environment stays in `.venv.old`. `uv.lock` pins the runtime packages and the dev extra. `./start.sh`, `./install.sh` and the installed launcher all install the runtime versions pinned in `vnpatchmanager/requirements-lock.txt` (kept equal to `uv.lock` by a test) and do not need uv. The lock pins versions, not hashes; `pip --require-hashes` is not used. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack does not leave a broken runtime behind. An installed copy keeps the version and the commit it was made from in `vnpatchmanager/build_info.json`: `0.2.0+g1234567` is a download of commit `1234567`, and `+modified` means that the source folder had changed files.
+`./start.sh` creates a repository-local `.venv`, installs the pinned runtime packages, and forwards any extra arguments to the app (for example `./start.sh --list`). Its own messages go to standard error, and stopping the script stops the app. It does not install pytest. A `.venv` that has every pinned package is left alone, also when you added others such as pytest. It is built again when a package is missing or has another version, or when the Python it was made with is gone. The new one is made beside the old one, so without internet the old one goes on working. Packages you had added are named and the old environment stays in `.venv.old`. `uv.lock` pins the runtime packages and the dev extra. `./start.sh`, `./install.sh` and the installed launcher all install the runtime versions pinned in `vnpatchmanager/requirements-lock.txt` (kept equal to `uv.lock` by a test) and do not need uv; [CONTRIBUTING.md](CONTRIBUTING.md#setup) says how to refresh both. The lock pins versions, not hashes; `pip --require-hashes` is not used. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack does not leave a broken runtime behind. An installed copy keeps the version and the commit it was made from in `vnpatchmanager/build_info.json`: `0.2.0+g1234567` is a download of commit `1234567`, and `+modified` means that the source folder had changed files.
 
 The installed launcher (`~/.local/share/vnpm/bin/vnpm`) checks a stamp file instead of importing the packages on every start. When the stamp is stale (for example after a SteamOS update removed the Python the environment was built on) it builds a new environment next to the old one and swaps only once the new one works. On SteamOS it always uses VNPM's own Python runtime in `~/.local/share/vnpm/python`. Only one VNPM repairs at a time; the others wait for it. Repair output goes to `~/.local/share/vnpm/vnpm.log`; if the repair cannot download what it needs (offline) and no working environment is left, a window says so. The daemon and commands such as `vnpm --list` open no window; they print the reason. The daemon of the user unit then tries again, first after 10 seconds and later every 10 minutes.
 
@@ -217,7 +218,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - Which game a patch is for: VNPM looks at the installed games first, then at the others you own, then at all known ones. An exact title beats a similar one. When several games are left, or the number in the name is not in the title, the game's page asks "Choose its game" and the patch is offered to no game until you answer. "None of these games" is an answer too; VNPM asks again when a game it did not ask about could fit. The answers are in `config.json` (`patch_choices`).
 - A folder with several archives for one game: only the first is installed, and the game's page names the others. To install more than one, add a `patch.json`. Archives in pieces are found by their first piece; `.7z.001` pieces cannot be unpacked and are only mentioned.
 - `Sample.part2.rar` without a `.part1.rar` beside it is the patch for part 2, or a piece whose first one is missing. VNPM never picks a game for it by itself: it asks when you have a game it may be for, and otherwise says that a piece is missing.
-- A `patch.json` that cannot be used is reported with its path and the reason. When it says which game it is for, VNPM does not make up other steps for that folder. An installer gets the game folder in its arguments as `/DIR={game_dir_win}`, without quotes.
+- A `patch.json` that cannot be used is reported with its path and the reason. When it says which game it is for, VNPM does not make up other steps for that folder. See [docs/PATCH_JSON.md](docs/PATCH_JSON.md#mistakes).
 - When the patch folder or share cannot be read, VNPM says why and goes on showing the patches it found before. When only some folders cannot be read, that goes for these. After a change of the folder or server nothing old is kept.
 - "No patches found in …" also appears when a memory card or drive is missing but its empty folder is still there. VNPM cannot tell the two apart.
 - A scan stops after 20,000 folders (5,000 on a share) and says so. `lost+found`, `#recycle`, `@eaDir`, `$RECYCLE.BIN` and `System Volume Information` are left out.
@@ -256,8 +257,8 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - With the game page open beside the library, Right at the end of a row or B moves the pad back to the page. Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
 - The button hints show in Game Mode, and otherwise while a pad is connected.
 - The meaning of a pad's buttons is read from the kernel. X and Y go by the letter on the pad, but by the place of the button on Sony and Nintendo pads: the left one is X. A pad that the kernel does not describe as a gamepad gets the numbers of an Xbox pad.
-- Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists and long dialog texts only, and the icon grid stays at 4 columns at any width.
-- Still on the Tk thread: image decode and resize, `get_steam_root` and `is_steam_running` in the Luna switch and the Steam-write gate, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
+- Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists and long dialog texts only, and icons in the artwork browser stay in 4 columns at any width.
+- Still on the Tk thread: image decode and resize, finding Steam and checking whether it runs, when the window starts and before a change of Steam's files, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
 - When every source says that it has no hero or no portrait cover for a game, VNPM does not look again for 7 days. A new SteamGridDB key, a changed art setting or new Steam art is picked up only then, or when the marker (`*.hero-miss`, `*.header-only` in `~/.cache/vnpatchmanager/covers`) is deleted. A source that could not be reached or refused the key leaves no marker. A server that fails twice in a row is left alone for two minutes or until the next scan. The game page's own Steam hero search still runs.
 - The Luna result file is plain on disk by design, readable only by its owner.
 
@@ -340,14 +341,39 @@ Visual-Novel-Patch-Manager/
 │   ├── file_lock.py          # One VNPM process at a time, with a time limit
 │   ├── pictures.py           # Limits and checks for every downloaded or opened picture
 │   ├── steamgriddb_client.py # SteamGridDB, and why it did not answer
-│   └── cover_art_manager.py  # Local caching and fetching of game cover art
+│   ├── cover_art_manager.py  # Local caching and fetching of game cover art
+│   ├── archive_types.py      # The archive types VNPM unpacks
+│   ├── installed_names.py    # Finds a game's file without regard to case
+│   ├── proton_builds.py      # Which Proton build an installer runs with
+│   ├── wine_processes.py     # The programs in a Proton prefix
+│   ├── tool_output.py        # A short reason from the output of 7z, innoextract and Proton
+│   ├── config_manager.py     # config.json, its backup and its recovery
+│   ├── safe_write.py         # Atomic file replacement and bounded backups
+│   ├── steam_guard.py        # No Steam file is written while Steam runs; the queue of waiting changes
+│   ├── steam_files.py        # The one way to change localconfig.vdf and shortcuts.vdf
+│   ├── steam_paths.py        # Which Steam install and which account is used
+│   ├── shortcuts_vdf.py      # Reads and writes shortcuts.vdf
+│   ├── steamos_helper.py     # Game Mode, the on-screen keyboard and opening links
+│   ├── qr.py                 # QR codes for links in Game Mode
+│   ├── launch_notice.py      # The window that says why an installed VNPM cannot start
+│   ├── version.py            # Version from git or build_info.json
+│   ├── types.py              # Types of the records the modules share
+│   ├── exceptions.py         # VNPM's own errors
+│   ├── utils.py              # Small shared helpers
+│   └── requirements-lock.txt # Pinned runtime packages for install.sh and start.sh
 ├── scripts/                  # add_to_steam.py and VNDB/license helpers
 ├── tests/                    # Automated unit and integration tests
 ├── docs/IPC.md               # JSON-RPC socket contract for vnpm --daemon
+├── docs/PATCH_JSON.md        # How to write a patch.json
 ├── install.sh                # User install into ~/.local/share/vnpm/venv
 ├── uninstall.sh              # Remove the app, venv, and Steam shortcuts
 ├── start.sh                  # Dev launcher; creates .venv from the pinned package list
 ├── pyproject.toml            # Package metadata, vnpm script, dev extra
+├── setup.py, MANIFEST.in     # Put the offline VNDB list and the window icon into a wheel
+├── vndb_steam_database.json  # Offline list of visual novels from VNDB
+├── assets/                   # Icon and Steam art of VNPM itself
+├── tools/innoextract/        # The bundled innoextract
+├── typings/                  # Types of CustomTkinter for the type checks
 ├── uv.lock                   # Pinned runtime and dev dependencies
 ├── requirements.txt          # Runtime dependencies as ranges, for pip users
 ├── vnpatchmanager.py         # Main entry point script
@@ -361,16 +387,30 @@ Visual-Novel-Patch-Manager/
 
 `./start.sh` creates `.venv` with the runtime packages pinned in `vnpatchmanager/requirements-lock.txt`. That environment does not include pytest. `./install.sh` uses `~/.local/share/vnpm/venv` and also does not include pytest.
 
-Install the `dev` extra (pytest, pytest-cov, ruff, mypy, and pyright), then run the suite with the same interpreter. Python 3.10 through 3.14 are supported. CustomTkinter tests need a display; on a headless machine, `xvfb-run` provides one. CI on Ubuntu 24.04 installs the locked dev set from `uv.lock`, runs this suite for Python 3.10 through 3.14, checks `vnpatchmanager/`, `tests/` and `scripts/` with Ruff rules `E`, `F`, and `W`, runs mypy on `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`, and runs pyright on the window and the cards:
+Install the `dev` extra (pytest, pytest-cov, ruff, mypy, pyright and setuptools), then run the suite with the same interpreter, Python 3.10 through 3.14:
 
 ```bash
 python -m pip install -e ".[dev]"
-xvfb-run -a python -m pytest --cov=vnpatchmanager --cov-fail-under=80 tests/
+python -m pytest tests/
 ```
 
-Always run the suite under `xvfb-run`. Tests are isolated from your real home, Steam folders, VNPM config and network, but a GUI test uses whatever display `DISPLAY` points at, so a plain run with `DISPLAY` set opens windows on your real desktop.
+The tests never touch your real home, Steam folders, VNPM settings or network. Tests that need a window are skipped when there is no display. With one, they open windows on it, which can take the focus while you work. `xvfb-run` keeps them out of sight:
 
-`scripts/check_coverage.py` gates the engine modules at 90% and the Steam, config and Luna writers at the floors listed in it (measured with pytest-cov in a local sandbox; CI's xvfb run may differ slightly, so adjust a floor only if CI fails). pyright's include list was extended without a local pyright run; if CI reports new errors, trim the include.
+```bash
+xvfb-run -a python -m pytest tests/
+```
+
+The other checks need no display:
+
+```bash
+ruff check .
+mypy
+pyright
+```
+
+Ruff uses the rules `E`, `F` and `W` on every Python file. pyright checks the whole package. mypy checks it too, except the window (`vnpatchmanager/gui/`).
+
+CI on Ubuntu 24.04 runs all of this for Python 3.10 through 3.14 with the locked packages of `uv.lock`. More jobs run the suite without any display, run it on Python 3.10 with the oldest packages `pyproject.toml` allows, and check the shell scripts. The whole package needs 80% line coverage, and `scripts/check_coverage.py` has a higher floor for most modules. Raise a floor when the coverage gets better; never lower one.
 
 `scripts/check_privacy.py` (run by the git hooks) catches keys, SMB passwords, mount paths and private IPs. Its private-IP allowlist is a fixed set of placeholder addresses in the script; do not add real IPs. Game-title leaks cannot be found by pattern; only the owner's private blocklist catches them.
 
@@ -382,7 +422,7 @@ Later work that is not in the current release:
 
 - **Folder picker:** raise the 400-entry limit, add type-to-filter, and list other mounts such as `/mnt` as roots.
 - **Luna on a real Deck:** detect the game exiting so LunaTranslator can be closed automatically in `--steam-appid` mode.
-- **Deck input:** map View/Select to quit, extend drag scrolling beyond the library lists, and make the icon grid follow the window width.
+- **Deck input:** map View/Select to quit, extend drag scrolling beyond the library lists, and make the artwork browser's columns follow the window width.
 
 ---
 

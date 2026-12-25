@@ -791,7 +791,7 @@ vnpm --daemon
 | `2` | A mistyped option. |
 | `10` | Another daemon is already running, or still finishing its last job. |
 | `11` | Started as root. |
-| `12` | The socket cannot be made, for example because its folder is not writable. |
+| `12` | The socket or a folder VNPM needs cannot be made, for example because the home folder is missing or not writable. |
 | `13` | The socket stopped working. The running job was finished first. |
 
 Before, `1` also meant "already running" and `2` also "started as root". The user

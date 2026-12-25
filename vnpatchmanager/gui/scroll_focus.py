@@ -1,7 +1,9 @@
 """Keeps the pad-focused widget inside the visible part of a CTkScrollableFrame."""
 
 import logging
-from typing import Any, Optional
+import math
+from contextlib import contextmanager
+from typing import Any, Iterable, Iterator, Optional
 
 import customtkinter as ctk
 
@@ -9,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 _PADDING = 20
 _BAR_DELAY_MS = 20
+_ROOM_ROW = 99  # below everything in a frame of ``held_in_place``
 
 
 def _offset_in(frame: Any, widget: Any) -> Optional[int]:
@@ -72,6 +75,36 @@ def scroll_into_view(frame: Any, widget: Any, padding: int = _PADDING) -> bool:
     except Exception as ex:
         logger.debug("Could not scroll the focused widget into view: %s", ex)
         return False
+
+
+@contextmanager
+def held_in_place(frame: Any, row: int, widgets: Iterable[Any]) -> Iterator[None]:
+    """New content in ``row`` moves none of ``widgets`` under a finger or pointer while one is in sight.
+
+    ``frame`` is a CTkScrollableFrame laid out with ``grid``, and the widgets are below that row.
+    What is above them goes up instead. The view moves in steps, so the row grows in such steps too.
+    """
+    canvas = frame._parent_canvas
+    canvas.update_idletasks()
+    top, height = canvas.canvasy(0), canvas.winfo_height()
+    before = frame.grid_bbox(0, row)[3]
+    places = [(_offset_in(frame, widget), widget) for widget in widgets if widget.winfo_ismapped()]
+    in_sight = any(y is not None and top < y + widget.winfo_height() and y < top + height for y, widget in places)
+    yield
+    frame.grid_rowconfigure(row, minsize=0)
+    if not in_sight:
+        return
+    canvas.update_idletasks()
+    step = max(int(float(canvas.cget("yscrollincrement") or 1)), 1)
+    grown = max(0, math.ceil((frame.grid_bbox(0, row)[3] - before) / step)) * step
+    frame.grid_rowconfigure(row, minsize=before + grown)
+    canvas.update_idletasks()
+    # A page that was shorter than the window needs its empty part to be able to scroll.
+    frame.grid_rowconfigure(_ROOM_ROW, minsize=max(0, round(top + grown + height - frame.winfo_reqheight())))
+    canvas.update_idletasks()
+    left, first, right, last = canvas.bbox("all")
+    canvas.configure(scrollregion=(left, first, right, last))
+    canvas.yview_moveto((top + grown) / max(last - first, 1))
 
 
 class FittedScrollFrame(ctk.CTkScrollableFrame):

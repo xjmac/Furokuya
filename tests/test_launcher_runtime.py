@@ -438,6 +438,67 @@ def test_lock_file_pins_the_runtime_packages_of_uv_lock():
     assert pinned == wanted
 
 
+def _toml(path: Path) -> dict:
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        import tomli as tomllib  # type: ignore[no-redef]
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _environments():
+    """The computers pip could read the lock file on, as far as a marker in it can tell them apart."""
+    for python in ("3.10.4", "3.11.0", "3.12.3", "3.13.0", "3.14.2"):
+        for system, platform in (("Linux", "linux"), ("Windows", "win32")):
+            yield {
+                "python_full_version": python, "python_version": python.rpartition(".")[0],
+                "sys_platform": platform, "platform_system": system,
+                "platform_python_implementation": "CPython", "implementation_name": "cpython",
+            }
+
+
+def _wants(marker, environment) -> bool:
+    from packaging.markers import Marker
+
+    return not marker or Marker(marker).evaluate(environment)
+
+
+def test_lock_file_installs_what_uv_lock_installs_on_every_python():
+    """The pins above are right, and so are their conditions ("python_full_version < '3.11'")."""
+    from packaging.requirements import Requirement
+
+    packages = _toml(ROOT / "uv.lock")["package"]
+    (project,) = [package for package in packages if package["name"] == "vnpatchmanager"]
+    pins = [Requirement(text) for line in LOCK.read_text(encoding="utf-8").splitlines() if (text := line.split("#")[0].strip())]
+    for environment in _environments():
+        wanted, todo = set(), list(project["dependencies"])
+        while todo:
+            dependency = todo.pop()
+            if not _wants(dependency.get("marker"), environment):
+                continue
+            found = [
+                package for package in packages
+                if package["name"] == dependency["name"]
+                and package["version"] == dependency.get("version", package["version"])
+            ]
+            (package,) = found
+            pin = f"{package['name']}=={package['version']}"
+            if pin not in wanted:
+                wanted.add(pin)
+                todo += package.get("dependencies", [])
+        installed = {f"{pin.name}{pin.specifier}" for pin in pins if pin.marker is None or pin.marker.evaluate(environment)}
+        assert installed == wanted, environment
+
+
+def test_requirements_txt_is_the_runtime_list_of_pyproject():
+    from packaging.requirements import Requirement
+
+    declared = _toml(ROOT / "pyproject.toml")["project"]["dependencies"]
+    lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    listed = [text for line in lines if (text := line.split("#")[0].strip())]
+    assert sorted(str(Requirement(text)) for text in listed) == sorted(str(Requirement(text)) for text in declared)
+
+
 # --- start-up path: logging and theme ----------------------------------------
 
 
@@ -537,6 +598,25 @@ def test_protontricks_found_as_flatpak(pt_env, tmp_path):
     exe.write_bytes(b"MZ")
     assert luna.can_launch_with_luna("900001", {"library_path": library})
     assert luna.launch_disabled_reason("900001", {"library_path": library}) == ""
+
+
+@pytest.mark.parametrize("missing", ["LunaTranslator", "protontricks", "prefix", "app id", None])
+def test_the_luna_button_needs_everything_the_launch_needs(pt_env, tmp_path, missing):
+    from vnpatchmanager import luna
+
+    home, _ = pt_env
+    library = tmp_path / "Steam"
+    if missing != "protontricks":
+        _stub(home / ".local" / "bin" / "protontricks-launch", "#!/bin/sh\n")
+    if missing != "prefix":
+        (library / "steamapps" / "compatdata" / "900001").mkdir(parents=True)
+    if missing != "LunaTranslator":
+        exe = luna.luna_exe_path()
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+    app_id = "sample" if missing == "app id" else "900001"
+    assert luna.can_launch_with_luna(app_id, {"library_path": library}) is (missing is None)
+    assert bool(luna.launch_disabled_reason(app_id, {"library_path": library})) is (missing is not None)
 
 
 def test_protontricks_on_path_wins(pt_env):

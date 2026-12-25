@@ -138,7 +138,7 @@ class AnswerTooLarge(requests.exceptions.RequestException):
 class _LimitedAdapter(HTTPAdapter):
     """Reads each answer to its end, within the size limit and the deadline, and closes it otherwise."""
 
-    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):  # type: ignore[no-untyped-def]
+    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
         deadline = time.monotonic() + MAX_DOWNLOAD_SECONDS
         response = super().send(request, stream=True, timeout=timeout, verify=verify, cert=cert, proxies=proxies)
         try:
@@ -147,7 +147,7 @@ class _LimitedAdapter(HTTPAdapter):
             response.close()
             raise
         response._content = content  # what ``response.content`` returns
-        response._content_consumed = True  # type: ignore[attr-defined]
+        response._content_consumed = True
         response.raw.release_conn()
         return response
 

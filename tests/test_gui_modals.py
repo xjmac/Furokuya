@@ -2,7 +2,6 @@
 Unit tests for GUI modal dialogs: Non-Steam Registration Modal and Artwork Browser Modal.
 """
 
-import time
 from unittest.mock import patch
 import pytest
 
@@ -15,9 +14,11 @@ from vnpatchmanager.gui import (
     ACTION_PREV_TAB,
     ACTION_NEXT_TAB,
 )
-from vnpatchmanager.gui import dialogs
+from vnpatchmanager.gui import dialogs, jobs
 from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
 from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
+
+from tests._window import pump
 
 
 @pytest.fixture
@@ -85,8 +86,7 @@ def test_show_add_non_steam_modal_lifecycle(mock_app, tmp_path):
     with patch.object(mock_app.non_steam_manager, "register_non_steam_game", return_value=(True, "Success", 12345)) as mock_reg, \
          patch.object(mock_app, "refresh_data") as mock_refresh:
         modal._on_register()
-        time.sleep(0.1)
-        mock_app.update()
+        pump(mock_app, lambda: not jobs.busy(mock_app))
         mock_reg.assert_called_once()
         mock_refresh.assert_called_once()
 
@@ -121,8 +121,7 @@ def test_show_artwork_browser_modal_lifecycle(mock_app, tmp_path):
 
         modal = show_artwork_browser_modal(mock_app, "12345", game_data)
         assert modal is not None
-        time.sleep(0.1)
-        mock_app.update()
+        pump(mock_app, lambda: modal._card_widgets)
 
         handler = modal._controller_handler
         assert handler is not None
@@ -142,8 +141,7 @@ def test_show_artwork_browser_modal_lifecycle(mock_app, tmp_path):
         # Test apply selected asset
         with patch.object(mock_app.cover_manager, "download_and_set_specific_asset", return_value=True) as mock_set:
             modal._apply_selected_asset("https://example.com/thumb1.jpg", "capsule")
-            time.sleep(0.1)
-            mock_app.update()
+            pump(mock_app, lambda: not jobs.running(mock_app))
             mock_set.assert_called_once()
 
         # Test local file upload

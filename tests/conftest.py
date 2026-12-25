@@ -15,14 +15,20 @@ def pytest_configure(config):
 
 @pytest.fixture(autouse=True)
 def collect_garbage_after_tk_destroy(monkeypatch):
-    """Finalise leftover Tk fonts and variables right after a root is destroyed.
+    """Finalise leftover Tk fonts and variables on this thread, and right after a root is destroyed.
 
-    Without this, their finalisers can run later in another test's worker
-    thread and hang. It covers every GUI fixture and every inline destroy().
+    A finaliser that runs in a worker thread asks Tk's main loop to do it. The tests
+    have none, so it waits a second for each font, and the worker is late for the test.
+    That is why nothing is collected by itself while a test has a window. It covers
+    every GUI fixture and every inline destroy().
     """
     import gc
+    import sys
     import tkinter
 
+    from tests._window import forget_in_customtkinter
+
+    original_init = tkinter.Tk.__init__
     original = tkinter.Tk.destroy
     destroyed = []
 
@@ -31,12 +37,25 @@ def collect_garbage_after_tk_destroy(monkeypatch):
             original(self)
         finally:
             destroyed.append(True)
+            forget_in_customtkinter(self)
 
+    def init_without_collections(self, *args, **kwargs):
+        gc.disable()
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(tkinter.Tk, "__init__", init_without_collections)
     monkeypatch.setattr(tkinter.Tk, "destroy", destroy_and_note)
+    if sys.version_info < (3, 11):
+        # As in Python 3.11: a destroyed window takes its bindings for "all" with it. Before, they kept it in memory.
+        monkeypatch.setattr(
+            tkinter.Misc, "bind_all",
+            lambda self, sequence=None, func=None, add=None: self._root()._bind(("bind", "all"), sequence, func, add, True),
+        )
     yield
     if destroyed:
         # After the test and its fixtures dropped their references.
         gc.collect()
+    gc.enable()
 
 
 @pytest.fixture(autouse=True)

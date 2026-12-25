@@ -100,7 +100,8 @@ def cmd_list_games(args) -> int:
             if not is_installed:
                 status_tags.append("[Uninstalled]")
 
-            rating_str = f" ★{vn_info['rating']:.1f}" if vn_info.get("rating") else ""
+            rating = vn_info.get("rating")
+            rating_str = f" ★{rating:.1f}" if rating else ""
             status_display = " ".join(status_tags) if status_tags else "[Vanilla]"
             name = (
                 (gdata.get("name") if gdata.get("name") and not gdata.get("name", "").startswith("Steam App #") else None)

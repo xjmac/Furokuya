@@ -240,16 +240,16 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch)
     mock_post_resp.json.return_value = {
         "results": [
             {
-                "id": "v14887",
+                "id": "v914887",
                 "title": "Synthetic Novel",
-                "image": {"url": "https://t.vndb.org/cv/87/27187.jpg"}
+                "image": {"url": "https://t.vndb.org/cv/87/927187.jpg"}
             }
         ]
     }
 
     session.post.return_value = mock_post_resp
-    url = mgr.fetch_vndb_cover(vn_id="v14887")
-    assert url == "https://t.vndb.org/cv/87/27187.jpg"
+    url = mgr.fetch_vndb_cover(vn_id="v914887")
+    assert url == "https://t.vndb.org/cv/87/927187.jpg"
 
     # 2. Test download_cover with game_data fallback
     mock_get_img_resp = MagicMock()
@@ -267,7 +267,7 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch)
     game_data = {
         "name": "Synthetic Novel",
         "is_non_steam": True,
-        "vndb": {"vn_id": "v14887"}
+        "vndb": {"vn_id": "v914887"}
     }
     success = mgr.download_cover("2348572834", game_data=game_data)
     assert success is True
@@ -417,34 +417,34 @@ def test_download_cover_capsule_priority_and_vndb_fallback(tmp_path):
     mock_post_resp = MagicMock()
     mock_post_resp.status_code = 200
     mock_post_resp.json.return_value = {
-        "results": [{"id": "v47551", "image": {"url": "https://t.vndb.org/cv/41/107441.jpg"}}]
+        "results": [{"id": "v947551", "image": {"url": "https://t.vndb.org/cv/41/907441.jpg"}}]
     }
 
     with patch.object(mgr, "_get", side_effect=mock_get), \
          patch.object(mgr, "_post", return_value=mock_post_resp):
         game_data = {
-            "name": "Amanatsu+",
-            "vndb": {"vn_id": "v47551"},
+            "name": "Brindlewood+",
+            "vndb": {"vn_id": "v947551"},
         }
-        res = mgr.download_cover("3830560", game_data=game_data)
+        res = mgr.download_cover("9830560", game_data=game_data)
         assert res is True
-        assert (cache_dir / "3830560.jpg").read_bytes() == _picture("vndb capsule bytes")
+        assert (cache_dir / "9830560.jpg").read_bytes() == _picture("vndb capsule bytes")
         # First attempt should have been Steam capsule
         assert "library_600x900_2x.jpg" in called_urls[0]
         # Then VNDB cover was fetched
-        assert "https://t.vndb.org/cv/41/107441.jpg" in called_urls
+        assert "https://t.vndb.org/cv/41/907441.jpg" in called_urls
 
 
 def test_get_cached_hero_path(tmp_path):
     mgr = CoverArtManager(cache_dir=tmp_path)
-    path = mgr.get_cached_hero_path("889700")
-    assert path == tmp_path / "889700_hero.jpg"
+    path = mgr.get_cached_hero_path("9889700")
+    assert path == tmp_path / "9889700_hero.jpg"
 
 
 def test_check_steam_library_hero_folder_and_flat(tmp_path):
     steam_root = tmp_path / "Steam"
     lib_dir = steam_root / "appcache" / "librarycache"
-    app_dir = lib_dir / "889700"
+    app_dir = lib_dir / "9889700"
     app_dir.mkdir(parents=True, exist_ok=True)
 
     hero_file = app_dir / "library_hero.jpg"
@@ -453,8 +453,8 @@ def test_check_steam_library_hero_folder_and_flat(tmp_path):
     cache_dir = tmp_path / "cache"
     mgr = CoverArtManager(cache_dir=cache_dir)
 
-    assert mgr.check_steam_library_hero("889700", steam_root=steam_root) is True
-    assert (cache_dir / "889700_hero.jpg").read_bytes() == _picture("steam hero banner bytes")
+    assert mgr.check_steam_library_hero("9889700", steam_root=steam_root) is True
+    assert (cache_dir / "9889700_hero.jpg").read_bytes() == _picture("steam hero banner bytes")
 
     # Flat file test
     (lib_dir / "777777_header.jpg").write_bytes(_picture("flat header bytes"))

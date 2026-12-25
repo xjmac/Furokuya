@@ -17,7 +17,7 @@ import zlib
 from collections import Counter
 from pathlib import Path
 import logging
-from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Set, Tuple, Union
 
 from . import proton_builds, steam_app_state, tool_output, wine_processes
 from .archive_types import ARCHIVE_SUFFIXES, TAR_SUFFIXES
@@ -757,10 +757,10 @@ class PatchExecutionEngine:
             dirs[:] = [directory for directory in dirs if not (root_path / directory).is_symlink()]
             for name in files:
                 path = root_path / name
-                if path.is_symlink():
-                    continue
-                file_count += 1
                 try:
+                    if path.is_symlink():
+                        continue
+                    file_count += 1
                     total_bytes += path.stat().st_size
                 except OSError as exc:
                     raise PatchExtractionError(f"Cannot measure unpacked file {name}: {exc}") from exc
@@ -967,7 +967,7 @@ class PatchExecutionEngine:
     def get_patch_status(
         game_install_path: Optional[Union[str, Path]],
         patch_data: Optional[PatchData] = None,
-        vn_info: Optional[Dict[str, Any]] = None,
+        vn_info: Optional[Mapping[str, Any]] = None,
     ) -> bool:
         """
         Checks if a patch is applied to the game directory.

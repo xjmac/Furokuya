@@ -105,19 +105,19 @@ def test_get_latest_backup_ordering(tmp_path):
 
 
 def test_restore_backup_atomic_success(tmp_path):
-    game_dir = tmp_path / "Clannad"
+    game_dir = tmp_path / "Brindlewood"
     game_dir.mkdir()
 
     # Original files
-    (game_dir / "clannad.exe").write_text("original clannad binary")
+    (game_dir / "brindlewood.exe").write_text("original brindlewood binary")
     (game_dir / "data").mkdir()
     (game_dir / "data" / "voice.bin").write_text("original voice data")
 
     # Create original backup
-    BackupManager.create_backup(game_dir, "1002", "Clannad")
+    BackupManager.create_backup(game_dir, "1002", "Brindlewood")
 
     # Simulate patch modification and patch files addition
-    (game_dir / "clannad.exe").write_text("PATCHED clannad binary")
+    (game_dir / "brindlewood.exe").write_text("PATCHED brindlewood binary")
     (game_dir / "data" / "voice.bin").write_text("PATCHED voice data")
     (game_dir / "patch_hd.xp3").write_text("new patch file")
     (game_dir / "data" / "extra_patch.dat").write_text("extra patch dat")
@@ -128,12 +128,12 @@ def test_restore_backup_atomic_success(tmp_path):
     assert success is True
 
     # Check that original files are restored
-    assert (game_dir / "clannad.exe").read_text() == "original clannad binary"
+    assert (game_dir / "brindlewood.exe").read_text() == "original brindlewood binary"
     assert (game_dir / "data" / "voice.bin").read_text() == "original voice data"
 
     # Check that checksums match
-    orig_exe_hash = hashlib.sha256(b"original clannad binary").hexdigest()
-    assert BackupManager.compute_sha256(game_dir / "clannad.exe") == orig_exe_hash
+    orig_exe_hash = hashlib.sha256(b"original brindlewood binary").hexdigest()
+    assert BackupManager.compute_sha256(game_dir / "brindlewood.exe") == orig_exe_hash
 
     # The tracking file is deleted. Without a file list in it, VNPM does not know
     # who made the added files: they are moved aside, not deleted.

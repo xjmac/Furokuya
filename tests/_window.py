@@ -37,6 +37,25 @@ def open_window(geometry="1280x800"):
         gc.collect()
 
 
+def forget_in_customtkinter(window):
+    """Drop the references to a destroyed window that customtkinter never drops itself.
+
+    Two tables of the library keep every main window that was ever made, and in version 5 so does an
+    entry with a variable. VNPM makes one window per process, but the tests make hundreds, and each
+    one makes every later clean-up slower.
+    """
+    from customtkinter.windows.widgets.appearance_mode.appearance_mode_tracker import AppearanceModeTracker
+    from customtkinter.windows.widgets.scaling.scaling_tracker import ScalingTracker
+
+    if window in AppearanceModeTracker.app_list:
+        AppearanceModeTracker.app_list.remove(window)
+    ScalingTracker.window_dpi_scaling_dict.pop(window, None)
+    searched = getattr(window, "search_var", None)
+    for modes, command in searched.trace_info() if searched else ():
+        if command.endswith("_textvariable_callback"):  # the entry's own; VNPM has to remove its own
+            searched.trace_remove(modes, command)
+
+
 def is_open(app):
     try:
         return bool(app.winfo_exists())

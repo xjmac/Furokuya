@@ -34,6 +34,7 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
+    "setuptools>=70.1",
     "ruff>=0.4.0",
     "mypy>=1.13.0",
     "pyright>=1.1.390",
@@ -44,6 +45,10 @@ vnpm = "vnpatchmanager:main"
 
 [tool.setuptools.packages.find]
 include = ["vnpatchmanager*"]
+
+# The other files a wheel needs are outside the package; setup.py adds them.
+[tool.setuptools.package-data]
+vnpatchmanager = ["requirements-lock.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -59,43 +64,11 @@ ignore = ["E501"]
 
 [tool.mypy]
 python_version = "3.10"
-files = [
-    "vnpatchmanager/patch_execution.py",
-    "vnpatchmanager/backup_manager.py",
-    "vnpatchmanager/save_paths.py",
-    "vnpatchmanager/tree_files.py",
-    "vnpatchmanager/swap_recovery.py",
-    "vnpatchmanager/install_lock.py",
-    "vnpatchmanager/disk_space.py",
-    "vnpatchmanager/left_copies.py",
-    "vnpatchmanager/steam_app_state.py",
-    "vnpatchmanager/running_game.py",
-    "vnpatchmanager/install_folder.py",
-    "vnpatchmanager/installed_names.py",
-    "vnpatchmanager/proton_builds.py",
-    "vnpatchmanager/tool_output.py",
-    "vnpatchmanager/wine_processes.py",
-    "vnpatchmanager/ipc_service.py",
-    "vnpatchmanager/patch_repository.py",
-    "vnpatchmanager/patch_titles.py",
-    "vnpatchmanager/patch_manifest.py",
-    "vnpatchmanager/archive_types.py",
-    "vnpatchmanager/scan_status.py",
-    "vnpatchmanager/config_manager.py",
-    "vnpatchmanager/safe_write.py",
-    "vnpatchmanager/steam_paths.py",
-    "vnpatchmanager/steam_guard.py",
-    "vnpatchmanager/steam_files.py",
-    "vnpatchmanager/launch_option_words.py",
-    "vnpatchmanager/steam_launch_options.py",
-    "vnpatchmanager/shortcuts_vdf.py",
-    "vnpatchmanager/non_steam_manager.py",
-    "vnpatchmanager/cover_art_manager.py",
-    "vnpatchmanager/codec_fixer.py",
-    "vnpatchmanager/license_export.py",
-    "vnpatchmanager/luna.py",
-]
+files = ["vnpatchmanager"]
+exclude = ["^vnpatchmanager/gui/"]
+check_untyped_defs = true
 follow_imports = "silent"
+mypy_path = "typings"
 warn_unused_ignores = true
 show_error_codes = true
 
@@ -108,21 +81,7 @@ pythonVersion = "3.10"
 pythonPlatform = "Linux"
 typeCheckingMode = "basic"
 stubPath = "typings"
-include = [
-    "vnpatchmanager/gui",
-    "vnpatchmanager/config_manager.py",
-    "vnpatchmanager/safe_write.py",
-    "vnpatchmanager/steam_paths.py",
-    "vnpatchmanager/steam_guard.py",
-    "vnpatchmanager/steam_files.py",
-    "vnpatchmanager/launch_option_words.py",
-    "vnpatchmanager/steam_launch_options.py",
-    "vnpatchmanager/shortcuts_vdf.py",
-    "vnpatchmanager/non_steam_manager.py",
-    "vnpatchmanager/cover_art_manager.py",
-    "vnpatchmanager/codec_fixer.py",
-    "vnpatchmanager/luna.py",
-]
+include = ["vnpatchmanager"]
 exclude = [
     "**/node_modules",
     "**/__pycache__",

@@ -968,7 +968,7 @@ class CoverArtManager:
 
     def get_cover_image(self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125)):
         """Retrieves a CTkImage for the given AppID, from disk cache or procedural fallback."""
-        import customtkinter as ctk  # type: ignore[import-untyped]
+        import customtkinter as ctk
 
         cache_key = (str(app_id), size)
         cache_path = self.get_cached_path(str(app_id))

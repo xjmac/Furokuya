@@ -18,6 +18,7 @@ from vnpatchmanager.gui import (
     ACTION_SELECT,
     ACTION_BACK,
 )
+from vnpatchmanager.gui import jobs
 from vnpatchmanager.gui.constants import (
     COLOR_BG_BLACK,
     COLOR_SURFACE_DARK,
@@ -28,6 +29,8 @@ from vnpatchmanager.gui.constants import (
 from vnpatchmanager.steamgriddb_client import SteamGridDBClient
 from vnpatchmanager.cover_art_manager import CoverArtManager
 from vnpatchmanager.patch_execution import PatchExecutionEngine
+
+from tests._window import pump
 
 
 def test_gui_package_exports():
@@ -124,8 +127,7 @@ def test_gui_patch_failure_logging(temp_config_dir, mock_steam_structure, mock_p
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=RuntimeError("Disk I/O error")), \
          patch("vnpatchmanager.gui.app_window.logger.error") as mock_log:
         app.run_patch(installed_game, patch_data)
-        time.sleep(0.1)
-        app.update()
+        pump(app, lambda: not jobs.busy(app))
 
         # Check logger.error was called with exc_info=True
         mock_log.assert_called_with("Patch task failed", exc_info=True)

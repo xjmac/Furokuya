@@ -1,0 +1,4 @@
+# What the build needs besides the package itself, for a wheel made from the source archive.
+include vndb_steam_database.json
+include assets/app_icon.png
+include requirements.txt

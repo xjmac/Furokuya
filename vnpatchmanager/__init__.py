@@ -1,5 +1,7 @@
 """VN Patch Manager Package"""
 
+from typing import TYPE_CHECKING
+
 from .config_manager import (
     CONFIG_DIR,
     CONFIG_FILE,
@@ -30,6 +32,9 @@ from .exceptions import (
     LunaError,
 )
 from .types import GameData, PatchAction, PatchData, ScanGameSummary, VNInfo
+
+if TYPE_CHECKING:  # see __getattr__: the window is loaded only when it is asked for
+    from .gui import VNPatchManagerApp
 
 __all__ = [
     "CONFIG_DIR",

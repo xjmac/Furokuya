@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 from unittest.mock import patch, MagicMock
@@ -11,6 +12,27 @@ def test_get_version_in_live_repo():
     ver = get_version()
     assert isinstance(ver, str)
     assert ver.startswith("0.1.") or ver.startswith("0.") or ver.startswith("1.")
+    # Worked out from this checkout, or the package version where there is none.
+    assert re.fullmatch(r"\d+\.\d+\.\d+", ver)
+    assert ver == get_version(repo_root=Path(__file__).resolve().parents[1])
+
+
+def test_get_version_counts_the_commits_of_a_real_repository(tmp_path):
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=Developer", "-c", "user.email=dev@example.invalid", "-c", "commit.gpgsign=false",
+             "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=tmp_path, check=True, capture_output=True,
+        )
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "first")
+    git("commit", "-q", "--allow-empty", "-m", "second")
+    assert get_version(repo_root=tmp_path) == "0.2.1"  # no release yet: commits after the first one
+    git("tag", "v0.3.0")
+    assert get_version(repo_root=tmp_path) == "0.3.0"
+    git("commit", "-q", "--allow-empty", "-m", "third")
+    assert get_version(repo_root=tmp_path) == "0.3.1"
 
 
 def test_get_version_from_git_describe():

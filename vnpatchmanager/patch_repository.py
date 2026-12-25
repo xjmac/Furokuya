@@ -341,11 +341,11 @@ class PatchRepository:
     def unused_note(self, app_id: str) -> str:
         """A sentence about the other archives in the folder of this game's patch, or ""."""
         names = self.unused_archives.get(str(app_id))
-        record = self.available_patches.get(str(app_id))
-        if not names or not record:
+        actions = self.available_patches.get(str(app_id), {}).get("actions")
+        if not names or not actions:
             return ""
         return (
-            f"Only {record['actions'][0]['source']} is installed. The same folder also holds "
+            f"Only {actions[0].get('source')} is installed. The same folder also holds "
             f"{BackupManager.name_some(names)} for this game. To install more than one, or another one, "
             "add a patch.json."
         )
@@ -978,6 +978,7 @@ def _open_guest_session(server: str, share: str, **options) -> None:
     """
     from smbprotocol.tree import TreeConnect
 
+    assert smbclient is not None  # its caller has looked
     session = smbclient.register_session(server, username="Guest", password="", require_signing=False, **options)
     name = rf"\\{server}\{share}"
     if not any(tree.share_name == name for tree in session.tree_connect_table.values()):
@@ -1101,6 +1102,7 @@ class _SmbPatchSource:
         return self._call(self._list, path)
 
     def _list(self, path: str):
+        assert smbclient is not None  # smb_session has looked
         files: List[str] = []
         subdirs: List[Tuple[str, Optional[str]]] = []
         try:
@@ -1124,6 +1126,7 @@ class _SmbPatchSource:
 
     @staticmethod
     def _read(path: str, limit: int) -> bytes:
+        assert smbclient is not None  # smb_session has looked
         try:
             with smbclient.open_file(path, mode="rb") as handle:
                 return handle.read(limit)

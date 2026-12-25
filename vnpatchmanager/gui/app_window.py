@@ -248,7 +248,7 @@ class VNPatchManagerApp(
         self._view_frame = None
 
         # Trace search input with debounce
-        self.search_var.trace_add("write", self._on_search_changed)
+        self._search_trace = self.search_var.trace_add("write", self._on_search_changed)
 
         # Thread-safe GUI Queue
         self._gui_queue = queue.Queue()
@@ -706,17 +706,16 @@ class VNPatchManagerApp(
         self._destroyed = True
         self._stop_cover_prefetch()
         try:
-            job = getattr(self, "_pad_focus_job", None)
-            if job is not None:
-                self.after_cancel(job)
-                self._pad_focus_job = None
-        except Exception:
-            pass
-        try:
             if hasattr(self, "controller_manager") and self.controller_manager:
                 self.controller_manager.stop()
         except Exception:
             pass
+        self._cancel_scheduled_jobs()
+        try:
+            # This one would keep the whole window in memory: the box, its command and the window hold each other.
+            self.search_var.trace_remove("write", self._search_trace)
+        except Exception:
+            logger.debug("Could not take back the search command", exc_info=True)
         super().destroy()
         try:
             import tkinter as tk
@@ -724,6 +723,17 @@ class VNPatchManagerApp(
                 setattr(tk, "_default_root", None)
         except Exception:
             pass
+
+    def _cancel_scheduled_jobs(self) -> None:
+        """Take back everything that waits in ``after``. Tk would still try it without the window and print an error.
+
+        Not with ``after_cancel``: that also deletes the command, and the widget that made it wants to do so itself.
+        """
+        try:
+            for job in self.tk.splitlist(self.tk.call("after", "info")):
+                self.tk.call("after", "cancel", job)
+        except Exception:
+            logger.debug("Could not cancel the scheduled jobs of the window", exc_info=True)
 
     def run_on_main_thread(self, func: Callable[..., Any], *args: Any, **kwargs: Any):
         """Thread-safe dispatch to execute a function on the main Tkinter thread."""

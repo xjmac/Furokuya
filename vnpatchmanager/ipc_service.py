@@ -450,7 +450,7 @@ class VNPMService:
                 logger.error("Left out app %s: %s", raw_id, exc, exc_info=True)
                 continue
             if entry is not None:
-                summary[entry["app_id"]] = entry
+                summary[str(raw_id)] = entry
         return summary
 
     def _game_summary(
@@ -1865,14 +1865,19 @@ def run_ipc_server(server: Optional[IPCServer] = None, euid: Optional[int] = Non
     send it (install.sh each time it runs), and none of them means to cut a patch off.
     Returns the process exit code: ``EXIT_ALREADY_RUNNING`` when another
     daemon already runs, ``EXIT_REFUSED_ROOT`` when started as root (nothing
-    is read or created then), ``EXIT_NO_SOCKET`` when the socket cannot be made,
-    ``EXIT_STOPPED_LISTENING`` when it stopped working.
+    is read or created then), ``EXIT_NO_SOCKET`` when the socket
+    or VNPM's own folders cannot be made, ``EXIT_STOPPED_LISTENING`` when it stopped working.
     """
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     if (os.geteuid() if euid is None else euid) == 0:
         logger.error("%s", ROOT_REFUSAL_MESSAGE)
         return EXIT_REFUSED_ROOT
-    server = server if server is not None else IPCServer()
+    if server is None:
+        try:
+            server = IPCServer()
+        except OSError as exc:  # its settings, cache and socket all need a folder of the user
+            logger.error("VNPM cannot use the folders of this user (HOME is %s): %s", os.environ.get("HOME", "not set"), exc)
+            return EXIT_NO_SOCKET
     server.first_steam_check_delay = FIRST_STEAM_CHECK_SECONDS
     stopper: List[threading.Thread] = []
 

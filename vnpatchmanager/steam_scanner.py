@@ -17,7 +17,7 @@ class SteamScanner:
     def get_steam_root() -> Optional[Path]:
         """The Steam root VNPM uses. On Linux this is ``steam_paths.resolve_steam_root``,
         the same resolver the launch-option and grid-art writers use."""
-        paths = []
+        paths: List[Path] = []
         if sys.platform == "win32":
             import winreg
             try:

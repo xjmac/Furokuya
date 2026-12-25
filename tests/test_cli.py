@@ -1,4 +1,7 @@
+import os
+import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import patch, MagicMock
 import pytest
 
@@ -117,6 +120,21 @@ def test_package_main_entrypoint():
 def test_headless_import_safety():
     """Verify that importing vnpatchmanager modules does not fail even if GUI cannot be launched."""
     import vnpatchmanager
+
+    # In a new process: this one has imported the window long ago.
+    code = (
+        "import pkgutil, sys, vnpatchmanager\n"
+        "assert 'tkinter' not in sys.modules and 'customtkinter' not in sys.modules, 'the window is loaded too early'\n"
+        "for module in pkgutil.walk_packages(vnpatchmanager.__path__, 'vnpatchmanager.'):\n"
+        "    if not module.name.endswith('__main__'): __import__(module.name)\n"
+        "print(vnpatchmanager.VNPatchManagerApp.__name__, vnpatchmanager.SteamScanner.__name__)\n"
+    )
+    env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    done = subprocess.run(
+        [sys.executable, "-c", code], env=env, cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert (done.returncode, done.stdout.split()) == (0, ["VNPatchManagerApp", "SteamScanner"]), done.stderr
     assert hasattr(vnpatchmanager, "VNPatchManagerApp")
     assert hasattr(vnpatchmanager, "SteamScanner")
     assert hasattr(vnpatchmanager, "main")

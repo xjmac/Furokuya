@@ -497,7 +497,7 @@ def test_scan_smb_engine_payload_and_archive_auto_detection(temp_config_dir):
         if unc.endswith("EnginePatch"):
             return ["update.xp3", "data.arc"]
         if unc.endswith("ArchiveShare"):
-            return ["Clannad_Voice_Patch.zip", "Kanon_Patch.7z"]
+            return ["Brindlewood_Voice_Patch.zip", "Tarnby_Patch.7z"]
         return ["EnginePatch", "ArchiveShare"]
 
     def mock_stat(unc):
@@ -511,10 +511,10 @@ def test_scan_smb_engine_payload_and_archive_auto_detection(temp_config_dir):
     def mock_match(title):
         if "EnginePatch" in title:
             return "900020", "Synthetic Engine Game"
-        if "Clannad" in title:
-            return "900021", "Clannad"
-        if "Kanon" in title:
-            return "900022", "Kanon"
+        if "Brindlewood" in title:
+            return "900021", "Brindlewood"
+        if "Tarnby" in title:
+            return "900022", "Tarnby"
         return None, None
 
     with patch("smbclient.register_session"), \
@@ -532,11 +532,11 @@ def test_scan_smb_engine_payload_and_archive_auto_detection(temp_config_dir):
         # Check archive auto-detection
         assert "900021" in repo.available_patches
         assert repo.available_patches["900021"]["actions"][0]["type"] == "extract_archive"
-        assert repo.available_patches["900021"]["actions"][0]["source"] == "Clannad_Voice_Patch.zip"
+        assert repo.available_patches["900021"]["actions"][0]["source"] == "Brindlewood_Voice_Patch.zip"
 
         assert "900022" in repo.available_patches
         assert repo.available_patches["900022"]["actions"][0]["type"] == "extract_archive"
-        assert repo.available_patches["900022"]["actions"][0]["source"] == "Kanon_Patch.7z"
+        assert repo.available_patches["900022"]["actions"][0]["source"] == "Tarnby_Patch.7z"
 
 
 def _write_saga_db(path):

@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import os
+import pathlib
 import signal
 import traceback
 import zipfile
@@ -79,6 +80,14 @@ def remove(share: Path) -> dict:
     return luna.remove_luna(share_dir=share)
 
 
+def replace_os_call(name: str, call, *, set_attribute=setattr) -> None:
+    """Make ``os.<name>`` run ``call``, for pathlib too: up to Python 3.10 pathlib keeps its own references."""
+    set_attribute(os, name, call)
+    accessor = getattr(pathlib, "_normal_accessor", None)
+    if hasattr(accessor, name):
+        set_attribute(accessor, name, call)
+
+
 def killed_at(step: int, action, *, operations=OPERATIONS) -> bool:
     """Run ``action`` in a child that dies right before its file operation number ``step``. False when it got through."""
     pid = os.fork()
@@ -96,7 +105,7 @@ def killed_at(step: int, action, *, operations=OPERATIONS) -> bool:
 
         try:
             for name in operations:
-                setattr(os, name, counted(getattr(os, name)))
+                replace_os_call(name, counted(getattr(os, name)))
             action()
             os._exit(0)
         except BaseException:

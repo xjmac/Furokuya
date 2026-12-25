@@ -163,6 +163,21 @@ def test_the_wrapper_ends_with_the_status_of_the_game_and_closes_luna(deck, stat
     _wait_for(lambda: not _alive(luna_pid), "LunaTranslator is still there")
 
 
+def test_a_luna_that_left_its_start_command_is_closed_with_the_game(deck):
+    """protontricks can end while LunaTranslator goes on. The wrapper's tag is then the only way to know it."""
+    _script(deck.bin / "protontricks-launch", f"""
+env -u STEAM_COMPAT_DATA_PATH setsid "{deck.bin}/LunaTranslator.exe" 60 >/dev/null 2>&1 &
+echo "luna $!" >> "{deck.events}"
+""")
+    other = subprocess.Popen([str(deck.bin / "LunaTranslator.exe"), "60"], env=deck.env(STEAM_COMPAT_DATA_PATH=""))
+    deck.processes.append(other)
+    game = deck.game(f"while ! grep -q ^luna '{deck.events}'; do sleep 0.05; done\nsleep 0.3\n")
+    assert deck.start(game).wait(20) == 0
+    luna_pid = int(deck.wait_for_line("luna").split()[1])
+    _wait_for(lambda: not _alive(luna_pid), "LunaTranslator is still there")
+    assert other.poll() is None, "a LunaTranslator the wrapper did not start was closed"
+
+
 def test_a_game_without_a_prefix_runs_without_luna(deck):
     game = deck.game("sleep 0.5\nexit 3\n")
     process = deck.start(game, STEAM_COMPAT_DATA_PATH="")

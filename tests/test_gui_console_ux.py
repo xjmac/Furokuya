@@ -32,7 +32,7 @@ from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
 from vnpatchmanager.codec_fixer import CodecFixer
 from vnpatchmanager import install_lock as install_lock_module
 from vnpatchmanager.install_lock import install_lock
-from vnpatchmanager.ipc_service import VNPMService, IPCServer, VNPMClient
+from vnpatchmanager.ipc_service import _LOCK_WAIT_MESSAGE, VNPMService, IPCServer, VNPMClient
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 
 
@@ -437,6 +437,7 @@ def test_install_lock_blocks_second_caller(tmp_path, vnpm_isolation):
     release_first = threading.Event()
     second_inside = threading.Event()
     entered_early = threading.Event()
+    second_waits = threading.Event()
     results = []
 
     def _engine(*_args, **_kwargs):
@@ -449,16 +450,20 @@ def test_install_lock_blocks_second_caller(tmp_path, vnpm_isolation):
         second_inside.set()
         return True
 
-    def _run(service):
-        results.append(service.apply_patch(app_id))
+    def _log(message):
+        if message == _LOCK_WAIT_MESSAGE:
+            second_waits.set()
+
+    def _run(service, log_callback=None):
+        results.append(service.apply_patch(app_id, log_callback=log_callback))
 
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=_engine):
         holder = threading.Thread(target=_run, args=(first,))
-        waiter = threading.Thread(target=_run, args=(second,))
+        waiter = threading.Thread(target=_run, args=(second, _log))
         holder.start()
         assert first_inside.wait(timeout=3)
         waiter.start()
-        time.sleep(0.25)
+        assert second_waits.wait(timeout=3)
         assert not second_inside.is_set()
         assert not entered_early.is_set()
         release_first.set()
@@ -505,6 +510,7 @@ def test_install_lock_released_when_engine_raises(tmp_path):
 
     first_inside = threading.Event()
     release_first = threading.Event()
+    second_waits = threading.Event()
     second_finished = threading.Event()
     results = {}
 
@@ -515,18 +521,22 @@ def test_install_lock_released_when_engine_raises(tmp_path):
             raise RuntimeError("engine blew up")
         return True
 
-    def _run(name, service):
-        results[name] = service.apply_patch(app_id)
+    def _log(message):
+        if message == _LOCK_WAIT_MESSAGE:
+            second_waits.set()
+
+    def _run(name, service, log_callback=None):
+        results[name] = service.apply_patch(app_id, log_callback=log_callback)
         if name == "second":
             second_finished.set()
 
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=_engine):
         holder = threading.Thread(target=_run, args=("first", first))
-        waiter = threading.Thread(target=_run, args=("second", second))
+        waiter = threading.Thread(target=_run, args=("second", second, _log))
         holder.start()
         assert first_inside.wait(timeout=3)
         waiter.start()
-        time.sleep(0.2)
+        assert second_waits.wait(timeout=3)
         assert not second_finished.is_set()
         release_first.set()
         holder.join(timeout=3)
@@ -566,7 +576,6 @@ def test_ipc_client_failure_paths(tmp_path):
     service.get_status.side_effect = RuntimeError("disk failed")
     server = IPCServer(service=service, socket_path=sock_path)
     server.start(background=True)
-    time.sleep(0.1)
     try:
         client = VNPMClient(socket_path=sock_path)
         with pytest.raises(RuntimeError, match="Method 'nope' not found"):
@@ -575,7 +584,6 @@ def test_ipc_client_failure_paths(tmp_path):
             client.get_status()
     finally:
         server.stop()
-        time.sleep(0.05)
 
     close_path = tmp_path / "close.sock"
     closer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -630,7 +638,6 @@ def test_ipc_server_client_roundtrip(tmp_path):
 
     server = IPCServer(service=service, socket_path=sock_path)
     server.start(background=True)
-    time.sleep(0.1)
 
     try:
         assert sock_path.exists()
@@ -656,7 +663,6 @@ def test_ipc_server_client_roundtrip(tmp_path):
         assert steam_job["result"]["success"] is True
     finally:
         server.stop()
-        time.sleep(0.05)
         assert not sock_path.exists()
 
 
@@ -938,7 +944,7 @@ def test_game_detail_modal_uses_get_hero_image(tmp_path):
 
     modal = show_game_detail_modal(
         parent=root,
-        app_id="889700",
+        app_id="9889700",
         game_data=game_data,
         status_info=status_info,
     )
@@ -946,7 +952,7 @@ def test_game_detail_modal_uses_get_hero_image(tmp_path):
     assert modal is not None
     cover_mgr.get_hero_image.assert_called_once()
     call_args, call_kwargs = cover_mgr.get_hero_image.call_args
-    assert call_args[0] == "889700"
+    assert call_args[0] == "9889700"
     assert call_kwargs.get("title") == "Synthetic Photon Novel"
     assert call_kwargs.get("size") == (640, 220)
 

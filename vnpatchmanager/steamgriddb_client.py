@@ -1,7 +1,7 @@
 import logging
 import threading
 import requests
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from typing import Optional, List, Dict, Any, NamedTuple, Set, Tuple
 
 from . import pictures
@@ -148,7 +148,7 @@ class SteamGridDBClient:
         if not self.has_api_key() or not query.strip():
             return []
         # safe="" so a "/" in a title stays inside the one path segment.
-        found = self._ask(f"/search/autocomplete/{requests.utils.quote(query, safe='')}")
+        found = self._ask(f"/search/autocomplete/{quote(query, safe='')}")
         return [game for game in found if isinstance(game, dict)] if isinstance(found, list) else []
 
     def get_game_by_steam_appid(self, app_id: str) -> Optional[int]:
@@ -280,9 +280,10 @@ class SteamGridDBClient:
                 if cam is None:
                     from .cover_art_manager import CoverArtManager
                     cam = CoverArtManager(session=self._session)
-                vndb_url = cam.fetch_vndb_cover(
-                    vn_id=vn_id, title=game_name, **({} if nsfw is None else {"nsfw": nsfw})
-                )
+                if nsfw is None:  # the setting counts
+                    vndb_url = cam.fetch_vndb_cover(vn_id=vn_id, title=game_name)
+                else:
+                    vndb_url = cam.fetch_vndb_cover(vn_id=vn_id, title=game_name, nsfw=nsfw)
                 if vndb_url:
                     assets.append({
                         "id": f"vndb_cover_{vn_id or 'title'}",

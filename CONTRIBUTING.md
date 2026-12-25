@@ -12,32 +12,31 @@ python -m pip install -e ".[dev]"
 
 `./start.sh` installs the runtime packages pinned in `vnpatchmanager/requirements-lock.txt` into a repository-local `.venv`. That environment does not include pytest. `./install.sh` uses `~/.local/share/vnpm/venv` and also does not include pytest.
 
-`uv.lock` pins the runtime dependencies and the dev extra. After a range change in `pyproject.toml`, refresh it with `uv lock`. CI runs `uv lock --check` with uv 0.13.1 and installs that locked set. `./start.sh` and `./install.sh` install the versions in `vnpatchmanager/requirements-lock.txt`, which a test keeps equal to `uv.lock`, and do not need uv.
+`uv.lock` pins the runtime dependencies and the dev extra. `vnpatchmanager/requirements-lock.txt` has the same runtime versions for `./start.sh` and `./install.sh`, which do not need uv. A test fails when the two differ, so refresh them together. After a change of a range in `pyproject.toml` (put it into `requirements.txt` too), or to get newer versions:
+
+```bash
+uv lock
+uv export --frozen --no-emit-project --no-hashes --no-annotate --no-header
+```
+
+Use `uv lock --upgrade` for newer versions. Then replace the packages in `vnpatchmanager/requirements-lock.txt` with what the second command prints, and keep the comment at its top. CI uses uv 0.13.1.
 
 ## Checks
 
-Ruff is limited to rules `E`, `F`, and `W`:
-
 ```bash
-ruff check vnpatchmanager/ tests/
-```
-
-mypy checks `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`. pyright checks the window and the cards:
-
-```bash
+python -m pytest tests/
+ruff check .
 mypy
 pyright
 ```
 
-LunaTranslator tests mock the GitHub releases API and never download the real zip.
+- Tests that need a window are skipped without a display. With one, they open windows on it; `xvfb-run -a python -m pytest tests/` keeps them out of sight.
+- Ruff uses the rules `E`, `F` and `W` on every Python file.
+- pyright checks the whole package. mypy checks it too, except the window (`vnpatchmanager/gui/`).
+- To see the coverage as CI does, run `python -m pytest --cov=vnpatchmanager --cov-report=json --cov-fail-under=80 tests/` with a display, then `python scripts/check_coverage.py coverage.json`.
+- LunaTranslator tests mock the GitHub releases API and never download the real zip.
 
-CustomTkinter tests need a display. On a headless machine, `xvfb-run` provides one:
-
-```bash
-xvfb-run -a python -m pytest --cov=vnpatchmanager --cov-fail-under=80 tests/
-```
-
-CI runs those checks on Ubuntu 24.04 for Python 3.10 through 3.14.
+CI runs these checks on Ubuntu 24.04 for Python 3.10 through 3.14. It also runs the tests without a display, runs them with the oldest packages `pyproject.toml` allows, and checks the shell scripts with `bash -n` and `shellcheck`.
 
 ## Commits
 

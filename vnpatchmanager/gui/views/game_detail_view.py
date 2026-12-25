@@ -25,7 +25,7 @@ from ...controller_manager import (
 from ..dialogs import wrap_to_parent
 from .. import dialogs, patch_question
 from ..links import open_link
-from ..scroll_focus import is_in_view, scroll_into_view
+from ..scroll_focus import held_in_place, is_in_view, scroll_into_view
 from ..status import show_backup_mark, status_color, status_word
 from ..theme import (
     COLOR_BORDER_2,
@@ -64,6 +64,7 @@ def screen_is_short(widget: Any) -> bool:
 
 
 APPLY = "Apply patch"
+SYNOPSIS_ROW = 4
 PANEL_HERO_WIDTH = 400
 STEAM_RESTORE_MEASURING = "\n\nMeasuring the install to show the free space it needs…"
 BACKUP_UNREADABLE_NOTE = (
@@ -456,12 +457,14 @@ class GamePage(ctk.CTkFrame):
         buttons, index = self._action_buttons, self._focused_btn_idx
         focused = buttons[index] if 0 <= index < len(buttons) else None
         in_sight = focused is not None and is_in_view(self._scroll, focused)
-        if self._synopsis_box is not None:
-            if self._btn_synopsis_more in buttons:
-                buttons.remove(self._btn_synopsis_more)
-            self._synopsis_box.destroy()
-            self._synopsis_box = self._btn_synopsis_more = None
-        self._build_synopsis(self._scroll)
+        old_more = self._btn_synopsis_more
+        with held_in_place(self._scroll, SYNOPSIS_ROW, [button for button in buttons if button is not old_more]):
+            if self._synopsis_box is not None:
+                if old_more in buttons:
+                    buttons.remove(old_more)
+                self._synopsis_box.destroy()
+                self._synopsis_box = self._btn_synopsis_more = None
+            self._build_synopsis(self._scroll)
         more = self._btn_synopsis_more
         if more is not None:
             # Where a page that had the text from the start has it.
@@ -485,7 +488,7 @@ class GamePage(ctk.CTkFrame):
         self._synopsis_collapsible = screen_is_short(self) and len(text) > SYNOPSIS_COLLAPSED_CHARS
         self._synopsis_expanded = not self._synopsis_collapsible
         box = self._synopsis_box = ctk.CTkFrame(parent, fg_color="transparent")
-        box.grid(row=4, column=0, sticky="ew", padx=16, pady=(8, 8))
+        box.grid(row=SYNOPSIS_ROW, column=0, sticky="new", padx=16, pady=(8, 8))
         self._lbl_synopsis = ctk.CTkLabel(
             box,
             text=self._synopsis_text(),
@@ -713,6 +716,7 @@ class GamePage(ctk.CTkFrame):
         self._luna_option_unreadable = bool(state.get("unreadable"))
         self._btn_luna_launch.configure(state="normal" if state.get("can_launch") else "disabled")
         option_on = bool(state.get("option_on"))
+        self.switch_luna_steam.configure(state="normal")  # customtkinter 5 does not change a disabled switch
         self._luna_toggle_guard = True
         try:
             if option_on:

@@ -14,6 +14,7 @@ from vnpatchmanager import steam_guard
 from vnpatchmanager.controller_manager import ACTION_DOWN
 from vnpatchmanager.gui import dialogs
 from vnpatchmanager.gui.views import game_detail_view
+from vnpatchmanager.gui.theme import MIN_TOUCH_TARGET
 from vnpatchmanager.ipc_service import VNPMService
 from vnpatchmanager.vndb_details import plain_text, read_details
 from vnpatchmanager.vndb_scanner import VNDBScanner
@@ -345,6 +346,58 @@ def test_a_synopsis_that_arrives_later_moves_no_focus(app, tmp_path, monkeypatch
     # The order is that of a page that had the text from the start.
     app._remount_game_page()
     assert [item._action_name for item in app._game_page._action_buttons] == names
+
+
+@pytest.mark.parametrize("before, after", [("", 40), ("Old text. " * 40, 3), ("Old text. ", 40)], ids=["new", "shorter", "longer"])
+@pytest.mark.parametrize(
+    "geometry, short, scrolled",
+    [("1280x800", True, False), ("1280x800", True, True), ("1280x800", False, False), ("1280x1000", False, False),
+     ("800x520", True, True)],
+)
+def test_a_synopsis_that_arrives_later_moves_no_button(
+    app, tmp_path, monkeypatch, geometry, short, before, after, scrolled
+):
+    """A finger or the pointer may be on its way to one. Nobody used the pad, so no focus says where."""
+    monkeypatch.setattr(game_detail_view, "screen_is_short", lambda _widget: short)
+    app.geometry(geometry)
+    app.update()
+    app.go_on.clear()
+    app.asked.side_effect = None
+    app.asked.return_value.status_code = 200
+    app.asked.return_value.json.side_effect = lambda: app.go_on.wait(10) and {
+        "results": [{**NOVEL, "description": "New text. " * after}]
+    }
+    if before:
+        app.vndb_scanner.cache[APP_ID].update(description=before, details_at=time.time() - 9 * DAY)
+    page = open_page(app, tmp_path)
+    pump(app, page.storage_looked_up.is_set)
+    canvas = page._scroll._parent_canvas
+    settle(app)
+    if scrolled:
+        canvas.yview_moveto(1.0)
+        settle(app)
+
+    def places():
+        top, bottom = canvas.winfo_rooty(), canvas.winfo_rooty() + canvas.winfo_height()
+        found = {item._action_name: item.winfo_rooty() for item in page._action_buttons if item._action_name != "synopsis"}
+        return {name: y for name, y in found.items() if top <= y < bottom - MIN_TOUCH_TARGET}
+
+    shown = places()
+    assert shown, "no button is in sight, so the test would check nothing"
+    app.go_on.set()
+    pump(app, page.details_asked.is_set)
+    settle(app)
+    assert any(text.startswith("New text.") for text in texts(page))
+    now = places()
+    assert {name: now.get(name) for name in shown} == shown
+    if after > 3:  # no more room is left empty below the text than one step of the view
+        spare = page._scroll.grid_bbox(0, game_detail_view.SYNOPSIS_ROW)[3] - page._synopsis_box.winfo_reqheight()
+        assert 0 <= spare <= 16 + int(canvas.cget("yscrollincrement"))
+
+
+def settle(app):
+    for _ in range(8):
+        app.update()
 
 
 def test_the_focus_on_more_goes_to_the_new_one(app, tmp_path, monkeypatch):

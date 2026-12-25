@@ -5,7 +5,9 @@ import pytest
 from unittest.mock import patch, MagicMock
 import customtkinter as ctk
 from vnpatchmanager import VNPatchManagerApp, PatchExecutionEngine, BackupManager
-from vnpatchmanager.gui import dialogs
+from vnpatchmanager.gui import dialogs, jobs
+
+from tests._window import pump
 
 
 @pytest.fixture
@@ -42,6 +44,15 @@ def test_app_init_and_layout(app_instance):
     assert app_instance.header is not None
     assert app_instance.chip_bar is not None
     assert app_instance.settings_host is not None
+    # Header, filter chips, library, status line; Settings only when it is opened.
+    rows = [app_instance.header, app_instance.chip_bar, app_instance.body, app_instance.status_row]
+    assert [part.grid_info().get("row") for part in rows] == [0, 1, 2, 3]
+    assert app_instance.library_host.grid_info() and not app_instance.detail_host.grid_info()
+    assert not app_instance.settings_host.winfo_manager()
+    # One set of services, shared with the service that runs the game actions.
+    service = app_instance.service
+    assert (app_instance.repo, app_instance.steam_scanner) == (service.repo, service.steam_scanner)
+    assert app_instance.cover_manager.steamgriddb_client is app_instance.steamgriddb_client
     assert app_instance.config_manager is not None
     assert app_instance.steam_scanner is not None
     assert app_instance.repo is not None
@@ -1071,7 +1082,7 @@ def test_ui_button_presence_all_vn_states(app_instance, mock_steam_structure, mo
 
 
 def test_oled_pure_black_theming_and_card_styling(app_instance, mock_steam_structure):
-    """Verifies that all GUI containers conform to OLED pure black (#000000) and elevated surface (#121212) standards."""
+    """Verifies that all GUI containers use the dark canvas (#0b0e14) and the raised surface (#223048)."""
     games = {
         "900001": {
             "name": "Synthetic VN Alpha",
@@ -1084,7 +1095,7 @@ def test_oled_pure_black_theming_and_card_styling(app_instance, mock_steam_struc
     app_instance._populate_game_list(games)
     app_instance.update()
 
-    # Verify root container & scrollable pure black colors
+    # The library has the dark canvas behind it
     assert app_instance.scrollable_games.cget("fg_color") == "#0b0e14"
 
     cards = app_instance.scrollable_games.winfo_children()
@@ -1282,8 +1293,7 @@ def test_gui_run_patch_uninstalled_and_execution_flows(app_instance, mock_steam_
 
     with patch.object(PatchExecutionEngine, "apply_patch") as mock_apply:
         app_instance.run_patch(installed_game, patch_data)
-        time.sleep(0.1)
-        app_instance.update()
+        pump(app_instance, lambda: not jobs.busy(app_instance))
         mock_apply.assert_called_once()
     # Game actions wait for the rescan that follows a finished apply.
     app_instance._rescan_finished(refreshed=False)
@@ -1291,8 +1301,7 @@ def test_gui_run_patch_uninstalled_and_execution_flows(app_instance, mock_steam_
     # 3. Installed Game -> Background Thread Exception
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=RuntimeError("Disk full")):
         app_instance.run_patch(installed_game, patch_data)
-        time.sleep(0.1)
-        app_instance.update()
+        pump(app_instance, lambda: not jobs.busy(app_instance))
         status = app_instance.lbl_status.cget("text")
         assert "Patch Failed" in status
         assert "Disk full" in status
@@ -1316,8 +1325,7 @@ def test_gui_run_rollback_uninstalled_and_execution_flows(app_instance, mock_ste
     }
     with patch.object(PatchExecutionEngine, "rollback_patch") as mock_rb:
         app_instance.run_rollback(installed_game)
-        time.sleep(0.1)
-        app_instance.update()
+        pump(app_instance, lambda: not jobs.busy(app_instance))
         mock_rb.assert_called_once()
     # Game actions wait for the rescan that follows a finished restore.
     app_instance._rescan_finished(refreshed=False)
@@ -1325,8 +1333,7 @@ def test_gui_run_rollback_uninstalled_and_execution_flows(app_instance, mock_ste
     # 3. Installed Game -> Exception
     with patch.object(PatchExecutionEngine, "rollback_patch", side_effect=RuntimeError("Rollback error")):
         app_instance.run_rollback(installed_game)
-        time.sleep(0.1)
-        app_instance.update()
+        pump(app_instance, lambda: not jobs.busy(app_instance))
         status = app_instance.lbl_status.cget("text")
         assert "Rollback Failed" in status
         assert "Rollback error" in status
@@ -1350,8 +1357,7 @@ def test_gui_run_steam_restore_uninstalled_and_execution_flows(app_instance, moc
     }
     with patch.object(PatchExecutionEngine, "restore_via_steam") as mock_sr:
         app_instance.run_steam_restore(installed_game, {})
-        time.sleep(0.1)
-        app_instance.update()
+        pump(app_instance, lambda: not jobs.busy(app_instance))
         mock_sr.assert_called_once()
     # Game actions wait for the rescan that follows a finished restore.
     app_instance._rescan_finished(refreshed=False)
@@ -1359,8 +1365,7 @@ def test_gui_run_steam_restore_uninstalled_and_execution_flows(app_instance, moc
     # 3. Installed Game -> Exception
     with patch.object(PatchExecutionEngine, "restore_via_steam", side_effect=RuntimeError("Steam API failed")):
         app_instance.run_steam_restore(installed_game, {})
-        time.sleep(0.1)
-        app_instance.update()
+        pump(app_instance, lambda: not jobs.busy(app_instance))
         status = app_instance.lbl_status.cget("text")
         assert "Steam Restore Failed" in status
         assert "Steam API failed" in status

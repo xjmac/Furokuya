@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._luna_copies import APP, OWN, app_dir, install, make_install, own_files, read, remove, write
+from tests._luna_copies import APP, OWN, app_dir, install, make_install, own_files, read, remove, replace_os_call, write
 from vnpatchmanager import luna
 from vnpatchmanager.exceptions import LunaError
 
@@ -75,7 +75,7 @@ def test_a_failed_update_puts_everything_back(share, monkeypatch, failing):
             raise OSError(errno.EIO, "Input/output error")
         return real(source, target, **kwargs)
 
-    monkeypatch.setattr(os, "rename", rename)
+    replace_os_call("rename", rename, set_attribute=monkeypatch.setattr)
     with pytest.raises(LunaError, match="Input/output error"):
         install(share)
     assert read(luna.luna_install_dir(share)) == before

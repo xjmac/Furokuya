@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Optional
+from typing import Any, Iterable, Iterator, Mapping, Optional, cast
 import requests
 from .file_lock import file_lock
 from .safe_write import atomic_write_text
@@ -190,7 +190,7 @@ class VNDBScanner:
     def _stamp(cls, entry: Any) -> float:
         """When a record was made, or 0 when that is not known."""
         stamp = entry.get("cached_at") if isinstance(entry, dict) else None
-        return stamp if cls._age(stamp) is not None else 0.0
+        return 0.0 if stamp is None or cls._age(stamp) is None else stamp
 
     def _entry_expired(self, entry: VNInfo) -> bool:
         """True when a cached answer is older than its time to live.
@@ -205,10 +205,15 @@ class VNDBScanner:
         return age is None or age > (self.CACHE_TTL_SECONDS if entry.get("is_vn") else self.NEGATIVE_TTL_SECONDS)
 
     @classmethod
-    def find_database_file(cls, explicit_path: Path = None) -> Path:
+    def find_database_file(cls, explicit_path: Optional[Path] = None) -> Path:
         return _find_db(explicit_path)
 
-    def __init__(self, cache_file: Path = None, bundled_db_path: Path = None, session: requests.Session = None):
+    def __init__(
+        self,
+        cache_file: Optional[Path] = None,
+        bundled_db_path: Optional[Path] = None,
+        session: Optional[requests.Session] = None,
+    ):
         self.cache_file = cache_file or self.CACHE_FILE
         self.bundled_db_path = bundled_db_path or self.find_database_file()
         self._session = session or requests.Session()
@@ -225,7 +230,7 @@ class VNDBScanner:
         self._cache_stamp = self._file_stamp()
         self.cache = self._load_cache()
 
-    def _load_bundled_db(self) -> dict:
+    def _load_bundled_db(self) -> dict[str, Any]:
         db_path = self.find_database_file(self.bundled_db_path)
         if db_path and db_path.exists():
             try:
@@ -236,13 +241,24 @@ class VNDBScanner:
         return {}
 
     @staticmethod
-    def _usable_records(data: Any) -> dict:
+    def _as_record(entry: Any) -> Optional[VNInfo]:
+        """``entry`` when it is a record. The files also hold things that are none."""
+        return cast(VNInfo, entry) if isinstance(entry, dict) else None
+
+    @classmethod
+    def _as_novel(cls, entry: Any) -> Optional[VNInfo]:
+        """``entry`` when it is the record of a visual novel."""
+        record = cls._as_record(entry)
+        return record if record and record.get("is_vn") else None
+
+    @staticmethod
+    def _usable_records(data: Any) -> dict[str, Any]:
         if not isinstance(data, dict):
             raise ValueError("not a JSON object")
         checked = {key: value if key.startswith("_") else _usable_record(value) for key, value in data.items()}
         return {key: value for key, value in checked.items() if value is not None or key.startswith("_")}
 
-    def _read_cache_file(self) -> Optional[dict]:
+    def _read_cache_file(self) -> Optional[dict[str, Any]]:
         """The on-disk cache when it is a JSON object of the current schema, else None."""
         if not self.cache_file.exists():
             return None
@@ -296,13 +312,13 @@ class VNDBScanner:
             self._take_newer(unsaved)
             return True
 
-    def _load_cache(self) -> dict:
+    def _load_cache(self) -> dict[str, Any]:
         data = self._read_cache_file()
         if data is not None:
             return data
         return {"_schema_version": self.SCHEMA_VERSION}
 
-    def _take_newer(self, other: dict) -> None:
+    def _take_newer(self, other: dict[str, Any]) -> None:
         """Take over from ``other`` what is missing here, or was asked later than here."""
         for key, value in other.items():
             if key == "_last_snapshot_sync":
@@ -328,7 +344,7 @@ class VNDBScanner:
         return cls._replace_details(record, other)
 
     @staticmethod
-    def _replace_details(record: dict, details: dict) -> dict:
+    def _replace_details(record: Mapping[str, Any], details: Mapping[str, Any]) -> dict[str, Any]:
         kept = {key: value for key, value in record.items() if key not in DETAIL_KEYS}
         return {**kept, **{key: details[key] for key in DETAIL_KEYS if key in details}}
 
@@ -360,13 +376,13 @@ class VNDBScanner:
         cached_vns: dict[str, VNInfo] = {}
         # 1. Baseline from bundled snapshot
         for aid_str, entry in self.bundled_db.items():
-            if isinstance(entry, dict) and entry.get("is_vn"):
-                cached_vns[aid_str] = entry
+            if novel := self._as_novel(entry):
+                cached_vns[aid_str] = novel
         # 2. User cache overrides and updates
         # A copy: the page of a game may store details meanwhile, on another thread.
         for aid_str, entry in list(self.cache.items()):
-            if isinstance(entry, dict) and entry.get("is_vn"):
-                cached_vns[aid_str] = entry
+            if novel := self._as_novel(entry):
+                cached_vns[aid_str] = novel
         return cached_vns
 
     def stored_details(self, vn_id: str) -> dict[str, Any]:
@@ -436,9 +452,7 @@ class VNDBScanner:
         to_query = []
 
         for aid_str in dict.fromkeys(map(str, app_ids)):
-            cached_entry = self.cache.get(aid_str)
-            if not isinstance(cached_entry, dict):
-                cached_entry = None
+            cached_entry = self._as_record(self.cache.get(aid_str))
             if cached_entry and not self._entry_expired(cached_entry):
                 if cached_entry.get("is_vn"):
                     results[aid_str] = cached_entry
@@ -447,8 +461,8 @@ class VNDBScanner:
                 # The answer until there is a newer one. The bundled database is older.
                 results[aid_str] = cached_entry
             else:
-                bundled_entry = self.bundled_db.get(aid_str)
-                if isinstance(bundled_entry, dict):
+                bundled_entry = self._as_record(self.bundled_db.get(aid_str))
+                if bundled_entry is not None:
                     if bundled_entry.get("is_vn"):
                         results[aid_str] = bundled_entry
                     continue
@@ -501,9 +515,11 @@ class VNDBScanner:
 
     def _not_listed(self, app_id: str, results: dict[str, VNInfo], now: float) -> None:
         """VNDB has no release for this app. A game it had before goes only when it is still missing the next time."""
-        known = self.cache.get(app_id)
-        if isinstance(known, dict) and known.get("is_vn") and "unlisted_at" not in known:
-            results[app_id] = self.cache[app_id] = {**known, "unlisted_at": now, "cached_at": now}
+        known = self._as_novel(self.cache.get(app_id))
+        if known and "unlisted_at" not in known:
+            unlisted = known.copy()
+            unlisted["unlisted_at"] = unlisted["cached_at"] = now
+            results[app_id] = self.cache[app_id] = unlisted
             return
         results.pop(app_id, None)
         self.cache[app_id] = {"is_vn": False, "cached_at": now}
@@ -589,9 +605,8 @@ class VNDBScanner:
     def _known_record(self, app_id: str) -> VNInfo:
         """What VNPM knew about a visual novel before."""
         for source in (self.cache, self.bundled_db):
-            entry = source.get(app_id)
-            if isinstance(entry, dict) and entry.get("is_vn"):
-                return entry
+            if known := self._as_novel(source.get(app_id)):
+                return known
         return {}
 
     def _record(self, app_id: str, rows: list[dict], now: float) -> VNInfo:

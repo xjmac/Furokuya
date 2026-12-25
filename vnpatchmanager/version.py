@@ -128,7 +128,7 @@ def get_version(repo_root: Optional[Path] = None) -> str:
     return _resolve_version(repo_root)
 
 
-get_version.cache_clear = _get_default_version.cache_clear
+setattr(get_version, "cache_clear", _get_default_version.cache_clear)
 
 
 def __getattr__(name: str):

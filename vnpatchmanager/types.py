@@ -37,7 +37,9 @@ class HeldNotes:
 
 def tell_user(log_callback: Optional[LogCallback], sentences: Iterable[str]) -> None:
     """Log each sentence as a ``UserNote``."""
-    for sentence in sentences if log_callback is not None else ():
+    if log_callback is None:
+        return
+    for sentence in sentences:
         log_callback(UserNote(sentence))
 
 
@@ -107,9 +109,14 @@ class VNInfo(TypedDict, total=False):
     details_at: float
 
 
-class GameData(TypedDict, total=False):
+class _GameFolder(TypedDict):
+    """What every game record has. ``GameData`` adds what only some have."""
+
     name: str
     path: Union[str, Path]
+
+
+class GameData(_GameFolder, total=False):
     library_path: Union[str, Path]
     is_installed: bool
     is_non_steam: bool

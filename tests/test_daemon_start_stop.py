@@ -215,6 +215,27 @@ def test_a_socket_path_that_is_too_long_is_said_clearly(tmp_path, caplog):
     assert "for its socket" in caplog.text
 
 
+@pytest.mark.parametrize("home", ["missing", "read-only", "a file"])
+def test_a_home_folder_that_cannot_be_used_is_no_crash(tmp_path, home):
+    folder = tmp_path / "home"
+    if home == "a file":
+        folder.write_text("")
+    elif home == "read-only":
+        folder.mkdir(mode=0o500)
+    env = {
+        key: value for key, value in os.environ.items() if not key.startswith("XDG_")
+    } | {"HOME": str(folder if home != "missing" else Path("/proc/no-such-home"))}
+    if home == "read-only" and os.geteuid() == 0:
+        pytest.skip("root can write everywhere")
+    ended = subprocess.run(
+        [sys.executable, "-m", "vnpatchmanager", "--daemon"], cwd=ROOT, env=env,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+    )
+    assert ended.returncode == EXIT_NO_SOCKET, ended.stderr
+    assert "cannot use the folders of this user" in ended.stderr and env["HOME"] in ended.stderr
+    assert "Traceback" not in ended.stderr
+
+
 def test_the_exit_code_reaches_the_shell(monkeypatch):
     monkeypatch.setattr(ipc_service, "run_ipc_server", lambda: EXIT_ALREADY_RUNNING)
     with pytest.raises(SystemExit) as ended:

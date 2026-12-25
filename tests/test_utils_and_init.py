@@ -31,6 +31,9 @@ def test_find_database_file_fallback(tmp_path):
     nonexistent = tmp_path / "missing.json"
     found = find_database_file(nonexistent)
     assert isinstance(found, Path)
+    # Not the missing file, but the list that comes with VNPM.
+    assert found == Path(__file__).resolve().parents[1] / "vndb_steam_database.json"
+    assert found.is_file()
 
 
 def test_shipped_package_never_imports_unittest():

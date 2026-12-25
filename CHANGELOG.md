@@ -2,113 +2,84 @@
 
 ## Unreleased
 
-- Uninstalling no longer leaves a dead VNPM shortcut or launch option in Steam. The script now really cleans Steam (its helper used to fail unnoticed), covers every Steam profile, and deletes nothing while Steam runs or while VNPM's shortcut cannot be removed. When something cannot be deleted it finishes the rest, exits with status 1 and lists what is left.
-- The uninstaller keeps LunaTranslator's `userconfig` and `cache` unless you pass `--purge`, refuses unknown options, does not empty an install folder that is a link without asking, and leaves a `~/.local/bin/vnpm` of another program alone. So does the installer. A cut-off download of either script does nothing.
-- Launch options: only VNPM's own LunaTranslator wrapper is removed, as a whole word. Options such as `bash "…/luna-launch" %command%` are left working and reported instead of being broken, and options that never had the wrapper are not touched.
-- The LunaTranslator launch option is refused on Flatpak Steam, is added only for the active Steam account, and is never added when the wrapper is missing or LunaTranslator was removed in the meantime.
-- In Game Mode, trying to remove LunaTranslator while it runs no longer clears every game's launch option later.
-- VNPM no longer changes Steam's files while a Flatpak Steam runs. It did not notice that one before. "Exit Steam and apply" now closes the Steam that is really running, native or Flatpak.
-- Steam's files are safer: VNPM checks right before each write that Steam is still closed and that nothing else changed the file, two VNPM processes can no longer overwrite each other's changes, a file that is a link stays a link, and a file VNPM could not write back without losing something is left alone. A shortcut that spells its fields differently is recognised instead of being added twice.
-- Backups of Steam's files carry UTC time, a failed copy leaves no half backup, and the backup just made is never the one that is cleaned up.
-- Changes made in Game Mode are no longer lost when Steam starts again at the wrong moment, when VNPM is stopped half-way, or when their file is damaged. They go only to the Steam account that made them, are applied in order, and never undo something newer. The daemon applies them within half a minute after Steam closes, not only when it starts. If one fails, the window always says so.
-- After such changes were applied the library is read again and the message stays visible.
-- Non-Steam games keep their saves: updating or replacing a shortcut no longer gives it a new id, after which Steam started the game with an empty Proton prefix. That also holds when its title changes. Shortcuts that older versions changed keep the id they have now; the README says where the old saves are.
-- A non-Steam game is now known by the id Steam uses for it. For a game you added in Steam itself, the LunaTranslator option, the art and the video fix used to go to an id Steam does not know. Covers, art and patch files stored under the old id are taken over.
-- Shortcuts are recognised by the path of their executable. VNPM asks before it replaces a different one, replaces only the one it showed, also when the change is applied later, and removes nothing when it cannot tell which one is meant.
-- Only the non-Steam games of the Steam account in use are listed.
-- "Launch with LunaTranslator" starts non-Steam games. It passed Steam an id that starts nothing.
-- Steam libraries: a damaged list, a damaged entry or a missing drive no longer hides the games of the others, the older file format is read, and a Flatpak Steam is not mixed up with a native one. A game whose folder was deleted is shown as not installed.
-- Adding a game: a catalogue title is used only when it clearly fits the folder's name (a folder called "Killing Game" became "NG"), and the window asks which file starts the game when several could.
-- Steam art: a game that is added again gets its art back, removing one deletes its art in every format, and reinstalling VNPM keeps the art you picked for its own shortcut.
-- A patch with a Windows installer uses the right Proton prefix for a non-Steam game, and does not run when the Steam folder is not found.
-- The video fix changes the prefix the game uses and not an old one in another library, finds existing overrides in any spelling, keeps text that is not UTF-8, and never keeps a cut-off registry backup.
-- For the Decky plugin: `app_id` of a non-Steam game is the id stored in its shortcut, and `add_shortcut` has the new fields `replace_exe` and `replace_appid_32`. See `docs/IPC.md`.
-- The artwork browser no longer says "Applied" when the picture did not reach Steam because it is not known which account is in use. It says whether VNPM kept the picture for its own pages, and what to do.
-- "Stop waiting" ends the wait for Steam at once and says that Steam may still close.
-- The uninstaller stops the daemon before it cleans Steam, so the daemon cannot put anything back, and starts it again if nothing was deleted.
-- For the Decky plugin: new fields `account`, `steam_root`, `waiting_for`, `failed` and `waiting`, and the method `steam_failures_dismiss`. See `docs/IPC.md`.
-- Saves are safe from patches: a patch that ships save files never overwrites yours, and more save names are recognised (`Save Data`, `savegame`, `sav`, `UserData`, `*.sav`, LiveMaker, RPG Maker, NScripter). Art in folders such as `gui/save/` is no longer mistaken for saves.
-- A restore keeps your version of original files you changed, linked save folders, and saves written while it runs. Files it moves are named in a dialog and in the daemon's `notes`.
-- VNPM refuses to patch or restore while the game is running (`game_running` for daemon clients).
+### Patches
+
 - RAR5 patches install again. Every file in them was mistaken for a link and refused.
 - Patches replace the right files when their names differ from the game's only in case, instead of putting a second file next to the original that the game may never read. `\` in `patch.json` works as a folder separator.
 - A patch that installs nothing is no longer reported as applied: an empty folder, an empty archive, a patch without steps, or an archive from which `7z` left out a file. When a Windows installer changes no file, VNPM says so.
 - Files from one archive of a patch no longer end up in the step of the next one.
 - An archive or installer with a password gives a clear message at once, where `7z` used to wait for an answer nobody could give.
 - A link in a patch folder that leads out of it is refused. It could copy private files into the game.
-- Windows installers get the game folder without quotes around it (`{game_dir_win}` in `patch.json`). The quotes became part of the path, so the installer could not write to the game.
+- Windows installers get the game folder without quotes around it (`/DIR={game_dir_win}` in `patch.json`). The quotes became part of the path, so the installer could not write to the game.
 - Windows installers: VNPM uses the Proton build Steam uses for the game, waits for a second program that does the real work, sets up a game that was never started, and does not run while other programs use the game's prefix. It never stops a program the installer did not start.
+- A patch with a Windows installer uses the right Proton prefix for a non-Steam game, and does not run when the Steam folder is not found.
+- A patch with a Windows installer is refused when the game's Steam library is not known. `.patch_applied.json` says when an installer ran (`proton_action_ran`).
 - A second patch on top of the first: VNPM names the files of the first one that stay.
 - An SMB share that stops answering ends the job after 60 seconds, and the game stays as it was. The job used to hang.
-- Working copies that hold read-only folders are deleted afterwards. They used to fill the cache.
 - Ctrl-C or a closed terminal no longer ends `7z` or `innoextract` in the middle of a job. The daemon finishes the job on SIGHUP as it does on SIGTERM.
 - When a patch fails, the message names the file as it is in the patch folder and gives the reason `7z`, `innoextract` or Proton gave, instead of only an exit code or a temporary folder.
-- Non-Steam games: the window asks once whether the folder holds only that game. Shared folders such as `Downloads` are refused. The daemon reports `game_folder_unconfirmed` or `game_folder_refused`.
+- A patch whose folder is gone fails before the game is copied. A patch without an app id uses the one of the game.
+- `7z` listings stop after 5 minutes and extracts after 15. An archive or unpacked tree over 100,000 files or 32 GiB is refused. The next apply removes a leftover `.vnpm-stage-*` directory beside that install. Backup creation logs its progress and the final file count.
+- Working copies that hold read-only folders are deleted afterwards. They used to fill the cache.
+- `.patch_applied.json` records the patch source path, the action list, and a sha256 of each source file. An older tracking file still marks the install patched. A matching file size and `ReadMe-Install Instruction.txt` do not.
+- The video fix changes the prefix the game uses and not an old one in another library, finds existing overrides in any spelling, keeps text that is not UTF-8, and never keeps a cut-off registry backup.
+
+### Finding patches
+
 - Patches go to the right game. The part number in a name counts in every form (`Vol. 2`, `Part 2`, `II`, or just `2`), so a patch for one part is no longer offered for another. Names such as `SampleVN_R18patch.zip`, `[English] Sample VN v1.2.zip` or `Sample VN Uncensor Patch` are recognised.
 - A lone `.part2.rar` is no longer taken for the whole patch of a game. VNPM asks, or says that the first piece is missing.
 - When a patch still fits several games, its game page asks which one it is for. VNPM remembers the answer, and you can change it.
+- The footer says "more than one game" only about a patch that fits several.
 - A `patch.json` always wins over a folder VNPM only recognised by its name. One with a mistake is reported with the reason; it used to stop the scan, or the whole window.
+- [docs/PATCH_JSON.md](docs/PATCH_JSON.md) explains how to write a `patch.json`, with an example of every step.
 - Folders with several archives for one game: the page names the ones that are not installed. Every type VNPM can unpack is found, such as `.tgz`, `.tar.xz` and `.part1.rar`, also in capitals. Japanese readmes are read in their own encoding.
 - A patch folder or share that cannot be read no longer looks like an empty one: the patches found before stay, and the footer, `--list` and the daemon say why. `~` works in the patch folder.
 - A NAS that freezes during a scan no longer blocks every later scan. VNPM gives up after 30 seconds. Scans of a share ask the server far less and do not follow links.
 - A changed SMB username or password is used at once. The server may be typed as `\\nas` or `smb://nas`.
 - An SMB share needs a username now. For shares without accounts there is the new setting "Guest login", off by default.
-- For the Decky plugin: `patch_source` in `get_status` and in finished scan jobs, `patch_questions` in `scan_games`, the method `choose_patch_game`, and the error codes `patch_ambiguous` and `patch_source_unavailable`. See `docs/IPC.md`.
-- Closing the window while a job runs no longer cuts the job off. VNPM offers to close when the job is finished, and stays open if it fails or has a question. A closed terminal, a logout or Ctrl-C lets the job finish too.
-- A failed patch, restore, video fix or shortcut change opens a dialog instead of only a line in the footer, and the game's status is read again.
-- Scans, cover downloads and jobs no longer get in each other's way: slow covers do not hold up a scan or a patch, a scan that began before a patch does not show the old status, and the messages in the footer stay until you could read them. Pressing Scan during a scan says that another one follows.
-- An open window notices when the daemon patched or restored a game, or applied changes that waited for Steam.
-- "Launch with LunaTranslator" starts the game once, also on a double press, and not during a job. A failed start says why.
-- Questions on the game page cover the whole window, and no longer vanish or start something else when the window is resized or the library is read again. The focus stays on the same action, and never lands on "Apply patch" by itself.
-- The page of a game that is gone from the library closes and says so.
-- Layout: the game page and Settings keep their width beside the library, also with a larger display scale. The footer stays in sight in full-window Settings. List rows fill the window after a change from posters.
-- The library stays where you scrolled it when a page closes or the list is rebuilt, and the game you opened has the focus.
-- Gamepad: "Choose folder" on the first-run page, an open game page beside the library and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.
-- Gamepad: buttons, triggers and sticks are recognised on more pads (PlayStation, Nintendo, Bluetooth). Stick noise, a second pad or a change of the system clock no longer interrupts a held direction.
-- Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu, or pad presses made while the system file picker is open, no longer act on the library.
-- The footer says "more than one game" only about a patch that fits several.
+
+### Backups, restore and saves
+
+- Saves are safe from patches: a patch that ships save files never overwrites yours, and more save names are recognised (`Save Data`, `savegame`, `sav`, `UserData`, `*.sav`, LiveMaker, RPG Maker, NScripter). Art in folders such as `gui/save/` is no longer mistaken for saves.
+- A restore keeps your version of original files you changed, linked save folders, and saves written while it runs. Files it moves are named in a dialog and in the daemon's `notes`.
+- VNPM refuses to patch or restore while the game is running (`game_running` for daemon clients).
+- A game that Steam is updating or checking is not patched or restored. If an update was cut off, VNPM asks first.
+- VNPM says before a patch or restore starts when a drive is too full, and you can try anyway. `innoextract` may take 15 minutes, as `7z` may.
 - Backups now include the game's own links and empty folders, and files with unusual names can be restored. A folder that cannot be read, an empty game folder or a damaged backup list stops the action instead of losing files. Older backups still restore.
 - A game survives a crash or a power loss in the middle of a patch or restore. New files are written to the drive before the old copy goes, and a game that lost its folder is put back by the next scan. The window used to say "Game not installed", and nothing was repaired.
 - A damaged or incomplete backup is no longer used, taken for a good one or deleted. While a backup cannot be read, VNPM stops and says so instead of acting as if there were none.
 - A backup taken while a patch was in the game is no longer called the original game. A patch whose files are partly the same as the game's own no longer makes a good backup look patched.
 - After an older backup was restored over a Steam update, a later patch no longer takes the older files for the new version.
-- VNPM says before a patch or restore starts when a drive is too full, and you can try anyway. `innoextract` may take 15 minutes, as `7z` may.
 - A patch or restore keeps the permissions of the game's folders and the executable bit of launchers. After a patch only you could open the game folder, and native Linux games could lose the right to start.
-- A game that Steam is updating or checking is not patched or restored. If an update was cut off, VNPM asks first.
 - Restore via Steam no longer takes away files of a game that was never patched, or files a Steam update brought. It is refused for games that are not from Steam. It says when Steam could not be opened, where it used to report success, and it keeps a backup until Steam has started.
-- Old copies with read-only folders are deleted completely. What is left is named, also after a failed action, and notes about moved files appear only when the files were really moved.
-- The game page lists files VNPM moved aside and earlier copies of the game, with their size.
-- Two VNPM actions on one game no longer run at the same time after a cache cleaner deleted the lock file they waited for.
-- For the Decky plugin: the error codes `backup_damaged`, `backup_unreadable`, `not_a_steam_game`, `not_enough_space`, `steam_updating` and `steam_update_unfinished`, the warning `backup_not_original`, the field `backup_unreadable`, and the parameters `ignore_space` and `ignore_update`. See `docs/IPC.md`.
-- A damaged settings file is known to the window and the daemon, whichever finds it first. The window could start with default settings without a word and save them. If the daemon still has your settings, it puts them back.
-- The daemon stops reliably. A stop during its start is not lost, a stop no longer lets a waiting patch begin, it stays up for three seconds after the last job so its result can be read, and a second Ctrl-C ends one that is stuck. It keeps running when files or threads are short, and two daemons can no longer delete each other's socket.
-- Every job of the daemon ends, a cancelled one never starts to change the game, and "Fix video" gives up after four minutes when the game or its Proton prefix is busy. It used to run into its time limit and block the next job.
-- The daemon notices what the window learned from VNDB, and a job keeps the settings it began with.
-- A patched game that is no longer in the VNDB data can still be restored through the daemon.
 - For a non-Steam game without a good backup the messages say to install it again. They named Restore via Steam, which is refused for it.
-- Command line: exit codes are usable in scripts (1 failed, 2 mistyped, and 3 when `--list` could not read the patch folder), errors go to stderr, and a mistake never opens the window. `--export-licenses` leaves out games without a name and says how many, and only you can read the file.
-- Importing the `vnpatchmanager` package no longer runs git.
-- The exit codes of `vnpm --daemon` changed: 10 another daemon runs, 11 started as root, 12 no socket, 13 the socket stopped working. 1 and 2 were also a crash and a mistyped option.
-- The daemon's Restore via Steam says at once that a game is not from Steam. It used to ask for the folder to be confirmed first, and refused after that.
-- For the Decky plugin: requests with missing or wrong parameters get the error `-32602`, where many were accepted before; the error codes `game_not_installed` and `game_not_listed`; `app_id`, `queued_at`, `started_at` and `finished_at` in job records. `docs/IPC.md` now also has the result of `scan_games`, all errors and all codes.
-- LunaTranslator's settings and history survive every update and removal, also an interrupted one: its `cache` folder with the translation history used to be deleted. When two versions of a file exist, both are kept and VNPM names the folder. "Delete settings" says that the history goes too.
-- VNPM does not update or remove LunaTranslator while it runs, and stops a download that grows too big.
-- "Launch with LunaTranslator" waits up to 20 minutes for a game that starts late. When the game runs without LunaTranslator, the window says why.
-- LunaTranslator starts once when both the button and the Steam launch option ask for it, closes when the game is stopped from Steam, and the game's exit code reaches Steam.
-- An existing LunaTranslator wrapper is brought up to date when VNPM starts or is installed again.
-- The LunaTranslator wrapper stays until the game has ended, also when a second stop signal comes at the wrong moment. Rarely it used to end while the game was still saving.
-- The installer makes the new version complete beside the installed one and then swaps it in. A failed download, a full disk or an interruption leaves the old version, or is finished at the next start. It used to overwrite the files of the running version first.
-- The installer waits for an open VNPM window and stops the daemon after its running job, then starts it again. It does not download 7-Zip again when it is up to date, and lists what failed at the end with exit status 1.
-- `curl … | bash` always installs from GitHub. Started in a folder that held a `vnpatchmanager` folder, it installed that one. Install folders with spaces, `%`, `$` or quotes in their path work.
-- An installed copy knows its version and commit (`0.2.0+g1234567`).
-- `vnpm --list` and other commands print to where they are called from, also into a pipe or a file. They used to print into `vnpm.log` there. The daemon of the user unit writes to the journal, and never opens an error window.
-- Relative paths given to `vnpm` are those of the folder you are in.
-- Several VNPMs that start at once with a damaged Python environment no longer break each other's repair. A daemon that cannot repair it offline tries again after 10 seconds, and later only every 10 minutes.
-- `start.sh` keeps a working `.venv`, also with packages you added, and repairs one whose Python or pip is gone. A failed update leaves the old one. Stopping the script stops VNPM.
-- The checksum of the bundled `innoextract` is recorded and tested. Where the file came from is not known.
+- Non-Steam games: the window asks once whether the folder holds only that game. Shared folders such as `Downloads` are refused. The daemon reports `game_folder_unconfirmed` or `game_folder_refused`.
+- The game page lists files VNPM moved aside and earlier copies of the game, with their size.
+- Old copies with read-only folders are deleted completely. What is left is named, also after a failed action, and notes about moved files appear only when the files were really moved.
+- Two VNPM actions on one game no longer run at the same time after a cache cleaner deleted the lock file they waited for.
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
+
+### Steam files and shortcuts
+
+- VNPM no longer changes Steam's files while a Flatpak Steam runs. It did not notice that one before. "Exit Steam and apply" now closes the Steam that is really running, native or Flatpak.
+- Steam's files are safer: VNPM checks right before each write that Steam is still closed and that nothing else changed the file, two VNPM processes can no longer overwrite each other's changes, a file that is a link stays a link, and a file VNPM could not write back without losing something is left alone. A shortcut that spells its fields differently is recognised instead of being added twice.
+- Backups of Steam's files carry UTC time, a failed copy leaves no half backup, and the backup just made is never the one that is cleaned up.
+- Changes made in Game Mode are no longer lost when Steam starts again at the wrong moment, when VNPM is stopped half-way, or when their file is damaged. They go only to the Steam account that made them, are applied in order, and never undo something newer. The daemon applies them within half a minute after Steam closes, not only when it starts. If one fails for good, it is dropped and the window says so; do the action again then.
+- After such changes were applied the library is read again and the message stays visible.
+- "Stop waiting" ends the wait for Steam at once and says that Steam may still close.
+- Non-Steam games keep their saves: updating or replacing a shortcut no longer gives it a new id, after which Steam started the game with an empty Proton prefix. That also holds when its title changes. Shortcuts that older versions changed keep the id they have now; the README says where the old saves are.
+- A non-Steam game is now known by the id Steam uses for it. For a game you added in Steam itself, the LunaTranslator option, the art and the video fix used to go to an id Steam does not know. Covers, art and patch files stored under the old id are taken over.
+- Shortcuts are recognised by the path of their executable. VNPM asks before it replaces a different one, replaces only the one it showed, also when the change is applied later, and removes nothing when it cannot tell which one is meant.
+- Only the non-Steam games of the Steam account in use are listed.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own VNPM shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.
+- Steam libraries: a damaged list, a damaged entry or a missing drive no longer hides the games of the others, the older file format is read, and a Flatpak Steam is not mixed up with a native one. A game whose folder was deleted is shown as not installed.
+- Adding a game: a catalogue title is used only when it clearly fits the folder's name (a folder called "Killing Game" became "NG"), and the window asks which file starts the game when several could.
+
+### Art and VNDB
+
 - Steam grid art is replaced in place with no backup. A manual pick overwrites the grid file atomically (temporary file in the same folder, then rename). VNPM no longer creates `grid-backups`; folders left by earlier versions are not deleted.
+- Steam art: a game that is added again gets its art back, removing one deletes its art in every format, and reinstalling VNPM keeps the art you picked for its own shortcut.
+- The artwork browser no longer says "Applied" when the picture did not reach Steam because it is not known which account is in use. It says whether VNPM kept the picture for its own pages, and what to do.
 - Covers and heroes: a login page or another file that is no picture is no longer stored as one, and a damaged file in the cache is fetched again. Downloads have a size limit and a deadline, and a small file that would unpack to gigabytes is refused before it is opened.
 - A scan without a network no longer stops the search for heroes for a week, and no longer waits for each game.
 - A game with only a wide Steam picture gets the header instead of a tiny capsule, and is not searched again at every scan.
@@ -120,38 +91,101 @@
 - VNDB data is renewed: ratings, titles and patches follow VNDB, withdrawn patches go, and old records are asked about again. An empty or damaged answer no longer blocks syncing for a day, and one bad entry no longer stops the rest.
 - A game that VNPM patched or backed up stays in the window and in `scan_games` when VNDB no longer lists its patch, so you can restore it.
 - With many unknown games, each scan asks about others instead of the same 15.
-- `scripts/convert_steam.py` is gone: Steam removed the list of apps it needs, so it always failed. Use `vnpm --export-licenses` or `scripts/convert_offline.py`.
-- Two windows, or the window and the daemon, no longer write their old settings or VNDB data over each other's changes. A settings file that others could read is made private.
+
+### LunaTranslator
+
+- Optional LunaTranslator support: Settings can download the official x64 GitHub release on request, verify size and sha256, and install it under `~/.local/share/vnpm/lunatranslator/`. A game-page button launches through `~/.local/share/vnpm/bin/luna-launch`, and a confirm-gated per-game toggle can write a Steam launch option (with a timestamped config backup). LunaTranslator is GPLv3, not bundled, and not a VNPM dependency.
+- LunaTranslator's settings and history survive every update and removal, also an interrupted one: its `cache` folder with the translation history used to be deleted. When two versions of a file exist, both are kept and VNPM names the folder. "Delete settings" says that the history goes too.
+- LunaTranslator settings that you kept when you removed it can be deleted in Settings.
+- VNPM does not update or remove LunaTranslator while it runs, and stops a download that grows too big.
+- "Launch with LunaTranslator" starts non-Steam games. It passed Steam an id that starts nothing.
+- "Launch with LunaTranslator" starts the game once, also on a double press, and not during a job. A failed start says why.
+- "Launch with LunaTranslator" waits up to 20 minutes for a game that starts late. When the game runs without LunaTranslator, the window says why.
+- LunaTranslator starts once when both the button and the Steam launch option ask for it, closes when the game is stopped from Steam, and the game's exit code reaches Steam.
+- The LunaTranslator wrapper stays until the game has ended, also when a second stop signal comes at the wrong moment. Rarely it used to end while the game was still saving.
+- An existing LunaTranslator wrapper is brought up to date when VNPM starts or is installed again.
+- Launch options: only VNPM's own LunaTranslator wrapper is removed, as a whole word. Options such as `bash "…/luna-launch" %command%` are left working and reported instead of being broken, and options that never had the wrapper are not touched.
+- The LunaTranslator launch option is refused on Flatpak Steam, is added only for the active Steam account, and is never added when the wrapper is missing or LunaTranslator was removed in the meantime.
+- In Game Mode, trying to remove LunaTranslator while it runs no longer clears every game's launch option later.
+- With customtkinter 5 the LunaTranslator switch on the game page showed "off" for a game that has the launch option.
+
+### Window and gamepad
+
+- Closing the window while a job runs no longer cuts the job off. VNPM offers to close when the job is finished, and stays open if it fails or has a question. A closed terminal, a logout or Ctrl-C lets the job finish too.
+- A failed patch, restore, video fix or shortcut change opens a dialog instead of only a line in the footer, and the game's status is read again.
+- Scans, cover downloads and jobs no longer get in each other's way: slow covers do not hold up a scan or a patch, a scan that began before a patch does not show the old status, and the messages in the footer stay until you could read them. Pressing Scan during a scan says that another one follows.
+- An open window notices when the daemon patched or restored a game, or applied changes that waited for Steam.
+- Questions on the game page cover the whole window, and no longer vanish or start something else when the window is resized or the library is read again. The focus stays on the same action, and never lands on "Apply patch" by itself.
+- The page of a game that is gone from the library closes and says so.
+- Layout: the game page and Settings keep their width beside the library, also with a larger display scale. The footer stays in sight in full-window Settings. List rows fill the window after a change from posters.
+- The library stays where you scrolled it when a page closes or the list is rebuilt, and the game you opened has the focus.
+- The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page and sends only the VNDB id. `developer` and `released` in the daemon's `scan_games` come from there, too.
+- The buttons of the game page stay where they are when the synopsis from VNDB arrives. They used to move down under the finger.
+- "Open on VNDB" and "Get the patch" appear only when there is an address. On a desktop without a browser the link is shown instead of nothing.
 - Dialogs, the Add window and the artwork browser fit small windows: long texts scroll, with the wheel, a finger or the pad, and the buttons stay in sight.
 - The Add window and the artwork browser can be closed at any time. What was started goes on, and the result is said in the footer, or in a dialog when it failed. Closing one used to leave the pad without effect in some cases.
 - The artwork browser has a Close button, looks for art when it opens, and applies one picture at a time. The last pick for a slot counts, and picks for other slots are no longer lost.
 - The Add window says at once when a folder has no program that starts the game, before it asks to close Steam.
-- In Game Mode, a tap on a field in Settings or in the Add window opens the on-screen keyboard.
 - Settings says above the share fields what is missing or wrong. It stays open when saving fails, and Browse no longer fails on a `~name` that does not exist.
 - Closing VNPM, or opening a game beside Settings, with unsaved settings asks whether to save them.
-- LunaTranslator settings that you kept when you removed it can be deleted in Settings.
-- The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page and sends only the VNDB id. `developer` and `released` in the daemon's `scan_games` come from there, too.
-- "Open on VNDB" and "Get the patch" appear only when there is an address. On a desktop without a browser the link is shown instead of nothing.
-- `vnpm` without a display says so in one line. It used to end in a traceback.
+- In Game Mode, a tap on a field in Settings or in the Add window opens the on-screen keyboard.
+- Gamepad: "Choose folder" on the first-run page, an open game page beside the library and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.
+- Gamepad: buttons, triggers and sticks are recognised on more pads (PlayStation, Nintendo, Bluetooth). Stick noise, a second pad or a change of the system clock no longer interrupts a held direction.
+- Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu, or pad presses made while the system file picker is open, no longer act on the library.
 
-- `start.sh` installs the pinned `requirements-lock.txt` like the installed launcher. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack no longer leaves a broken runtime.
-- CI runs Ruff on `scripts/` too. The coverage floors for the Steam, config and Luna writers were raised to just under what the suite reaches (measured with pytest-cov in a local sandbox; CI may differ slightly).
-- README and `docs/IPC.md` now state the known limits: restore keeps save folders and still deletes patch-added files you edited, `.vnpm-old-kept-*` folders can hold the only complete copy of a game and are never deleted, stale-build detection needs a readable `appmanifest`, a fresh backup after a Steam update may include files of a patch still applied, and Proton installers run against the game's real prefix (back up `compatdata` for that game if worried).
-- A queued Steam change that fails for good when later applied with Steam closed, including an `add_shortcut` that meets a same-name shortcut, is reported and dropped. Redo it from VNPM.
-- The daemon's `restore_via_steam` and `fix_codecs` do not confirm; the Decky plugin must ask first. The plugin (separate project) still has to use `cancel_job`, `config_warning`, `dismiss_config_warning`, restore warnings and `backup_build_mismatch`.
-- Job time limits are fixed defaults (4 hours apply and restore, 15 minutes scan); cancel works only while a job waits for the install lock; no job starts after a timeout until the stuck thread ends.
-- Tests should run under `xvfb-run`: a GUI test uses whatever display `DISPLAY` names.
-- A later fix commit described a grid-folder hero copy as "fixed"; that breakage existed only in uncommitted work, not in the earlier commit.
+### Settings file
 
-- Optional LunaTranslator support: Settings can download the official x64 GitHub release on request, verify size and sha256, and install it under `~/.local/share/vnpm/lunatranslator/`. A game-page button launches through `~/.local/share/vnpm/bin/luna-launch`, and a confirm-gated per-game toggle can write a Steam launch option (with a timestamped config backup). LunaTranslator is GPLv3, not bundled, and not a VNPM dependency. Update keeps `userconfig`. Tests mock the network.
-- The Decky Loader plugin moved to the standalone local project `decky-vnpm`. This repository keeps `vnpm --daemon` and documents the socket contract in `docs/IPC.md`.
-- pyright checks the window and the cards. mypy still checks `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`.
-- The daemon accepts at most 64 waiting jobs. A further long call fails with `job queue is full` and is not stored. The job already running does not take one of those slots.
-- `~/.cache/vnpatchmanager` is mode `0700`. If the daemon cannot set the socket to mode `0600`, it logs the failure and keeps listening.
-- `uv.lock` pins the runtime dependencies and the dev extra. CI rejects a stale lock and installs the locked dev set.
-- mypy checks `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`. A patch with no source directory fails before the game tree is cloned. A missing patch app id uses the game record's app id.
-- `7z` listings stop after 5 minutes and extracts after 15. An archive or unpacked tree over 100,000 files or 32 GiB is refused. The next apply removes a leftover `.vnpm-stage-*` directory beside that install. Backup creation logs its progress and the final file count.
-- `.patch_applied.json` records the patch source path, the action list, and a sha256 of each source file. An older tracking file still marks the install patched. A matching file size and `ReadMe-Install Instruction.txt` do not.
+- A damaged settings file is known to the window and the daemon, whichever finds it first. The window could start with default settings without a word and save them. If the daemon still has your settings, it puts them back.
+- Two windows, or the window and the daemon, no longer write their old settings or VNDB data over each other's changes. A settings file that others could read is made private.
 - `config.json` is replaced through a temporary file. A crash mid-save leaves the previous settings. The file stays mode `0600`.
-- Proton patch actions refuse a missing or relative Steam library path before the installer starts. The prefix is `<library>/steamapps/compatdata/<app id>`. A successful apply records `proton_action_ran` in `.patch_applied.json`.
-- Docs now cover the full `.backup` copy inside the install, content directories named `save` or `saves`, Proton writes outside the install, leftover `.vnpm-stage-*` directories, `vnpm.log`, `config.json` mode `0600`, and `~/.local/share/vnpm/bin`.
+
+### Daemon and command line
+
+- The daemon stops reliably. A stop during its start is not lost, a stop no longer lets a waiting patch begin, it stays up for three seconds after the last job so its result can be read, and a second Ctrl-C ends one that is stuck. It keeps running when files or threads are short, and two daemons can no longer delete each other's socket.
+- Every job of the daemon ends, a cancelled one never starts to change the game, and "Fix video" gives up after four minutes when the game or its Proton prefix is busy. It used to run into its time limit and block the next job.
+- Every job has a time limit: 4 hours for a patch or a restore, 15 minutes for a scan. After a timeout no other job starts until the stuck one has ended. A job can be cancelled until it begins to change its game.
+- The daemon accepts at most 64 waiting jobs. A further long call fails with `job queue is full` and is not stored. The job already running does not take one of those slots.
+- The daemon notices what the window learned from VNDB, and a job keeps the settings it began with.
+- A patched game that is no longer in the VNDB data can still be restored through the daemon.
+- The daemon's Restore via Steam says at once that a game is not from Steam. It used to ask for the folder to be confirmed first, and refused after that.
+- The exit codes of `vnpm --daemon` changed: 10 another daemon runs, 11 started as root, 12 no socket, or the home folder cannot be used, 13 the socket stopped working. 1 and 2 were also a crash and a mistyped option.
+- `vnpm --daemon` says so in one line when the home folder is missing or cannot be written to. It used to end in a traceback.
+- `~/.cache/vnpatchmanager` is mode `0700`. If the daemon cannot set the socket to mode `0600`, it logs the failure and keeps listening.
+- Command line: exit codes are usable in scripts (1 failed, 2 mistyped, and 3 when `--list` could not read the patch folder), errors go to stderr, and a mistake never opens the window. `--export-licenses` leaves out games without a name and says how many, and only you can read the file.
+- `vnpm` without a display says so in one line. It used to end in a traceback.
+- `vnpm --list` and other commands print to where they are called from, also into a pipe or a file. They used to print into `vnpm.log` there. The daemon of the user unit writes to the journal, and never opens an error window.
+- Relative paths given to `vnpm` are those of the folder you are in.
+
+### For the Decky plugin
+
+`docs/IPC.md` has the details.
+
+- The Decky Loader plugin moved to the standalone local project `decky-vnpm`. This repository keeps `vnpm --daemon` and documents the socket contract in `docs/IPC.md`.
+- The daemon starts `restore_via_steam` and `fix_codecs` without a question, so the plugin has to ask the user first.
+- `app_id` of a non-Steam game is the id stored in its shortcut, and `add_shortcut` has the new fields `replace_exe` and `replace_appid_32`.
+- New fields for waiting Steam changes: `account`, `steam_root`, `waiting_for`, `failed` and `waiting`, and the method `steam_failures_dismiss`.
+- New: `patch_source` in `get_status` and in finished scan jobs, `patch_questions` in `scan_games`, the method `choose_patch_game`, and the error codes `patch_ambiguous` and `patch_source_unavailable`.
+- New: the error codes `backup_damaged`, `backup_unreadable`, `not_a_steam_game`, `not_enough_space`, `steam_updating` and `steam_update_unfinished`, the warning `backup_not_original`, the field `backup_unreadable`, and the parameters `ignore_space` and `ignore_update`.
+- Requests with missing or wrong parameters get the error `-32602`, where many were accepted before. New: the error codes `game_not_installed` and `game_not_listed`; `app_id`, `queued_at`, `started_at` and `finished_at` in job records.
+
+### Installing and uninstalling
+
+- The installer makes the new version complete beside the installed one and then swaps it in. A failed download, a full disk or an interruption leaves the old version, or is finished at the next start. It used to overwrite the files of the running version first.
+- The installer waits for an open VNPM window and stops the daemon after its running job, then starts it again. It does not download 7-Zip again when it is up to date, and lists what failed at the end with exit status 1.
+- `curl … | bash` always installs from GitHub. Started in a folder that held a `vnpatchmanager` folder, it installed that one. Install folders with spaces, `%`, `$` or quotes in their path work.
+- An installed copy knows its version and commit (`0.2.0+g1234567`).
+- Several VNPMs that start at once with a damaged Python environment no longer break each other's repair. A daemon that cannot repair it offline tries again after 10 seconds, and later only every 10 minutes.
+- `start.sh` keeps a working `.venv`, also with packages you added, and repairs one whose Python or pip is gone. A failed update leaves the old one. Stopping the script stops VNPM.
+- `start.sh` installs the same pinned packages as the installed launcher. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack no longer leaves a broken runtime.
+- The checksum of the bundled `innoextract` is recorded and tested. Where the file came from is not known.
+- VNPM installed with `pip` has the offline VNDB list, the window icon and the list of pinned packages. They were missing.
+- Uninstalling no longer leaves a dead VNPM shortcut or launch option in Steam. The script now really cleans Steam (its helper used to fail unnoticed), covers every Steam profile, and deletes nothing while Steam runs or while VNPM's shortcut cannot be removed. When something cannot be deleted it finishes the rest, exits with status 1 and lists what is left.
+- The uninstaller stops the daemon before it cleans Steam, so the daemon cannot put anything back, and starts it again if nothing was deleted.
+- The uninstaller keeps LunaTranslator's `userconfig` and `cache` unless you pass `--purge`, refuses unknown options, does not empty an install folder that is a link without asking, and leaves a `~/.local/bin/vnpm` of another program alone. So does the installer. A cut-off download of either script does nothing.
+
+### Development
+
+- The tests run without a display and need no `xvfb-run`; the ones with a window are skipped then. CI also runs them on Python 3.10 with the oldest packages VNPM allows, and checks the shell scripts.
+- pyright checks the whole package, and mypy all of it but the window. Most modules have a floor for their test coverage. `uv.lock` pins the packages for development, and CI rejects a stale one.
+- Importing the `vnpatchmanager` package no longer runs git.
+- `scripts/convert_steam.py` is gone: Steam removed the list of apps it needs, so it always failed. Use `vnpm --export-licenses` or `scripts/convert_offline.py`.

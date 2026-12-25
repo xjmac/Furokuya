@@ -316,10 +316,10 @@ class GamepadControllerManager:
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=0.5)
         if self._thread is None or not self._thread.is_alive():
-            for fd in (self._wake_r, self._wake_w):
-                if fd is not None:
+            for wake_fd in (self._wake_r, self._wake_w):
+                if wake_fd is not None:
                     try:
-                        os.close(fd)
+                        os.close(wake_fd)
                     except OSError:
                         pass
             self._wake_r = self._wake_w = None
@@ -576,11 +576,11 @@ class GamepadControllerManager:
     def _follow_sources(self):
         """After a release: go on with the newest direction still held, once its repeat is due."""
         now = time.monotonic()
-        direction = (list(self._direction_sources.values()) or [None])[-1]
+        direction = next(reversed(self._direction_sources.values()), None)
         if direction != self._held_direction:
             self._held_direction = direction
             self._held_since = self._last_repeat = now
-        scroll = (list(self._scroll_sources.values()) or [None])[-1]
+        scroll = next(reversed(self._scroll_sources.values()), None)
         if scroll != self._held_scroll:
             self._held_scroll = scroll
             self._scroll_since = self._scroll_last = now

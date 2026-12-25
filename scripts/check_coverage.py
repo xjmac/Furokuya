@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Fail when a gated module is under its line-coverage floor.
 
-The package floor stays 80%. The patch engine modules need 90%. The modules that
-write Steam files, the config and the Luna wrapper are gated too, at the level they
-reach today (a ratchet: raise the number when coverage improves, never lower it).
+The package floor stays 80%. The modules that change games, Steam files or the config,
+those that read what others send, and the window need 90%, or nearly what they reach
+today (a ratchet: raise the number when coverage improves, never lower it).
 """
 import json
 import sys
@@ -19,18 +19,47 @@ FLOORS = {
     "vnpatchmanager/codec_fixer.py": FLOOR,
     "vnpatchmanager/steam_paths.py": FLOOR,
     "vnpatchmanager/steam_files.py": FLOOR,
-    # Measured with pytest-cov in the local sandbox (config 85.8, safe_write 85.7,
-    # steam_guard 87.8, shortcuts_vdf 84.1, non_steam 88.9, cover_art 85.8,
-    # steam_launch_options 81.4, luna 79.6). Floors sit about 1.5 points below so
-    # CI's xvfb run can differ slightly.
-    "vnpatchmanager/config_manager.py": 84.0,
-    "vnpatchmanager/safe_write.py": 84.0,
-    "vnpatchmanager/steam_guard.py": 86.0,
-    "vnpatchmanager/shortcuts_vdf.py": 82.0,
-    "vnpatchmanager/non_steam_manager.py": 87.0,
-    "vnpatchmanager/cover_art_manager.py": 84.0,
-    "vnpatchmanager/steam_launch_options.py": 80.0,
-    "vnpatchmanager/luna.py": 78.0,
+    "vnpatchmanager/config_manager.py": FLOOR,
+    "vnpatchmanager/steam_guard.py": FLOOR,
+    "vnpatchmanager/non_steam_manager.py": FLOOR,
+    "vnpatchmanager/cover_art_manager.py": FLOOR,
+    "vnpatchmanager/steam_launch_options.py": FLOOR,
+    "vnpatchmanager/steam_scanner.py": FLOOR,
+    "vnpatchmanager/steamgriddb_client.py": FLOOR,
+    "vnpatchmanager/vndb_scanner.py": FLOOR,
+    "vnpatchmanager/vndb_details.py": FLOOR,
+    "vnpatchmanager/pictures.py": FLOOR,
+    "vnpatchmanager/file_lock.py": FLOOR,
+    "vnpatchmanager/install_lock.py": FLOOR,
+    "vnpatchmanager/launch_notice.py": FLOOR,
+    # These sit about 1.5 points below what the suite reached when they were set, because
+    # another Python version can differ a little. With more than 91.5% the floor is FLOOR.
+    "vnpatchmanager/safe_write.py": 89.0,
+    "vnpatchmanager/shortcuts_vdf.py": 89.0,
+    "vnpatchmanager/luna.py": 85.0,
+    "vnpatchmanager/version.py": 72.0,
+    "vnpatchmanager/gui/action_state.py": 89.0,
+    "vnpatchmanager/gui/app_window.py": FLOOR,
+    "vnpatchmanager/gui/closing.py": FLOOR,
+    "vnpatchmanager/gui/dialogs.py": 87.0,
+    "vnpatchmanager/gui/game_card.py": FLOOR,
+    "vnpatchmanager/gui/games_tab.py": 85.0,
+    "vnpatchmanager/gui/icons.py": 77.0,
+    "vnpatchmanager/gui/jobs.py": FLOOR,
+    "vnpatchmanager/gui/links.py": FLOOR,
+    "vnpatchmanager/gui/navigation.py": 88.0,
+    "vnpatchmanager/gui/outcomes.py": FLOOR,
+    "vnpatchmanager/gui/outside_changes.py": 88.0,
+    "vnpatchmanager/gui/patch_question.py": 84.0,
+    "vnpatchmanager/gui/scroll_focus.py": FLOOR,
+    "vnpatchmanager/gui/settings_tab.py": FLOOR,
+    "vnpatchmanager/gui/status.py": FLOOR,
+    "vnpatchmanager/gui/steam_gate.py": FLOOR,
+    "vnpatchmanager/gui/touch.py": 86.0,
+    "vnpatchmanager/gui/modals/artwork_browser.py": 85.0,
+    "vnpatchmanager/gui/modals/non_steam_modal.py": 89.0,
+    "vnpatchmanager/gui/views/game_detail_view.py": 89.0,
+    "vnpatchmanager/gui/views/poster_card.py": FLOOR,
 }
 REQUIRED = tuple(FLOORS)
 
