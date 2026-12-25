@@ -68,6 +68,18 @@
 - Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu, or pad presses made while the system file picker is open, no longer act on the library.
 - The footer says "more than one game" only about a patch that fits several.
 - Backups now include the game's own links and empty folders, and files with unusual names can be restored. A folder that cannot be read, an empty game folder or a damaged backup list stops the action instead of losing files. Older backups still restore.
+- A game survives a crash or a power loss in the middle of a patch or restore. New files are written to the drive before the old copy goes, and a game that lost its folder is put back by the next scan. The window used to say "Game not installed", and nothing was repaired.
+- A damaged or incomplete backup is no longer used, taken for a good one or deleted. While a backup cannot be read, VNPM stops and says so instead of acting as if there were none.
+- A backup taken while a patch was in the game is no longer called the original game. A patch whose files are partly the same as the game's own no longer makes a good backup look patched.
+- After an older backup was restored over a Steam update, a later patch no longer takes the older files for the new version.
+- VNPM says before a patch or restore starts when a drive is too full, and you can try anyway. `innoextract` may take 15 minutes, as `7z` may.
+- A patch or restore keeps the permissions of the game's folders and the executable bit of launchers. After a patch only you could open the game folder, and native Linux games could lose the right to start.
+- A game that Steam is updating or checking is not patched or restored. If an update was cut off, VNPM asks first.
+- Restore via Steam no longer takes away files of a game that was never patched, or files a Steam update brought. It is refused for games that are not from Steam. It says when Steam could not be opened, where it used to report success, and it keeps a backup until Steam has started.
+- Old copies with read-only folders are deleted completely. What is left is named, also after a failed action, and notes about moved files appear only when the files were really moved.
+- The game page lists files VNPM moved aside and earlier copies of the game, with their size.
+- Two VNPM actions on one game no longer run at the same time after a cache cleaner deleted the lock file they waited for.
+- For the Decky plugin: the error codes `backup_damaged`, `backup_unreadable`, `not_a_steam_game`, `not_enough_space`, `steam_updating` and `steam_update_unfinished`, the warning `backup_not_original`, the field `backup_unreadable`, and the parameters `ignore_space` and `ignore_update`. See `docs/IPC.md`.
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own VNPM shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.
 - Steam grid art is replaced in place with no backup. A manual pick overwrites the grid file atomically (temporary file in the same folder, then rename). VNPM no longer creates `grid-backups`; folders left by earlier versions are not deleted.

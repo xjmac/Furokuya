@@ -4,9 +4,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 import vdf
 
-from .backup_manager import BackupManager
 from .shortcuts_vdf import computed_appid, field, shortcut_appid
 from .steam_paths import active_account_id, library_folders, profile_dirs
+from .swap_recovery import game_folder_exists, put_back_missing_game
 
 logger = logging.getLogger(__name__)
 
@@ -140,8 +140,9 @@ class SteamScanner:
 
     @staticmethod
     def _has_game_folder(folder: Path) -> bool:
-        """True when the game is there, also while VNPM's own copy waits to be put back after a crash."""
-        return folder.is_dir() or BackupManager.has_interrupted_swap(folder)
+        """True when the game is there. One that a crash left without its folder is put back first."""
+        put_back_missing_game(folder)
+        return game_folder_exists(folder)
 
     @staticmethod
     def _shortcut_files(steam_root: Path) -> List[Path]:
@@ -168,12 +169,15 @@ class SteamScanner:
             return None
         app_id, computed = str(shortcut_appid(entry)), str(computed_appid(entry))
         exe_path = Path(exe)
+        put_back_missing_game(exe_path.parent)
+        # Not put back means that another VNPM is busy with it, or that it failed. The game is there all the same.
+        waits = not exe_path.parent.exists() and game_folder_exists(exe_path.parent)
         return {
             "name": name,
-            "path": exe_path.parent if exe_path.is_file() else exe_path,
+            "path": exe_path.parent if exe_path.is_file() or waits else exe_path,
             "library_path": exe_path.parent,
             "exe_path": exe,
-            "is_installed": exe_path.exists(),
+            "is_installed": waits or exe_path.exists(),
             "is_non_steam": True,
             "shortcut_app_id": app_id,
             "old_app_id": computed if computed != app_id else "",

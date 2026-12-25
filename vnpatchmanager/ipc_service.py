@@ -20,11 +20,14 @@ from .version import APP_NAME, APP_VERSION
 from .config_manager import ConfigManager
 from .steam_scanner import SteamScanner
 from .patch_repository import PatchRepository
-from .backup_manager import BackupManager
+from .backup_manager import BackupManager, BackupStatus
 from .patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
 from .codec_fixer import CodecFixer
 from .install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
-from .exceptions import BackupBuildMismatchError, GameRunningError, PatchSourceError
+from .exceptions import (
+    BackupBuildMismatchError, BackupDamagedError, BackupUnreadableError, GameRunningError, NotASteamGameError,
+    NotEnoughSpaceError, PatchSourceError, SteamBusyError, SteamUpdateUnfinishedError,
+)
 from . import install_folder, steam_guard
 from .vndb_scanner import VNDBScanner
 from .types import GameData, PatchData, ScanGameSummary, UserNote
@@ -44,8 +47,42 @@ FOLDER_UNCONFIRMED_ERROR_CODE = "game_folder_unconfirmed"
 PATCH_AMBIGUOUS_ERROR_CODE = "patch_ambiguous"
 # ``error_code`` of an apply when the patch folder or share cannot be read now.
 PATCH_SOURCE_ERROR_CODE = "patch_source_unavailable"
+# ``error_code`` of an apply or restore refused because the backup is damaged, or
+# because its folder cannot be read.
+BACKUP_DAMAGED_ERROR_CODE = "backup_damaged"
+BACKUP_UNREADABLE_ERROR_CODE = "backup_unreadable"
+# ``error_code`` of a Restore via Steam of a game that is not from Steam.
+NOT_A_STEAM_GAME_ERROR_CODE = "not_a_steam_game"
+# ``error_code`` of an apply or restore refused because a drive is too full. ``drives`` has the numbers.
+NOT_ENOUGH_SPACE_ERROR_CODE = "not_enough_space"
+# ``error_code`` values of an apply or restore refused because Steam is updating or
+# checking the game right now, or has not finished it.
+STEAM_UPDATING_ERROR_CODE = "steam_updating"
+STEAM_UPDATE_UNFINISHED_ERROR_CODE = "steam_update_unfinished"
+# Refusals that need nothing but their code.
+_REFUSALS = {
+    BackupDamagedError: BACKUP_DAMAGED_ERROR_CODE,
+    BackupUnreadableError: BACKUP_UNREADABLE_ERROR_CODE,
+    NotASteamGameError: NOT_A_STEAM_GAME_ERROR_CODE,
+    SteamBusyError: STEAM_UPDATING_ERROR_CODE,
+    SteamUpdateUnfinishedError: STEAM_UPDATE_UNFINISHED_ERROR_CODE,
+}
+# Refusals the user may overrule: the parameter that does it, and what they have to know before.
+_CONFIRMABLE = {
+    NOT_ENOUGH_SPACE_ERROR_CODE: (
+        "ignore_space",
+        "VNPM can only estimate this. If the drive does fill up, the change is undone and the game stays as it "
+        "is. Try anyway?",
+    ),
+    STEAM_UPDATE_UNFINISHED_ERROR_CODE: (
+        "ignore_update",
+        "The game may not work until Steam has finished, and a backup made now may miss files. Try anyway?",
+    ),
+}
 # ``warning_code`` of a Steam restore that started validation but left files behind.
 STEAM_RESTORE_LEFTOVERS_WARNING = "steam_restore_leftovers"
+# ``warning_code`` of a restore from a backup that already held patched files.
+BACKUP_NOT_ORIGINAL_WARNING = "backup_not_original"
 
 SOCKET_DIR_NAME = "vnpatchmanager"
 SOCKET_FILE_NAME = "vnpm.sock"
@@ -135,6 +172,13 @@ _STEAM_CLIENT_METHODS = frozenset({
 _FINISHED_JOB_CAP = 64
 _INCOMING_JOB_CAP = 64
 _TERMINAL_JOB_STATUSES = ("succeeded", "failed", "cancelled")
+
+# Parameters of a job that say what the user confirmed.
+_CONFIRM_PARAMS = {
+    "apply_patch": ("ignore_space", "ignore_update"),
+    "restore_backup": ("allow_build_mismatch", "ignore_space", "ignore_update"),
+    "restore_via_steam": ("ignore_space",),
+}
 
 # ``error_code`` values of a mutation that never reached the engine.
 CANCELLED_ERROR_CODE = "cancelled"
@@ -332,8 +376,7 @@ class VNPMService:
         if not self._include_in_library(gdata, vn_info, patch_data):
             return None
         is_patched = bool(install_path and PatchExecutionEngine.get_patch_status(install_path, patch_data, vn_info))
-        has_backup = bool(install_path and BackupManager.has_backup(install_path))
-        has_clean = bool(install_path and BackupManager.has_clean_backup(install_path))
+        backup = BackupManager.backup_status(install_path) if install_path else BackupStatus(False, False, False)
 
         entry: ScanGameSummary = {
             "app_id": app_id,
@@ -345,12 +388,14 @@ class VNPMService:
             "has_local_patch": patch_data is not None,
             "has_vndb_18_patch": bool(vn_info.get("has_18plus_en_patch")),
             "is_patched": is_patched,
-            "has_backup": has_backup,
-            "has_clean_backup": has_clean,
+            "has_backup": backup.exists,
+            "has_clean_backup": backup.clean,
             "vndb_rating": vn_info.get("rating"),
             "developer": vn_info.get("developer"),
             "released": vn_info.get("released"),
         }
+        if backup.unreadable:
+            entry["backup_unreadable"] = True
         questions = self.repo.questions_for(app_id)
         if questions:
             entry["patch_questions"] = questions
@@ -457,7 +502,8 @@ class VNPMService:
         ``install_busy`` after ``_LOCK_WAIT_SECONDS``, and a daemon job whose
         cancel was requested gives up with ``error_code`` ``cancelled``. The
         engine is not called in either case. Log lines the user has to see
-        (``UserNote``) are also returned in ``notes``, when there are any.
+        (``UserNote``) are also returned in ``notes``, when there are any, also
+        with a refusal or a failure.
         """
         if not install_path:
             return {"success": False, "error": "Game install path is missing", "logs": []}
@@ -472,6 +518,16 @@ class VNPMService:
             if log_callback is not None:
                 log_callback(message)
 
+        def _refused(error: object, code: str = "", **fields: Any) -> Dict[str, Any]:
+            result = {"success": False, "error": str(error), **({"error_code": code} if code else {}), **fields}
+            return _with_logs(result)
+
+        def _with_logs(result: Dict[str, Any]) -> Dict[str, Any]:
+            result["logs"] = logs
+            if notes:
+                result["notes"] = notes
+            return result
+
         try:
             with install_lock(
                 Path(install_path),
@@ -482,54 +538,54 @@ class VNPMService:
                 success = operation(_log)
         except InstallLockCancelled:
             _log("Cancelled before the action started.")
-            return {
-                "success": False,
-                "error": "Cancelled while waiting for another action on this game",
-                "error_code": CANCELLED_ERROR_CODE,
-                "logs": logs,
-            }
+            return _refused("Cancelled while waiting for another action on this game", CANCELLED_ERROR_CODE)
         except InstallLockTimeout:
             _log("Gave up: another action on this game is still running.")
-            return {
-                "success": False,
-                "error": "Another VNPM action on this game is still running; try again later",
-                "error_code": INSTALL_BUSY_ERROR_CODE,
-                "logs": logs,
-            }
+            return _refused(
+                "Another VNPM action on this game is still running; try again later", INSTALL_BUSY_ERROR_CODE
+            )
         except BackupBuildMismatchError as exc:
             # Not a crash: the caller offers Restore via Steam or a confirmed retry.
             logger.warning("Restore refused: %s", exc)
-            return {
-                "success": False,
-                "error": str(exc),
-                "error_code": BUILD_MISMATCH_ERROR_CODE,
-                "backup_build": exc.backup_build,
-                "installed_build": exc.installed_build,
-                "logs": logs,
-            }
+            return _refused(
+                exc, BUILD_MISMATCH_ERROR_CODE, backup_build=exc.backup_build, installed_build=exc.installed_build
+            )
         except PatchSourceError as exc:
             logger.error("The patch could not be read: %s", exc)
-            return {
-                "success": False,
-                "error": str(exc),
-                "error_code": PATCH_SOURCE_ERROR_CODE,
-                "logs": logs,
-            }
+            return _refused(exc, PATCH_SOURCE_ERROR_CODE)
         except GameRunningError as exc:
             logger.warning("Refused while the game is running: %s", exc)
-            return {
-                "success": False,
-                "error": str(exc),
-                "error_code": GAME_RUNNING_ERROR_CODE,
-                "programs": list(exc.programs),
-                "logs": logs,
-            }
+            return _refused(exc, GAME_RUNNING_ERROR_CODE, programs=list(exc.programs))
+        except NotEnoughSpaceError as exc:
+            logger.warning("Refused: %s", exc)
+            return _refused(exc, NOT_ENOUGH_SPACE_ERROR_CODE, drives=exc.drives)
+        except tuple(_REFUSALS) as exc:
+            logger.warning("Refused: %s", exc)
+            return _refused(exc, _REFUSALS[type(exc)])
         except Exception as exc:
             logger.error("VNPMService mutation failed: %s", exc, exc_info=True)
-            return {"success": False, "error": str(exc), "logs": logs}
-        result: Dict[str, Any] = {"success": bool(success), "logs": logs}
-        if notes:
-            result["notes"] = notes
+            return _refused(exc)
+        return _with_logs({"success": bool(success)})
+
+    @staticmethod
+    def _given(**confirmed: bool) -> Dict[str, Any]:
+        """Only those confirmations that were given."""
+        return {name: True for name, given in confirmed.items() if given}
+
+    @staticmethod
+    def _offer_anyway(result: Dict[str, Any], method: str, app_id: str, confirmed: Dict[str, bool]) -> Dict[str, Any]:
+        """Add to a refusal that the user may overrule how to do that, in ``actions``."""
+        overrule = _CONFIRMABLE.get(str(result.get("error_code")))
+        if overrule is not None:
+            param, question = overrule
+            result["actions"] = [{
+                "id": "try_anyway",
+                "label": "Try anyway",
+                "method": method,
+                "params": {"app_id": app_id, **confirmed, param: True},
+                "confirm": question,
+                "recommended": False,
+            }]
         return result
 
     def apply_patch(
@@ -538,12 +594,19 @@ class VNPMService:
         game_data: Optional[GameData] = None,
         patch_data: Optional[PatchData] = None,
         log_callback: Optional[Callable[[str], None]] = None,
+        ignore_space: bool = False,
+        ignore_update: bool = False,
     ) -> Dict[str, Any]:
         """Applies available patch for the specified app_id.
 
         IPC callers pass only ``app_id``. The desktop window passes the game
         record and patch manifest it has already resolved.
+        ``ignore_space`` True is for a user who wants to try although a drive
+        seems too full (``error_code`` ``not_enough_space``), ``ignore_update``
+        for one who does not want to wait for Steam to finish the game
+        (``steam_update_unfinished``).
         """
+        confirmed = self._given(ignore_space=ignore_space, ignore_update=ignore_update)
         note = ""
         if game_data is None:
             self._reload_config()
@@ -578,13 +641,14 @@ class VNPMService:
 
         def _apply(_log: Callable[[str], None]) -> bool:
             done = PatchExecutionEngine.apply_patch(
-                game_data, patch_data, self.config_manager, log_callback=_log
+                game_data, patch_data, self.config_manager, log_callback=_log, **confirmed
             )
             if done and note:
                 _log(UserNote(note))
             return done
 
-        return self._run_mutation(install_path, log_callback, _apply)
+        result = self._run_mutation(install_path, log_callback, _apply)
+        return self._offer_anyway(result, "apply_patch", str(app_id), confirmed)
 
     def _no_patch(self, app_id: str) -> Dict[str, Any]:
         """Why ``apply_patch`` has nothing to apply."""
@@ -613,13 +677,17 @@ class VNPMService:
         game_data: Optional[GameData] = None,
         log_callback: Optional[Callable[[str], None]] = None,
         allow_build_mismatch: bool = False,
+        ignore_space: bool = False,
+        ignore_update: bool = False,
     ) -> Dict[str, Any]:
         """Rolls back a game to its clean pre-patch backup state.
 
         A backup from an older Steam build is refused with ``error_code``
         ``backup_build_mismatch`` unless ``allow_build_mismatch`` is True, which
-        a caller passes only after the user confirmed.
+        a caller passes only after the user confirmed. ``ignore_space`` and
+        ``ignore_update`` are as for ``apply_patch``.
         """
+        confirmed = self._given(ignore_space=ignore_space, ignore_update=ignore_update)
         if game_data is None:
             game_data = self._scanned_game(app_id)
             if game_data is None:
@@ -635,12 +703,23 @@ class VNPMService:
             install_path,
             log_callback,
             lambda _log: PatchExecutionEngine.rollback_patch(
-                game_data, log_callback=_log, allow_build_mismatch=allow_build_mismatch
+                game_data, log_callback=_log, allow_build_mismatch=allow_build_mismatch, **confirmed
             ),
         )
         if result.get("error_code") == BUILD_MISMATCH_ERROR_CODE:
             result["actions"] = self._build_mismatch_actions(str(app_id))
-        return result
+        elif result.get("success"):
+            backup = BackupManager.backup_status(install_path)
+            if backup.exists and not backup.clean:
+                result["warning"] = True
+                result["warning_code"] = BACKUP_NOT_ORIGINAL_WARNING
+                result["warning_message"] = (
+                    "The backup is back, but the game already held patched files when it was made. "
+                    "Use Restore via Steam to get the original files."
+                )
+        if allow_build_mismatch:
+            confirmed["allow_build_mismatch"] = True
+        return self._offer_anyway(result, "restore_backup", str(app_id), confirmed)
 
     @staticmethod
     def _build_mismatch_actions(app_id: str) -> List[Dict[str, Any]]:
@@ -678,8 +757,13 @@ class VNPMService:
         game_data: Optional[GameData] = None,
         patch_data: Optional[PatchData] = None,
         log_callback: Optional[Callable[[str], None]] = None,
+        ignore_space: bool = False,
     ) -> Dict[str, Any]:
-        """Purges patch artifacts and initiates Steam validation for a game."""
+        """Purges patch artifacts and initiates Steam validation for a game.
+
+        ``ignore_space`` is as for ``apply_patch``.
+        """
+        confirmed = self._given(ignore_space=ignore_space)
         if game_data is None:
             game_data = self._scanned_game(app_id)
             if game_data is None:
@@ -700,6 +784,7 @@ class VNPMService:
                 game_data,
                 patch_data=patch_data,
                 log_callback=_log,
+                **confirmed,
             ),
         )
         started = any(
@@ -715,7 +800,7 @@ class VNPMService:
                 "Steam is restoring the original files, but some patch files could not be "
                 "removed and may be left in the game folder. See the logs for the list."
             )
-        return result
+        return self._offer_anyway(result, "restore_via_steam", str(app_id), confirmed)
 
     def fix_codecs(
         self,
@@ -1327,14 +1412,14 @@ class IPCServer:
             app_id = str(raw_app_id)
         if method == "scan_games":
             return self.service.scan_games()
+        # What the user confirmed. Anything but a real ``true`` counts as no.
+        confirmed: Dict[str, Any] = {name: True for name in _CONFIRM_PARAMS.get(method, ()) if params.get(name) is True}
         if method == "apply_patch":
-            return self.service.apply_patch(app_id, log_callback=log)
+            return self.service.apply_patch(app_id, log_callback=log, **confirmed)
         if method == "restore_backup":
-            if params.get("allow_build_mismatch") is True:
-                return self.service.restore_backup(app_id, log_callback=log, allow_build_mismatch=True)
-            return self.service.restore_backup(app_id, log_callback=log)
+            return self.service.restore_backup(app_id, log_callback=log, **confirmed)
         if method == "restore_via_steam":
-            return self.service.restore_via_steam(app_id, log_callback=log)
+            return self.service.restore_via_steam(app_id, log_callback=log, **confirmed)
         if method == "fix_codecs":
             return self.service.fix_codecs(app_id, log_callback=log)
         if method == "steam_changes_apply":
@@ -1457,21 +1542,27 @@ class VNPMClient:
     def scan_games(self) -> Dict[str, Any]:
         return self.submit("scan_games")
 
-    def apply_patch(self, app_id: str) -> Dict[str, Any]:
-        return self.submit("apply_patch", {"app_id": str(app_id)})
+    # Each keyword of the three methods below is something the user confirmed.
+
+    def apply_patch(self, app_id: str, ignore_space: bool = False, ignore_update: bool = False) -> Dict[str, Any]:
+        given = VNPMService._given(ignore_space=ignore_space, ignore_update=ignore_update)
+        return self.submit("apply_patch", {"app_id": str(app_id), **given})
 
     def choose_patch_game(self, patch: str, app_id: Optional[str]) -> Dict[str, Any]:
         """Say which game a patch is for. ``app_id`` None means none of the candidates."""
         return self.call("choose_patch_game", {"patch": patch, "app_id": app_id})
 
-    def restore_backup(self, app_id: str, allow_build_mismatch: bool = False) -> Dict[str, Any]:
-        params: Dict[str, Any] = {"app_id": str(app_id)}
-        if allow_build_mismatch:
-            params["allow_build_mismatch"] = True
-        return self.submit("restore_backup", params)
+    def restore_backup(
+        self, app_id: str, allow_build_mismatch: bool = False, ignore_space: bool = False, ignore_update: bool = False
+    ) -> Dict[str, Any]:
+        given = VNPMService._given(
+            allow_build_mismatch=allow_build_mismatch, ignore_space=ignore_space, ignore_update=ignore_update
+        )
+        return self.submit("restore_backup", {"app_id": str(app_id), **given})
 
-    def restore_via_steam(self, app_id: str) -> Dict[str, Any]:
-        return self.submit("restore_via_steam", {"app_id": str(app_id)})
+    def restore_via_steam(self, app_id: str, ignore_space: bool = False) -> Dict[str, Any]:
+        given = VNPMService._given(ignore_space=ignore_space)
+        return self.submit("restore_via_steam", {"app_id": str(app_id), **given})
 
     def fix_codecs(self, app_id: str) -> Dict[str, Any]:
         return self.submit("fix_codecs", {"app_id": str(app_id)})

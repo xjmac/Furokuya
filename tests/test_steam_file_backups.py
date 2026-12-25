@@ -1,5 +1,6 @@
 """Backups of Steam files: no partial copy stays, the new one always stays, and the order is right in any time zone."""
 
+import os
 import shutil
 import time
 from datetime import datetime, timedelta, timezone
@@ -90,3 +91,30 @@ def test_two_backups_in_the_same_instant_sort_by_their_number(cfg, monkeypatch):
     monkeypatch.setattr(safe_write, "datetime", Frozen)
     made = [bounded_backup(cfg, keep=20) for _ in range(12)]
     assert safe_write.list_backups(cfg) == made
+
+
+def test_the_newest_backups_stay(cfg):
+    now = datetime.now(timezone.utc)
+    olds = [_old(cfg, now - timedelta(days=days), "Z") for days in (4, 3, 2, 1)]
+    safe_write.prune_backups(cfg, keep=2)
+    assert safe_write.list_backups(cfg) == olds[2:]
+
+
+def test_a_file_is_flushed_before_it_takes_the_old_ones_place(cfg, monkeypatch):
+    events = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd):
+        events.append(("flush", os.path.realpath(f"/proc/self/fd/{fd}")))
+        real_fsync(fd)
+
+    def replace(src, dst):
+        events.append(("rename", str(src)))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    safe_write.atomic_write_text(cfg, "new")
+    partial = events[1][1]
+    assert events == [("flush", partial), ("rename", partial), ("flush", str(cfg.parent))]
+    assert cfg.read_text(encoding="utf-8") == "new"

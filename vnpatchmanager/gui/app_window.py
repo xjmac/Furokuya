@@ -40,6 +40,7 @@ from ..non_steam_manager import NonSteamManager
 from ..scan_status import ScanStatus
 from ..steamgriddb_client import SteamGridDBClient
 from ..steamos_helper import SteamOSHelper
+from ..swap_recovery import game_folder_exists
 from ..version import APP_NAME
 
 from .constants import (
@@ -922,7 +923,7 @@ class VNPatchManagerApp(
                 game_data.setdefault("steam_app_id", app_key)
             game_path = Path(game_data["path"]) if game_data.get("path") else None
             if is_non_steam:
-                game_data["is_installed"] = bool(game_path and game_path.exists())
+                game_data["is_installed"] = bool(game_path and game_folder_exists(game_path))
 
             vn_info = self.service._vn_info_for(app_key)
             patch_info = self.repo.available_patches.get(app_key)
@@ -1064,7 +1065,8 @@ class VNPatchManagerApp(
         error = result.get("error")
         if error:
             return str(error)
-        logs = result.get("logs") or []
+        notes = result.get("notes") or []  # shown on their own
+        logs = [line for line in result.get("logs") or [] if line not in notes]
         if logs and str(logs[-1]).strip():
             return str(logs[-1]).strip()
         return fallback
@@ -1247,13 +1249,16 @@ class VNPatchManagerApp(
             jobs.finished(self, job)
             raise
 
-    def run_patch(self, game_data: LibraryGame, patch_data: Optional[PatchData]):
-        """Executes patch installation on a background worker thread."""
+    def run_patch(self, game_data: LibraryGame, patch_data: Optional[PatchData], **confirmed: bool):
+        """Executes patch installation on a background worker thread.
+
+        ``confirmed`` are parameters of ``VNPMService.apply_patch`` the user said yes to.
+        """
         if game_action_blocked(self):
             return
         name = game_data.get("name", "")
         install_path = game_data.get("path")
-        if not game_data.get("is_installed", True) or not install_path or not Path(install_path).exists():
+        if not game_data.get("is_installed", True) or not install_path or not game_folder_exists(install_path):
             dialogs.notify(
                 self,
                 "Game not installed",
@@ -1275,10 +1280,17 @@ class VNPatchManagerApp(
                     game_data=cast(GameData, game_data),
                     patch_data=patch_data,
                     log_callback=self._status_log,
+                    **confirmed,
                 )
-                if handle_refusal(self, result, name, lambda: self.run_patch(game_data, patch_data)):
+                if handle_refusal(
+                    self,
+                    result,
+                    name,
+                    lambda **more: self.run_patch(game_data, patch_data, **{**confirmed, **more}),
+                ):
                     return
                 if not result.get("success"):
+                    show_notes(self, result)
                     raise RuntimeError(self._mutation_detail(result, "Patch failed"))
                 self.run_on_main_thread(lambda: self._mutation_succeeded(f"Patched {name}.", app_id=app_id))
                 show_notes(self, result)
@@ -1289,17 +1301,18 @@ class VNPatchManagerApp(
 
         self._start_mutation(_patch_task)
 
-    def run_rollback(self, game_data: LibraryGame, allow_build_mismatch: bool = False):
+    def run_rollback(self, game_data: LibraryGame, allow_build_mismatch: bool = False, **confirmed: bool):
         """Restores a game from local backup on a background worker thread.
 
         If Steam updated the game after the backup was taken, the service
-        refuses and ``_offer_build_mismatch_choice`` asks what to do.
+        refuses and ``_offer_build_mismatch_choice`` asks what to do. ``confirmed``
+        are further parameters of ``VNPMService.restore_backup`` the user said yes to.
         """
         if game_action_blocked(self):
             return
         name = game_data.get("name", "")
         install_path = game_data.get("path")
-        if not game_data.get("is_installed", True) or not install_path or not Path(install_path).exists():
+        if not game_data.get("is_installed", True) or not install_path or not game_folder_exists(install_path):
             dialogs.notify(self, "Game not installed", f"'{name}' is not installed.", level="warning")
             return
 
@@ -1315,6 +1328,7 @@ class VNPatchManagerApp(
                     game_data=cast(GameData, game_data),
                     log_callback=self._status_log,
                     allow_build_mismatch=allow_build_mismatch,
+                    **confirmed,
                 )
                 if result.get("error_code") == BUILD_MISMATCH_ERROR_CODE and not allow_build_mismatch:
                     # Nothing changed and this task is done.
@@ -1324,15 +1338,24 @@ class VNPatchManagerApp(
                     )
                     return
                 if handle_refusal(
-                    self, result, name, lambda: self.run_rollback(game_data, allow_build_mismatch)
+                    self,
+                    result,
+                    name,
+                    lambda **more: self.run_rollback(
+                        game_data, **{"allow_build_mismatch": allow_build_mismatch, **confirmed, **more}
+                    ),
                 ):
                     return
                 if not result.get("success"):
+                    show_notes(self, result)
                     raise RuntimeError(self._mutation_detail(result, "Rollback failed"))
+                warning = bool(result.get("warning"))
+                text = (
+                    f"Restored the backup of {name}, which already held patched files."
+                    if warning else f"Restored the original files of {name} from the backup."
+                )
                 self.run_on_main_thread(
-                    lambda: self._mutation_succeeded(
-                        f"Restored the original files of {name} from the backup.", app_id=app_id
-                    )
+                    lambda: self._mutation_succeeded(text, warning=warning, app_id=app_id)
                 )
                 show_notes(self, result)
             except Exception as exc:
@@ -1397,16 +1420,18 @@ class VNPatchManagerApp(
         game_data: LibraryGame,
         patch_data: Optional[PatchData] = None,
         app_id: Optional[str] = None,
+        **confirmed: bool,
     ):
         """Restores original vanilla game files via Steam depot redownload.
 
         The game page asks for confirmation before it calls this. ``game_data``
-        is not changed: the resolved app id goes into a copy.
+        is not changed: the resolved app id goes into a copy. ``confirmed`` are
+        parameters of ``VNPMService.restore_via_steam`` the user said yes to.
         """
         if game_action_blocked(self):
             return
         install_path = game_data.get("path")
-        if not game_data.get("is_installed", True) or not install_path or not Path(install_path).exists():
+        if not game_data.get("is_installed", True) or not install_path or not game_folder_exists(install_path):
             dialogs.notify(
                 self, "Game not installed", f"'{game_data.get('name', 'Game')}' is not installed.", level="warning"
             )
@@ -1437,9 +1462,13 @@ class VNPatchManagerApp(
                     game_data=restore_data,
                     patch_data=patch_data,
                     log_callback=self._status_log,
+                    **confirmed,
                 )
                 if handle_refusal(
-                    self, result, name, lambda: self.run_steam_restore(game_data, patch_data, app_id)
+                    self,
+                    result,
+                    name,
+                    lambda **more: self.run_steam_restore(game_data, patch_data, app_id, **{**confirmed, **more}),
                 ):
                     return
                 if not result.get("success"):
@@ -1456,6 +1485,7 @@ class VNPatchManagerApp(
                         )
                         show_notes(self, result)
                         return
+                    show_notes(self, result)
                     raise RuntimeError(self._mutation_detail(result, "Steam restore failed"))
                 self.run_on_main_thread(
                     lambda: self._mutation_succeeded(

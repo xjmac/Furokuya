@@ -1,5 +1,7 @@
 import contextlib
 import errno
+import fnmatch
+import functools
 import os
 import json
 import posixpath
@@ -8,24 +10,27 @@ import shutil
 import signal
 import stat
 import tempfile
+import threading
 import time
 import subprocess
+import zlib
 from collections import Counter
 from pathlib import Path
 import logging
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple, Union
 
-from . import proton_builds, tool_output, wine_processes
+from . import proton_builds, steam_app_state, tool_output, wine_processes
 from .archive_types import ARCHIVE_SUFFIXES, TAR_SUFFIXES
 from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
 from .config_manager import config_snapshot
+from .disk_space import SpaceCheck, can_hardlink, tree_size
 from .exceptions import (
-    BackupError, NetworkError, PatchCopyError, PatchExtractionError, PatchSecurityError, PatchSourceError,
-    ProtonExecutionError, VNPatchError,
+    BackupError, NetworkError, NotASteamGameError, PatchCopyError, PatchExtractionError, PatchSecurityError,
+    PatchSourceError, ProtonExecutionError, VNPatchError,
 )
 from .installed_names import InstalledNames
-from .types import GameData, PatchData, UserNote
+from .types import GameData, HeldNotes, PatchData, UserNote, tell_user
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -38,6 +43,27 @@ STEAM_VALIDATE_STARTED_MESSAGE = "Steam verification initiated! Steam will valid
 # extraction does not fill the small /tmp tmpfs used on SteamOS. The game
 # clone stays a sibling of the install; this directory is not that clone.
 PATCH_SOURCE_ROOT = Path.home() / ".cache" / "vnpatchmanager" / "patch-sources"
+
+
+# File names only patches use. An original game may have a plain ``patch.xp3``.
+_PATCH_FILE_NAMES = frozenset({
+    "patch0x.rpa", "r18.rpa", "patch.rpa", "adult.rpa", "adult.xp3", "adultsonly.xp3", "adult2.xp3",
+    "adult_patch.xp3", "patch1.noa", "patch.noa",
+})
+
+
+# Archives of the Artemis engine that patches (but also some official updates) add.
+_PATCH_PFS_PATTERNS = ("*.pfs.04*", "*.pfs.05*", "root.pfs.01*")
+
+
+class _Guesses(NamedTuple):
+    """What a patch without a recorded file list may have put into the game."""
+
+    files: List[Path]
+    proven: bool  # everything that can be compared with the patch folder is the patch's
+    same: List[Path]  # files with the contents of a patch file
+    unknown: List[str]  # steps whose files cannot be listed because the patch folder is not there
+    unread: List[str]  # steps whose files cannot be listed for another reason
 
 
 class _SteamPurge(NamedTuple):
@@ -119,6 +145,12 @@ class _LocalPatchSource:
             return sorted(os.listdir(path))
         except OSError:
             return []
+
+    def size(self, rel: str, kind: str) -> int:
+        """Bytes of a file, or of everything in a folder, as it will be copied."""
+        if kind == "dir":
+            return sum(path.stat().st_size for _entry, path, is_dir in self._tree(rel) if not is_dir)
+        return self._real(rel).stat().st_size
 
     def copy_file(self, rel: str, dest: Path) -> None:
         shutil.copy2(self._real(rel), dest)
@@ -207,6 +239,18 @@ class _SmbPatchSource:
     def listdir(self, rel: str) -> List[str]:
         return sorted(self._call(self._client.listdir, self._unc(rel)))
 
+    def size(self, rel: str, kind: str) -> int:
+        """Bytes of a file, or of everything in a folder. One listing holds the sizes of a whole folder."""
+        if kind == "file":
+            return int(self._call(self._client.stat, self._unc(rel)).st_size)
+        total = 0
+        for entry in self._call(lambda: list(self._client.scandir(self._unc(rel)))):
+            if entry.is_dir():
+                total += self.size(posixpath.join(rel, entry.name), "dir")
+            else:
+                total += int(entry.stat().st_size)
+        return total
+
     def copy_file(self, rel: str, dest: Path) -> None:
         import smbclient.shutil
 
@@ -260,7 +304,7 @@ class PatchExecutionEngine:
     """Handles the actual copying of files and execution of Proton patches."""
 
     _SEVEN_ZIP_LIST_TIMEOUT = 300
-    _SEVEN_ZIP_EXTRACT_TIMEOUT = 900
+    _EXTRACT_TIMEOUT = 900  # 7z and innoextract
     _PROTON_TIMEOUT = 900
     _WINESERVER_KILL_TIMEOUT = 30
     _PROTON_REAP_TIMEOUT = 10
@@ -310,11 +354,12 @@ class PatchExecutionEngine:
     _MEMBER_CHUNK_BYTES = 1024 * 1024
 
     @staticmethod
-    def _write_new_file(dest: Path, data: Union[bytes, Any]) -> None:
+    def _write_new_file(dest: Path, data: Union[bytes, Any], executable: bool = False) -> None:
         """Write ``data`` to a new regular file. Do not follow a symlink at ``dest``.
 
         ``data`` is bytes or a readable binary stream. A stream is copied in
         ``_MEMBER_CHUNK_BYTES`` pieces, so a multi-GB member is not held in memory.
+        ``executable`` is all that is taken over from the archive's permissions.
         """
         if dest.is_symlink():
             raise PatchSecurityError(f"Symlink traversal detected: {dest.name}")
@@ -322,7 +367,7 @@ class PatchExecutionEngine:
             if not dest.is_file():
                 raise PatchSecurityError(f"Archive member escapes the extract directory: {dest.name}")
             dest.unlink()
-        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755 if executable else 0o644)
         try:
             if isinstance(data, (bytes, bytearray, memoryview)):
                 chunks: Any = (data,)
@@ -369,7 +414,8 @@ class PatchExecutionEngine:
         return bool(info.is_dir() or name.endswith("/") or name.endswith("\\"))
 
     @staticmethod
-    def _safe_extract_zip(zf: Any, extract_tmp: Path) -> None:
+    def _safe_extract_zip(zf: Any, extract_tmp: Path, on_size: Optional[Callable[[int], None]] = None) -> None:
+        """Unpack a zip. ``on_size`` gets the unpacked size first, and may raise to stop."""
         infos = zf.infolist()
         names = [PatchExecutionEngine._zip_member_name(info) for info in infos]
         for info, name in zip(infos, names):
@@ -387,13 +433,17 @@ class PatchExecutionEngine:
             file_count += 1
             total_bytes += info.file_size
         PatchExecutionEngine._reject_declared_bounds(file_count, total_bytes, "Archive")
+        if on_size is not None:
+            on_size(total_bytes)
         for info, name in zip(infos, names):
             if PatchExecutionEngine._zip_member_is_dir(info, name):
                 PatchExecutionEngine._member_destination(extract_tmp, name, True)
                 continue
             dest = PatchExecutionEngine._member_destination(extract_tmp, name, False)
             with zf.open(info) as source:
-                PatchExecutionEngine._write_new_file(dest, source)
+                # A native Linux launcher needs it. Zips from Windows have no Unix permissions here.
+                executable = bool((info.external_attr >> 16) & stat.S_IXUSR)
+                PatchExecutionEngine._write_new_file(dest, source, executable)
 
     @staticmethod
     def _extract_tar_manually(tar: Any, extract_tmp: Path) -> None:
@@ -407,13 +457,16 @@ class PatchExecutionEngine:
             dest = PatchExecutionEngine._member_destination(extract_tmp, member.name, False)
             source = tar.extractfile(member)
             try:
-                PatchExecutionEngine._write_new_file(dest, b"" if source is None else source)
+                PatchExecutionEngine._write_new_file(
+                    dest, b"" if source is None else source, bool(member.mode & stat.S_IXUSR)
+                )
             finally:
                 if source is not None:
                     source.close()
 
     @staticmethod
-    def _safe_extract_tar(tar: Any, extract_tmp: Path) -> None:
+    def _safe_extract_tar(tar: Any, extract_tmp: Path, on_size: Optional[Callable[[int], None]] = None) -> None:
+        """Unpack a tar. ``on_size`` gets the unpacked size first, and may raise to stop."""
         for member in tar.getmembers():
             PatchExecutionEngine._reject_slip_name(member.name, extract_tmp, "Tar")
             if member.issym() or member.islnk():
@@ -428,6 +481,8 @@ class PatchExecutionEngine:
             file_count += 1
             total_bytes += member.size
         PatchExecutionEngine._reject_declared_bounds(file_count, total_bytes, "Archive")
+        if on_size is not None:
+            on_size(total_bytes)
         try:
             tar.extractall(extract_tmp, filter="data")
         except TypeError as exc:
@@ -689,8 +744,8 @@ class PatchExecutionEngine:
             )
 
     @staticmethod
-    def _reject_unpacked_tree(extract_dir: Path) -> None:
-        """Refuse an unpacked archive or Inno tree before it is merged into the stage.
+    def _reject_unpacked_tree(extract_dir: Path) -> int:
+        """Refuse an unpacked archive or Inno tree before it is merged into the stage. Returns its size.
 
         Symlinks are not followed and are not counted. The caller deletes the
         temp tree when this raises.
@@ -710,10 +765,11 @@ class PatchExecutionEngine:
                 except OSError as exc:
                     raise PatchExtractionError(f"Cannot measure unpacked file {name}: {exc}") from exc
         PatchExecutionEngine._reject_declared_bounds(file_count, total_bytes, "The unpacked patch")
+        return total_bytes
 
     @staticmethod
-    def _reject_7z_records(records: list, archive: Path, extract_dir: Path) -> None:
-        """Reject link members, escaping names, and oversized listings before ``7z x``.
+    def _reject_7z_records(records: list, archive: Path, extract_dir: Path) -> int:
+        """Reject link members, escaping names, and oversized listings before ``7z x``. Returns the unpacked size.
 
         A file record with a missing or negative ``Size`` is refused. Directory
         records are checked for path safety and are not counted.
@@ -745,6 +801,7 @@ class PatchExecutionEngine:
         if not names:
             raise PatchExtractionError(f"7z listing produced no members: {archive.name}")
         PatchExecutionEngine._reject_declared_bounds(file_count, total_bytes, archive.name)
+        return total_bytes
 
     @staticmethod
     def _require_listed_files(records: list, archive: Path, extract_dir: Path) -> None:
@@ -867,6 +924,29 @@ class PatchExecutionEngine:
                 allow(os.path.join(root, name), 0o600)
 
     @staticmethod
+    def _set_installed_modes(install_dir: Path, stage_root: Path, supplied: Set[str]) -> None:
+        """Permissions of the files the steps brought: safe ones, and still executable where the game needs it.
+
+        A patch never brings set-id or sticky bits, or write access for others.
+        A file that replaces an executable one of the game stays executable: a
+        patch made on Windows cannot know about that.
+        """
+        for rel in supplied:
+            with contextlib.suppress(OSError):  # a drive without Unix permissions
+                info = os.lstat(stage_root / rel)
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                mode = stat.S_IMODE(info.st_mode) & ~0o7022 | 0o600
+                with contextlib.suppress(OSError):
+                    live = os.lstat(install_dir / rel)
+                    if os.path.samestat(live, info):
+                        continue  # the game's own file, shared with the stage
+                    if stat.S_ISREG(live.st_mode):
+                        mode |= live.st_mode & 0o111
+                if mode != stat.S_IMODE(info.st_mode):
+                    os.chmod(stage_root / rel, mode)
+
+    @staticmethod
     def _remove_copy(folder: Union[str, Path]) -> None:
         """Delete a working folder in the cache, and say so in the log when that fails."""
         try:
@@ -972,8 +1052,7 @@ class PatchExecutionEngine:
                 return True
 
         # Artemis / PFS DLC & patch increments (.040, .041, .050, root.pfs.010)
-        pfs_patches = list(game_path.glob("*.pfs.04*")) + list(game_path.glob("*.pfs.05*")) + list(game_path.glob("root.pfs.01*"))
-        if pfs_patches:
+        if any(True for pattern in _PATCH_PFS_PATTERNS for _path in game_path.glob(pattern)):
             return True
 
         # CatSystem2 / NOA patches
@@ -1066,30 +1145,82 @@ class PatchExecutionEngine:
         return script
 
     @staticmethod
-    def rollback_patch(game_data: GameData, log_callback=None, allow_build_mismatch: bool = False):
+    def rollback_patch(
+        game_data: GameData,
+        log_callback=None,
+        allow_build_mismatch: bool = False,
+        ignore_space: bool = False,
+        ignore_update: bool = False,
+    ):
         """Rolls back applied patches and restores original game files.
 
         A backup from an older Steam build is refused unless the user confirmed
-        (``allow_build_mismatch``); see ``BackupManager.restore_backup``.
+        (``allow_build_mismatch``), and so is a restore that does not seem to fit
+        on the drive (``ignore_space``); see ``BackupManager.restore_backup``.
+        ``ignore_update`` is as for ``apply_patch``.
         """
+        def steam_is_done() -> None:
+            PatchExecutionEngine._require_steam_done(game_data, None, ignore_update)
+
+        steam_is_done()
         install_dir = Path(game_data['path'])
         return BackupManager.restore_backup(
-            install_dir, log_callback, allow_build_mismatch=allow_build_mismatch
+            install_dir,
+            log_callback,
+            allow_build_mismatch=allow_build_mismatch,
+            ignore_space=ignore_space,
+            before_swap=steam_is_done,
         )
 
     @staticmethod
+    def _require_steam_done(
+        game_data: GameData, app_id: object, ignore_update: bool = False, repairing: bool = False
+    ) -> bool:
+        """Raise when Steam is working on the game or has not finished it (``steam_app_state``).
+
+        Returns True when an update is due.
+        """
+        if game_data.get("is_non_steam"):
+            return False
+        return steam_app_state.require_ready(
+            game_data["path"],
+            game_data.get("steam_app_id") or app_id,
+            str(game_data.get("name") or "this game"),
+            ignore_unfinished=ignore_update,
+            repairing=repairing,
+        )
+
+    # How long a program that should open Steam is watched for an early failure.
+    _STEAM_START_SECONDS = 3.0
+
+    @staticmethod
     def _spawn_steam_validate(app_id: str) -> bool:
-        """Start ``steam://validate/<app_id>``. Try ``xdg-open`` when ``steam`` is missing."""
-        try:
-            subprocess.Popen(["steam", f"steam://validate/{app_id}"])
+        """Open ``steam://validate/<app_id>``. Tries ``xdg-open`` when ``steam`` is missing or fails.
+
+        A program that ends with an error within a few seconds did not open it.
+        One that still runs did: ``steam`` stays in the foreground when it has to
+        start the client. Only a failed one is followed by the next, so Steam is
+        never started twice.
+        """
+        for program in ("steam", "xdg-open"):
+            started = time.time()
+            try:
+                process = subprocess.Popen([program, f"steam://validate/{app_id}"])
+            except OSError as exc:
+                logger.warning("Could not start %s: %s", program, exc)
+                continue
+            try:
+                code = process.wait(timeout=PatchExecutionEngine._STEAM_START_SECONDS)
+            except subprocess.TimeoutExpired:
+                # Collects its exit status later, so no dead process stays behind.
+                threading.Thread(target=process.wait, name="VNPMSteamStart", daemon=True).start()
+                code = 0
+            if isinstance(code, int) and code != 0:
+                logger.warning("%s could not open the Steam file check (code %s)", program, code)
+                continue
+            steam_app_state.remember_check(app_id, started)
             return True
-        except OSError as exc:
-            logger.warning(f"Failed to launch steam command: {exc}")
-        try:
-            subprocess.Popen(["xdg-open", f"steam://validate/{app_id}"])
-            return True
-        except OSError as exc:
-            logger.error(f"Error launching Steam URL: {exc}")
+        logger.error("Steam could not be asked to check the files of app %s", app_id)
         return False
 
     @staticmethod
@@ -1111,7 +1242,15 @@ class PatchExecutionEngine:
 
     @staticmethod
     def _archive_member_paths(arc_path: Path) -> Optional[List[str]]:
-        """Relative paths of the regular files in a zip, tar, 7z or rar archive.
+        """Relative paths of the regular files in an archive (``_archive_members``)."""
+        members = PatchExecutionEngine._archive_members(arc_path)
+        return None if members is None else [path for path, _size, _crc in members]
+
+    @staticmethod
+    def _archive_members(arc_path: Path) -> Optional[List[Tuple[str, int, Optional[int]]]]:
+        """Path, size and CRC-32 of the regular files in a zip, tar, 7z or rar archive.
+
+        The checksum is None where the archive has none (always in a tar).
 
         Zip names are decoded as on apply (Shift-JIS names included). A 7z or rar
         archive is listed with 7z. Returns None when 7z is not available or the
@@ -1123,23 +1262,23 @@ class PatchExecutionEngine:
         try:
             if name.endswith(".zip"):
                 with zipfile.ZipFile(arc_path, "r") as zf:
-                    members = []
+                    members: List[Tuple[str, int, Optional[int]]] = []
                     for info in zf.infolist():
                         member = PatchExecutionEngine._zip_member_name(info)
                         if not PatchExecutionEngine._zip_member_is_dir(info, member):
-                            members.append(member.replace("\\", "/"))
+                            members.append((member.replace("\\", "/"), info.file_size, info.CRC))
                     return members
             if name.endswith(TAR_SUFFIXES):
                 with tarfile.open(arc_path, "r:*") as tf:
-                    return [member.name for member in tf.getmembers() if member.isfile()]
+                    return [(member.name, member.size, None) for member in tf.getmembers() if member.isfile()]
             if name.endswith((".7z", ".rar")):
                 seven_zip = resolve_tool("7z")
                 if not seven_zip:
                     return None
                 ignored = PatchExecutionEngine._ignored_7z_paths(arc_path)
                 records = PatchExecutionEngine._list_7z_records(arc_path, seven_zip)
-                paths = [
-                    record.get("Path", "").replace("\\", "/")
+                listed = [
+                    (record.get("Path", "").replace("\\", "/"), *PatchExecutionEngine._size_and_crc(record))
                     for record in records
                     if record.get("Path")
                     and record.get("Path") not in ignored
@@ -1147,28 +1286,76 @@ class PatchExecutionEngine:
                     and not PatchExecutionEngine._record_is_link(record)
                 ]
                 # An empty listing proves nothing about what the archive held.
-                return paths or None
+                return listed or None
         except Exception as exc:
             logger.warning("Error inspecting archive %s for cleanup: %s", arc_path.name, exc)
         return None
 
     @staticmethod
-    def _legacy_patch_candidates(
-        stage_root: Path,
-        patch_data: Optional[PatchData],
-    ) -> Tuple[List[Path], List[str]]:
+    def _size_and_crc(record: Dict[str, str]) -> Tuple[int, Optional[int]]:
+        """Size (-1 when it is not listed) and CRC-32 of a file in a 7z listing."""
+        try:
+            size = int(record.get("Size", ""))
+        except ValueError:
+            size = -1
+        try:
+            return size, int(record.get("CRC", ""), 16)
+        except ValueError:
+            return size, None
+
+    @staticmethod
+    def _holds_member(installed: Path, size: int, crc: int) -> bool:
+        """True when ``installed`` has the contents of an archive member. An empty file proves nothing."""
+        try:
+            info = installed.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size != size or not size:
+                return False
+            value = 0
+            with open(installed, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    value = zlib.crc32(chunk, value)
+            return value == crc
+        except OSError:
+            return False
+
+    @staticmethod
+    def _same_contents(installed: Path, source: Path) -> bool:
+        """True when both are files with the same contents. An empty file proves nothing."""
+        try:
+            info = installed.lstat()
+            if not stat.S_ISREG(info.st_mode) or not info.st_size or info.st_size != source.stat().st_size:
+                return False
+            return BackupManager.compute_sha256(installed) == BackupManager.compute_sha256(source)
+        except OSError:
+            return False
+
+    @staticmethod
+    def _legacy_patch_candidates(stage_root: Path, patch_data: Optional[PatchData]) -> "_Guesses":
         """Guess the files a patch without a recorded file list put in the stage.
 
-        Returns the paths found from the patch actions and known patch file names,
-        and a note for each action whose files could not be worked out.
+        They come from the patch actions and known patch file names. Whether the
+        game was patched at all is another question: what can be compared with the
+        patch folder is, except saves, which change when the game is played.
         """
         stage_resolved = Path(stage_root).resolve()
         candidates: List[Path] = []
-        notes: List[str] = []
+        same: List[Path] = []
+        compared: List[bool] = []
+
+        def compare(target: Path, is_same: Callable[[], bool]) -> None:
+            if BackupManager.is_protected_save_path(target.relative_to(stage_resolved)):
+                return
+            compared.append(is_same())
+            if compared[-1]:
+                same.append(target)
+
+        unread: List[str] = []
+        unknown: List[str] = []
         raw_source = (patch_data or {}).get("patch_source_dir") or ""
         patch_src_dir = Path(raw_source) if raw_source else None
         if patch_src_dir is not None and (patch_src_dir.is_symlink() or not patch_src_dir.is_dir()):
             patch_src_dir = None
+        notes = unread if patch_src_dir is not None else unknown
 
         def under(base: Path, relative: str) -> Optional[Path]:
             entry = BackupManager.confined_entry(base, relative)
@@ -1208,14 +1395,17 @@ class PatchExecutionEngine:
                 if source_root is None or not source_root.is_file():
                     notes.append(f"files from {source_name or 'an archive'}")
                     continue
-                members = PatchExecutionEngine._archive_member_paths(source_root)
+                members = PatchExecutionEngine._archive_members(source_root)
                 if members is None:
                     notes.append(f"files from {source_name}")
                     continue
-                for member in members:
+                for member, size, crc in members:
                     target = under(dest_path, member)
-                    if target is not None:
-                        candidates.append(target)
+                    if target is None:
+                        continue
+                    candidates.append(target)
+                    if crc is not None:
+                        compare(target, functools.partial(PatchExecutionEngine._holds_member, target, size, crc))
                 continue
 
             source_files = PatchExecutionEngine._source_file_paths(source_root)
@@ -1224,9 +1414,18 @@ class PatchExecutionEngine:
                     target = under(dest_path, rel)
                     if target is not None:
                         candidates.append(target)
+                        assert source_root is not None
+                        compare(target, functools.partial(
+                            PatchExecutionEngine._same_contents, target, source_root / rel
+                        ))
                 continue
 
             if atype == "copy_file":
+                if source_root is not None and source_root.is_file():
+                    into = dest_path.is_dir() and not dest_path.is_symlink()
+                    target = dest_path / source_root.name if into else dest_path
+                    if target != stage_resolved:
+                        compare(target, functools.partial(PatchExecutionEngine._same_contents, target, source_root))
                 if dest_path.is_dir() and not dest_path.is_symlink():
                     copied = dest_path / Path(source_name).name if source_name else None
                     if copied is not None and (copied.is_symlink() or copied.is_file()):
@@ -1265,25 +1464,68 @@ class PatchExecutionEngine:
             stage_root / "r18_patch.exe",
             stage_root / "hpatchz.exe",
         ]
-        for pfs_pattern in ["*.pfs.04*", "*.pfs.05*", "root.pfs.01*"]:
+        for pfs_pattern in _PATCH_PFS_PATTERNS:
             for pfs_file in stage_root.glob(pfs_pattern):
                 if pfs_file.is_file():
                     sig_files.append(pfs_file)
         for sfile in sig_files:
             if sfile.is_symlink() or sfile.is_file():
                 candidates.append(sfile)
-        return candidates, notes
+        return _Guesses(candidates, bool(compared) and all(compared), same, unknown, unread)
 
     @staticmethod
-    def _purge_steam_stage(stage_root: Path, patch_data: Optional[PatchData]) -> "_SteamPurge":
+    def _move_guessed_files(
+        stage_root: Path,
+        patch_data: Optional[PatchData],
+        tracked: bool,
+        originals: Set[str],
+        move: Callable[[str], None],
+    ) -> List[str]:
+        """Move the files aside that a patch without a file list probably brought.
+
+        Only when there is a sign that the game was patched: VNPM's own record
+        (``tracked``, an older VNPM wrote no list), a file with a name that only
+        patches use, or a patch folder whose files are all in the game. A file that
+        a clean backup lists as an original stays in any case.
+        Returns what may still be left, for the user.
+        """
+        guesses = PatchExecutionEngine._legacy_patch_candidates(stage_root, patch_data)
+
+        def in_game(files: List[Path]) -> List[str]:
+            found: Set[str] = set()
+            for path in files:
+                rel = path.relative_to(stage_root).as_posix()
+                if rel == "." or rel in originals or not os.path.lexists(path):
+                    continue
+                if BackupManager.is_protected_save_path(rel) or BackupManager.is_vnpm_entry(rel):
+                    continue
+                found.add(rel)
+            return sorted(found)  # a folder comes before the files in it
+
+        files = in_game(guesses.files)
+        named = any(posixpath.basename(rel).lower() in _PATCH_FILE_NAMES for rel in files)
+        if not (tracked or named or guesses.proven):
+            # VNPM shows a game with such an archive as patched, so it is worth a look.
+            archives = [rel for rel in files if any(fnmatch.fnmatch(rel, name) for name in _PATCH_PFS_PATTERNS)]
+            return guesses.unknown + in_game(guesses.same) + archives
+        for rel in files:
+            if os.path.lexists(stage_root / rel):
+                move(rel)
+        return guesses.unknown + guesses.unread
+
+    @staticmethod
+    def _purge_steam_stage(
+        stage_root: Path, patch_data: Optional[PatchData], backup_is_current: bool = True
+    ) -> "_SteamPurge":
         """Remove patch files from a staging clone. The live install is not modified.
 
         With a file list recorded at apply time, exactly the files the patch added
-        are deleted. Files it replaced stay for Steam to repair. Without a list (a
-        patch applied by an older VNPM) the files are guessed from the patch
-        actions and known patch file names, and moved aside instead of deleted.
-        With a clean backup, any other file that is not an original game file is
-        moved aside too. Saves stay in place. Returns what could not be removed.
+        are deleted. Files it replaced stay for Steam to repair. Without a list the
+        files are guessed (``_move_guessed_files``). With a clean backup, any other
+        file that is not an original game file is moved aside too, unless Steam
+        updated the game since (``backup_is_current`` False): the update brought
+        files the backup cannot know. Saves stay in place. Returns what could not
+        be removed.
         """
         stage_root = Path(stage_root).resolve()
         record = BackupManager.read_file_record(stage_root)
@@ -1293,7 +1535,8 @@ class PatchExecutionEngine:
         aside = BackupManager.new_moved_aside_dir(stage_root)
 
         tracking_file = stage_root / BackupManager.TRACKING_FILE_NAME
-        if tracking_file.exists() or tracking_file.is_symlink():
+        tracked = tracking_file.exists() or tracking_file.is_symlink()
+        if tracked:
             try:
                 tracking_file.unlink()
             except OSError as exc:
@@ -1322,10 +1565,12 @@ class PatchExecutionEngine:
                 continue
             BackupManager.prune_empty_parents(stage_root, target)
 
+        orig_files: Set[str] = set()
         if BackupManager.has_clean_backup(stage_root):
             _, latest = BackupManager.get_latest_backup(stage_root)
             manifest: Dict[str, Any] = latest or {}
             orig_files = BackupManager.recorded_paths(manifest)
+        if orig_files and backup_is_current:
             unknown: List[str] = []
             for root, dirs, files in BackupManager.walk_tree(stage_root):
                 root_path = Path(root)
@@ -1348,48 +1593,50 @@ class PatchExecutionEngine:
                 move(rel)
 
         if record is None or not record["complete"]:
-            candidates, notes = PatchExecutionEngine._legacy_patch_candidates(stage_root, patch_data)
-            leftovers.extend(notes)
-            guessed: Set[str] = set()
-            for candidate in candidates:
-                try:
-                    rel = candidate.relative_to(stage_root).as_posix()
-                except ValueError:
-                    continue
-                if rel in (".", ""):
-                    continue
-                if BackupManager.is_protected_save_path(rel) or BackupManager.is_vnpm_entry(rel):
-                    continue
-                guessed.add(rel)
-            # Sorted, a folder is moved before any file inside it.
-            for rel in sorted(guessed):
-                candidate = stage_root / rel
-                if not (candidate.is_symlink() or candidate.exists()):
-                    continue
-                move(rel)
+            leftovers += PatchExecutionEngine._move_guessed_files(stage_root, patch_data, tracked, orig_files, move)
 
-        # A backup that already holds patched files is of no use any more. Only
-        # VNPM's own backup folders go: the rest of .backup is not VNPM's.
-        backup_root = stage_root / BackupManager.BACKUP_DIR_NAME
-        if not BackupManager.has_clean_backup(stage_root):
-            if backup_root.is_symlink():
-                move(BackupManager.BACKUP_DIR_NAME)
-            elif backup_root.is_dir():
-                for entry in list(backup_root.iterdir()):
-                    if BackupManager.is_backup_dir(entry):
-                        shutil.rmtree(entry, ignore_errors=True)
-                try:
-                    backup_root.rmdir()
-                except OSError:
-                    pass  # not empty
+        # Not a backup of VNPM's.
+        if (stage_root / BackupManager.BACKUP_DIR_NAME).is_symlink():
+            move(BackupManager.BACKUP_DIR_NAME)
 
         return _SteamPurge(leftovers=leftovers, moved=moved, aside_name=aside.name)
+
+    @staticmethod
+    def _retire_unclean_backups(install_dir: Path, aside: Path) -> str:
+        """Move the backups aside that do not hold the original game. Returns a sentence for the user.
+
+        Called when Steam has started to restore the game: until then such a
+        backup may be the only thing a user can go back to. Only VNPM's own
+        folders in ``.backup`` go, the rest is the game's or the user's.
+        """
+        backup_root = install_dir / BackupManager.BACKUP_DIR_NAME
+        try:
+            if not backup_root.is_dir() or BackupManager.has_clean_backup(install_dir):
+                return ""
+            moved = 0
+            for entry in sorted(backup_root.iterdir()):
+                if BackupManager.is_backup_dir(entry):
+                    rel = f"{BackupManager.BACKUP_DIR_NAME}/{entry.name}"
+                    os.rename(entry, BackupManager._prepare_moved_aside_parent(aside, rel))
+                    moved += 1
+            with contextlib.suppress(OSError):  # not empty
+                backup_root.rmdir()
+        except (OSError, BackupError) as exc:
+            logger.warning("Could not move the old backup of %s aside: %s", install_dir.name, exc)
+            return ""
+        if not moved:
+            return ""
+        return (
+            "The backup of this game did not hold the original files, so it is not used any more. It is in "
+            f"{BackupManager.MOVED_ASIDE_DIR_NAME}/{aside.name} in the game folder; delete it when the game works."
+        )
 
     @staticmethod
     def restore_via_steam(
         game_data: GameData,
         patch_data: Optional[PatchData] = None,
         log_callback: Optional[Callable[[str], None]] = None,
+        ignore_space: bool = False,
     ) -> bool:
         """
         Purge patch files on a sibling of the install, swap that sibling into
@@ -1399,7 +1646,15 @@ class PatchExecutionEngine:
         in the old one that the swap deletes. If Steam cannot be started after
         the swap, the purge stays committed and the user is told to verify the
         files in Steam.
+
+        Only for Steam games: ``NotASteamGameError`` otherwise, because nothing
+        would bring back what this takes away.
         """
+        if game_data.get("is_non_steam"):
+            raise NotASteamGameError(
+                f"{game_data.get('name') or 'This game'} is not a Steam game, so Steam cannot restore its files. "
+                "Nothing was changed. Restore the backup, or install the game again."
+            )
         install_dir = BackupManager.real_install_dir(game_data["path"])
         app_id = str(game_data.get("steam_app_id") or "")
         if not app_id and patch_data:
@@ -1418,7 +1673,9 @@ class PatchExecutionEngine:
             return False
 
         BackupManager.require_game_closed(install_dir)
-        BackupManager.recover_interrupted_swap(install_dir)
+        PatchExecutionEngine._require_steam_done(game_data, app_id, repairing=True)
+        tell_user(emit, BackupManager.recover_interrupted_swap(install_dir))
+        tell_user(emit, BackupManager.sweep_abandoned_stages(install_dir))
         if not install_dir.exists():
             emit(f"Launching Steam verification (AppID {app_id})...")
             if not PatchExecutionEngine._spawn_steam_validate(app_id):
@@ -1429,22 +1686,30 @@ class PatchExecutionEngine:
 
         stage = None
         swapped = False
+        after: List[str] = []  # about copies of the game that were kept or are left
         try:
             emit(f"Purging patch artifacts for {game_data['name']}...")
             live_baseline = PatchExecutionEngine._fingerprint_install(install_dir)
             stage = BackupManager.make_staging_dir(install_dir)
+            if not can_hardlink(stage):
+                SpaceCheck(install_dir.parent, ignore=ignore_space).require(tree_size(install_dir))
             BackupManager._clone_tree(install_dir, stage)
-            purge = PatchExecutionEngine._purge_steam_stage(stage, patch_data)
+            _folder, manifest = BackupManager.get_latest_backup(install_dir)
+            purge = PatchExecutionEngine._purge_steam_stage(
+                stage, patch_data, BackupManager.stale_build(manifest, game_data["path"]) is None
+            )
             if PatchExecutionEngine._fingerprint_install(install_dir) != live_baseline:
                 emit("Live install was modified during staging; aborting Steam restore.")
                 return False
             BackupManager.require_game_closed(install_dir)
+            PatchExecutionEngine._require_steam_done(game_data, app_id, repairing=True)
 
-            BackupManager.commit_directory_swap(stage, install_dir)
+            after += BackupManager.commit_directory_swap(stage, install_dir) or []
             swapped = True
         finally:
-            if stage is not None and not swapped and Path(stage).exists():
-                shutil.rmtree(stage, ignore_errors=True)
+            if stage is not None and not swapped:
+                after += BackupManager.remove_stage(stage)
+            tell_user(emit, after)
 
         if purge.moved:
             emit(UserNote(
@@ -1474,6 +1739,11 @@ class PatchExecutionEngine:
             )
             return False
         emit(STEAM_VALIDATE_STARTED_MESSAGE)
+        retired = PatchExecutionEngine._retire_unclean_backups(
+            install_dir, install_dir / BackupManager.MOVED_ASIDE_DIR_NAME / purge.aside_name
+        )
+        if retired:
+            emit(UserNote(retired))
         if leftover_message:
             # The last line is what the failure notice shows.
             emit(leftover_message)
@@ -1490,21 +1760,12 @@ class PatchExecutionEngine:
         cannot be read. Symlinks are not followed.
         """
         install_dir = BackupManager.real_install_dir(install_dir)
-        total = 0
-        for root, _dirs, files in os.walk(install_dir, followlinks=False):
-            for name in files:
-                try:
-                    st = os.lstat(os.path.join(root, name))
-                except OSError:
-                    continue
-                if stat.S_ISREG(st.st_mode):
-                    total += st.st_size
         free: Optional[int]
         try:
             free = shutil.disk_usage(install_dir.parent).free
         except OSError:
             free = None
-        return total, free
+        return tree_size(install_dir), free
 
     @staticmethod
     def _fingerprint_install(install_dir: Path) -> Dict[str, tuple]:
@@ -1623,6 +1884,28 @@ class PatchExecutionEngine:
                 elif PatchExecutionEngine._stage_entry_differs(live, path, base):
                     replaced.add(rel)
         return added, replaced
+
+    @staticmethod
+    def _already_there(install_dir: Path, supplied: Set[str], changed: Set[str]) -> List[str]:
+        """The patch's files that were in the game before, when that means it was patched already.
+
+        A patch often ships files it did not change, so a file that is the same
+        proves nothing while others differ or are new. It does when all of them
+        are the same, or when it has a name only patches use. Empty files and
+        saves say nothing.
+        """
+        files = {
+            rel for rel in supplied
+            if not BackupManager.is_protected_save_path(rel) and not BackupManager.is_vnpm_entry(rel)
+        }
+        same = []
+        for rel in sorted(files - changed):
+            live = install_dir / rel
+            if live.is_file() and not live.is_symlink() and live.stat().st_size:
+                same.append(rel)
+        if files & changed:
+            same = [rel for rel in same if posixpath.basename(rel).lower() in _PATCH_FILE_NAMES]
+        return same
 
     @staticmethod
     def _merge_tree(src_dir: Path, dest_dir: Path, confine_root: Optional[Path] = None) -> List[Path]:
@@ -1925,9 +2208,9 @@ class PatchExecutionEngine:
         logger.debug(f"Running innoextract command: {cmd}")
         before = PatchExecutionEngine._snapshot_cache_files(PATCH_SOURCE_ROOT)
         try:
-            process = PatchExecutionEngine._run_tool(cmd, 300)
+            process = PatchExecutionEngine._run_tool(cmd, PatchExecutionEngine._EXTRACT_TIMEOUT)
         except subprocess.TimeoutExpired:
-            raise PatchExtractionError("innoextract timed out after 5 minutes.")
+            raise PatchExtractionError("innoextract timed out after 15 minutes.")
         # innoextract only warns that it skipped encrypted files.
         if PatchExecutionEngine._wants_password(process):
             raise PatchExecutionEngine._password_error(exe_file.name)
@@ -1940,8 +2223,11 @@ class PatchExecutionEngine:
         PatchExecutionEngine._finish_extract(extract_dir, before)
 
     @staticmethod
-    def _unpack_archive(arc_file: Path, extract_dir: Path) -> None:
-        """Unpack a zip, tar, 7z or rar archive into ``extract_dir`` and check the result."""
+    def _unpack_archive(arc_file: Path, extract_dir: Path, on_size: Optional[Callable[[int], None]] = None) -> None:
+        """Unpack a zip, tar, 7z or rar archive into ``extract_dir`` and check the result.
+
+        ``on_size`` gets the unpacked size before anything is written, and may raise to stop.
+        """
         import tarfile
         import zipfile
 
@@ -1950,22 +2236,24 @@ class PatchExecutionEngine:
         records = None
         if arc_name.endswith('.zip'):
             with zipfile.ZipFile(arc_file, 'r') as zf:
-                PatchExecutionEngine._safe_extract_zip(zf, extract_dir)
+                PatchExecutionEngine._safe_extract_zip(zf, extract_dir, on_size)
         elif arc_name.endswith(TAR_SUFFIXES):
             with tarfile.open(arc_file, 'r') as tar:
-                PatchExecutionEngine._safe_extract_tar(tar, extract_dir)
+                PatchExecutionEngine._safe_extract_tar(tar, extract_dir, on_size)
         elif arc_file.suffix.lower() in {".7z", ".rar"}:
             seven_zip = resolve_tool("7z")
             if not seven_zip:
                 raise PatchExtractionError(missing_tool_message("7z"))
             records = PatchExecutionEngine._list_7z_records(arc_file, seven_zip)
-            PatchExecutionEngine._reject_7z_records(records, arc_file, extract_dir)
+            unpacked_size = PatchExecutionEngine._reject_7z_records(records, arc_file, extract_dir)
             if any(record.get("Encrypted") == "+" for record in records):
                 raise PatchExecutionEngine._password_error(arc_file.name)
+            if on_size is not None:
+                on_size(unpacked_size)
             try:
                 result = PatchExecutionEngine._run_tool(
                     [seven_zip, "x", "-y", f"-o{extract_dir}", str(arc_file)],
-                    PatchExecutionEngine._SEVEN_ZIP_EXTRACT_TIMEOUT,
+                    PatchExecutionEngine._EXTRACT_TIMEOUT,
                 )
             except subprocess.TimeoutExpired as exc:
                 raise PatchExtractionError("7z timed out after 15 minutes.") from exc
@@ -2075,11 +2363,40 @@ class PatchExecutionEngine:
         return [(rel, kind) for rel, kind in sorted(picked.items()) if not covered(rel)]
 
     @staticmethod
-    def _stage_patch_sources(actions: Any, source: Any, working: Path) -> List[Tuple[str, str]]:
-        """Copy only what the actions need from ``source`` into ``working``."""
+    def _source_sizes(actions: Any, source: Any, plan: List[Tuple[str, str]]) -> Tuple[int, int]:
+        """Bytes the planned copy takes, and how many of them ``copy_file`` steps put into the game as they are.
+
+        Only what is known for sure: a source whose size cannot be read counts as nothing.
+        """
+        sizes: Dict[str, int] = {}
+        for rel, kind in plan:
+            try:
+                sizes[rel] = source.size(rel, kind)
+            except (VNPatchError, _SmbStalled):
+                raise
+            except Exception as exc:
+                logger.debug("The size of %s in the patch source is not known: %s", rel or ".", exc)
+        as_they_are = 0
+        for action in actions:
+            if action.get("type") == "copy_file":
+                rel = PatchExecutionEngine._source_rel(action.get("source", ""))
+                as_they_are += sizes.get(PatchExecutionEngine._source_spelling(source, rel), 0)
+        return sum(sizes.values()), as_they_are
+
+    @staticmethod
+    def _stage_patch_sources(
+        actions: Any, source: Any, working: Path, fits: Optional[Callable[[int, int], None]] = None
+    ) -> List[Tuple[str, str]]:
+        """Copy only what the actions need from ``source`` into ``working``.
+
+        ``fits(game, cache)`` gets the bytes this will need on the two drives and may raise to stop.
+        """
         reading = "the patch folder"
         try:
             plan = PatchExecutionEngine._plan_source_copy(actions, source)
+            if fits is not None:
+                copied, as_they_are = PatchExecutionEngine._source_sizes(actions, source, plan)
+                fits(as_they_are, copied)
             for rel, kind in plan:
                 reading = rel or reading
                 dest = working / rel if rel else working
@@ -2143,8 +2460,16 @@ class PatchExecutionEngine:
         patch_data: PatchData,
         config_manager: Any,
         log_callback: Callable[[str], None],
+        ignore_space: bool = False,
+        ignore_update: bool = False,
     ) -> bool:
-        """Applies the patch logic based on the 'actions' from patch.json"""
+        """Applies the patch logic based on the 'actions' from patch.json.
+
+        Stops with ``NotEnoughSpaceError`` when a drive is too full for what has
+        to be copied, and with ``SteamUpdateUnfinishedError`` when Steam has not
+        finished the game. ``ignore_space=True`` and ``ignore_update=True`` go on
+        anyway; pass them only after the user confirmed.
+        """
         raw_app_id = patch_data.get('steam_app_id')
         if isinstance(raw_app_id, (str, int)):
             app_id: Union[str, int] = raw_app_id
@@ -2164,6 +2489,8 @@ class PatchExecutionEngine:
         temp_dir = None
         game_staging = None
         swapped = False
+        after: List[str] = []  # about copies of the game that were kept or are left
+        held = HeldNotes(log_callback)
         working_source = Path(source_dir)
 
         try:
@@ -2171,10 +2498,13 @@ class PatchExecutionEngine:
             if not isinstance(actions, list) or not actions:
                 raise PatchExtractionError("This patch has no steps, so there is nothing to install.")
             BackupManager.require_game_closed(install_dir)
-            BackupManager.recover_interrupted_swap(install_dir)
+            PatchExecutionEngine._require_steam_done(game_data, app_id, ignore_update)
+            tell_user(log_callback, BackupManager.recover_interrupted_swap(install_dir))
             if not install_dir.exists():
                 raise BackupError(f"Game directory does not exist: {install_dir}")
-            BackupManager.sweep_abandoned_stages(install_dir)
+            tell_user(log_callback, BackupManager.sweep_abandoned_stages(install_dir))
+            # Stops here, not after all the work, when the backup is damaged.
+            has_backup = BackupManager.backup_to_reuse(steam_path) is not None
 
             # Fingerprint the live tree before any staging so a leaked write aborts the commit.
             live_baseline = PatchExecutionEngine._fingerprint_install(install_dir)
@@ -2185,6 +2515,17 @@ class PatchExecutionEngine:
                 isinstance(action, dict) and action.get("type") == "run_proton_executable"
                 for action in actions
             )
+            links = can_hardlink(game_staging)
+            live_size = sum(entry[2] for entry in live_baseline.values())
+            backup_size = live_size
+            if has_backup:
+                backup_size = 0 if links else tree_size(install_dir / BackupManager.BACKUP_DIR_NAME)
+            space = SpaceCheck(install_dir.parent, PATCH_SOURCE_ROOT, ignore_space)
+
+            def fits(game: int, cache: int = 0) -> None:
+                space.require(game + backup_size, cache)  # the backup comes last
+
+            fits(0 if links and not runs_proton else live_size)
             if runs_proton:
                 log_callback("Copying the game to a staging folder for the installer...")
             BackupManager._clone_tree(
@@ -2236,13 +2577,13 @@ class PatchExecutionEngine:
                                 "server_unreachable",
                             ) from None
                     PatchExecutionEngine._stage_patch_sources(
-                        actions, _SmbPatchSource(source_dir), working_source
+                        actions, _SmbPatchSource(source_dir), working_source, fits
                     )
             else:
                 # Local mode (which is often an fstab NAS mount).
                 # We copy to local disk to avoid Wine mmap/locking crashes.
                 PatchExecutionEngine._stage_patch_sources(
-                    actions, _LocalPatchSource(source_dir), working_source
+                    actions, _LocalPatchSource(source_dir), working_source, fits
                 )
 
             PatchExecutionEngine._make_writable(working_source)
@@ -2313,7 +2654,7 @@ class PatchExecutionEngine:
                         source_copy_dir = app_dir if app_dir.exists() else unpacked
 
                         log_callback("Copying extracted files to game directory...")
-                        PatchExecutionEngine._reject_unpacked_tree(source_copy_dir)
+                        fits(PatchExecutionEngine._reject_unpacked_tree(source_copy_dir))
                         installed = PatchExecutionEngine._merge_tree(
                             source_copy_dir, dest_path, confine_root=stage_root
                         )
@@ -2330,7 +2671,8 @@ class PatchExecutionEngine:
 
                     log_callback(f"Extracting {arc_file.name} to game directory...")
                     with PatchExecutionEngine._unpack_folder(temp_dir) as unpacked:
-                        PatchExecutionEngine._unpack_archive(arc_file, unpacked)
+                        # Unpacked in the cache first, then copied into the game.
+                        PatchExecutionEngine._unpack_archive(arc_file, unpacked, lambda size: fits(size, size))
                         PatchExecutionEngine._reject_unpacked_tree(unpacked)
                         installed = PatchExecutionEngine._merge_tree(unpacked, dest_path, confine_root=stage_root)
 
@@ -2407,6 +2749,7 @@ class PatchExecutionEngine:
                     )
                 supplied |= PatchExecutionEngine._names_in_stage(stage_root, installed)
 
+            PatchExecutionEngine._set_installed_modes(install_dir, stage_root, supplied)
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
 
             kept_saves = PatchExecutionEngine._keep_live_saves(install_dir, stage_root, live_baseline)
@@ -2420,6 +2763,9 @@ class PatchExecutionEngine:
             added_files, replaced_files = PatchExecutionEngine._stage_changes(
                 install_dir, stage_root, live_baseline
             )
+            already_there = PatchExecutionEngine._already_there(
+                install_dir, supplied, added_files | replaced_files
+            )
             previous = BackupManager.read_file_record(install_dir)
             user_files, aside_name = BackupManager.keep_files_missing_from_backup(
                 steam_path,
@@ -2428,7 +2774,7 @@ class PatchExecutionEngine:
                 previous["added"] | previous["replaced"] if previous is not None else set(),
             )
             if user_files:
-                log_callback(UserNote(
+                held(UserNote(
                     f"This patch replaced {len(user_files)} file(s) that changed after the backup was "
                     f"made: {BackupManager.name_some(user_files)}. The versions you had are in "
                     f"{aside_name} in the game folder."
@@ -2440,7 +2786,7 @@ class PatchExecutionEngine:
                     if not BackupManager.is_protected_save_path(rel) and os.path.lexists(stage_root / rel)
                 )
                 if staying:
-                    log_callback(UserNote(
+                    held(UserNote(
                         f"{len(staying)} file(s) of an earlier patch stay in the game, because this patch does not "
                         f"bring them: {BackupManager.name_some(staying)}. If they do not go together, restore the "
                         "original files first and then apply this patch again."
@@ -2460,10 +2806,8 @@ class PatchExecutionEngine:
                 steam_path,
                 app_id,
                 game_data['name'],
-                # The local working copy, so collision checks also work for SMB
-                # sources (the UNC path does not exist on this machine).
-                patch_source_dir=working_source,
-                log_callback=log_callback,
+                log_callback=held,
+                already_there=already_there,
             )
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
 
@@ -2495,8 +2839,15 @@ class PatchExecutionEngine:
 
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
             BackupManager.require_game_closed(install_dir)
-            BackupManager.commit_directory_swap(stage_root, install_dir)
+            update_is_due = PatchExecutionEngine._require_steam_done(game_data, app_id, ignore_update)
+            after += BackupManager.commit_directory_swap(stage_root, install_dir) or []
             swapped = True
+            held.release()
+            if update_is_due:
+                after.append(
+                    f"Steam has an update waiting for {game_data['name']}. It can replace files of the patch when "
+                    "it is installed. Then apply the patch again."
+                )
             log_callback(f"Patch successfully applied to {game_data['name']}!")
             return True
 
@@ -2507,7 +2858,8 @@ class PatchExecutionEngine:
         finally:
             if temp_dir:
                 PatchExecutionEngine._remove_copy(temp_dir)
-            if game_staging is not None and Path(game_staging).exists() and not swapped:
-                shutil.rmtree(game_staging, ignore_errors=True)
+            if game_staging is not None and not swapped:
+                after += BackupManager.remove_stage(game_staging)
             if install_dir.exists():
                 BackupManager.recover_interrupted_swap(install_dir)
+            tell_user(log_callback, after)

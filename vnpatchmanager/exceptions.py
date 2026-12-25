@@ -22,6 +22,14 @@ class BackupError(VNPatchError):
     """Raised when backup creation, verification, or restoration fails."""
     pass
 
+class BackupDamagedError(BackupError):
+    """The backup is there but cannot be used. Nothing was changed."""
+    pass
+
+class BackupUnreadableError(BackupError):
+    """It cannot be told whether there is a backup, because its folder cannot be read. Nothing was changed."""
+    pass
+
 class BackupBuildMismatchError(BackupError):
     """The backup was taken from an older Steam build than the one installed.
 
@@ -43,6 +51,29 @@ class GameRunningError(VNPatchError):
     def __init__(self, message: str, programs: list) -> None:
         super().__init__(message)
         self.programs = programs
+
+class NotASteamGameError(VNPatchError):
+    """Steam cannot restore a game that is not from Steam. Nothing was changed."""
+    pass
+
+class SteamBusyError(VNPatchError):
+    """Steam is updating or checking the game right now. Nothing was changed."""
+    pass
+
+class SteamUpdateUnfinishedError(VNPatchError):
+    """Steam has not finished installing or updating the game. Nothing was changed; the user may go on anyway."""
+    pass
+
+class NotEnoughSpaceError(VNPatchError):
+    """A patch or restore needs more free space than there is. Nothing was changed.
+
+    ``drives`` lists the drives that are too full: ``drive`` (which one), and
+    ``needed`` and ``free`` in bytes.
+    """
+
+    def __init__(self, message: str, drives: list) -> None:
+        super().__init__(message)
+        self.drives = drives
 
 class ConfigError(VNPatchError):
     """Raised when loading or saving configuration fails."""

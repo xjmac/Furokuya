@@ -1,7 +1,7 @@
 """Type definitions and TypedDict schemas for Visual Novel Patch Manager."""
 
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, TypedDict, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, TypedDict, Union
 
 LogCallback = Callable[[str], None]
 
@@ -11,6 +11,34 @@ class UserNote(str):
 
     ``VNPMService`` collects these in the result's ``notes``.
     """
+
+
+class HeldNotes:
+    """A log callback that holds ``UserNote`` lines back until ``release``.
+
+    They tell what a patch or restore did with the user's files. That is true only
+    once the changed folder is in place: when the action stops before, they are dropped.
+    """
+
+    def __init__(self, log_callback: Optional[LogCallback]) -> None:
+        self._log = log_callback
+        self._held: List[UserNote] = []
+
+    def __call__(self, message: str) -> None:
+        if isinstance(message, UserNote):
+            self._held.append(message)
+        elif self._log is not None:
+            self._log(message)
+
+    def release(self) -> None:
+        held, self._held = self._held, []
+        tell_user(self._log, held)
+
+
+def tell_user(log_callback: Optional[LogCallback], sentences: Iterable[str]) -> None:
+    """Log each sentence as a ``UserNote``."""
+    for sentence in sentences if log_callback is not None else ():
+        log_callback(UserNote(sentence))
 
 
 class PatchAction(TypedDict, total=False):
@@ -100,6 +128,7 @@ class ScanGameSummary(TypedDict, total=False):
     is_patched: bool
     has_backup: bool
     has_clean_backup: bool
+    backup_unreadable: bool  # only when it cannot be told whether there is a backup
     vndb_rating: Optional[float]
     developer: Optional[str]
     released: Optional[str]
@@ -112,6 +141,7 @@ class LibraryStatusInfo(TypedDict, total=False):
     is_patched: bool
     has_backup: bool
     has_clean_backup: bool
+    backup_unreadable: bool
     has_local_patch: bool
     has_vndb_18_patch: bool
     checking: bool

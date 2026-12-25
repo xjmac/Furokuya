@@ -7,7 +7,7 @@ from typing import Any, Dict, cast
 
 import customtkinter as ctk
 
-from ..backup_manager import BackupManager
+from ..backup_manager import BackupManager, BackupStatus
 from ..patch_execution import PatchExecutionEngine
 from ..types import LibraryGame, LibraryStatusInfo, PatchData, VNInfo
 from . import outside_changes
@@ -38,8 +38,9 @@ class GameCardMixin(MixinHost):
             # Taken first: a change while the status is read is then noticed later.
             self.__dict__.setdefault("_status_stamps", {})[app_id] = outside_changes.game_stamp(install_path)
         is_patched = bool(is_installed and install_path and PatchExecutionEngine.get_patch_status(install_path, patch_info, vn_payload))
-        has_backup = bool(is_installed and install_path and BackupManager.has_backup(install_path))
-        has_clean_backup = bool(is_installed and install_path and BackupManager.has_clean_backup(install_path))
+        backup = BackupStatus(False, False, False)
+        if is_installed and install_path:
+            backup = BackupManager.backup_status(install_path)
         has_local_patch = app_id in self.repo.available_patches
         has_vndb_18_patch = bool(vn_info.get("has_18plus_en_patch", False))
 
@@ -63,8 +64,9 @@ class GameCardMixin(MixinHost):
         info: LibraryStatusInfo = {
             "is_installed": is_installed,
             "is_patched": is_patched,
-            "has_backup": has_backup,
-            "has_clean_backup": has_clean_backup,
+            "has_backup": backup.exists,
+            "has_clean_backup": backup.clean,
+            "backup_unreadable": backup.unreadable,
             "has_local_patch": has_local_patch,
             "has_vndb_18_patch": has_vndb_18_patch,
             "is_non_steam": bool(game_data.get("is_non_steam", False)),

@@ -90,7 +90,6 @@ def test_full_patch_backup_rollback_lifecycle(tmp_path):
         game_install_path=game_dir,
         app_id="888123",
         game_name="Synthetic Visual Novel",
-        patch_source_dir=patch_dir,
         log_callback=lambda m: logs.append(m)
     )
 

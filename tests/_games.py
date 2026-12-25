@@ -2,6 +2,7 @@
 
 import errno
 import os
+import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -83,3 +84,25 @@ def make_unreadable(monkeypatch, folder: Path) -> None:
         return real_scandir(path)
 
     monkeypatch.setattr(os, "scandir", scandir)
+
+
+def make_steam_game(tmp_path: Path, build: str = "111", flags: str = "4") -> Path:
+    """The game in a Steam library below ``tmp_path / "Steam"``, with its app manifest."""
+    game = make_game(tmp_path / "Steam" / "steamapps" / "common")
+    write_app_manifest(game, build, flags)
+    return game
+
+
+def write_app_manifest(game: Path, build: str = "111", flags: str = "4") -> Path:
+    path = game.parent.parent / f"appmanifest_{APP_ID}.acf"
+    path.write_text(
+        f'"AppState"\n{{\n"appid" "{APP_ID}"\n"name" "Sample VN"\n"installdir" "{game.name}"\n'
+        f'"StateFlags" "{flags}"\n"buildid" "{build}"\n}}\n'
+    )
+    return path
+
+
+def cut_off_between_the_renames(game: Path) -> None:
+    """The state a crash leaves right after the live folder was renamed away."""
+    shutil.copytree(game, game.with_name(f".{game.name}.vnpm-stage-cut"), dirs_exist_ok=True)
+    game.rename(game.with_name(f".{game.name}.vnpm-old"))

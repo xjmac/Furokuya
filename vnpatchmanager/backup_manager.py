@@ -1,19 +1,42 @@
 import os
 import json
 import shutil
+import stat
 import hashlib
 import tempfile
 import time
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple, Union
-from .exceptions import BackupBuildMismatchError, BackupError
+from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple, Union
+from .disk_space import SpaceCheck, can_hardlink, tree_size
+from .exceptions import BackupBuildMismatchError, BackupDamagedError, BackupError, BackupUnreadableError
 from .running_game import require_not_running
+from .safe_write import atomic_write_text
 from .save_paths import is_save_path
-from .types import UserNote
+from .steam_app_state import read_app_state
+from .tree_files import copy_folder_modes, flush_folder, flush_tree, remove_tree
+from .types import HeldNotes, UserNote, tell_user
 
 logger = logging.getLogger(__name__)
+
+
+class _Backup(NamedTuple):
+    """One of VNPM's backup folders, as it was found."""
+
+    folder: Path
+    manifest: Dict[str, Any]  # empty when it cannot be read
+    timestamp: float
+    problem: str  # why it cannot be restored, "" when nothing is known to be wrong
+
+
+class BackupStatus(NamedTuple):
+    """What a scan shows about the backup of a game."""
+
+    exists: bool
+    clean: bool
+    unreadable: bool  # it cannot be told; the other two are False then
+
 
 class BackupManager:
     """Manages creation, verification, and atomic rollback of game backups."""
@@ -35,6 +58,9 @@ class BackupManager:
     # The game's own links (path -> target) and empty folders. A backup from an
     # older VNPM has neither key: it stored a linked file as a plain copy and
     # left out links to folders and empty folders.
+    # Added to a manifest when the user restored this backup over a newer build:
+    # which files that made older. See ``_older_files_state``.
+    RESTORED_OVER_KEY = "restored_over"
     LINKS_KEY = "links"
     EMPTY_DIRS_KEY = "empty_dirs"
     _BACKUP_PROGRESS_INTERVAL = 100
@@ -351,7 +377,7 @@ class BackupManager:
         return os.path.lexists(BackupManager._old_tree_path(Path(install_dir)))
 
     @staticmethod
-    def recover_interrupted_swap(install_dir: Union[str, Path]) -> None:
+    def recover_interrupted_swap(install_dir: Union[str, Path]) -> List[str]:
         """Finish or undo a directory swap that stopped between the two renames.
 
         ``.vnpm-old`` can be the only full copy of the game, so it is deleted only
@@ -366,38 +392,34 @@ class BackupManager:
           the previous tree is renamed to ``.{name}.vnpm-old-kept-<time>``.
 
         The previous tree is never renamed over an install that holds files.
+        Returns sentences for the user: about a tree that was kept, or one that
+        could not be deleted.
         """
         install_dir = Path(install_dir)
         old = BackupManager._old_tree_path(install_dir)
         if not (old.exists() or old.is_symlink()):
             if install_dir.is_dir():
                 BackupManager._clear_swap_marker(install_dir)
-            return
+            return []
         if not install_dir.exists() and not install_dir.is_symlink():
             logger.warning("Recovering interrupted install swap for %s", install_dir)
             os.replace(old, install_dir)
-            return
+            return []
         marker = install_dir / BackupManager.SWAP_MARKER_NAME
         if install_dir.is_dir() and not install_dir.is_symlink() and marker.is_file() and not marker.is_symlink():
-            if old.is_symlink() or not old.is_dir():
-                old.unlink()
-            else:
-                shutil.rmtree(old, ignore_errors=True)
-            if not (old.exists() or old.is_symlink()):
-                BackupManager._clear_swap_marker(install_dir)
-            return
+            return BackupManager._delete_old_tree(install_dir)
         if (
             install_dir.is_dir()
             and not install_dir.is_symlink()
             and not BackupManager._tree_has_files(install_dir)
+            and BackupManager._remove_empty_folders(install_dir)
         ):
             logger.warning(
-                "Install folder %s is empty but a previous full copy exists; putting it back",
+                "Install folder %s was empty but a previous full copy exists; putting it back",
                 install_dir.name,
             )
-            shutil.rmtree(install_dir)
             os.replace(old, install_dir)
-            return
+            return []
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         kept = install_dir.parent / f".{install_dir.name}{BackupManager._KEPT_OLD_SUFFIX}{stamp}"
         counter = 1
@@ -412,6 +434,58 @@ class BackupManager:
             kept.name,
         )
         os.replace(old, kept)
+        return [
+            "An earlier patch or restore of this game was cut short, and VNPM cannot tell which copy of the game is "
+            f"the right one. It kept the earlier copy as {kept.name}, next to the game folder in {kept.parent}. "
+            + BackupManager.KEPT_COPY_ADVICE
+        ]
+
+    # Also shown on the game page (left_copies.py).
+    KEPT_COPY_ADVICE = (
+        "It can be the only complete copy of the game and its saves: start the game and check your saves "
+        "before you delete it."
+    )
+
+    @staticmethod
+    def _remove_empty_folders(folder: Path) -> bool:
+        """Delete a tree of empty folders. False when a file turned up in it meanwhile."""
+        try:
+            for root, _dirs, _files in os.walk(folder, topdown=False, followlinks=False):
+                os.rmdir(root)
+        except OSError as exc:
+            logger.warning("%s is not empty any more: %s", folder.name, exc)
+            return False
+        return True
+
+    @staticmethod
+    def _delete_old_tree(install_dir: Path) -> List[str]:
+        """Delete ``.vnpm-old`` after a swap that is known to be finished.
+
+        The marker in the install stays while any of the tree is left, so the next
+        recovery knows that it may delete the rest. Returns a sentence for the
+        user when something is left.
+        """
+        old = BackupManager._old_tree_path(install_dir)
+        try:
+            flush_folder(install_dir.parent)
+        except OSError as exc:
+            # A power loss could still undo the renames, so both copies stay.
+            logger.warning("Could not flush %s, so %s stays: %s", install_dir.parent, old.name, exc)
+            return [
+                f"The drive reported an error ({exc.strerror or exc}) when the changed game took its place, so the "
+                f"previous copy was not deleted: {old.name}, next to the game folder in {old.parent}. "
+                "VNPM tries again at the next patch or restore."
+            ]
+        left = remove_tree(old)
+        if not left:
+            BackupManager._clear_swap_marker(install_dir)
+            return []
+        logger.warning("Could not delete %s completely: %s", old.name, left)
+        return [
+            f"The previous copy of the game could not be deleted completely: {old.name}, next to the game folder in "
+            f"{old.parent}, still holds {left}. It is not needed any more. VNPM tries again at the next patch or "
+            "restore; you can also delete it by hand."
+        ]
 
     @staticmethod
     def read_steam_build_id(install_dir: Union[str, Path], app_id: object) -> Optional[str]:
@@ -420,22 +494,8 @@ class BackupManager:
         It is read from ``appmanifest_<app_id>.acf`` in the library that holds
         ``steamapps/common/<install>``. Non-Steam games have none.
         """
-        app = str(app_id or "").strip()
-        if not app.isdigit():
-            return None
-        install_dir = Path(install_dir)
-        if install_dir.parent.name != "common":
-            return None
-        acf = install_dir.parent.parent / f"appmanifest_{app}.acf"
-        try:
-            import vdf
-
-            with open(acf, "r", encoding="utf-8", errors="replace") as handle:
-                data = vdf.load(handle)
-        except Exception:
-            return None
-        state = data.get("AppState") if isinstance(data, dict) else None
-        if not isinstance(state, dict):
+        state = read_app_state(install_dir, app_id)
+        if state is None:
             return None
         build = str(state.get("buildid") or "").strip()
         if not build or build == "0":
@@ -445,7 +505,11 @@ class BackupManager:
     @staticmethod
     def stale_build(manifest: Optional[Dict[str, Any]], install_dir: Union[str, Path]) -> Optional[Tuple[str, str]]:
         """Return (backup build, installed build) when Steam updated the game since
-        the backup was taken. None when they match or either one is unknown."""
+        the backup was taken. None when they match or either one is unknown.
+
+        Also None while the files of this backup are the installed ones, whatever
+        Steam's build id says: the user restored it over the update.
+        """
         if not manifest:
             return None
         stored = str(manifest.get(BackupManager.BUILD_ID_KEY) or "").strip()
@@ -454,15 +518,91 @@ class BackupManager:
         current = BackupManager.read_steam_build_id(install_dir, manifest.get("steam_app_id"))
         if current is None or current == stored:
             return None
+        if BackupManager._older_files_state(manifest, install_dir, current) == "older":
+            return None
         return stored, current
 
     @staticmethod
-    def sweep_abandoned_stages(install_dir: Union[str, Path]) -> None:
+    def _older_files_note(
+        install_dir: Path, manifest: Dict[str, Any], changed: List[str], moved: List[str], replaced: set, build: str
+    ) -> Dict[str, Any]:
+        """What to remember when a backup is restored over a newer build.
+
+        ``changed``: files the restore made older, with the hash they had before.
+        ``patched``: files a patch had replaced, so their hash says nothing.
+        ``removed``: files the backup does not have, moved aside.
+        """
+        files = manifest.get("files") or {}
+        hashes = {
+            rel: BackupManager.compute_sha256(install_dir / rel)
+            for rel in changed if rel in files and (install_dir / rel).is_file()
+        }
+        return {
+            BackupManager.BUILD_ID_KEY: build,
+            "changed": hashes,
+            "patched": sorted(
+                rel for rel in replaced & set(files)
+                if not BackupManager._is_original(install_dir / rel, install_dir, rel, manifest)
+            ),
+            "removed": sorted(moved),
+        }
+
+    @staticmethod
+    def _older_files_state(manifest: Dict[str, Any], install_dir: Union[str, Path], installed_build: str) -> str:
+        """Whether a game still has the files of a backup restored over a newer build.
+
+        Steam does not notice such a restore: its build id stays the newer one, and
+        neither an update nor a check leaves a sign that it repaired the game. The
+        files do. ``"older"``: they are still those of the backup. ``"repaired"``:
+        Steam's own are back, or this backup was never restored that way.
+        ``"mixed"``: some of each, for example after a check that was cut short.
+        """
+        note = manifest.get(BackupManager.RESTORED_OVER_KEY)
+        if not isinstance(note, dict):
+            return "repaired"
+        root = BackupManager.real_install_dir(install_dir)
+        files = manifest.get("files") or {}
+        record = BackupManager.read_file_record(root)
+        from_patch = record["added"] | record["replaced"] if record else set()
+
+        def contents(rel: str) -> Optional[str]:
+            path = BackupManager.confined_entry(root, rel)
+            return BackupManager.compute_sha256(path) if path is not None and path.is_file() else None
+
+        def original(rel: str) -> Optional[str]:
+            return files[rel]["sha256"] if rel in files else None
+
+        old = new = other = 0
+        changed = note.get("changed")
+        for rel, newer in changed.items() if isinstance(changed, dict) else ():
+            now = contents(rel)
+            if now == newer:
+                new += 1
+            elif now == original(rel):
+                old += 1
+            elif rel not in from_patch:
+                other += 1
+        if old + new + other == 0:
+            repaired = any(
+                rel not in from_patch and contents(rel) != original(rel) for rel in note.get("patched") or []
+            ) or any(contents(rel) is not None for rel in note.get("removed") or [])
+            return "repaired" if repaired else "older"
+        if old == 0 or new > old:
+            # A file the player had edited, such as a settings file, can stay old for good.
+            return "repaired"
+        if new == 0 and (other == 0 or installed_build == note.get(BackupManager.BUILD_ID_KEY)):
+            return "older"
+        return "mixed"
+
+    @staticmethod
+    def sweep_abandoned_stages(install_dir: Union[str, Path]) -> List[str]:
         """Delete leftover ``.{install}.vnpm-stage-*`` siblings of this install.
 
         A symlink is unlinked and not followed. ``.vnpm-old`` is left for
         ``recover_interrupted_swap``. Other installs in the same parent stay.
+        Returns a sentence for the user about each one that could not be deleted.
         """
+        notes: List[str] = []
         install_dir = Path(install_dir)
         parent = install_dir.parent
         prefix = f".{install_dir.name}{BackupManager._STAGE_PREFIX}"
@@ -470,23 +610,27 @@ class BackupManager:
             children = list(parent.iterdir())
         except OSError as exc:
             logger.warning("Cannot list staging siblings of %s: %s", install_dir.name, exc)
-            return
+            return notes
         for child in children:
             if not child.name.startswith(prefix):
                 continue
-            try:
-                if child.is_symlink():
-                    child.unlink()
-                elif child.is_dir():
-                    shutil.rmtree(child)
-                elif child.exists():
-                    child.unlink()
-                else:
-                    continue
-            except OSError as exc:
-                logger.warning("Failed to remove abandoned stage %s: %s", child.name, exc)
-                continue
-            logger.info("Removed abandoned stage %s", child.name)
+            notes += BackupManager.remove_stage(child)
+            if not os.path.lexists(child):
+                logger.info("Removed abandoned stage %s", child.name)
+        return notes
+
+    @staticmethod
+    def remove_stage(stage: Path) -> List[str]:
+        """Delete a working copy of the game. Returns a sentence for the user when something is left."""
+        left = remove_tree(stage)
+        if not left:
+            return []
+        logger.warning("Failed to remove abandoned stage %s: %s", stage.name, left)
+        return [
+            f"A working copy of the game could not be deleted completely: {stage.name}, next to the game folder in "
+            f"{stage.parent}, still holds {left}. The game does not need it. VNPM tries again at the next patch or "
+            "restore; you can also delete it by hand."
+        ]
 
     @staticmethod
     def make_staging_dir(install_dir: Union[str, Path]) -> Path:
@@ -498,20 +642,23 @@ class BackupManager:
         ))
 
     @staticmethod
-    def commit_directory_swap(staging: Union[str, Path], install_dir: Union[str, Path]) -> None:
+    def commit_directory_swap(staging: Union[str, Path], install_dir: Union[str, Path]) -> List[str]:
         """Replace ``install_dir`` with ``staging`` via two same-filesystem renames.
 
         On failure of the second rename, the previous tree is moved back when that
         rename itself succeeds. A crash that skips that rollback leaves the complete
         previous tree at ``.vnpm-old``. The stage carries the swap marker, so a
         crash after the second rename is told apart from one before it.
+        The new tree is flushed to the drive before the first rename, and the
+        renames before the previous tree is deleted.
+        Returns sentences for the user, about copies that were kept or are left.
         """
         install_dir = Path(install_dir)
         staging = Path(staging)
         if install_dir.is_symlink():
             # Renaming would replace the link and leave the real folder behind.
             raise BackupError(f"The game folder {install_dir.name} is a link; its real folder must be used.")
-        BackupManager.recover_interrupted_swap(install_dir)
+        notes = BackupManager.recover_interrupted_swap(install_dir) or []
         if not install_dir.exists():
             raise BackupError(f"Game directory does not exist: {install_dir}")
         if not staging.exists():
@@ -527,15 +674,22 @@ class BackupManager:
                 raise BackupError(
                     f"A previous copy of the game is in the way at {old.name}; it was not deleted."
                 )
-            if old.is_symlink() or not old.is_dir():
-                old.unlink()
-            else:
-                shutil.rmtree(old)
+            notes = BackupManager._delete_old_tree(install_dir)
+            if notes:
+                raise BackupError(f"{notes[0]} Nothing was changed.")
         BackupManager._clear_swap_marker(install_dir)
         marker = staging / BackupManager.SWAP_MARKER_NAME
         if marker.is_symlink() or marker.is_dir():
             raise BackupError("The staged tree holds an unexpected swap marker entry.")
         marker.write_text("", encoding="utf-8")
+        copy_folder_modes(install_dir, staging)
+        # Everything new has to be on the drive before the old copy is touched.
+        try:
+            flush_tree(staging, install_dir)
+        except OSError as exc:
+            raise BackupError(
+                f"The drive could not store the changed game: {exc.strerror or exc}. Nothing was changed."
+            ) from exc
         os.replace(install_dir, old)
         try:
             os.replace(staging, install_dir)
@@ -546,11 +700,7 @@ class BackupManager:
             except Exception as rollback_exc:
                 logger.error("Failed to roll back directory swap for %s: %s", install_dir, rollback_exc)
             raise
-        shutil.rmtree(old, ignore_errors=True)
-        # Keep the marker while any of the old tree is left, so the next
-        # recovery knows it may delete the rest.
-        if not (old.exists() or old.is_symlink()):
-            BackupManager._clear_swap_marker(install_dir)
+        return notes + BackupManager._delete_old_tree(install_dir)
 
     @staticmethod
     def _place_file(src: Path, dest: Path) -> None:
@@ -682,9 +832,12 @@ class BackupManager:
         VNPM names them ``backup_<time>``. A folder with another name counts when
         it holds a VNPM manifest (a backup somebody renamed). Everything else in
         there belongs to the game or the user and is never read as a backup or
-        deleted.
+        deleted. Raises ``OSError`` when it cannot be told.
         """
-        if path.is_symlink() or not path.is_dir():
+        try:
+            if not stat.S_ISDIR(os.lstat(path).st_mode):
+                return False
+        except FileNotFoundError:
             return False
         if path.name.startswith("backup_"):
             return True
@@ -693,6 +846,159 @@ class BackupManager:
         except (OSError, ValueError):
             return False
         return isinstance(manifest, dict) and "timestamp" in manifest and isinstance(manifest.get("files"), dict)
+
+    @staticmethod
+    def _unreadable(folder: Path, exc: OSError) -> BackupUnreadableError:
+        return BackupUnreadableError(
+            f"Cannot read the backup of this game ({folder.name}: {exc.strerror or exc}), so nothing was changed. "
+            "Check that the drive works and that you may read the folder, then try again."
+        )
+
+    @staticmethod
+    def _backups(game_install_path: Union[str, Path]) -> List[_Backup]:
+        """VNPM's backups of a game, newest first, also the damaged ones.
+
+        Raises ``BackupUnreadableError`` when a folder or manifest is there but
+        cannot be read: that must not look like a game without a backup.
+        """
+        root = Path(game_install_path) / BackupManager.BACKUP_DIR_NAME
+        try:
+            folders = [root / name for name in os.listdir(root) if BackupManager.is_backup_dir(root / name)]
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        except OSError as exc:
+            raise BackupManager._unreadable(root, exc) from exc
+        found = [BackupManager._read_backup(folder) for folder in folders]
+        return sorted(found, key=lambda backup: (backup.timestamp, backup.folder.name), reverse=True)
+
+    @staticmethod
+    def _read_backup(folder: Path) -> _Backup:
+        """Read the manifest of one backup folder. Its stored files are not looked at."""
+        manifest: Any = None
+        problem = ""
+        try:
+            manifest = json.loads((folder / BackupManager.MANIFEST_NAME).read_bytes())
+        except FileNotFoundError:
+            problem = "The backup is not complete: it has no manifest.json."
+        except OSError as exc:
+            raise BackupManager._unreadable(folder, exc) from exc
+        except (ValueError, RecursionError):
+            problem = "Corrupted backup: its manifest.json is damaged."
+        if not isinstance(manifest, dict):
+            problem = problem or "Corrupted backup: its manifest.json is damaged."
+            manifest = {}
+        if not problem:
+            try:
+                BackupManager._checked_manifest_files(manifest)
+            except BackupError as exc:
+                problem = str(exc)
+        if problem:
+            logger.warning("Backup %s cannot be used: %s", folder.name, problem)
+        stamp = manifest.get("timestamp")
+        if not isinstance(stamp, (int, float)) or isinstance(stamp, bool):
+            stamp = BackupManager._time_in_name(folder.name)
+        return _Backup(folder, manifest, float(stamp), problem)
+
+    @staticmethod
+    def _time_in_name(name: str) -> float:
+        """The time in ``backup_<date>_<time>`` (UTC), or 0."""
+        try:
+            made = datetime.strptime(name[len("backup_"):][:15], "%Y%m%d_%H%M%S")
+        except ValueError:
+            return 0.0
+        return made.replace(tzinfo=timezone.utc).timestamp()
+
+    @staticmethod
+    def _missing_files_problem(backup: _Backup) -> str:
+        """Why the stored files do not match the manifest, or "".
+
+        Every file has to be there with its size. The contents are not read: on
+        a slow card that takes minutes for a large game, and a restore reads and
+        checks all of them before it changes anything.
+        """
+        if backup.problem:
+            return backup.problem
+        stored = backup.folder / "files"
+        for rel, meta in backup.manifest["files"].items():
+            try:
+                info = os.lstat(BackupManager._manifest_destination(stored, rel))
+            except (FileNotFoundError, NotADirectoryError):
+                return f"Corrupted backup: missing file '{rel}' in backup storage."
+            except OSError as exc:
+                raise BackupManager._unreadable(backup.folder, exc) from exc
+            except BackupError as exc:
+                return str(exc)
+            size = meta.get("size")
+            if not stat.S_ISREG(info.st_mode) or (isinstance(size, int) and info.st_size != size):
+                return f"Corrupted backup: checksum mismatch for '{rel}' (its size is wrong)."
+        return ""
+
+    @staticmethod
+    def _choose_backup(game_install_path: Union[str, Path]) -> Tuple[Optional[_Backup], List[_Backup]]:
+        """The backup to go back to, and the newer ones that are damaged.
+
+        That is the newest one. When it is damaged, an older one takes its place
+        only if it is known to hold the originals of the installed version: it is
+        clean and has the installed Steam build id. Otherwise it could put files
+        of another version into the game, so there is none.
+        """
+        damaged: List[_Backup] = []
+        for backup in BackupManager._backups(game_install_path):
+            if damaged:
+                build = BackupManager.read_steam_build_id(game_install_path, backup.manifest.get("steam_app_id"))
+                if build is None or backup.manifest.get(BackupManager.BUILD_ID_KEY) != build:
+                    continue
+                if backup.manifest.get("is_clean_original", True) is not True:
+                    continue
+            problem = BackupManager._missing_files_problem(backup)
+            if not problem:
+                return backup, damaged
+            damaged.append(backup._replace(problem=problem))
+        return None, damaged
+
+    @staticmethod
+    def has_patch_record(install_dir: Union[str, Path]) -> bool:
+        """True while a patch VNPM applied is in the game."""
+        return os.path.lexists(Path(install_dir) / BackupManager.TRACKING_FILE_NAME)
+
+    @staticmethod
+    def backup_to_reuse(game_install_path: Union[str, Path]) -> Optional[Path]:
+        """The backup a further patch keeps using, or None when a fresh one has to be made.
+
+        Pass the path Steam uses: the build id depends on it. Raises
+        ``BackupDamagedError`` when the backup is damaged while a patch is in the
+        game. A fresh one would then hold patched files, and there would be no way back.
+        """
+        chosen, damaged = BackupManager._choose_backup(game_install_path)
+        if chosen is None:
+            if damaged and BackupManager.has_patch_record(game_install_path):
+                raise BackupDamagedError(
+                    f"{damaged[0].problem} A patch is in the game, so VNPM cannot make a new backup of the "
+                    "original files. Nothing was changed. Get the original files back first (Restore via "
+                    "Steam, or install a game that is not from Steam again), then apply the patch."
+                )
+            return None
+        return None if BackupManager.stale_build(chosen.manifest, game_install_path) else chosen.folder
+
+    @staticmethod
+    def _set_backups_aside(
+        folders: List[Path],
+        stage_root: Path,
+        log_callback: Optional[Callable[[str], None]],
+        reason: str = "is damaged and cannot be used",
+    ) -> None:
+        """Put backups that are not used any more into the moved-aside folder of the stage, and say so."""
+        if not folders:
+            return
+        aside = BackupManager.new_moved_aside_dir(stage_root)
+        for folder in folders:
+            relative = f"{BackupManager.BACKUP_DIR_NAME}/{folder.name}"
+            BackupManager._clone_tree(folder, BackupManager._prepare_moved_aside_parent(aside, relative))
+        if log_callback:
+            log_callback(UserNote(
+                f"The backup {BackupManager.name_some([folder.name for folder in folders])} {reason}. "
+                f"It was moved to {BackupManager.MOVED_ASIDE_DIR_NAME}/{aside.name} in the game folder."
+            ))
 
     @staticmethod
     def _carry_foreign_backup_entries(install_dir: Path, stage_root: Path) -> Optional[str]:
@@ -720,42 +1026,19 @@ class BackupManager:
 
     @staticmethod
     def has_backup(game_install_path: Union[str, Path]) -> bool:
-        """Checks if a valid backup with manifest exists in the game's .backup directory."""
-        backup_root = Path(game_install_path) / BackupManager.BACKUP_DIR_NAME
-        if not backup_root.exists() or not backup_root.is_dir():
-            return False
-        for item in backup_root.iterdir():
-            if BackupManager.is_backup_dir(item) and (item / BackupManager.MANIFEST_NAME).exists():
-                return True
-        return False
+        """True when there is a backup with a usable manifest.
+
+        Whether every stored file is still there is checked before the backup is used.
+        """
+        return any(not backup.problem for backup in BackupManager._backups(game_install_path))
 
     @staticmethod
     def get_latest_backup(game_install_path: Union[str, Path]) -> Tuple[Optional[Path], Optional[Dict[str, Any]]]:
-        """Returns the path to the newest backup directory and its parsed manifest."""
-        backup_root = Path(game_install_path) / BackupManager.BACKUP_DIR_NAME
-        if not backup_root.exists() or not backup_root.is_dir():
-            return None, None
-
-        valid_backups = []
-        for item in backup_root.iterdir():
-            if BackupManager.is_backup_dir(item):
-                manifest_file = item / BackupManager.MANIFEST_NAME
-                if manifest_file.exists():
-                    try:
-                        with open(manifest_file, "r") as f:
-                            manifest = json.load(f)
-                            ts = manifest.get("timestamp", 0)
-                            valid_backups.append((ts, item, manifest))
-                    except Exception as e:
-                        logger.warning(f"Error reading manifest in {item}: {e}")
-
-        if not valid_backups:
-            return None, None
-
-        # Sort by timestamp descending
-        valid_backups.sort(key=lambda x: x[0], reverse=True)
-        _, latest_dir, latest_manifest = valid_backups[0]
-        return latest_dir, latest_manifest
+        """Returns the path to the newest backup directory with a usable manifest, and that manifest."""
+        for backup in BackupManager._backups(game_install_path):
+            if not backup.problem:
+                return backup.folder, backup.manifest
+        return None, None
 
     @staticmethod
     def has_clean_backup(game_install_path: Union[str, Path]) -> bool:
@@ -766,19 +1049,46 @@ class BackupManager:
         return manifest.get("is_clean_original", True) is True
 
     @staticmethod
+    def backup_status(game_install_path: Union[str, Path]) -> BackupStatus:
+        """The backup as a list or page shows it. Never raises, so one bad drive does not hide other games.
+
+        Actions must not use this: they ask with methods that raise when the
+        backup cannot be read. Another process may be swapping the folder right
+        now, so a look that found the game gone is repeated.
+        """
+        install_dir = Path(game_install_path)
+        for attempt in range(3):
+            if attempt:
+                time.sleep(0.05)
+            try:
+                status = BackupStatus(
+                    BackupManager.has_backup(install_dir), BackupManager.has_clean_backup(install_dir), False
+                )
+            except (BackupError, OSError) as exc:
+                logger.warning("Could not look at the backup of %s: %s", install_dir.name, exc)
+                continue
+            if status.exists or attempt == 2 or os.path.lexists(install_dir):
+                return status
+        return BackupStatus(False, False, True)
+
+    @staticmethod
     def create_backup(
         game_install_path: Union[str, Path],
         app_id: Union[str, int],
         game_name: str,
-        patch_source_dir: Optional[Union[str, Path]] = None,
         log_callback: Optional[Callable[[str], None]] = None,
         backup_parent: Optional[Union[str, Path]] = None,
+        already_there: Iterable[str] = (),
+        original: bool = True,
     ) -> Path:
         """
         Computes SHA256 checksums of all original game files, stores them in
         .backup/<timestamp>/ with a manifest.json. Pass ``backup_parent`` to write
         that directory under a staging tree instead of the live install.
-        Checks for patch file hash collisions to detect pre-patched games.
+
+        The backup is unclean when the game holds files of the patch already.
+        ``already_there`` are those the caller found where the patch installs
+        them. ``original=False`` marks it unclean for a reason the caller knows.
         """
         install_dir = BackupManager.real_install_dir(game_install_path)
         if not install_dir.exists():
@@ -796,6 +1106,10 @@ class BackupManager:
 
         parent = Path(backup_parent) if backup_parent is not None else install_dir
         backup_dir = parent / BackupManager.BACKUP_DIR_NAME / f"backup_{folder_tag}"
+        counter = 1
+        while os.path.lexists(backup_dir):
+            backup_dir = backup_dir.with_name(f"backup_{folder_tag}_{counter}")
+            counter += 1
         files_backup_dir = backup_dir / "files"
         files_backup_dir.mkdir(parents=True, exist_ok=True)
 
@@ -803,19 +1117,7 @@ class BackupManager:
         if log_callback:
             log_callback(f"Creating backup for {game_name} in {backup_dir.name}...")
 
-        # Pre-scan patch directory to collect known patch hashes
-        patch_hashes = set()
-        if patch_source_dir and Path(patch_source_dir).exists():
-            p_source = Path(patch_source_dir)
-            for p_root, _, p_files in BackupManager.walk_tree(p_source):
-                for p_file in p_files:
-                    p_full = Path(p_root) / p_file
-                    try:
-                        patch_hashes.add(BackupManager.compute_sha256(p_full))
-                    except (OSError, PermissionError) as e:
-                        logger.warning(f"Cannot hash patch file {p_full}: {e}")
-
-        detected_collisions = []
+        detected_collisions = sorted(already_there)
         files_manifest: Dict[str, Dict[str, Union[str, int]]] = {}
         links_manifest: Dict[str, str] = {}
         empty_dirs: List[str] = []
@@ -826,7 +1128,7 @@ class BackupManager:
             "game_name": game_name,
             # None for non-Steam games or when Steam's app manifest is unreadable.
             BackupManager.BUILD_ID_KEY: BackupManager.read_steam_build_id(game_install_path, app_id),
-            "is_clean_original": True,
+            "is_clean_original": original,
             "detected_collisions": [],
             "files": files_manifest,
             BackupManager.LINKS_KEY: links_manifest,
@@ -873,13 +1175,15 @@ class BackupManager:
                 sha256_hash = BackupManager.compute_sha256(full_file_path)
                 file_size = full_file_path.stat().st_size
 
-                if patch_hashes and sha256_hash in patch_hashes:
-                    detected_collisions.append(rel_path_str)
-
                 # Copy to backup location
                 dst_backup_file = files_backup_dir / rel_path
                 dst_backup_file.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(full_file_path, dst_backup_file)
+                if BackupManager.compute_sha256(dst_backup_file) != sha256_hash:
+                    raise BackupError(
+                        f"The backup copy of '{rel_path_str}' does not match the game file, so no backup was "
+                        "made and nothing was changed. The file changed meanwhile, or the drive has errors."
+                    )
 
                 files_manifest[rel_path_str] = {
                     "sha256": sha256_hash,
@@ -895,11 +1199,14 @@ class BackupManager:
             manifest_data["is_clean_original"] = False
             manifest_data["detected_collisions"] = detected_collisions
             if log_callback:
-                log_callback(f"Warning: Pre-existing patch file(s) detected: {', '.join(detected_collisions[:3])}")
+                log_callback(UserNote(
+                    f"Warning: Pre-existing patch file(s) detected: {BackupManager.name_some(detected_collisions)}. "
+                    "The game was already patched when this backup was made, so it does not hold the original "
+                    "game. Use Restore via Steam to get the original files."
+                ))
 
-        manifest_file = backup_dir / BackupManager.MANIFEST_NAME
-        with open(manifest_file, "w") as f:
-            json.dump(manifest_data, f, indent=4)
+        # Last and in one piece: a folder with a manifest is a finished backup.
+        atomic_write_text(backup_dir / BackupManager.MANIFEST_NAME, json.dumps(manifest_data, indent=4))
 
         file_count = len(files_manifest)
         logger.info("Backup complete for %s: %s files", game_name, file_count)
@@ -914,8 +1221,8 @@ class BackupManager:
         install_dir: Union[str, Path],
         app_id: Union[str, int],
         game_name: str,
-        patch_source_dir: Optional[Union[str, Path]] = None,
         log_callback: Optional[Callable[[str], None]] = None,
+        already_there: Iterable[str] = (),
     ) -> None:
         """Drop any ``.backup`` the patch wrote into the stage, then install the trusted one.
 
@@ -925,8 +1232,11 @@ class BackupManager:
         then a fresh backup of the live install is written and the stale one is
         not carried over, because restoring it would mix two game versions.
         Otherwise a new backup of the still-unpatched live install is written here.
+        A damaged backup goes to the moved-aside folder; with a patch in the game
+        that raises instead (``backup_to_reuse``).
         What the game or the user keeps in the live ``.backup`` is carried over.
         Pass the path Steam uses, not a resolved one: the build id depends on it.
+        ``already_there`` is for ``create_backup``.
         """
         stage_root = Path(stage_root)
         steam_path = Path(install_dir)
@@ -939,35 +1249,59 @@ class BackupManager:
         elif planted.exists():
             planted.unlink()
 
-        if BackupManager.has_backup(install_dir):
-            _, manifest = BackupManager.get_latest_backup(install_dir)
-            stale = BackupManager.stale_build(manifest, steam_path)
-            if stale is None:
-                BackupManager._clone_tree(
-                    install_dir / BackupManager.BACKUP_DIR_NAME,
-                    stage_root / BackupManager.BACKUP_DIR_NAME,
-                )
-                return
+        backups = BackupManager._backups(install_dir)
+        reused = BackupManager.backup_to_reuse(steam_path)
+        if reused is not None:
+            damaged = [backup.folder for backup in backups[: [b.folder.name for b in backups].index(reused.name)]]
+            BackupManager._clone_tree(
+                install_dir / BackupManager.BACKUP_DIR_NAME,
+                stage_root / BackupManager.BACKUP_DIR_NAME,
+                skip_dir_names={folder.name for folder in damaged},
+            )
+            BackupManager._set_backups_aside(damaged, stage_root, log_callback)
+            return
+
+        chosen, _damaged = BackupManager._choose_backup(steam_path)
+        stale = BackupManager.stale_build(chosen.manifest, steam_path) if chosen is not None else None
+        if stale is None:
+            BackupManager._set_backups_aside([backup.folder for backup in backups], stage_root, log_callback)
+        else:
             backup_build, installed_build = stale
             logger.warning(
                 "Backup of %s is from Steam build %s, installed build is %s; taking a fresh backup",
                 game_name, backup_build, installed_build,
             )
-            still_patched = BackupManager.read_file_record(install_dir) is not None or (
-                install_dir / BackupManager.TRACKING_FILE_NAME
-            ).exists()
-            if still_patched:
-                logger.warning("An earlier patch is still in %s; the fresh backup may include it", game_name)
             if log_callback:
                 log_callback(
                     f"Steam updated {game_name} since the last backup (build {backup_build} "
                     f"-> {installed_build}). Taking a fresh backup of the current files..."
                 )
-                if still_patched:
-                    log_callback(
-                        "Warning: an earlier patch is still in the game folder, so the fresh "
-                        "backup may include patched files. Use Restore via Steam to get clean files."
-                    )
+
+        half_repaired = chosen is not None and stale is not None and BackupManager._older_files_state(
+            chosen.manifest, steam_path, stale[1]
+        ) == "mixed"
+        if half_repaired and log_callback:
+            log_callback(UserNote(
+                "Warning: an older backup had been restored over this version of the game, and Steam has only "
+                "repaired some of the files since. The fresh backup is not the original game. Use Restore via "
+                "Steam to get all original files."
+            ))
+        # Files of a patch that is still in the game are not the originals.
+        original = not (half_repaired or BackupManager.has_patch_record(install_dir))
+        if not original:
+            logger.warning("The fresh backup of %s may include patched or older files", game_name)
+            if stale is not None:
+                # The new one is no way back to the original files, so the old one is not dropped.
+                BackupManager._set_backups_aside(
+                    [backup.folder for backup in backups], stage_root, log_callback,
+                    "is from an older version of the game",
+                )
+            if log_callback and not half_repaired:
+                log_callback(UserNote(
+                    "Warning: an earlier patch is still in the game folder, so the fresh backup may include "
+                    "patched files and is not the original game. Use Restore via Steam to get the original "
+                    "files (install a game that is not from Steam again)."
+                ))
 
         moved_note = BackupManager._carry_foreign_backup_entries(install_dir, stage_root)
         if moved_note and log_callback:
@@ -978,9 +1312,10 @@ class BackupManager:
             steam_path,
             app_id,
             game_name,
-            patch_source_dir=patch_source_dir,
             log_callback=log_callback,
             backup_parent=stage_root,
+            already_there=already_there,
+            original=original,
         )
 
     @staticmethod
@@ -1101,7 +1436,7 @@ class BackupManager:
         manifest: Dict[str, Any],
         added: set,
         aside: Path,
-    ) -> int:
+    ) -> List[str]:
         """Move live files that are neither original nor patch-added aside in the stage.
 
         A file the patch added (from ``added``) is left out, so the swap removes it.
@@ -1110,9 +1445,9 @@ class BackupManager:
         into ``aside``, a dated ``.vnpm-moved-aside`` folder of the stage, never deleted.
         A file in a game's own nested ``.backup`` folder, a link to a folder or an
         empty folder that an older backup did not list is kept in place.
-        Returns the number of entries moved.
+        Returns the entries moved.
         """
-        moved = 0
+        moved: List[str] = []
         manifest_paths = BackupManager.recorded_paths(manifest)
         for root, dirs, files in BackupManager.walk_tree(install_dir):
             root_path = Path(root)
@@ -1141,7 +1476,7 @@ class BackupManager:
                     continue
                 dest = BackupManager._prepare_moved_aside_parent(aside, rel)
                 BackupManager._carry_entry(full_path, dest)
-                moved += 1
+                moved.append(rel)
         return moved
 
     @staticmethod
@@ -1185,11 +1520,10 @@ class BackupManager:
         there. Returns the paths kept and the folder; nothing is kept when the
         apply takes a fresh backup, which holds the current files.
         """
-        if not replaced or not BackupManager.has_backup(game_install_path):
+        reused = BackupManager.backup_to_reuse(game_install_path) if replaced else None
+        if reused is None:
             return [], ""
-        _, manifest = BackupManager.get_latest_backup(game_install_path)
-        if not manifest or BackupManager.stale_build(manifest, game_install_path) is not None:
-            return [], ""
+        manifest = BackupManager._read_backup(reused).manifest
         install_dir = BackupManager.real_install_dir(game_install_path)
         aside = BackupManager.new_moved_aside_dir(stage_root)
         kept: List[str] = []
@@ -1268,10 +1602,28 @@ class BackupManager:
         return f"{shown} and {more} more" if more > 0 else shown
 
     @staticmethod
+    def _damaged_message(damaged: List[_Backup], install_dir: Path) -> str:
+        """Why nothing can be restored, and what is left to do."""
+        message = damaged[0].problem
+        if "Nothing was changed" not in message:
+            message += " Nothing was changed. Use Restore via Steam instead."
+        known = {backup.folder.name for backup in damaged}
+        older = [backup for backup in BackupManager._backups(install_dir) if backup.folder.name not in known]
+        if older:
+            message += (
+                f" An older backup is in {BackupManager.BACKUP_DIR_NAME}/{older[0].folder.name}. VNPM does not use "
+                "it by itself, because it may be of another version of the game. To use it anyway, move the "
+                f"damaged folder {damaged[0].folder.name} somewhere else."
+            )
+        return message
+
+    @staticmethod
     def restore_backup(
         game_install_path: Union[str, Path],
         log_callback: Optional[Callable[[str], None]] = None,
         allow_build_mismatch: bool = False,
+        ignore_space: bool = False,
+        before_swap: Optional[Callable[[], Any]] = None,
     ) -> bool:
         """
         Restores original game files from the latest backup.
@@ -1293,16 +1645,23 @@ class BackupManager:
         file outside the backup is moved to a dated ``.vnpm-moved-aside`` folder in
         the install, never deleted. If the game is running or the install changes while the restore is
         prepared, it stops and leaves everything as it is.
+
+        Every original file is copied, so ``NotEnoughSpaceError`` stops it when the
+        drive is too full for them. ``ignore_space=True`` tries anyway; pass it
+        only after the user confirmed. ``before_swap`` runs last before the
+        restored tree goes in and may raise to stop.
         """
         install_dir = BackupManager.real_install_dir(game_install_path)
         BackupManager.require_game_closed(install_dir)
-        BackupManager.recover_interrupted_swap(install_dir)
+        tell_user(log_callback, BackupManager.recover_interrupted_swap(install_dir))
         if install_dir.exists():
-            BackupManager.sweep_abandoned_stages(install_dir)
-        latest_dir, manifest = BackupManager.get_latest_backup(install_dir)
-
-        if not latest_dir or not manifest:
-            raise BackupError("No valid backup found to restore.")
+            tell_user(log_callback, BackupManager.sweep_abandoned_stages(install_dir))
+        chosen, damaged = BackupManager._choose_backup(game_install_path)
+        if chosen is None:
+            if not damaged:
+                raise BackupError("No valid backup found to restore.")
+            raise BackupDamagedError(BackupManager._damaged_message(damaged, install_dir))
+        latest_dir, manifest = chosen.folder, chosen.manifest
 
         stale = BackupManager.stale_build(manifest, game_install_path)
         if stale is not None:
@@ -1336,22 +1695,30 @@ class BackupManager:
         # Reject a path before joining it, so a ``..`` entry is not hashed or written.
         for rel_path_str, meta in manifest_files.items():
             backup_file = BackupManager._manifest_destination(files_backup_dir, rel_path_str)
-            if not backup_file.exists():
-                raise BackupError(f"Corrupted backup: missing file '{rel_path_str}' in backup storage.")
             current_hash = BackupManager.compute_sha256(backup_file)
             if current_hash != meta["sha256"]:
-                raise BackupError(f"Corrupted backup: checksum mismatch for '{rel_path_str}'.")
+                raise BackupDamagedError(
+                    f"Corrupted backup: checksum mismatch for '{rel_path_str}'. "
+                    "Nothing was changed. Use Restore via Steam instead."
+                )
 
         if log_callback:
             log_callback("Restoring original files and purging patch files...")
 
         staging = None
         swapped = False
+        after: List[str] = []  # about copies of the game that were kept or are left
+        held = HeldNotes(log_callback)
         try:
             # A save written from here on is not in the stage; see the check
             # before the swap.
             live_baseline = BackupManager.fingerprint_tree(install_dir)
             staging = BackupManager.make_staging_dir(install_dir)
+            needed = sum((files_backup_dir / rel).stat().st_size for rel in manifest_files)
+            if not can_hardlink(staging):  # then what VNPM and the user keep in the game folder is copied too
+                needed += tree_size(install_dir / BackupManager.BACKUP_DIR_NAME)
+                needed += tree_size(install_dir / BackupManager.MOVED_ASIDE_DIR_NAME)
+            SpaceCheck(install_dir.parent, ignore=ignore_space).require(needed)
             if log_callback:
                 log_callback("Verifying restored file integrity...")
 
@@ -1387,43 +1754,61 @@ class BackupManager:
             offered = BackupManager._offer_overwritten_saves(
                 install_dir, files_backup_dir, manifest, record["replaced"] if record else set(), aside
             )
-            if offered and log_callback:
-                log_callback(UserNote(
+            if offered:
+                held(UserNote(
                     f"The patch had overwritten {len(offered)} of your saves: "
                     f"{BackupManager.name_some(offered)}. The current saves stay in place, and your "
                     f"saves from before the patch are in {aside_name} in the game folder."
                 ))
-            if changed and log_callback:
-                log_callback(UserNote(
+            if changed:
+                held(UserNote(
                     f"{len(changed)} original file(s) had been changed after the backup: "
                     f"{BackupManager.name_some(changed)}. The originals are back, and the changed "
                     f"versions are in {aside_name} in the game folder."
                 ))
-            if moved and log_callback:
-                log_callback(UserNote(
-                    f"Moved {moved} file(s) that were not part of the patch or the original "
+            if moved:
+                held(UserNote(
+                    f"Moved {len(moved)} file(s) that were not part of the patch or the original "
                     f"game to {aside_name}."
                 ))
 
             BackupManager._restore_links_and_folders(staging, manifest)
+            if stale is not None:
+                note = BackupManager._older_files_note(
+                    install_dir, manifest, changed, moved, record["replaced"] if record else set(), stale[1]
+                )
+                atomic_write_text(
+                    staging / BackupManager.BACKUP_DIR_NAME / latest_dir.name / BackupManager.MANIFEST_NAME,
+                    json.dumps({**manifest, BackupManager.RESTORED_OVER_KEY: note}, indent=4),
+                )
             if BackupManager.fingerprint_tree(install_dir) != live_baseline:
                 raise BackupError(
                     "The game folder changed while the restore was being prepared, for example "
                     "by a new save. Nothing was restored. Close the game and try again."
                 )
             BackupManager.require_game_closed(install_dir)
-            BackupManager.commit_directory_swap(staging, install_dir)
+            if before_swap is not None:
+                before_swap()
+            after += BackupManager.commit_directory_swap(staging, install_dir) or []
             swapped = True
+            held.release()
         finally:
-            if staging is not None and staging.exists() and not swapped:
-                shutil.rmtree(staging, ignore_errors=True)
+            if staging is not None and not swapped:
+                after += BackupManager.remove_stage(staging)
             # A finished swap, or a second rename that was rolled back, leaves the
             # install in place. A crash between the renames leaves .vnpm-old for
             # the next recover_interrupted_swap call and must not be deleted here.
             if install_dir.exists():
                 BackupManager.recover_interrupted_swap(install_dir)
+            tell_user(log_callback, after)
 
         if log_callback:
-            log_callback("Rollback successful! Original game restored.")
+            if manifest.get("is_clean_original", True) is True:
+                log_callback("Rollback successful! Original game restored.")
+            else:
+                log_callback(UserNote(
+                    "The game is as it was when the backup was made, but it already held patched files then. "
+                    "Use Restore via Steam to get the original files."
+                ))
 
         return True

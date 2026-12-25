@@ -130,6 +130,8 @@ def test_apply_video_fixes_atomic_replace_failure(tmp_path):
         success, msg = CodecFixer.apply_video_fixes("44444")
         assert success is False
         assert "Failed to apply fixes" in msg
+    assert user_reg.read_text() == 'WINE REGISTRY Version 2\n'
+    assert [path.name for path in pfx_dir.iterdir()] == ["user.reg"]
 
 
 # Wine writes "[key] <unix seconds>" and a "#time=" line under each key.
@@ -184,6 +186,17 @@ def test_second_run_reports_no_change_and_leaves_file_alone(tmp_path):
     assert "Successfully" not in message
     writer.assert_not_called()
     assert (pfx / "user.reg").read_text(encoding="utf-8") == first
+
+
+def test_the_backup_keeps_the_registry_from_before_the_first_fix(tmp_path):
+    pfx = _prefix(tmp_path, TIMESTAMPED_REG)
+    with patch.object(CodecFixer, "find_game_prefix", return_value=pfx):
+        assert CodecFixer.apply_video_fixes("900001")[0] is True
+        # Something else changes the registry, so the next run has work to do again.
+        (pfx / "user.reg").write_text(TIMESTAMPED_REG.replace("Fonts", "Changed"), encoding="utf-8")
+        success, message = CodecFixer.apply_video_fixes("900001")
+    assert success is True and "No change" not in message
+    assert (pfx / "user.reg.vnpm_bak").read_text(encoding="utf-8") == TIMESTAMPED_REG
 
 
 def test_wrong_value_is_corrected_in_place(tmp_path):

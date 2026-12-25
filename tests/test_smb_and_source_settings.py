@@ -186,12 +186,14 @@ def test_apply_partial_smb_copy_leaves_the_game_untouched(temp_config_dir, mock_
     assert not (Path(game["path"]) / "a.dat").exists()
 
 
-def test_apply_detects_pre_patched_files_in_smb_mode(temp_config_dir, mock_steam_structure):
+@pytest.mark.parametrize("name, clean", [("new.dat", False), ("already_patched.dat", True)])
+def test_apply_detects_pre_patched_files_in_smb_mode(temp_config_dir, mock_steam_structure, name, clean):
     cm = ConfigManager()
     _smb_config(cm)
     game = _game(mock_steam_structure)
-    # The game already holds a file identical to one in the patch.
-    (Path(game["path"]) / "already_patched.dat").write_text("patch bytes")
+    # The game already holds a file identical to one in the patch. That says something
+    # only where the patch installs it: the same contents under another name are chance.
+    (Path(game["path"]) / name).write_text("patch bytes")
 
     def fake_copy(src, dst):
         Path(dst).write_text("patch bytes")
@@ -205,8 +207,8 @@ def test_apply_detects_pre_patched_files_in_smb_mode(temp_config_dir, mock_steam
     manifests = list((Path(game["path"]) / ".backup").glob("backup_*/manifest.json"))
     assert len(manifests) == 1
     manifest = json.loads(manifests[0].read_text())
-    assert manifest["is_clean_original"] is False
-    assert "already_patched.dat" in manifest["detected_collisions"]
+    assert manifest["is_clean_original"] is clean
+    assert manifest["detected_collisions"] == ([] if clean else [name])
 
 
 # --- patch status with an unknown source ----------------------------------------

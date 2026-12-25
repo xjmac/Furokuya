@@ -5,13 +5,17 @@ use the in-window dialogs, so a controller and touch can answer them.
 """
 
 import logging
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, List
 
 from .. import install_folder
 from ..ipc_service import (
     FOLDER_REFUSED_ERROR_CODE,
     FOLDER_UNCONFIRMED_ERROR_CODE,
     GAME_RUNNING_ERROR_CODE,
+    NOT_A_STEAM_GAME_ERROR_CODE,
+    NOT_ENOUGH_SPACE_ERROR_CODE,
+    STEAM_UPDATE_UNFINISHED_ERROR_CODE,
+    STEAM_UPDATING_ERROR_CODE,
 )
 from . import closing, dialogs, jobs
 from .theme import COLOR_STATUS_READY
@@ -21,14 +25,19 @@ logger = logging.getLogger(__name__)
 _TITLES = {
     GAME_RUNNING_ERROR_CODE: "Close the game first",
     FOLDER_REFUSED_ERROR_CODE: "This folder is shared",
+    NOT_A_STEAM_GAME_ERROR_CODE: "Not a Steam game",
+    NOT_ENOUGH_SPACE_ERROR_CODE: "Not enough free space",
+    STEAM_UPDATING_ERROR_CODE: "Steam is busy with this game",
+    STEAM_UPDATE_UNFINISHED_ERROR_CODE: "Steam has not finished this game",
 }
 
 
-def handle_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[[], None]) -> bool:
+def handle_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[..., None]) -> bool:
     """Worker thread: show a refusal the user can do something about.
 
     Returns False when ``result`` is not one. Nothing was changed and the job is
-    over, so ``retry`` may start it again after the user confirmed the folder.
+    over, so ``retry`` may start it again after the user confirmed the folder, or
+    with the parameters of ``actions`` after they chose to try anyway.
     """
     code = result.get("error_code")
     if code != FOLDER_UNCONFIRMED_ERROR_CODE and code not in _TITLES:
@@ -38,7 +47,7 @@ def handle_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[
     return True
 
 
-def _show_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[[], None]) -> None:
+def _show_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[..., None]) -> None:
     jobs.over(app)  # the answer may start it again
     closing.keep_open(app)
     app._stop_progress()
@@ -47,7 +56,20 @@ def _show_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[[
         _ask_folder(app, str(result.get("folder") or ""), name, retry)
         return
     app.lbl_status.configure(text=f"{name}: nothing was changed.", text_color=COLOR_STATUS_READY)
-    dialogs.notify(app, _TITLES[str(code)], str(result.get("error") or ""), level="warning")
+    title = _TITLES[str(code)]
+    error = "\n\n".join([str(result.get("error") or ""), *_notes(result)])
+    actions = result.get("actions")
+    if not actions:
+        dialogs.notify(app, title, error, level="warning")
+        return
+    confirmed = {name: value for name, value in actions[0]["params"].items() if name != "app_id"}
+    dialogs.confirm(
+        app,
+        title,
+        f"{error}\n\n{actions[0]['confirm']}",
+        lambda yes: retry(**confirmed) if yes else None,
+        yes_text=actions[0]["label"],
+    )
 
 
 def _ask_folder(app: Any, folder: str, name: str, retry: Callable[[], None]) -> None:
@@ -74,9 +96,12 @@ def _ask_folder(app: Any, folder: str, name: str, retry: Callable[[], None]) -> 
     )
 
 
+def _notes(result: Dict[str, Any]) -> List[str]:
+    return [str(note) for note in result.get("notes") or []]
+
+
 def show_notes(app: Any, result: Dict[str, Any]) -> None:
-    """Worker thread: tell the user which of their files were moved, and where to."""
-    notes = result.get("notes")
-    if notes:
-        text = "\n\n".join(str(note) for note in notes)
-        app.run_on_main_thread(lambda: dialogs.notify(app, "Some files were moved", text))
+    """Worker thread: tell the user what else happened, such as which of their files were moved, and where to."""
+    text = "\n\n".join(_notes(result))
+    if text:
+        app.run_on_main_thread(lambda: dialogs.notify(app, "Please note", text))

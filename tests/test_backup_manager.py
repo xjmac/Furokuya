@@ -99,6 +99,9 @@ def test_get_latest_backup_ordering(tmp_path):
     assert latest_dir == backup_dir_2
     assert backup_dir_1 != backup_dir_2
     assert latest_manifest["timestamp"] >= 0
+    assert latest_manifest["timestamp"] == 2000.0
+    assert (latest_dir / "files" / "file.txt").read_text() == "v2"
+    assert (backup_dir_1 / "files" / "file.txt").read_text() == "v1"
 
 
 def test_restore_backup_atomic_success(tmp_path):
@@ -132,10 +135,14 @@ def test_restore_backup_atomic_success(tmp_path):
     orig_exe_hash = hashlib.sha256(b"original clannad binary").hexdigest()
     assert BackupManager.compute_sha256(game_dir / "clannad.exe") == orig_exe_hash
 
-    # Check that added patch files and tracking file are deleted
+    # The tracking file is deleted. Without a file list in it, VNPM does not know
+    # who made the added files: they are moved aside, not deleted.
     assert not (game_dir / "patch_hd.xp3").exists()
     assert not (game_dir / "data" / "extra_patch.dat").exists()
     assert not (game_dir / ".patch_applied.json").exists()
+    (aside,) = (game_dir / BackupManager.MOVED_ASIDE_DIR_NAME).iterdir()
+    assert (aside / "patch_hd.xp3").read_text() == "new patch file"
+    assert (aside / "data" / "extra_patch.dat").read_text() == "extra patch dat"
 
     # Check that backup archive itself is preserved
     assert BackupManager.has_backup(game_dir)
@@ -214,37 +221,12 @@ def test_restore_backup_post_restore_checksum_mismatch(tmp_path):
     assert (game_dir / "file.txt").read_text() == "original"
 
 
-def test_create_backup_detects_pre_existing_patch_collision(tmp_path):
-    game_dir = tmp_path / "MockGameCollision"
-    game_dir.mkdir()
-    (game_dir / "game").mkdir()
-    # Game file is already patched
-    (game_dir / "game" / "assets.rpa").write_text("patched assets rpa content")
-
-    patch_source = tmp_path / "patch_source"
-    patch_source.mkdir()
-    (patch_source / "assets.rpa").write_text("patched assets rpa content")
-
-    logs = []
-    backup_dir = BackupManager.create_backup(
-        game_dir,
-        "900101",
-        "Mock Bunny Adventure",
-        patch_source_dir=patch_source,
-        log_callback=lambda m: logs.append(m)
-    )
-
-    with open(backup_dir / "manifest.json", "r") as f:
-        manifest = json.load(f)
-
-    assert manifest["is_clean_original"] is False
-    assert "game/assets.rpa" in manifest["detected_collisions"]
-    assert any("Pre-existing patch file(s) detected" in log for log in logs)
-    assert not BackupManager.has_clean_backup(game_dir)
-
-
 def test_restore_crash_between_renames_keeps_previous_tree(tmp_path):
-    """A failed second rename must leave the previous tree intact at .vnpm-old."""
+    """A failed second rename must leave the previous tree intact at .vnpm-old.
+
+    Here both renames back fail too, but VNPM lives on and cleans up. For a process
+    that is really killed see test_killed_at_every_step.py.
+    """
     game_dir = tmp_path / "CrashGame"
     game_dir.mkdir()
     (game_dir / "marker.txt").write_text("original")

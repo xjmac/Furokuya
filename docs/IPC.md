@@ -190,9 +190,9 @@ without waiting:
 | Method | Params |
 |---|---|
 | `scan_games` | none |
-| `apply_patch` | `{ "app_id": "<steam app id>" }` |
-| `restore_backup` | `{ "app_id": "<steam app id>" }`, optional `"allow_build_mismatch": true` |
-| `restore_via_steam` | `{ "app_id": "<steam app id>" }` |
+| `apply_patch` | `{ "app_id": "<steam app id>" }`, optional `"ignore_space": true`, `"ignore_update": true` |
+| `restore_backup` | `{ "app_id": "<steam app id>" }`, optional `"allow_build_mismatch": true`, `"ignore_space": true`, `"ignore_update": true` |
+| `restore_via_steam` | `{ "app_id": "<steam app id>" }`, optional `"ignore_space": true` |
 | `fix_codecs` | `{ "app_id": "<steam app id>" }` |
 | `steam_changes_apply` | none (see "Steam changes") |
 
@@ -200,8 +200,9 @@ The daemon asks no questions: `restore_via_steam` starts at once (it purges
 the patch files and starts a Steam validate), and `fix_codecs` has no confirm
 either. A client such as the Decky plugin must ask the user to confirm before
 it sends `restore_via_steam` or `fix_codecs`, and the same goes for
-`restore_backup` with `allow_build_mismatch`. Do not expect a confirm inside the
-daemon.
+`restore_backup` with `allow_build_mismatch` and for every `ignore_space` and
+`ignore_update`. Do not expect a confirm inside the daemon. These parameters
+count only when they are really `true`.
 
 A plugin should call `cancel_job` to cancel a queued or waiting job. It must
 handle job status `cancelled` and the error codes `cancelled` and
@@ -212,8 +213,11 @@ Not implemented in this repository: the Decky plugin is a separate project. It
 still has to consume `config_warning`, `dismiss_config_warning`, the restore
 warnings (`warning_code`), the `backup_build_mismatch` result with its
 `actions`, the error codes `game_running`, `game_folder_unconfirmed`,
-`game_folder_refused`, `patch_ambiguous` and `patch_source_unavailable`, the
-fields `patch_source`, `patch_questions` and `notes`, and `choose_patch_game`.
+`game_folder_refused`, `backup_damaged`, `backup_unreadable`,
+`not_a_steam_game`, `not_enough_space`, `steam_updating`,
+`steam_update_unfinished`, `patch_ambiguous` and `patch_source_unavailable`, the
+fields `patch_source`, `patch_questions`, `backup_unreadable` and `notes`, and
+`choose_patch_game`.
 
 IPC callers pass `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
@@ -228,6 +232,12 @@ account in use are listed, or those of every account when it is not known which
 one that is.
 
 A game whose manifest is there but whose folder is gone has `is_installed: false`.
+When the folder is gone because a patch or restore was cut off, `scan_games` puts
+it back and the game counts as installed. A scan never waits for another action.
+
+`backup_unreadable: true` is added to the entry of a game whose backup cannot be
+read right now. `has_backup` and `has_clean_backup` are then false, but that does
+not mean that there is none. A damaged backup counts as none.
 
 `fix_codecs` changes the prefix in the Steam library that holds the game. When
 only another library has one, that one is changed and `message` says so.
@@ -238,7 +248,9 @@ has `"success": false`, `"error_code": "backup_build_mismatch"`,
 `"backup_build"` and `"installed_build"`. Offer Restore via Steam instead, or
 repeat the call with `"allow_build_mismatch": true` only after the user
 confirmed restoring the older files. Applying a patch in that state takes a
-fresh backup instead of reusing the old one.
+fresh backup instead of reusing the old one. When a patch is still in the game,
+the old one is moved to `.vnpm-moved-aside`, because the fresh one does not hold
+the original game.
 
 The same result lists both choices in `actions`, so a client does not have to
 build them itself. Each one is a ready call plus the question to ask first;
@@ -271,6 +283,36 @@ its executable or a file it has open is inside the game folder, so a terminal
 opened in there counts too. The check runs before the work starts and again
 right before the changed folder is swapped in. Show `error` and let the user
 try again after closing the game.
+
+`apply_patch` and `restore_backup` also change nothing in these cases, and
+neither does `restore_via_steam` where it is named. Show `error`:
+
+- `"error_code": "backup_damaged"`: the backup is not complete, so it cannot be
+  restored, or a patch is in the game and a new backup would not hold the
+  original files. Offer Restore via Steam for a Steam game.
+- `"error_code": "backup_unreadable"`: it cannot be told whether there is a
+  backup, for example because of a drive error. Let the user try again.
+- `"error_code": "steam_updating"` (also `restore_via_steam`): Steam is updating,
+  downloading or checking the game right now, or VNPM asked it to less than two
+  minutes ago. Let the user try again when Steam is done.
+- `"error_code": "steam_update_unfinished"`: an update was cut off or paused, or
+  the game is not fully installed. The user may go on with `ignore_update`.
+- `"error_code": "not_enough_space"` (also `restore_via_steam`): a drive is too
+  full. `drives` lists each one with `drive` (a name to show), `needed` and `free`
+  in bytes. The numbers are an estimate, so the user may go on with
+  `ignore_space`.
+
+The last two results have one entry in `actions`, like the ones above: the same
+call with the parameter added (and with what was confirmed before), and the
+question to ask first. Its `id` is `try_anyway`.
+
+What Steam does is read from the app manifest (`StateFlags`) when the job starts
+and again right before the changed folder is swapped in. An update that only
+waits, or a manifest that is missing or cannot be read, stops nothing.
+
+`restore_via_steam` for a game that is not from Steam answers `"error_code":
+"not_a_steam_game"` and changes nothing, because Steam could not bring the files
+back. A folder that is refused or not confirmed (below) is reported first.
 
 `apply_patch` answers `"success": false`, `"error_code":
 "patch_source_unavailable"` when the patch folder or share cannot be read, or the
@@ -308,7 +350,8 @@ with the same `patch_questions`.
 other programs still run in the game's Proton prefix; `error` names them.
 
 A result can hold `notes`, a list of sentences the user has to see. Show them
-also when the job succeeded. They say for example:
+with every result: when the job succeeded, when it failed and when it was refused.
+They say for example:
 
 - that files of the user were moved, such as a file they had edited that a
   restore put back to the original. The note names the files and the folder they
@@ -319,6 +362,11 @@ also when the job succeeded. They say for example:
 - that the folder of the patch holds other archives for this game, which were not
   installed.
 - that the Proton build picked in Steam is not installed, and which one was used.
+- that a full earlier copy of the game was kept after an interrupted change, or
+  that an old copy could not be deleted, and where it is.
+- that a new backup does not hold the original game, or that a damaged or
+  outdated one was moved to `.vnpm-moved-aside`.
+- that Steam has an update waiting that can replace files of the patch.
 
 The key is missing when there is nothing to say. The same lines are in `logs`.
 
@@ -337,8 +385,15 @@ nothing in two cases; both results have `"success": false` and `folder`:
   why. No confirmation changes that; the game has to move into a folder of its
   own.
 
+`restore_backup` can succeed with `"warning": true`, `"warning_code":
+"backup_not_original"` and a `warning_message`: the backup is back, but the game
+already held patched files when it was made. Do not say that the original game
+was restored; offer Restore via Steam.
+
 `restore_via_steam` results carry `validate_started` (bool): Steam validation
-was started. When it was started but some patch files could not be removed,
+was started. When Steam could not be opened it is false, the patch files are
+already gone, and the last line in `logs` tells the user to verify the files in
+Steam. When it was started but some patch files could not be removed,
 the result is `"success": false` with `"warning": true`,
 `"warning_code": "steam_restore_leftovers"` and a `warning_message`; the logs
 name the leftover files. Show that as a warning (Steam is repairing the game),

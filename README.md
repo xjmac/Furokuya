@@ -37,15 +37,19 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - The installer runs with the Proton build Steam uses for the game: the one picked in the game's Properties, else the one that made its prefix, else Steam's default for all games, else the newest one installed. VNPM waits for every program the installer starts, 15 minutes in all.
 
 - **🛡️ Built-in Backup & Rollback System**
-  - Applies a patch to a full clone of the install, writes the backup only after every action succeeds, then swaps that checked tree into place.
+  - Applies a patch to a full clone of the install, writes the backup only after every action succeeds, then swaps that checked tree into place. Everything new is flushed to the drive before the swap, and the old tree is deleted only after it.
   - The first successful patch stores a full copy of the game in `.backup` inside the install, on the same disk. Rollback uses that copy and does not re-download the game. Uninstalling the game in Steam deletes the copy. A later Steam install is a clean game and can be patched again.
   - Restore builds a checked tree beside the install and swaps it in only after the staged hashes match.
   - Keeps your saves. A patch that ships save files never overwrites the ones you have, and a restore leaves them in place. See [Restore and backups](#restore-and-backups) for the names that count as saves.
   - Refuses to patch or restore while the game, or another program with a file or its working folder in the install, is running. A patch with a Windows installer is also refused while other programs run in the game's Proton prefix.
   - A failed copy, archive, or Inno action leaves the live install unchanged. A Proton or Wine installer is not confined and can write anywhere the user can write. Those outside writes stay if the swap is aborted.
-  - Stopping the app while it is still staging can leave a `.vnpm-stage-*` directory beside the install. The next apply removes a leftover stage for that install. A stage left by a stopped restore remains until then.
+  - Survives a crash or a power loss at any moment: the game is complete as it was before or as it is after. If the crash left the game without its folder, the next library scan, patch or restore puts it back.
+  - Stopping the app while it is still staging can leave a `.vnpm-stage-*` directory beside the install. The next patch or restore of that game removes it.
+  - Says before it starts when a drive is too full, with what is needed and what is free. A first backup needs room for a full copy of the game; a later patch mostly for itself, except on drives without hardlinks (exFAT) and for Windows installers. You can try anyway: if the drive does fill up, the game stays as it is.
+  - Keeps the permissions of the game's files and folders. A launcher in a patch stays executable, but a patch never brings set-id bits or write access for everyone.
+  - Does not patch or restore while Steam updates or checks the game.
   - A successful apply records the patch source path, the action list, and a sha256 of each source file in `.patch_applied.json`. An older tracking file, with none of those fields, still marks the install patched. A matching file size does not, and neither does `ReadMe-Install Instruction.txt`. Engine signature files such as `patch.rpa`, `adult.xp3`, and `patch.noa` still do.
-  - Can ask Steam to validate the game's files when a local restore is not enough.
+  - Can ask Steam to validate the game's files when a local restore is not enough (Steam games only).
 
 - **🎯 Non-Steam Shortcuts**
   - The installer adds VN Patch Manager itself as a non-Steam game, with portrait, wide capsule, hero, and icon art. Installing again fills only art slots that are empty, so art you picked for it stays.
@@ -149,9 +153,15 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - A game folder that is itself a link works; the link stays. The game's own links and empty folders are part of the backup.
 - VNPM uses only its own backups in `.backup`. Anything else a game keeps in there stays.
 - For a non-Steam game, Steam only knows the executable, so VNPM takes the folder around it. The window asks once whether that folder holds only this game. Shared folders are always refused: the home folder, system folders, whole drives, `Downloads`, `Desktop`, `Games`, Steam libraries, and folders that hold another game in your Steam library.
-- A `.vnpm-old-kept-*` folder next to the install is a full earlier copy of the game and its saves. VNPM keeps one when a patch or restore was cut short and it cannot tell which copy is the right one, so **it can be the only complete copy**. Start the game and check that your saves are there before you delete it; if something is missing, copy it from there first. VNPM does not list or clean these folders.
+- A `.vnpm-old-kept-*` folder next to the install is a full earlier copy of the game and its saves. VNPM keeps one when a patch or restore was cut short and it cannot tell which copy is the right one, so **it can be the only complete copy**. Start the game and check that your saves are there before you delete it; if something is missing, copy it from there first.
+- The game page lists these copies, the `.vnpm-moved-aside` folders and an old copy that could not be deleted, with their size and what they are for. VNPM does not delete them; do that in a file manager when you no longer need them.
+- A backup that is damaged or incomplete is not used and not deleted. If the game is not patched, the next patch takes a new backup and moves the damaged one to `.vnpm-moved-aside`. If it is patched, VNPM stops, because a new backup would not hold the original game: use Restore via Steam (install a game that is not from Steam again). VNPM checks names and sizes before a patch, and every checksum before a restore.
+- While a backup cannot be read, for example because its drive has errors, VNPM neither patches nor restores the game, and the game page says so.
+- If you restore an older backup over a Steam update anyway, VNPM remembers that until Steam has repaired the game. A patch then keeps that backup and does not take the older files for the new version's.
 - Stale-build detection needs a readable `appmanifest`. A backup taken before build ids were recorded has none, so it is never flagged.
-- After a Steam update, the fresh backup VNPM takes may include files from a patch that is still applied. VNPM warns; it does not block.
+- When a patch is still in the game but its backup is missing or from before a Steam update, the fresh backup VNPM takes may include patched files. VNPM warns, does not call that backup the original game, keeps the older backup in `.vnpm-moved-aside`, and does not offer "Restore backup" for it.
+- Restore via Steam takes out what the patch added and moves other files that are not part of the game aside. After a Steam update it leaves files alone that the backup does not know. When VNPM has no record of a patch, it moves files only if there is a clear sign of one; otherwise it names files that may be left. A backup without the original files stays in place until Steam has started, and is then moved aside.
+- A game that Steam updates or checks right now is refused. When an update was cut off or paused, VNPM asks first. An update that only waits stops nothing, and neither does a Steam manifest that cannot be read. After Restore via Steam, VNPM waits until Steam has written that the game is ready, but no longer than two minutes, because Steam may not say that it is still checking.
 - Daemon/IPC `restore_via_steam` and `fix_codecs` do not confirm. The Decky plugin must ask the user first. Fix video does not trigger a rescan because it does not change the game's library status.
 - Clearing launch options in an unparseable file is a no-op: nothing is written, so no backup is made.
 - After a Proton installer, or when it takes too long, VNPM stops what is left of it. It stops the whole prefix only when no other program uses it. Without a `wineserver` next to Proton, only the installer and the programs it started are stopped, and this is logged.
@@ -184,7 +194,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - After a timeout no new job starts until the timed-out thread has finished.
 - The user unit's `TimeoutStopSec` is a fixed number kept in step with the job limits by a test. Raise it if a job limit is raised.
 - A joined IPC caller may receive a scan that began just before it arrived. The offline window is a fixed 120 s (a manual Scan bypasses it). Luna, non-Steam add/remove and Fix video still use the full scan afterwards. `restore_backup` and `restore_via_steam` refresh patches once per job.
-- The Decky plugin is a separate project and still has to consume the daemon fields `config_warning`, `dismiss_config_warning`, the restore warnings, `backup_build_mismatch`, `game_running`, `game_folder_unconfirmed`, `game_folder_refused`, `patch_ambiguous`, `patch_questions`, `choose_patch_game`, `patch_source`, `patch_source_unavailable` and `notes`. The daemon's `dismiss_config_warning` sets `load_warning` directly.
+- The Decky plugin is a separate project and still has to consume the daemon fields `config_warning`, `dismiss_config_warning`, the restore warnings, `backup_build_mismatch`, `game_running`, `game_folder_unconfirmed`, `game_folder_refused`, `backup_damaged`, `backup_unreadable`, `not_enough_space`, `not_a_steam_game`, `steam_updating`, `steam_update_unfinished` (with `ignore_space` and `ignore_update`), `patch_ambiguous`, `patch_questions`, `choose_patch_game`, `patch_source`, `patch_source_unavailable` and `notes`. The daemon's `dismiss_config_warning` sets `load_warning` directly.
 
 ### Patch sources and VNDB
 
@@ -289,6 +299,12 @@ Visual-Novel-Patch-Manager/
 │   ├── ipc_service.py        # JSON-RPC daemon and job queue
 │   ├── patch_execution.py    # Staging apply, confinement, Proton, Steam verify
 │   ├── backup_manager.py     # Save-safe restore and interrupted-swap recovery
+│   ├── swap_recovery.py      # Puts a game back that a crash left without its folder
+│   ├── tree_files.py         # Flush, permissions and deletion of whole folders
+│   ├── left_copies.py        # Moved files and earlier copies, for the game page
+│   ├── disk_space.py         # Whether a patch or restore fits on the drives
+│   ├── install_lock.py       # One action per game, across processes
+│   ├── steam_app_state.py    # Whether Steam is working on a game
 │   ├── save_paths.py         # Which files count as the player's saves
 │   ├── running_game.py       # Programs that use a game folder right now
 │   ├── install_folder.py     # Shared or confirmed folders of non-Steam games

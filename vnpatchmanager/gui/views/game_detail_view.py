@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import customtkinter as ctk
 
+from ...disk_space import format_bytes
+from ...left_copies import describe_left_copies
 from ...types import LibraryGame, LibraryStatusInfo, PatchData, VNInfo
 
 from ...controller_manager import (
@@ -60,19 +62,13 @@ def screen_is_short(widget: Any) -> bool:
         return False
 
 
-def _format_bytes(size: int) -> str:
-    """Short size text for dialogs: ``512 B``, ``3.4 MB``, ``12.0 GB``."""
-    value = float(size)
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024 or unit == "GB":
-            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1024
-    return f"{value:.1f} GB"
-
-
 APPLY = "Apply patch"
 PANEL_HERO_WIDTH = 400
 STEAM_RESTORE_MEASURING = "\n\nMeasuring the install to show the free space it needs…"
+BACKUP_UNREADABLE_NOTE = (
+    "VNPM cannot read the backup of this game right now. Check that its drive works, then scan again. "
+    "Until then VNPM does not patch or restore it."
+)
 LUNA_SWITCH_CHECKING = "Use LunaTranslator in Steam (checking…)"
 # How often the page looks for a finished background check (Tk thread).
 _WORKER_POLL_MS = 30
@@ -101,11 +97,11 @@ def _steam_restore_space_text(install_path: Any) -> str:
         return ""
     space = (
         f"\n\nVNPM first stages a copy of the install. This can need up to "
-        f"{_format_bytes(needed)} free on the game's drive"
+        f"{format_bytes(needed)} free on the game's drive"
     )
     if free is None:
         return space + "."
-    space += f" ({_format_bytes(free)} free now)."
+    space += f" ({format_bytes(free)} free now)."
     if free < needed:
         space += " That may not be enough if the drive cannot hardlink files (exFAT, FAT)."
     return space
@@ -269,6 +265,7 @@ class GamePage(ctk.CTkFrame):
         self._build_hero(scroll)
         self._build_status(scroll)
         self._build_patch_notes(scroll)
+        self._build_storage_notes(scroll)
         self._build_synopsis(scroll)
         self._build_actions(scroll)
 
@@ -386,6 +383,30 @@ class GamePage(ctk.CTkFrame):
             self.lbl_patch_note.grid(row=2, column=0, sticky="ew", padx=16, pady=(8, 0))
             wrap_to_parent(self.lbl_patch_note, padding=32)
 
+    def _build_storage_notes(self, parent):
+        """What the user should know about the backup and the copies VNPM left on the drive."""
+        self._storage_notes = ctk.CTkFrame(parent, fg_color="transparent", height=0)
+        if self.status_info.get("backup_unreadable"):
+            self._add_storage_note(BACKUP_UNREADABLE_NOTE)
+        path = self.game_data.get("path")
+        if path:
+            self.storage_looked_up = self._run_off_tk(
+                lambda: describe_left_copies(path), self._show_left_copies, "left copies"
+            )
+
+    def _show_left_copies(self, texts: List[str]) -> None:
+        for text in texts:
+            self._add_storage_note(text)
+
+    def _add_storage_note(self, text: str) -> None:
+        label = ctk.CTkLabel(
+            self._storage_notes, text=text, font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_SECONDARY,
+            wraplength=380, justify="left", anchor="w",
+        )
+        label.pack(fill="x", pady=(8, 0))
+        wrap_to_parent(label)
+        self._storage_notes.grid(row=3, column=0, sticky="ew", padx=16)
+
     def _build_patch_questions(self, parent):
         """A line and a button for each patch that may be for this game."""
         finder = getattr(getattr(self.parent, "repo", None), "questions_for", None)
@@ -412,7 +433,7 @@ class GamePage(ctk.CTkFrame):
         self._synopsis_collapsible = screen_is_short(self) and len(text) > SYNOPSIS_COLLAPSED_CHARS
         self._synopsis_expanded = not self._synopsis_collapsible
         box = ctk.CTkFrame(parent, fg_color="transparent")
-        box.grid(row=3, column=0, sticky="ew", padx=16, pady=(8, 8))
+        box.grid(row=4, column=0, sticky="ew", padx=16, pady=(8, 8))
         self._lbl_synopsis = ctk.CTkLabel(
             box,
             text=self._synopsis_text(),
@@ -488,7 +509,7 @@ class GamePage(ctk.CTkFrame):
 
     def _build_actions(self, parent):
         box = ctk.CTkFrame(parent, fg_color="transparent")
-        box.grid(row=4, column=0, sticky="ew", padx=16, pady=(4, 12))
+        box.grid(row=5, column=0, sticky="ew", padx=16, pady=(4, 12))
         word = status_word(self.status_info)
         primary = self._primary_spec(word)
         if primary and not self.pinned:
