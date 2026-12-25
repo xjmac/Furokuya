@@ -127,6 +127,84 @@ wait_for_steam_to_close() {
     done
 }
 
+# ------------------------------------------------------------------ VNPM itself
+
+# --- own_processes ---
+# Sets OWN_PIDS to this user's processes that run the VNPM in the folder $2: its
+# daemons when $1 is "daemon", and everything else (a window) when it is "window".
+# The launcher becomes <folder>/venv/bin/python3 -m vnpatchmanager; before that it
+# is bash with the launcher as its argument. Versions of VNPM since the first one
+# with this launcher look like that. VNPM_PROC_DIR is a test hook for a fake /proc.
+own_processes() {
+    local kind="$1" install="$2" real dir arg is
+    local -a args
+    real="$(readlink -f "${install}")"
+    OWN_PIDS=()
+    for dir in "${VNPM_PROC_DIR:-/proc}"/[0-9]*; do
+        [ -r "${dir}/cmdline" ] && [ -O "${dir}" ] && [ "${dir##*/}" != "$$" ] || continue
+        args=()
+        { mapfile -d '' -t args < "${dir}/cmdline"; } 2>/dev/null || continue
+        case "${args[0]:-}" in
+            "${install}/venv/bin/python3"|"${real}/venv/bin/python3")
+                [ "${args[1]:-} ${args[2]:-}" = "-m vnpatchmanager" ] || continue
+                args=("${args[@]:3}")
+                ;;
+            bash|*/bash)
+                [ -n "${args[1]:-}" ] && [ "${args[1]}" -ef "${install}/bin/vnpm" ] || continue
+                args=("${args[@]:2}")
+                ;;
+            *) continue ;;
+        esac
+        is=window
+        for arg in "${args[@]}"; do
+            case "${arg}" in
+                --da*|--se*) is=daemon ;;
+            esac
+        done
+        [ "${is}" = "${kind}" ] && OWN_PIDS+=("${dir##*/}")
+    done
+    return 0
+}
+
+# Returns 1 while VNPM is open and the user gives up, or there is nobody to ask.
+wait_for_vnpm_to_close() {
+    local install="$1" answer
+    while :; do
+        own_processes window "${install}"
+        [ "${#OWN_PIDS[@]}" -gt 0 ] || return 0
+        echo "⚠️  VNPM is open (process ${OWN_PIDS[*]}). Close it first, also when it is open in Game Mode."
+        echo "    A patch or restore that runs in it is finished before it closes."
+        [ -t 0 ] || return 1
+        echo ""
+        answer=""
+        read -r -p "Press Enter to check again, or type q to stop: " answer || return 1
+        case "${answer}" in
+            [qQ]*) return 1 ;;
+        esac
+    done
+}
+
+# Ends the daemons of this install that no user unit manages, and waits for them:
+# a running patch job is finished first. Sets HAND_STARTED_DAEMON when there was one.
+stop_own_daemons() {
+    local install="$1" pid asked=" "
+    while :; do
+        own_processes daemon "${install}"
+        [ "${#OWN_PIDS[@]}" -gt 0 ] || return 0
+        for pid in "${OWN_PIDS[@]}"; do
+            case "${asked}" in
+                *" ${pid} "*) continue ;;
+            esac
+            HAND_STARTED_DAEMON=true
+            asked="${asked}${pid} "
+            echo "Stopping the VNPM daemon that was started by hand (process ${pid}; waits for a running patch job to finish)..."
+            kill -TERM "${pid}" 2>/dev/null || true
+        done
+        sleep 0.5
+    done
+}
+# --- end own_processes ---
+
 # ------------------------------------------------------------------ daemon
 
 vnpm_unit() {
@@ -137,10 +215,15 @@ vnpm_unit() {
 # shortcut or LunaTranslator's wrapper back right after they were removed.
 # Stopping waits for a running patch or restore job of the daemon to finish.
 pause_vnpm_daemon() {
+    trap resume_vnpm_daemon EXIT  # also when the uninstall is interrupted
+    pause_vnpm_unit
+    stop_own_daemons "${INSTALL_DIR}"
+}
+
+pause_vnpm_unit() {
     [ -f "$(vnpm_unit)" ] && command -v systemctl >/dev/null 2>&1 || return 0
     if systemctl --user is-active --quiet vnpm.service >/dev/null 2>&1; then
         DAEMON_PAUSED=true
-        trap resume_vnpm_daemon EXIT  # also when the uninstall is interrupted
         echo "Stopping the VNPM daemon (waits for a running patch job to finish)..."
     fi
     systemctl --user stop vnpm.service >/dev/null 2>&1 || true
@@ -148,6 +231,11 @@ pause_vnpm_daemon() {
 
 # The uninstall stopped before it deleted anything: VNPM stays usable.
 resume_vnpm_daemon() {
+    if [ "${HAND_STARTED_DAEMON}" = true ]; then
+        HAND_STARTED_DAEMON=false
+        echo "Starting the VNPM daemon that was started by hand again."
+        setsid "${LAUNCHER}" --daemon < /dev/null > /dev/null 2>&1 &
+    fi
     [ "${DAEMON_PAUSED}" = true ] || return 0
     DAEMON_PAUSED=false
     echo "Starting the VNPM daemon again."
@@ -227,6 +315,7 @@ LAUNCHER="${INSTALL_DIR}/bin/vnpm"
 PROBLEMS=()  # what failed
 KEPT=()      # what was left on purpose
 DAEMON_PAUSED=false
+HAND_STARTED_DAEMON=false
 
 # 0. Parse arguments
 PURGE_DATA=false
@@ -272,14 +361,16 @@ fi
 
 # Steam rewrites shortcuts.vdf and localconfig.vdf when it exits, so nothing is
 # written or deleted while it runs: VNPM's own shortcut would be left dead.
-if ! wait_for_steam_to_close; then
+# An open window would go on without its files.
+if ! wait_for_vnpm_to_close "${INSTALL_DIR}" || ! wait_for_steam_to_close; then
     echo ""
     echo "Nothing was deleted."
     return 1
 fi
 pause_vnpm_daemon
-# That can take long enough for Steam to be opened again.
-if [ "${DAEMON_PAUSED}" = true ] && ! wait_for_steam_to_close; then
+# That can take long enough for VNPM or Steam to be opened again.
+if { [ "${DAEMON_PAUSED}" = true ] || [ "${HAND_STARTED_DAEMON}" = true ]; } \
+    && { ! wait_for_vnpm_to_close "${INSTALL_DIR}" || ! wait_for_steam_to_close; }; then
     echo ""
     echo "Nothing was deleted."
     return 1
@@ -336,6 +427,7 @@ fi
 # 1e. Remove the daemon's systemd user unit before its files go away. It is
 #     stopped already; from here on it is not started again.
 DAEMON_PAUSED=false
+HAND_STARTED_DAEMON=false
 # --- vnpm_user_service_remove ---
 remove_vnpm_service() {
     local unit="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/vnpm.service"
@@ -508,11 +600,22 @@ remove_app_files() {
     local -a keep=()
     [ "$HAD_LUNA_WRAPPER" = true ] && keep+=(bin)
     if [ "$PURGE_DATA" = false ]; then
-        # The second one is what an interrupted LunaTranslator update leaves.
-        for copy in lunatranslator lunatranslator.vnpm-old; do
-            if has_luna_settings "${INSTALL_DIR}/${copy}"; then
-                keep+=("${copy}")
-                break
+        if has_luna_settings "${INSTALL_DIR}/lunatranslator"; then
+            keep+=(lunatranslator)
+        fi
+        # An interrupted LunaTranslator update leaves the settings in .vnpm-old, or
+        # moved on to .vnpm-partial as long as there is no lunatranslator. VNPM
+        # brings them back from there only when it finds both folders.
+        if [ -e "${INSTALL_DIR}/lunatranslator.vnpm-old" ] && [ ! -e "${INSTALL_DIR}/lunatranslator" ] \
+            && has_luna_settings "${INSTALL_DIR}/lunatranslator.vnpm-partial"; then
+            keep+=(lunatranslator.vnpm-old lunatranslator.vnpm-partial)
+        elif has_luna_settings "${INSTALL_DIR}/lunatranslator.vnpm-old"; then
+            keep+=(lunatranslator.vnpm-old)
+        fi
+        for copy in "${INSTALL_DIR}"/lunatranslator-settings.vnpm-found*; do
+            if [ -e "${copy}" ] || [ -L "${copy}" ]; then
+                keep+=("${copy##*/}")
+                KEPT+=("other LunaTranslator settings in ${copy} (--purge deletes them)")
             fi
         done
         # Left by an interrupted removal: it can be the only copy.
@@ -547,7 +650,7 @@ remove_app_files() {
     if [ "$HAD_LUNA_WRAPPER" = true ]; then
         remove_all_but "${INSTALL_DIR}/bin" luna-launch
     fi
-    for copy in lunatranslator lunatranslator.vnpm-old; do
+    for copy in lunatranslator lunatranslator.vnpm-old lunatranslator.vnpm-partial; do
         case " ${keep[*]} " in
             *" ${copy} "*) keep_luna_settings "${INSTALL_DIR}/${copy}" ;;
         esac

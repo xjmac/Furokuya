@@ -134,6 +134,13 @@ def cmd_sync_vndb(args) -> int:
     return 0
 
 
+def _refresh_luna_wrapper() -> None:
+    """The wrapper Steam starts was written by the VNPM that switched it on, perhaps an old one."""
+    from .luna import refresh_wrapper
+
+    refresh_wrapper()
+
+
 def main(argv: Optional[List[str]] = None):
     VERSION = get_version()
     parser = argparse.ArgumentParser(
@@ -163,6 +170,7 @@ def main(argv: Optional[List[str]] = None):
     code = 0
     if args.daemon:
         from .ipc_service import run_ipc_server
+        _refresh_luna_wrapper()
         code = run_ipc_server()
     elif args.list:
         code = cmd_list_games(args)
@@ -187,6 +195,7 @@ def main(argv: Optional[List[str]] = None):
         logging.getLogger(__name__).info("VNPM %s starting the GUI", VERSION)
         from .gui import VNPatchManagerApp
         from .gui.closing import close_on_signals
+        _refresh_luna_wrapper()
         app = VNPatchManagerApp()
         restore_signals = close_on_signals(app)
         try:

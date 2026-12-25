@@ -72,8 +72,10 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 
 - **🌙 Optional LunaTranslator launch**
   - Settings can download the official x64 [LunaTranslator](https://github.com/HIllya51/LunaTranslator) release (GPLv3) on request, verify its size and sha256 digest, and store it under `~/.local/share/vnpm/lunatranslator/`. It is not bundled, not a VNPM dependency, and is not downloaded until you ask.
-  - A game page button starts the game and schedules LunaTranslator in that Proton prefix through `~/.local/share/vnpm/bin/luna-launch`. The button stays disabled until LunaTranslator is installed, `protontricks-launch` is on `PATH`, and a Proton prefix exists. VNPM does not install protontricks.
-  - A separate per-game toggle can write a Steam launch option after a confirm dialog. VNPM copies the Steam config it is about to edit, keeps other launch-option text, and never adds a game to the library. The option is added only in the active Steam account's profile. It is refused on the Flatpak version of Steam, which cannot see VNPM's folder; switching it off still works there. Update keeps `userconfig`; remove asks before deleting it, and always clears VNPM's wrapper from the launch options of every Steam profile.
+  - A game page button starts the game and schedules LunaTranslator in that Proton prefix through `~/.local/share/vnpm/bin/luna-launch`. The button stays disabled until LunaTranslator is installed, protontricks is found, and a Proton prefix exists. VNPM looks for `protontricks-launch` on `PATH` and in `~/.local/bin`, and for the protontricks Flatpak. It does not install protontricks. If the game then runs without LunaTranslator, the window says why.
+  - A separate per-game toggle can write a Steam launch option after a confirm dialog. VNPM copies the Steam config it is about to edit, keeps other launch-option text, and never adds a game to the library. The option is added only in the active Steam account's profile. It is refused on the Flatpak version of Steam, which cannot see VNPM's folder; switching it off still works there.
+  - An update keeps LunaTranslator's settings and history: its `userconfig` and `cache` folders, with the translation history, downloaded models and dictionaries, and logins (`cache/temp` and `cache/update*` are cleared). Removing it asks whether to keep or delete them; "Delete settings" deletes the history too. Removal always clears VNPM's wrapper from the launch options of every Steam profile. The wrapper file itself stays as a small stub that only starts the game, for a launch option that still names it.
+  - An update or removal that was interrupted loses nothing: the next one brings the settings back first. When there are two versions of a file, the one in use stays and the other is kept in `~/.local/share/vnpm/lunatranslator-settings.vnpm-found`, and VNPM says so. VNPM does not update or remove a `lunatranslator` folder that you replaced with a link.
 
 ---
 
@@ -93,6 +95,13 @@ curl -sSL https://raw.githubusercontent.com/xjmac/Visual-Novel-Patch-Manager/mai
 - ✅ Creates desktop and application menu launchers.
 - ✅ Requires **zero sudo / root permissions**.
 
+Good to know:
+
+- It installs the newest commit on the `main` branch, not a numbered release. It asks GitHub which commit that is and checks that the archive it gets is of that commit. This finds a mixed-up or cut-off download. It does not prove who wrote the code: there is no signature, and the check trusts GitHub and the HTTPS connection. The Python runtime and 7-Zip are different: their SHA-256 is written in the script, and any other file is refused.
+- Run it again to update. The new version is made complete beside the installed one, and only then takes its place. Without internet, or when something fails before that, the installed version stays as it was. An installation that is cut off while it swaps is finished the next time VNPM starts. A 7-Zip and Python packages that are up to date are not downloaded again.
+- Close VNPM's window first; the installer waits for that, or stops when it has no terminal to ask in. It stops the daemon, which finishes its running job (that can take as long as the job), and starts it again.
+- If something fails after the new version is in place, such as the Steam shortcut, the rest is still done, the script lists it and exits with status 1.
+
 ---
 
 ### 2. Manual / Development Installation
@@ -110,11 +119,11 @@ cd Visual-Novel-Patch-Manager
 ./start.sh
 ```
 
-`./start.sh` creates a repository-local `.venv`, installs `requirements.txt`, and forwards any extra arguments to the app (for example `./start.sh --list`). It does not install pytest. `uv.lock` pins the runtime packages and the dev extra. `./start.sh`, `./install.sh` and the installed launcher all install the runtime versions pinned in `vnpatchmanager/requirements-lock.txt` (kept equal to `uv.lock` by a test) and do not need uv. The lock pins versions, not hashes; `pip --require-hashes` is not used. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack does not leave a broken runtime behind.
+`./start.sh` creates a repository-local `.venv`, installs the pinned runtime packages, and forwards any extra arguments to the app (for example `./start.sh --list`). Its own messages go to standard error, and stopping the script stops the app. It does not install pytest. A `.venv` that has every pinned package is left alone, also when you added others such as pytest. It is built again when a package is missing or has another version, or when the Python it was made with is gone. The new one is made beside the old one, so without internet the old one goes on working. Packages you had added are named and the old environment stays in `.venv.old`. `uv.lock` pins the runtime packages and the dev extra. `./start.sh`, `./install.sh` and the installed launcher all install the runtime versions pinned in `vnpatchmanager/requirements-lock.txt` (kept equal to `uv.lock` by a test) and do not need uv. The lock pins versions, not hashes; `pip --require-hashes` is not used. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack does not leave a broken runtime behind. An installed copy keeps the version and the commit it was made from in `vnpatchmanager/build_info.json`: `0.2.0+g1234567` is a download of commit `1234567`, and `+modified` means that the source folder had changed files.
 
-The installed launcher (`~/.local/share/vnpm/bin/vnpm`) checks a stamp file instead of importing the packages on every start. When the stamp is stale (for example after a SteamOS update removed the Python the environment was built on) it builds a new environment next to the old one and swaps only once the new one works. On SteamOS it always uses VNPM's own Python runtime in `~/.local/share/vnpm/python`. Repair output goes to `~/.local/share/vnpm/vnpm.log`; if the repair cannot download what it needs (offline) and no working environment is left, a window says so.
+The installed launcher (`~/.local/share/vnpm/bin/vnpm`) checks a stamp file instead of importing the packages on every start. When the stamp is stale (for example after a SteamOS update removed the Python the environment was built on) it builds a new environment next to the old one and swaps only once the new one works. On SteamOS it always uses VNPM's own Python runtime in `~/.local/share/vnpm/python`. Only one VNPM repairs at a time; the others wait for it. Repair output goes to `~/.local/share/vnpm/vnpm.log`; if the repair cannot download what it needs (offline) and no working environment is left, a window says so. The daemon and commands such as `vnpm --list` open no window; they print the reason. The daemon of the user unit then tries again, first after 10 seconds and later every 10 minutes.
 
-The installer puts `7z` and `innoextract` in `~/.local/share/vnpm/bin`. Settings, including an SMB password, are stored in `~/.config/vnpatchmanager/config.json` with mode `0600`. A save writes a temporary file in that directory, fsyncs it, and replaces `config.json`, so a crash mid-save leaves the previous settings. When the installed launcher has no terminal, it appends to `~/.local/share/vnpm/vnpm.log` and moves that file to `vnpm.log.1` once it is larger than 1 MiB. The desktop window names that log in the footer when its own output is not a terminal.
+The installer puts `7z` and `innoextract` in `~/.local/share/vnpm/bin`. `innoextract` is part of this repository; [its checksum is recorded](tools/innoextract/ORIGIN.md), but not where the file came from. Settings, including an SMB password, are stored in `~/.config/vnpatchmanager/config.json` with mode `0600`. A save writes a temporary file in that directory, fsyncs it, and replaces `config.json`, so a crash mid-save leaves the previous settings. When the window or a daemon you started by hand has no terminal, its output is added to `~/.local/share/vnpm/vnpm.log`, which becomes `vnpm.log.1` once it is larger than 1 MiB. The daemon of the user unit writes to the journal (`journalctl --user -u vnpm`). Commands such as `vnpm --list` always print to where they were called from, so `vnpm --list > games.txt` works, and relative paths are those of the folder you are in. The desktop window names that log in the footer when its own output is not a terminal.
 
 ---
 
@@ -126,7 +135,7 @@ To cleanly remove VN Patch Manager and its shortcuts:
 curl -sSL https://raw.githubusercontent.com/xjmac/Visual-Novel-Patch-Manager/main/uninstall.sh | bash
 ```
 
-Exit Steam first (from Game Mode, switch to Desktop Mode). While Steam runs the uninstaller deletes nothing: run in a terminal it asks you to close Steam and checks again, and piped as above it stops and says so.
+Close VNPM's window and exit Steam first (from Game Mode, switch to Desktop Mode). The uninstaller waits for an open window as the installer does. While Steam runs the uninstaller deletes nothing: run in a terminal it asks you to close Steam and checks again, and piped as above it stops and says so.
 
 It stops the daemon (and starts it again if it has to give up before deleting anything), removes VNPM's own shortcut from every Steam profile, clears LunaTranslator launch options, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
 
@@ -184,7 +193,9 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - Removing LunaTranslator drops queued changes that would switch its launch option on.
 - Backups of `shortcuts.vdf` and `localconfig.vdf` are kept beside them in Steam's `userdata/<id>/config` folder, the newest five of each. Their names end in the UTC time and `Z.bak`.
 - Luna in `--steam-appid` mode keeps the prefix running, so VNPM closes Luna only after you close it.
-- The running-Luna check uses `pgrep -f` on the managed exe path; it has not been tried against a real process.
+- The LunaTranslator button waits up to 20 minutes for the game to start (90 seconds when Steam does not run). After that the game runs without LunaTranslator and the window says so.
+- A LunaTranslator download larger than 2 GiB is stopped.
+- VNPM recognises a running LunaTranslator by its command line, with the Linux path or the Windows path Wine shows (`Z:\…`), and by the program files it has open. That has not been tried against a real process.
 
 ### Jobs and the daemon
 
@@ -243,7 +254,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 
 Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, suspend. Check by hand:
 
-- `pgrep -f` Luna detection against a real process.
+- Detecting a running LunaTranslator against a real process.
 - Detecting that the game exited so Luna can be closed automatically (and a better game-exit signal under real Proton).
 - How Steam fills `loginusers.vdf` `MostRecent` and `Timestamp`, and whether its modified time changes on each login (the Steam root and active-account choice depend on it).
 - In Game Mode, X opens the game page with its confirm.
@@ -316,12 +327,13 @@ Visual-Novel-Patch-Manager/
 │   └── cover_art_manager.py  # Local caching and fetching of game cover art
 ├── scripts/                  # add_to_steam.py and VNDB/license helpers
 ├── tests/                    # Automated unit and integration tests
-├── docs/IPC.md               # JSON-RPC socket contract for vnpm --daemon├── install.sh                # User install into ~/.local/share/vnpm/venv
+├── docs/IPC.md               # JSON-RPC socket contract for vnpm --daemon
+├── install.sh                # User install into ~/.local/share/vnpm/venv
 ├── uninstall.sh              # Remove the app, venv, and Steam shortcuts
-├── start.sh                  # Dev launcher; creates .venv from requirements.txt
+├── start.sh                  # Dev launcher; creates .venv from the pinned package list
 ├── pyproject.toml            # Package metadata, vnpm script, dev extra
 ├── uv.lock                   # Pinned runtime and dev dependencies
-├── requirements.txt          # Runtime dependencies only
+├── requirements.txt          # Runtime dependencies as ranges, for pip users
 ├── vnpatchmanager.py         # Main entry point script
 ├── LICENSE                   # MIT License
 └── README.md                 # Project documentation
@@ -331,7 +343,7 @@ Visual-Novel-Patch-Manager/
 
 ## 🧪 Running Tests
 
-`./start.sh` creates `.venv` and installs runtime packages from `requirements.txt`. That environment does not include pytest. `./install.sh` uses `~/.local/share/vnpm/venv` and also does not include pytest.
+`./start.sh` creates `.venv` with the runtime packages pinned in `vnpatchmanager/requirements-lock.txt`. That environment does not include pytest. `./install.sh` uses `~/.local/share/vnpm/venv` and also does not include pytest.
 
 Install the `dev` extra (pytest, pytest-cov, ruff, mypy, and pyright), then run the suite with the same interpreter. Python 3.10 through 3.14 are supported. CustomTkinter tests need a display; on a headless machine, `xvfb-run` provides one. CI on Ubuntu 24.04 installs the locked dev set from `uv.lock`, runs this suite for Python 3.10 through 3.14, checks `vnpatchmanager/`, `tests/` and `scripts/` with Ruff rules `E`, `F`, and `W`, runs mypy on `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`, and runs pyright on the window and the cards:
 

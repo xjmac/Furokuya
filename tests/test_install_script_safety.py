@@ -74,3 +74,9 @@ def test_cli_link_replaces_only_its_own(tmp_path, existing):
 def test_both_scripts_use_the_same_ownership_check():
     uninstall = (REPO / "uninstall.sh").read_text(encoding="utf-8")
     assert _between(INSTALL, "link_starts_launcher") == _between(uninstall, "link_starts_launcher")
+
+
+def test_both_scripts_recognise_a_running_vnpm_in_the_same_way():
+    uninstall = (REPO / "uninstall.sh").read_text(encoding="utf-8")
+    blocks = [_between(script, "own_processes") for script in (INSTALL, uninstall)]
+    assert "wait_for_vnpm_to_close() {" in blocks[0] and blocks[0] == blocks[1]

@@ -23,7 +23,6 @@ import vdf
 from vnpatchmanager.exceptions import LunaError
 from vnpatchmanager.luna import (
     LUNA_ASSET_NAME,
-    can_launch_with_luna,
     fetch_release_asset,
     install_luna,
     launch_game_with_luna,
@@ -114,17 +113,6 @@ def test_parse_asset_digest_requires_sha256():
         parse_asset_digest("")
     with pytest.raises(LunaError, match="sha256"):
         parse_asset_digest("md5:ffffffffffffffffffffffffffffffff")
-
-
-def test_without_install_no_download_or_steam_write(luna_share, tmp_path):
-    game_data = {"library_path": tmp_path / "Steam", "name": "Example Visual Novel"}
-    assert not luna_is_installed(luna_share)
-    assert not can_launch_with_luna("900001", game_data, share_dir=luna_share)
-    with patch("vnpatchmanager.luna.requests.get") as mocked_get:
-        with patch("vnpatchmanager.steam_launch_options.apply_luna_launch_option") as mocked_write:
-            assert not luna_is_installed()
-            mocked_get.assert_not_called()
-            mocked_write.assert_not_called()
 
 
 def test_install_mocked_zip_places_exe(luna_share):

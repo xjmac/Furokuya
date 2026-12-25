@@ -91,6 +91,20 @@
 - The exit codes of `vnpm --daemon` changed: 10 another daemon runs, 11 started as root, 12 no socket, 13 the socket stopped working. 1 and 2 were also a crash and a mistyped option.
 - The daemon's Restore via Steam says at once that a game is not from Steam. It used to ask for the folder to be confirmed first, and refused after that.
 - For the Decky plugin: requests with missing or wrong parameters get the error `-32602`, where many were accepted before; the error codes `game_not_installed` and `game_not_listed`; `app_id`, `queued_at`, `started_at` and `finished_at` in job records. `docs/IPC.md` now also has the result of `scan_games`, all errors and all codes.
+- LunaTranslator's settings and history survive every update and removal, also an interrupted one: its `cache` folder with the translation history used to be deleted. When two versions of a file exist, both are kept and VNPM names the folder. "Delete settings" says that the history goes too.
+- VNPM does not update or remove LunaTranslator while it runs, and stops a download that grows too big.
+- "Launch with LunaTranslator" waits up to 20 minutes for a game that starts late. When the game runs without LunaTranslator, the window says why.
+- LunaTranslator starts once when both the button and the Steam launch option ask for it, closes when the game is stopped from Steam, and the game's exit code reaches Steam.
+- An existing LunaTranslator wrapper is brought up to date when VNPM starts or is installed again.
+- The installer makes the new version complete beside the installed one and then swaps it in. A failed download, a full disk or an interruption leaves the old version, or is finished at the next start. It used to overwrite the files of the running version first.
+- The installer waits for an open VNPM window and stops the daemon after its running job, then starts it again. It does not download 7-Zip again when it is up to date, and lists what failed at the end with exit status 1.
+- `curl … | bash` always installs from GitHub. Started in a folder that held a `vnpatchmanager` folder, it installed that one. Install folders with spaces, `%`, `$` or quotes in their path work.
+- An installed copy knows its version and commit (`0.2.0+g1234567`).
+- `vnpm --list` and other commands print to where they are called from, also into a pipe or a file. They used to print into `vnpm.log` there. The daemon of the user unit writes to the journal, and never opens an error window.
+- Relative paths given to `vnpm` are those of the folder you are in.
+- Several VNPMs that start at once with a damaged Python environment no longer break each other's repair. A daemon that cannot repair it offline tries again after 10 seconds, and later only every 10 minutes.
+- `start.sh` keeps a working `.venv`, also with packages you added, and repairs one whose Python or pip is gone. A failed update leaves the old one. Stopping the script stops VNPM.
+- The checksum of the bundled `innoextract` is recorded and tested. Where the file came from is not known.
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own VNPM shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.
 - Steam grid art is replaced in place with no backup. A manual pick overwrites the grid file atomically (temporary file in the same folder, then rename). VNPM no longer creates `grid-backups`; folders left by earlier versions are not deleted.
@@ -109,7 +123,7 @@
 - pyright checks the window and the cards. mypy still checks `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`.
 - The daemon accepts at most 64 waiting jobs. A further long call fails with `job queue is full` and is not stored. The job already running does not take one of those slots.
 - `~/.cache/vnpatchmanager` is mode `0700`. If the daemon cannot set the socket to mode `0600`, it logs the failure and keeps listening.
-- `uv.lock` pins the runtime dependencies and the dev extra. `./start.sh` and `./install.sh` still install the runtime ranges without uv. CI rejects a stale lock and installs the locked dev set.
+- `uv.lock` pins the runtime dependencies and the dev extra. CI rejects a stale lock and installs the locked dev set.
 - mypy checks `patch_execution`, `backup_manager`, `ipc_service`, and `patch_repository`. A patch with no source directory fails before the game tree is cloned. A missing patch app id uses the game record's app id.
 - `7z` listings stop after 5 minutes and extracts after 15. An archive or unpacked tree over 100,000 files or 32 GiB is refused. The next apply removes a leftover `.vnpm-stage-*` directory beside that install. Backup creation logs its progress and the final file count.
 - `.patch_applied.json` records the patch source path, the action list, and a sha256 of each source file. An older tracking file still marks the install patched. A matching file size and `ReadMe-Install Instruction.txt` do not.

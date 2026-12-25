@@ -105,6 +105,13 @@ SETTINGS_WIDTH = 480
 CONFIG_NOT_SAVED_NOTE = " VNPM's settings could not be saved; see ~/.local/share/vnpm/vnpm.log."
 
 
+def _show_luna_notes(app: Any, notes: Any) -> None:
+    """Where LunaTranslator settings are that an interrupted update or removal left."""
+    if notes:
+        closing.keep_open(app)
+        dialogs.notify(app, "LunaTranslator", "\n\n".join(str(note) for note in notes))
+
+
 def _luna_scratch(config: Dict[str, Any]) -> Dict[str, Any]:
     """Copy of the ``luna`` record a worker thread may change instead of the live config."""
     return {"luna": copy.deepcopy(config["luna"])} if "luna" in config else {}
@@ -1542,7 +1549,7 @@ class VNPatchManagerApp(
 
     def run_luna_launch(self, app_id: str, game_data: LibraryGame):
         """Start the game and schedule LunaTranslator through the VNPM wrapper."""
-        from ..luna import launch_game_with_luna, launch_disabled_reason
+        from ..luna import launch_disabled_reason, launch_game_with_luna, wait_for_skip_reason
 
         # A patch or restore must not meet a running game, and while VNPM waits
         # for Steam to exit, starting the game through Steam would race that.
@@ -1570,15 +1577,26 @@ class VNPatchManagerApp(
             # The checks look up the Proton prefix (libraryfolders.vdf) and
             # protontricks, so they run here rather than on the Tk thread.
             problem = ""
+            launched = None
             try:
                 problem = launch_disabled_reason(app_id, data) or ""
                 if not problem:
-                    launch_game_with_luna(app_id, data)
+                    launched = launch_game_with_luna(app_id, data)
             except Exception as exc:
                 logger.error("LunaTranslator launch failed: %s", exc, exc_info=True)
                 problem = str(exc) or "LunaTranslator could not be started."
             finally:
                 self.run_on_main_thread(lambda: _show(problem))
+            skipped = wait_for_skip_reason(launched)
+            if skipped:
+                self.run_on_main_thread(lambda: _show_skipped(f"LunaTranslator was not started for {name}: {skipped}"))
+
+        def _show_skipped(text: str) -> None:
+            if jobs.busy(self) or self._luna_launching:  # the footer is about something else by now
+                logger.warning("%s", text)
+            else:
+                self.lbl_status.configure(text=text, text_color=COLOR_STATUS_RED)
+            dialogs.notify(self, "LunaTranslator", text, level="error")
 
         threading.Thread(target=_launch, name="VNPMLunaLaunch", daemon=True).start()
 
@@ -1704,7 +1722,7 @@ class VNPatchManagerApp(
         self._run_luna_managed_install(update=False)
 
     def run_luna_update(self):
-        """Re-download LunaTranslator and keep userconfig."""
+        """Re-download LunaTranslator and keep its settings and history."""
         self._run_luna_managed_install(update=True)
 
     def _run_luna_managed_install(self, *, update: bool):
@@ -1734,6 +1752,7 @@ class VNPatchManagerApp(
                     self.lbl_status.configure(
                         text=label, text_color=COLOR_STATUS_PATCHED if saved else COLOR_STATUS_RED
                     )
+                    _show_luna_notes(self, info.get("notes"))
 
                 self.run_on_main_thread(_done)
             except Exception as exc:
@@ -1797,7 +1816,7 @@ class VNPatchManagerApp(
                     except Exception as exc:
                         logger.error("Clearing LunaTranslator launch options failed: %s", exc, exc_info=True)
                         cleared = {"success": False, "changed": 0, "errors": [str(exc)]}
-                remove_luna(
+                removed = remove_luna(
                     config=scratch,
                     wipe_userconfig=wipe_userconfig,
                 )
@@ -1838,6 +1857,7 @@ class VNPatchManagerApp(
                             text="LunaTranslator removed." + CONFIG_NOT_SAVED_NOTE,
                             text_color=COLOR_STATUS_RED,
                         )
+                    _show_luna_notes(self, removed.get("notes"))
                     if hasattr(self, "_remount_game_page"):
                         self._remount_game_page()
                     finish_steam_change(self)

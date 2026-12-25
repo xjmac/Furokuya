@@ -1,80 +1,171 @@
 #!/bin/bash
+# Runs VNPM from this source folder, in a Python environment of its own (.venv).
+#
+# The environment is built from the pinned package list. It is built again when
+# the Python it uses was replaced, when the list changed or when a package is
+# missing: beside the old one, which stays in use until the new one works.
+# Extra arguments go to VNPM, for example: ./start.sh --list
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="$APP_DIR/.venv"
+NEW_VENV="$APP_DIR/.venv.new"
+OLD_VENV="$APP_DIR/.venv.old"
 MAIN_SCRIPT="$APP_DIR/vnpatchmanager.py"
+# The pinned lock is the same list the installed launcher uses.
+LOCK_FILE="$APP_DIR/vnpatchmanager/requirements-lock.txt"
+STAMP_NAME=".vnpm-stamp"
+LIST_NAME=".vnpm-packages"  # in the environment: the list it was built from
 
-echo "Checking environment for VN Patch Manager..."
+say() {
+    echo "$*" >&2  # standard output belongs to VNPM, for example for --list
+}
 
-# Determine base python with Tkinter support
-BASE_PY="python3"
-if [ -x "$APP_DIR/.python/bin/python3" ] && "$APP_DIR/.python/bin/python3" -c "import tkinter" &>/dev/null; then
-    BASE_PY="$APP_DIR/.python/bin/python3"
-elif ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tkinter" &>/dev/null; then
-    echo "ℹ️  System Python lacks Tkinter (standard on SteamOS). Downloading user-space Python runtime..."
-    PY_TAR="$APP_DIR/python_runtime.tar.gz"
-    PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20240415/cpython-3.11.9+20240415-x86_64-unknown-linux-gnu-install_only.tar.gz"
-    PY_SHA256="78b1c16a9fd032997ba92a60f46a64f795cd18ff335659dfdf6096df277b24d5"
+fetch_runtime() {
+    local PY_TAR="$APP_DIR/python_runtime.tar.gz" PY_TMP="$APP_DIR/.python_tmp"
+    local PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20240415/cpython-3.11.9+20240415-x86_64-unknown-linux-gnu-install_only.tar.gz"
+    local PY_SHA256="78b1c16a9fd032997ba92a60f46a64f795cd18ff335659dfdf6096df277b24d5"
     if ! curl -fL -o "$PY_TAR" "$PY_URL"; then
         rm -f "$PY_TAR"
-        echo "ERROR: Failed to download standalone Python runtime."
-        exit 1
+        say "ERROR: Failed to download standalone Python runtime."
+        return 1
     fi
-    if ! echo "${PY_SHA256}  ${PY_TAR}" | sha256sum -c -; then
+    if ! echo "${PY_SHA256}  ${PY_TAR}" | sha256sum -c - >&2; then
         rm -f "$PY_TAR"
-        echo "ERROR: Standalone Python download failed the checksum check."
-        exit 1
+        say "ERROR: Standalone Python download failed the checksum check."
+        return 1
     fi
-    mkdir -p "$APP_DIR/.python_tmp"
-    tar -xzf "$PY_TAR" -C "$APP_DIR/.python_tmp"
-    rm -rf "$APP_DIR/.python"
-    mv "$APP_DIR/.python_tmp/python" "$APP_DIR/.python"
-    rm -rf "$APP_DIR/.python_tmp" "$PY_TAR"
+    rm -rf "$PY_TMP"
+    if ! mkdir -p "$PY_TMP" || ! tar -xzf "$PY_TAR" -C "$PY_TMP" || [ ! -x "$PY_TMP/python/bin/python3" ] \
+        || ! rm -rf "$APP_DIR/.python" || ! mv "$PY_TMP/python" "$APP_DIR/.python"; then
+        rm -rf "$PY_TMP" "$PY_TAR"
+        say "ERROR: The standalone Python runtime could not be unpacked."
+        return 1
+    fi
+    rm -rf "$PY_TMP" "$PY_TAR"
+    say "✓ Provisioned standalone Python runtime"
+}
+
+# A Python with Tkinter: the runtime of this folder, the system's, or a download.
+pick_base_python() {
     BASE_PY="$APP_DIR/.python/bin/python3"
-    echo "✓ Provisioned standalone Python runtime"
-fi
+    [ -x "$BASE_PY" ] && "$BASE_PY" -I -c "import tkinter" &>/dev/null && return 0
+    BASE_PY="python3"
+    command -v python3 >/dev/null 2>&1 && python3 -I -c "import tkinter" &>/dev/null && return 0
+    say "ℹ️  System Python lacks Tkinter (standard on SteamOS). Downloading user-space Python runtime..."
+    BASE_PY="$APP_DIR/.python/bin/python3"
+    fetch_runtime
+}
 
-# Create virtual environment if missing
-if [ ! -d "$VENV_DIR" ] || [ ! -x "$VENV_DIR/bin/python" ]; then
-    echo "Creating Python virtual environment..."
-    "$BASE_PY" -m venv "$VENV_DIR"
-    if [ $? -ne 0 ]; then
-        echo "ERROR: Failed to create virtual environment."
-        exit 1
-    fi
-fi
+works() {
+    [ -x "$1/bin/python" ] && "$1/bin/python" -I -c "import tkinter, customtkinter, vdf, smbprotocol, PIL, requests" &>/dev/null
+}
 
-# Verify dependencies in venv; install/repair if missing
-if ! "$VENV_DIR/bin/python" -c "import customtkinter, vdf, smbprotocol, PIL, requests" &>/dev/null; then
-    echo "Installing/updating required dependencies (this will only happen once)..."
-    "$VENV_DIR/bin/pip" install --upgrade pip
-    # The pinned lock is the same list the installed launcher uses.
-    LOCK_FILE="$APP_DIR/vnpatchmanager/requirements-lock.txt"
-    if [ ! -f "$LOCK_FILE" ]; then
-        LOCK_FILE="$APP_DIR/requirements.txt"
+# The real Python behind an environment, and the package list it was built from.
+stamp_text() {
+    local base sum
+    base="$(readlink -f "$1/bin/python")" && [ -x "$base" ] || return 1
+    sum="$(sha256sum "$LOCK_FILE")" || return 1
+    printf 'base=%s\nlock=%s\n' "$base" "${sum%% *}"
+}
+
+is_current() {
+    [ -f "$1/$STAMP_NAME" ] && [ "$(cat "$1/$STAMP_NAME")" = "$(stamp_text "$1")" ]
+}
+
+# True when every package of the list is there in its version. Needs no internet.
+has_all_packages() {
+    "$1/bin/python" -m pip install --disable-pip-version-check --no-index --no-deps --dry-run -r "$LOCK_FILE" &>/dev/null
+}
+
+# Packages somebody added, such as pytest or VNPM itself with "pip install -e .".
+extra_packages() {
+    "$1/bin/python" -m pip list --disable-pip-version-check --format=freeze 2>/dev/null | sed 's/[ =@].*//; s/_/-/g' \
+        | grep -vixF -e pip -e setuptools -e wheel \
+            -f <(cat "$LOCK_FILE" "$1/$LIST_NAME" 2>/dev/null | sed -n 's/^\([A-Za-z0-9._-]*\)==.*/\1/p') | tr '\n' ' '
+}
+
+make_environment() {
+    rm -rf "$NEW_VENV"
+    pick_base_python || return 1
+    say "Creating Python virtual environment..."
+    if ! "$BASE_PY" -m venv "$NEW_VENV" >&2 || ! "$NEW_VENV/bin/python" -m pip --version &>/dev/null; then
+        say "ERROR: Failed to create a virtual environment with pip (some systems have it in a package such as python3-venv)."
+        return 1
     fi
-    if [ -f "$LOCK_FILE" ]; then
-        "$VENV_DIR/bin/pip" install -r "$LOCK_FILE"
-        if [ $? -ne 0 ]; then
-            echo "ERROR: Failed to install dependencies. Please check your internet connection."
-            exit 1
+    say "Installing/updating required dependencies (only when they changed)..."
+    if ! "$NEW_VENV/bin/python" -m pip --disable-pip-version-check install -r "$LOCK_FILE" >&2; then
+        say "ERROR: Failed to install dependencies. Please check your internet connection."
+        return 1
+    fi
+    if ! works "$NEW_VENV"; then
+        say "ERROR: The new virtual environment does not work."
+        return 1
+    fi
+    # The commands in bin/ name the folder they were made in.
+    "$BASE_PY" -I - "$NEW_VENV" "$VENV_DIR" << 'MOVE' || return 1
+import sys
+from pathlib import Path
+new, final = (Path(name) for name in sys.argv[1:])
+for path in [new / "pyvenv.cfg", *(new / "bin").iterdir()]:
+    if path.is_file() and not path.is_symlink():
+        data = path.read_bytes()
+        if bytes(new) in data and b"\0" not in data:
+            path.write_bytes(data.replace(bytes(new), bytes(final)))
+MOVE
+    cat "$LOCK_FILE" > "$NEW_VENV/$LIST_NAME" && stamp_text "$NEW_VENV" > "$NEW_VENV/$STAMP_NAME"
+}
+
+use_new_environment() {
+    rm -rf "$OLD_VENV"
+    if [ -e "$VENV_DIR" ] || [ -L "$VENV_DIR" ]; then
+        mv -T "$VENV_DIR" "$OLD_VENV" || return 1
+    fi
+    if ! mv -T "$NEW_VENV" "$VENV_DIR"; then
+        [ -e "$OLD_VENV" ] && mv -T "$OLD_VENV" "$VENV_DIR"
+        return 1
+    fi
+}
+
+ready_environment() {
+    local extra=""
+    # A start that was interrupted between the two renames.
+    if [ ! -e "$VENV_DIR" ]; then
+        if is_current "$NEW_VENV"; then
+            mv -T "$NEW_VENV" "$VENV_DIR"
+        elif [ -e "$OLD_VENV" ]; then
+            mv -T "$OLD_VENV" "$VENV_DIR"
         fi
-    else
-        "$VENV_DIR/bin/pip" install customtkinter vdf smbprotocol pillow requests
     fi
-    echo "Dependencies successfully installed!"
-fi
+    if works "$VENV_DIR"; then
+        is_current "$VENV_DIR" && return 0
+        if has_all_packages "$VENV_DIR"; then
+            stamp_text "$VENV_DIR" > "$VENV_DIR/$STAMP_NAME"  # nothing to change
+            return 0
+        fi
+        extra="$(extra_packages "$VENV_DIR")"
+    fi
+    if make_environment && use_new_environment; then
+        if [ -n "${extra// /}" ]; then
+            say "ℹ️  The old .venv had more packages than VNPM needs, and the new one does not: ${extra}"
+            say "   Install them again if you need them. The old one is kept in $OLD_VENV until the next change."
+        else
+            rm -rf "$OLD_VENV"
+        fi
+        return 0
+    fi
+    rm -rf "$NEW_VENV"
+    if works "$VENV_DIR"; then
+        say "⚠️  The environment could not be updated. Starting with the one that is there."
+        return 0
+    fi
+    return 1
+}
 
-if [ ! -f "$MAIN_SCRIPT" ]; then
-    echo "ERROR: Could not find '$MAIN_SCRIPT'"
+if [ ! -f "$MAIN_SCRIPT" ] || [ ! -f "$LOCK_FILE" ]; then
+    say "ERROR: '$MAIN_SCRIPT' or '$LOCK_FILE' is missing."
     exit 1
 fi
+ready_environment || exit 1
 
-echo "Launching application..."
-"$VENV_DIR/bin/python" "$MAIN_SCRIPT" "$@"
-EXIT_CODE=$?
-
-if [ $EXIT_CODE -ne 0 ]; then
-    echo "ERROR: Application exited with code $EXIT_CODE."
-    exit $EXIT_CODE
-fi
+# In place of this script, so that stopping it stops VNPM.
+exec "$VENV_DIR/bin/python" "$MAIN_SCRIPT" "$@"

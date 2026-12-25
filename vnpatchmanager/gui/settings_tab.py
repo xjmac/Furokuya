@@ -539,7 +539,10 @@ class SettingsTabMixin(MixinHost):
             dialogs.choose(
                 self,
                 "Delete LunaTranslator settings?",
-                "Keep its userconfig folder for a later reinstall, or delete it too. Deleting cannot be undone.",
+                "Keep LunaTranslator's settings and history for a later reinstall, or delete them too. "
+                "They are its userconfig and cache folders: its settings, the translation history, downloaded "
+                "models and dictionaries, and logins.\n\n"
+                "\"Delete settings\" also deletes the translation history. Deleting cannot be undone.",
                 [("Keep settings", "keep"), ("Delete settings", "delete"), ("Cancel", None)],
                 _settings_answer,
                 danger_values=("delete",),

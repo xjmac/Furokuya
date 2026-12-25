@@ -6,6 +6,14 @@ set -e
 # ==============================================================================
 #  Installs completely into user-space (~/.local/share/vnpm)
 #  100% persistent across SteamOS system updates (No sudo or read-only bypass required)
+#
+#  Order: everything that can fail (downloads, copies, the Python environment)
+#  happens beside the installed version. Then the daemon is stopped, and the new
+#  version is put in place by renames, which the launcher finishes at the next start
+#  when this is interrupted. Nothing is changed while a VNPM window is open.
+#
+#  Functions called as "if ! f" run without "set -e", so each step in them checks
+#  its own result.
 # ==============================================================================
 
 # Everything runs from one function called on the last line, so a download that
@@ -17,6 +25,14 @@ INSTALL_DIR="${HOME}/.local/share/vnpm"
 BIN_DIR="${HOME}/.local/bin"
 APPS_DIR="${HOME}/.local/share/applications"
 DESKTOP_DIR="${HOME}/Desktop"
+LAUNCHER="${INSTALL_DIR}/bin/vnpm"
+STAGE=""          # the new version, beside the installed one
+COMMITTED=false   # the launcher puts STAGE in place from now on
+TMP_DIR=""
+SOURCE_COMMIT=""  # of a download
+DAEMON_WAS=""     # "unit" or "hand" while the daemon is stopped for the swap
+HAND_STARTED_DAEMON=false
+PROBLEMS=()       # what failed after the new version was in place
 
 # 7-Zip 26.04 standalone console build. `l -ba -slt` lists members and
 # `x -y -oDIR` extracts. The archive's 7zz is installed under the name 7z.
@@ -47,6 +63,10 @@ fetch_checked() {
 # --- end fetch_checked ---
 
 # --- fetch_source_tree ---
+# Downloads the newest commit on main, not a release. The check below shows that the
+# archive is of the commit GitHub named, so it finds a mixed-up or cut-off download.
+# It is no proof of who wrote it: that rests on GitHub and HTTPS alone. The Python
+# runtime and 7-Zip are compared with a SHA-256 that is part of this script.
 fetch_source_tree() {
     local dest_dir="$1"
     local api="https://api.github.com/repos/xjmac/Visual-Novel-Patch-Manager/commits/main"
@@ -54,7 +74,7 @@ fetch_source_tree() {
     if ! sha=$(curl -fsSL \
         -H "Accept: application/vnd.github+json" \
         -H "User-Agent: vnpm-install" \
-        "${api}" | "${BASE_PY}" -c 'import json,sys; print(json.load(sys.stdin)["sha"])'); then
+        "${api}" | "${BASE_PY}" -I -c 'import json,sys; print(json.load(sys.stdin)["sha"])'); then
         echo "❌ Error: Could not resolve the VNPM source commit."
         return 1
     fi
@@ -69,7 +89,7 @@ fetch_source_tree() {
         return 1
     fi
     # --- verify_source_archive ---
-    if ! "${BASE_PY}" - "${tar_file}" "${sha}" << 'VERIFY_SOURCE'
+    if ! "${BASE_PY}" -I - "${tar_file}" "${sha}" << 'VERIFY_SOURCE'
 import sys
 import tarfile
 path, sha = sys.argv[1], sys.argv[2]
@@ -89,8 +109,12 @@ VERIFY_SOURCE
         return 1
     fi
     # --- end verify_source_archive ---
-    tar -xzf "${tar_file}" -C "${dest_dir}"
+    if ! tar -xzf "${tar_file}" -C "${dest_dir}"; then
+        echo "❌ Error: The VNPM source could not be unpacked."
+        return 1
+    fi
     rm -f "${tar_file}"
+    SOURCE_COMMIT="${sha}"
 }
 # --- end fetch_source_tree ---
 
@@ -104,48 +128,337 @@ is_steamos() {
 }
 # --- end is_steamos ---
 
+# Everything below writes to STAGE only.
 copy_innoextract() {
     local src="$1"
     if [ ! -f "${src}/innoextract" ] || [ ! -f "${src}/LICENSE" ] || [ ! -f "${src}/version" ]; then
         echo "❌ Error: innoextract is not included in this VNPM source (${src})."
         return 1
     fi
-    cp "${src}/innoextract" "${INSTALL_DIR}/bin/innoextract"
-    cp "${src}/LICENSE" "${INSTALL_DIR}/bin/innoextract.LICENSE"
-    cp "${src}/version" "${INSTALL_DIR}/bin/innoextract.version"
+    cp "${src}/innoextract" "${STAGE}/bin/innoextract" || return 1
+    cp "${src}/LICENSE" "${STAGE}/bin/innoextract.LICENSE" || return 1
+    cp "${src}/version" "${STAGE}/bin/innoextract.version" || return 1
     if [ -d "${src}/license" ]; then
-        mkdir -p "${INSTALL_DIR}/bin/innoextract-licenses"
-        cp -a "${src}/license/." "${INSTALL_DIR}/bin/innoextract-licenses/"
+        cp -r "${src}/license" "${STAGE}/bin/innoextract-licenses" || return 1
     fi
-    chmod 755 "${INSTALL_DIR}/bin/innoextract"
+    chmod 755 "${STAGE}/bin/innoextract" || return 1
+}
+
+copy_source() {
+    local src="$1" item
+    for item in vnpatchmanager assets scripts; do
+        if [ ! -d "${src}/${item}" ]; then
+            echo "❌ Error: ${item} is not included in this VNPM source (${src})."
+            return 1
+        fi
+        cp -r "${src}/${item}" "${STAGE}/" || return 1
+    done
+    for item in vnpatchmanager.py vndb_steam_database.json; do
+        if [ -f "${src}/${item}" ]; then
+            cp "${src}/${item}" "${STAGE}/" || return 1
+        fi
+    done
+    # An installed copy has no git history to work its version out from.
+    "${BASE_PY}" -I "${STAGE}/vnpatchmanager/version.py" "${src}" "${STAGE}/vnpatchmanager/build_info.json" "${SOURCE_COMMIT}" || return 1
+    find "${STAGE}" -type d -name __pycache__ -prune -exec rm -rf {} + || return 1
+    copy_innoextract "${src}/tools/innoextract"
+}
+
+# --- install_7zip ---
+seven_zip_works() {
+    "$1" i >/dev/null 2>&1
 }
 
 install_7zip() {
-    local tmp sha_file
-    tmp=$(mktemp -d)
-    sha_file="${tmp}/7z.tar.xz"
-    if ! curl -fL -o "${sha_file}" "${SEVEN_ZIP_URL}"; then
-        echo "❌ Error: Failed to download 7-Zip ${SEVEN_ZIP_VERSION}."
+    local tmp="${STAGE}/7z.download" archive
+    archive="${tmp}/7z.tar.xz"
+    mkdir -p "${tmp}" || return 1
+    if ! fetch_checked "${SEVEN_ZIP_URL}" "${archive}" "${SEVEN_ZIP_SHA256}"; then
         rm -rf "${tmp}"
         return 1
     fi
-    if ! echo "${SEVEN_ZIP_SHA256}  ${sha_file}" | sha256sum -c -; then
-        echo "❌ Error: 7-Zip download failed the checksum check."
-        rm -rf "${tmp}"
-        return 1
-    fi
-    tar -xJf "${sha_file}" -C "${tmp}"
-    if [ ! -f "${tmp}/7zz" ] || [ ! -f "${tmp}/License.txt" ]; then
+    if ! tar -xJf "${archive}" -C "${tmp}" || [ ! -f "${tmp}/7zz" ] || [ ! -f "${tmp}/License.txt" ]; then
         echo "❌ Error: 7-Zip archive did not contain 7zz and License.txt."
         rm -rf "${tmp}"
         return 1
     fi
-    cp "${tmp}/7zz" "${INSTALL_DIR}/bin/7z"
-    cp "${tmp}/License.txt" "${INSTALL_DIR}/bin/7z.LICENSE"
-    printf '%s\n' "${SEVEN_ZIP_VERSION}" > "${INSTALL_DIR}/bin/7z.version"
-    chmod 755 "${INSTALL_DIR}/bin/7z"
+    chmod 755 "${tmp}/7zz" || return 1
+    if ! seven_zip_works "${tmp}/7zz"; then
+        echo "❌ Error: The downloaded 7-Zip does not run on this computer."
+        rm -rf "${tmp}"
+        return 1
+    fi
+    mv "${tmp}/7zz" "${STAGE}/bin/7z" || return 1
+    mv "${tmp}/License.txt" "${STAGE}/bin/7z.LICENSE" || return 1
+    printf '%s\n' "${SEVEN_ZIP_VERSION}" > "${STAGE}/bin/7z.version" || return 1
     rm -rf "${tmp}"
 }
+
+# Downloads 7-Zip only when the installed one is another version or does not run.
+provide_7zip() {
+    local current="${INSTALL_DIR}/bin/7z" other
+    if [ "$(cat "${current}.version" 2>/dev/null)" = "${SEVEN_ZIP_VERSION}" ] && seven_zip_works "${current}"; then
+        echo "✓ 7-Zip ${SEVEN_ZIP_VERSION} is installed already"
+        return 0
+    fi
+    echo "📦 Downloading 7-Zip ${SEVEN_ZIP_VERSION}..."
+    install_7zip && return 0
+    for other in "${current}" "$(command -v 7z)"; do
+        if [ -n "${other}" ] && seven_zip_works "${other}"; then
+            echo "⚠️  7-Zip ${SEVEN_ZIP_VERSION} could not be downloaded. VNPM goes on using ${other}."
+            return 0
+        fi
+    done
+    return 1
+}
+# --- end install_7zip ---
+
+# --- own_processes ---
+# Sets OWN_PIDS to this user's processes that run the VNPM in the folder $2: its
+# daemons when $1 is "daemon", and everything else (a window) when it is "window".
+# The launcher becomes <folder>/venv/bin/python3 -m vnpatchmanager; before that it
+# is bash with the launcher as its argument. Versions of VNPM since the first one
+# with this launcher look like that. VNPM_PROC_DIR is a test hook for a fake /proc.
+own_processes() {
+    local kind="$1" install="$2" real dir arg is
+    local -a args
+    real="$(readlink -f "${install}")"
+    OWN_PIDS=()
+    for dir in "${VNPM_PROC_DIR:-/proc}"/[0-9]*; do
+        [ -r "${dir}/cmdline" ] && [ -O "${dir}" ] && [ "${dir##*/}" != "$$" ] || continue
+        args=()
+        { mapfile -d '' -t args < "${dir}/cmdline"; } 2>/dev/null || continue
+        case "${args[0]:-}" in
+            "${install}/venv/bin/python3"|"${real}/venv/bin/python3")
+                [ "${args[1]:-} ${args[2]:-}" = "-m vnpatchmanager" ] || continue
+                args=("${args[@]:3}")
+                ;;
+            bash|*/bash)
+                [ -n "${args[1]:-}" ] && [ "${args[1]}" -ef "${install}/bin/vnpm" ] || continue
+                args=("${args[@]:2}")
+                ;;
+            *) continue ;;
+        esac
+        is=window
+        for arg in "${args[@]}"; do
+            case "${arg}" in
+                --da*|--se*) is=daemon ;;
+            esac
+        done
+        [ "${is}" = "${kind}" ] && OWN_PIDS+=("${dir##*/}")
+    done
+    return 0
+}
+
+# Returns 1 while VNPM is open and the user gives up, or there is nobody to ask.
+wait_for_vnpm_to_close() {
+    local install="$1" answer
+    while :; do
+        own_processes window "${install}"
+        [ "${#OWN_PIDS[@]}" -gt 0 ] || return 0
+        echo "⚠️  VNPM is open (process ${OWN_PIDS[*]}). Close it first, also when it is open in Game Mode."
+        echo "    A patch or restore that runs in it is finished before it closes."
+        [ -t 0 ] || return 1
+        echo ""
+        answer=""
+        read -r -p "Press Enter to check again, or type q to stop: " answer || return 1
+        case "${answer}" in
+            [qQ]*) return 1 ;;
+        esac
+    done
+}
+
+# Ends the daemons of this install that no user unit manages, and waits for them:
+# a running patch job is finished first. Sets HAND_STARTED_DAEMON when there was one.
+stop_own_daemons() {
+    local install="$1" pid asked=" "
+    while :; do
+        own_processes daemon "${install}"
+        [ "${#OWN_PIDS[@]}" -gt 0 ] || return 0
+        for pid in "${OWN_PIDS[@]}"; do
+            case "${asked}" in
+                *" ${pid} "*) continue ;;
+            esac
+            HAND_STARTED_DAEMON=true
+            asked="${asked}${pid} "
+            echo "Stopping the VNPM daemon that was started by hand (process ${pid}; waits for a running patch job to finish)..."
+            kill -TERM "${pid}" 2>/dev/null || true
+        done
+        sleep 0.5
+    done
+}
+# --- end own_processes ---
+
+# --- vnpm_user_service ---
+# The Quick Access plugin talks to `vnpm --daemon` over its socket. A systemd
+# *user* unit starts it with the session as the desktop user (the daemon
+# refuses to run as root) and restarts it after a crash. On stop or SIGTERM the
+# daemon first lets the running job finish, so TimeoutStopSec must cover the
+# longest job limit (4 hours for apply_patch, restore_backup and
+# restore_via_steam) plus the 30 second stop grace; it is 4 h 1.5 min here.
+# KillMode=mixed sends SIGTERM to the daemon only, never to a patch installer
+# it is waiting for.
+VNPM_SERVICE_NAME="vnpm.service"
+vnpm_service_unit_path() {
+    printf '%s/systemd/user/%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}" "${VNPM_SERVICE_NAME}"
+}
+
+# Stop a VNPM daemon that was started by hand (not by the user unit) so that
+# only the unit-managed daemon is left running. Only this user's own processes
+# whose command line is the VNPM launcher (or `-m vnpatchmanager`) with
+# --daemon are signalled, and never one that lives in the vnpm.service cgroup.
+# One with another HOME has a socket of its own and stays. SIGTERM only: the
+# daemon lets a running job finish. VNPM_PROC_DIR is a test hook for a fake /proc.
+stop_hand_started_daemon() {
+    local launcher="$1" proc="${VNPM_PROC_DIR:-/proc}" dir pid i arg matched has_daemon home
+    local -a args
+    local -a stopped=()
+    for dir in "${proc}"/[0-9]*; do
+        [ -r "${dir}/cmdline" ] && [ -O "${dir}" ] || continue
+        pid="${dir##*/}"
+        [ "${pid}" = "$$" ] && continue
+        args=()
+        mapfile -d '' -t args < "${dir}/cmdline" 2>/dev/null || continue
+        matched=0
+        has_daemon=0
+        for i in "${!args[@]}"; do
+            arg="${args[$i]}"
+            [ "${arg}" = "--daemon" ] && has_daemon=1
+            if [ "${i}" -le 2 ] && { [ "${arg}" = "${launcher}" ] || [ "${arg##*/}" = "vnpm" ] \
+                || [ "${arg}" = "vnpatchmanager" ]; }; then
+                matched=1
+            fi
+        done
+        [ "${matched}" = 1 ] && [ "${has_daemon}" = 1 ] || continue
+        if [ -r "${dir}/cgroup" ] && [[ "$(< "${dir}/cgroup")" == *"${VNPM_SERVICE_NAME}"* ]]; then
+            continue
+        fi
+        home="${HOME}"
+        while IFS= read -r -d '' arg; do
+            case "${arg}" in
+                HOME=*) home="${arg#HOME=}" ;;
+            esac
+        done 2>/dev/null < "${dir}/environ"
+        [ "${home}" = "${HOME}" ] || continue
+        if kill -TERM "${pid}" 2>/dev/null; then
+            stopped+=("${pid}")
+        fi
+    done
+    [ "${#stopped[@]}" -gt 0 ] || return 0
+    echo "• Stopped a VNPM daemon that was started by hand (pid ${stopped[*]}); the user service takes over."
+    for pid in "${stopped[@]}"; do
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            kill -0 "${pid}" 2>/dev/null || break
+            sleep 0.25
+        done
+        if kill -0 "${pid}" 2>/dev/null; then
+            echo "  (pid ${pid} is still finishing a running job and will exit when it is done)"
+        fi
+    done
+    return 0
+}
+
+# The program for ExecStart=, in double quotes: \ and " are special there, and %.
+# systemd refuses a program whose path has quotes, \, or * ? [ in it. As an argument
+# of env such a path is fine; a $ has to be doubled there.
+unit_command() {
+    local path="$1" env=""
+    case "${path}" in
+        *[\"\'\\*?[]*)
+            env="/usr/bin/env "
+            path="${path//\$/\$\$}"
+            ;;
+    esac
+    path="${path//\\/\\\\}"
+    path="${path//\"/\\\"}"
+    printf '%s"%s"' "${env}" "${path//%/%%}"
+}
+
+install_vnpm_service() {
+    local launcher="$1" unit
+    unit="$(vnpm_service_unit_path)"
+    if ! mkdir -p "$(dirname "${unit}")"; then
+        echo "⚠️  Could not create $(dirname "${unit}"); start the daemon by hand with: ${launcher} --daemon"
+        return 0
+    fi
+    if ! cat > "${unit}" << UNIT
+[Unit]
+Description=VN Patch Manager daemon (backend of the Steam Deck Quick Access plugin)
+
+[Service]
+Type=simple
+Environment=VNPM_SERVICE=1
+ExecStart=$(unit_command "${launcher}") --daemon
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=14490
+
+[Install]
+WantedBy=default.target
+UNIT
+    then
+        echo "⚠️  Could not write ${unit}; start the daemon by hand with: ${launcher} --daemon"
+        return 0
+    fi
+    if ! command -v systemctl >/dev/null 2>&1; then
+        echo "⚠️  systemctl not found; start the daemon by hand with: ${launcher} --daemon"
+        return 0
+    fi
+    stop_hand_started_daemon "${launcher}"
+    # --no-block: a reinstall does not wait for a running job of the old daemon.
+    if systemctl --user daemon-reload \
+        && systemctl --user enable "${VNPM_SERVICE_NAME}" \
+        && systemctl --user --no-block restart "${VNPM_SERVICE_NAME}"; then
+        DAEMON_WAS=""  # running again
+        echo "✓ VNPM daemon installed as the user service ${VNPM_SERVICE_NAME}"
+    else
+        echo "⚠️  The user service could not be enabled now. Enable it later with:"
+        echo "    systemctl --user enable --now ${VNPM_SERVICE_NAME}"
+    fi
+    return 0
+}
+# --- end vnpm_user_service ---
+
+# --- daemon_pause ---
+# The daemon would load new modules beside old ones. It lets a running job finish
+# before it stops, which can take as long as the job.
+pause_daemon() {
+    if [ -f "$(vnpm_service_unit_path)" ] && command -v systemctl >/dev/null 2>&1; then
+        case "$(systemctl --user is-active "${VNPM_SERVICE_NAME}" 2>/dev/null)" in
+            active|activating|reloading|deactivating)
+                DAEMON_WAS=unit
+                echo "Stopping the VNPM daemon (waits for a running patch job to finish)..."
+                ;;
+        esac
+        systemctl --user stop "${VNPM_SERVICE_NAME}" >/dev/null 2>&1 || true
+    fi
+    stop_own_daemons "${INSTALL_DIR}"
+    if [ "${HAND_STARTED_DAEMON}" = true ] && [ -z "${DAEMON_WAS}" ]; then
+        DAEMON_WAS=hand
+    fi
+}
+
+# After a failure, and after an installation without a working user unit.
+resume_daemon() {
+    local was="${DAEMON_WAS}"
+    DAEMON_WAS=""
+    [ -n "${was}" ] || return 0
+    echo "Starting the VNPM daemon again."
+    if [ "${was}" = unit ]; then
+        systemctl --user --no-block start "${VNPM_SERVICE_NAME}" >/dev/null 2>&1 \
+            || echo "⚠️  That did not work. Start it with: systemctl --user start ${VNPM_SERVICE_NAME}"
+    elif [ -x "${LAUNCHER}" ]; then
+        setsid "${LAUNCHER}" --daemon < /dev/null > /dev/null 2>&1 8>&- &
+    fi
+}
+
+finish_or_undo() {
+    [ -z "${STAGE}" ] || [ "${COMMITTED}" = true ] || rm -rf "${STAGE}"
+    [ -z "${TMP_DIR}" ] || rm -rf "${TMP_DIR}"
+    resume_daemon
+}
+# --- end daemon_pause ---
 
 echo ""
 echo "========================================================"
@@ -153,6 +466,24 @@ echo "  🎮 Visual Novel Patch Manager (VNPM) Installer"
 echo "========================================================"
 echo "  Target: ${INSTALL_DIR}"
 echo ""
+
+# 0. Nothing is changed while a window is open: it would go on with old and new
+#    modules side by side.
+if ! wait_for_vnpm_to_close "${INSTALL_DIR}"; then
+    echo ""
+    echo "Nothing was changed."
+    exit 1
+fi
+
+mkdir -p "${INSTALL_DIR}"
+if command -v flock >/dev/null 2>&1; then
+    exec 8>> "${INSTALL_DIR}/.vnpm-install.lock"
+    if ! flock -n 8; then
+        echo "❌ Another VNPM installation is running. Nothing was changed."
+        exit 1
+    fi
+fi
+trap finish_or_undo EXIT  # also when it is interrupted
 
 # 1. Check Python and Tkinter availability. On SteamOS the bundled runtime is
 #    always used, even when the system python3 has Tkinter.
@@ -166,7 +497,6 @@ elif ! is_steamos && command -v python3 >/dev/null 2>&1 && python3 -c "import tk
     echo "✓ Found System Python ${PYTHON_VERSION} with Tkinter"
 else
     echo "ℹ️  Using a user-space Python runtime (always on SteamOS). Downloading it..."
-    mkdir -p "${INSTALL_DIR}"
     PY_TAR="${INSTALL_DIR}/python_runtime.tar.gz"
     if ! fetch_checked "${PY_URL}" "${PY_TAR}" "${PY_SHA256}"; then
         echo "❌ Error: Failed to download standalone Python runtime. Please check your internet connection."
@@ -189,58 +519,49 @@ else
 fi
 
 # 2. Create Directory Structure
+#    What an interrupted installation left goes, except a new version the launcher
+#    is still to finish: this installation replaces that one below.
+UNFINISHED="$(cat "${INSTALL_DIR}/.vnpm-update" 2>/dev/null || true)"
+for leftover in "${INSTALL_DIR}"/.vnpm-stage.*; do
+    [ -d "${leftover}" ] && [ "${leftover##*/}" != "${UNFINISHED}" ] || continue
+    rm -rf "${leftover}"
+done
 mkdir -p "${INSTALL_DIR}/bin" "${BIN_DIR}" "${APPS_DIR}"
+STAGE="$(mktemp -d "${INSTALL_DIR}/.vnpm-stage.XXXXXX")"
+mkdir "${STAGE}/bin"
 
-# 3. The virtual environment is built by the launcher (step 5) from the
-#    pinned vnpatchmanager/requirements-lock.txt, so install and repair share
-#    one code path.
-
-# 4. Populate App Files
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
-if [ -d "${SCRIPT_DIR}/vnpatchmanager" ] && [ -d "${SCRIPT_DIR}/assets" ]; then
+# 3. Find the source: the folder of this script, or a download. Read from a pipe
+#    ("curl ... | bash") it has no folder, and what lies in the current one is not VNPM's.
+SCRIPT_DIR=""
+if [ -n "${VNPM_INSTALLER}" ] && [ -f "${VNPM_INSTALLER}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${VNPM_INSTALLER}")" && pwd)"
+fi
+if [ -n "${SCRIPT_DIR}" ] && [ -d "${SCRIPT_DIR}/vnpatchmanager" ] && [ -d "${SCRIPT_DIR}/assets" ]; then
     echo "📂 Installing from local source..."
-    cp -r "${SCRIPT_DIR}/vnpatchmanager" "${INSTALL_DIR}/"
-    cp -r "${SCRIPT_DIR}/assets" "${INSTALL_DIR}/"
-    [ -f "${SCRIPT_DIR}/vnpatchmanager.py" ] && cp "${SCRIPT_DIR}/vnpatchmanager.py" "${INSTALL_DIR}/"
-    [ -f "${SCRIPT_DIR}/vndb_steam_database.json" ] && cp "${SCRIPT_DIR}/vndb_steam_database.json" "${INSTALL_DIR}/"
-    mkdir -p "${INSTALL_DIR}/scripts"
-    if [ -d "${SCRIPT_DIR}/scripts" ]; then
-        cp -r "${SCRIPT_DIR}/scripts/"* "${INSTALL_DIR}/scripts/"
-    fi
-    if ! copy_innoextract "${SCRIPT_DIR}/tools/innoextract"; then
-        exit 1
-    fi
+    SOURCE="${SCRIPT_DIR}"
 else
-    echo "🌐 Downloading latest VNPM release from GitHub..."
-    TMP_DIR=$(mktemp -d)
+    echo "🌐 Downloading the latest VNPM source (the newest commit on main) from GitHub..."
+    TMP_DIR="$(mktemp -d)"
     if ! fetch_source_tree "${TMP_DIR}"; then
-        rm -rf "${TMP_DIR}"
         exit 1
     fi
-    SRC_EXTRACT=$(find "${TMP_DIR}" -maxdepth 1 -type d -name "Visual-Novel-Patch-Manager*" | head -n 1)
-    if [ -z "${SRC_EXTRACT}" ]; then
-        echo "❌ Error: Failed to download and extract VNPM archive."
-        rm -rf "${TMP_DIR}"
-        exit 1
-    fi
-    cp -r "${SRC_EXTRACT}/vnpatchmanager" "${INSTALL_DIR}/"
-    cp -r "${SRC_EXTRACT}/assets" "${INSTALL_DIR}/"
-    [ -f "${SRC_EXTRACT}/vnpatchmanager.py" ] && cp "${SRC_EXTRACT}/vnpatchmanager.py" "${INSTALL_DIR}/"
-    [ -f "${SRC_EXTRACT}/vndb_steam_database.json" ] && cp "${SRC_EXTRACT}/vndb_steam_database.json" "${INSTALL_DIR}/"
-    mkdir -p "${INSTALL_DIR}/scripts"
-    if [ -d "${SRC_EXTRACT}/scripts" ]; then
-        cp -r "${SRC_EXTRACT}/scripts/"* "${INSTALL_DIR}/scripts/"
-    fi
-    if ! copy_innoextract "${SRC_EXTRACT}/tools/innoextract"; then
-        rm -rf "${TMP_DIR}"
-        exit 1
-    fi
-    rm -rf "${TMP_DIR}"
+    SOURCE="${TMP_DIR}/Visual-Novel-Patch-Manager-${SOURCE_COMMIT}"
+fi
+
+# 4. Make the new version complete, beside the installed one
+if ! copy_source "${SOURCE}"; then
+    echo "❌ Error: VNPM's files could not be copied. Nothing was changed."
+    exit 1
+fi
+if ! provide_7zip; then
+    echo "❌ Error: VNPM needs 7-Zip and could not get it. Nothing was changed."
+    exit 1
 fi
 
 # 5. Create Executable Launch Wrapper
-LAUNCHER="${INSTALL_DIR}/bin/vnpm"
-cat > "${LAUNCHER}" << EOF
+write_launcher() {
+local LAUNCHER="$1"
+cat > "${LAUNCHER}" << EOF || return 1
 #!/usr/bin/env bash
 PY_URL="${PY_URL}"
 PY_SHA256="${PY_SHA256}"
@@ -250,23 +571,51 @@ cat >> "${LAUNCHER}" << 'EOF'
 # Resolve the ~/.local/bin/vnpm symlink so SCRIPT_DIR is the install folder.
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)"
 export PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+# "python -m" and "python -c" import from the current folder first, so a file
+# there named like one of VNPM's modules would be run. Python starts in the
+# install folder, and VNPM goes back to the user's folder before it does anything.
+export VNPM_START_DIR="${PWD}"
 cd "${SCRIPT_DIR}" || exit 1
+
+# `vnpm --vnpm-prepare` (used by install.sh) runs from the folder beside the
+# installed files that holds the new version. It builds the environment for that
+# one next to the current environment, which stays as it is.
+LOCK_FILE="${SCRIPT_DIR}/vnpatchmanager/requirements-lock.txt"
+PREPARE=0
+if [ "${1:-}" = "--vnpm-prepare" ]; then
+    PREPARE=1
+    SCRIPT_DIR="${SCRIPT_DIR%/*}"
+fi
 
 LOG_FILE="${SCRIPT_DIR}/vnpm.log"
 VENV_DIR="${SCRIPT_DIR}/venv"
 RUNTIME_PY="${SCRIPT_DIR}/python/bin/python3"
-LOCK_FILE="${SCRIPT_DIR}/vnpatchmanager/requirements-lock.txt"
+UPDATE_MARKER="${SCRIPT_DIR}/.vnpm-update"
 NOTICE_SCRIPT="${SCRIPT_DIR}/vnpatchmanager/launch_notice.py"
 STAMP_NAME=".vnpm-stamp"
 REPAIR_ERROR=""
+REPAIR_HINT="Connect to the internet and start VNPM again."
 BASE_PY=""
 
-# `vnpm --vnpm-setup` (used by install.sh) only prepares the environment.
+# `vnpm --vnpm-setup` (used by install.sh) puts a new version in place and
+# prepares the environment, and does not start VNPM.
 SETUP_ONLY=0
-if [ "${1:-}" = "--vnpm-setup" ]; then
+if [ "${1:-}" = "--vnpm-setup" ] || [ "${PREPARE}" = 1 ]; then
     SETUP_ONLY=1
     shift
 fi
+
+# What this start is: the window, the daemon, or a command that prints
+# something. Python takes shortened options too.
+MODE=window
+[ "${SETUP_ONLY}" = 1 ] && MODE=print
+for arg in "$@"; do
+    case "${arg}" in
+        -d|--de*) ;;
+        --da*|--se*) MODE=daemon ;;
+        *) MODE=print; break ;;
+    esac
+done
 
 is_steamos() {
     local release="${VNPM_OS_RELEASE:-/etc/os-release}"
@@ -359,10 +708,32 @@ pick_base_python() {
     BASE_PY="${RUNTIME_PY}"
 }
 
+# Two repairs at once would delete each other's half-built files. The lock is a
+# file held open as descriptor 9: programs started meanwhile share it, so it has
+# to be let go before the app or an error window, which can stay open for hours.
+lock_setup() {
+    command -v flock >/dev/null 2>&1 || return 0
+    { : 9>> "${SCRIPT_DIR}/.vnpm-setup.lock"; } 2>/dev/null || return 0
+    exec 9>> "${SCRIPT_DIR}/.vnpm-setup.lock"
+    flock -n 9 && return 0
+    echo "Another VNPM is preparing the Python environment. Waiting for it to finish..." >&2
+    log_line "Waiting for another VNPM that prepares the Python environment"
+    flock 9
+}
+
+unlock_setup() {
+    exec 9>&-
+}
+
 # Build the new venv next to the old one and swap only once it works, so a
 # failed repair (offline, full disk) never leaves VNPM without a venv.
-build_venv() {
-    local new="${VENV_DIR}.new" old="${VENV_DIR}.old"
+make_venv() {
+    local new="${VENV_DIR}.new"
+    # Made by install.sh right before it put a new version in place. The stamp is
+    # written last, so an unfinished one has none.
+    if venv_is_current "${new}" && venv_imports "${new}"; then
+        return 0
+    fi
     rm -rf "${new}"
     if [ ! -f "${LOCK_FILE}" ]; then
         REPAIR_ERROR="the package list ${LOCK_FILE} is missing. Reinstall VNPM"
@@ -388,6 +759,11 @@ build_venv() {
         REPAIR_ERROR="the new Python environment does not work"
         return 1
     fi
+}
+
+build_venv() {
+    local new="${VENV_DIR}.new" old="${VENV_DIR}.old"
+    make_venv || return 1
     rm -rf "${old}"
     if [ -e "${VENV_DIR}" ] && ! mv "${VENV_DIR}" "${old}"; then
         rm -rf "${new}"
@@ -405,12 +781,60 @@ build_venv() {
     return 0
 }
 
+# Move one new file or folder over the installed one.
+put_in_place() {
+    local new="$1" place="$2" old="$2.vnpm-old"
+    if [ ! -d "${new}" ]; then
+        mv -fT "${new}" "${place}"
+        return
+    fi
+    if [ -e "${place}" ] || [ -L "${place}" ]; then
+        rm -rf "${old}"
+        mv -T "${place}" "${old}" || return 1
+    fi
+    if ! mv -T "${new}" "${place}"; then
+        [ -e "${old}" ] && mv -T "${old}" "${place}"
+        return 1
+    fi
+    rm -rf "${old}"
+}
+
+# install.sh leaves a complete new version in a folder beside the installed files
+# and its name in the marker. From then on that version is moved in, item by item,
+# by this function alone: at the end of the installation, or at the next start when
+# that was interrupted. What was moved already is not in the folder any more.
+finish_update() {
+    local name stage item
+    [ -f "${UPDATE_MARKER}" ] || return 0
+    name="$(cat "${UPDATE_MARKER}")"
+    stage="${SCRIPT_DIR}/${name}"
+    case "${name}" in
+        */*) name="" ;;
+        .vnpm-stage.?*) [ -d "${stage}" ] || name="" ;;
+        *) name="" ;;
+    esac
+    if [ -n "${name}" ]; then
+        log_line "Putting the new version of VNPM in place"
+        mkdir -p "${SCRIPT_DIR}/bin" || return 1
+        for item in "${stage}"/* "${stage}"/bin/*; do
+            [ -e "${item}" ] && [ "${item}" != "${stage}/bin" ] || continue
+            put_in_place "${item}" "${SCRIPT_DIR}/${item#"${stage}/"}" || return 1
+        done
+        for item in vnpatchmanager assets scripts bin/innoextract-licenses; do
+            rm -rf "${SCRIPT_DIR}/${item}.vnpm-old"
+        done
+    fi
+    rm -f "${UPDATE_MARKER}" || return 1
+    [ -z "${name}" ] || rm -rf "${stage}"
+}
+
 # Game Mode has no terminal: show the error in a window, not only the log.
 show_launch_error() {
     local msg="$1" py
     log_line "ERROR: ${msg}"
     printf 'VNPM: %s\n' "${msg}" >&2
-    [ "${SETUP_ONLY}" = 1 ] && return 0
+    # A script that runs a command must never wait for a window to be closed.
+    [ "${MODE}" = window ] || return 0
     for py in "${RUNTIME_PY}" "$(command -v python3 2>/dev/null)"; do
         [ -n "${py}" ] && [ -x "${py}" ] && [ -f "${NOTICE_SCRIPT}" ] || continue
         if "${py}" -I "${NOTICE_SCRIPT}" "${msg}" "${LOG_FILE}"; then
@@ -431,47 +855,132 @@ show_launch_error() {
 # --- end vnpm_launcher ---
 
 # --- rotate_vnpm_log ---
-# A desktop launch has no terminal. Keep one previous log once it passes 1 MiB.
+# Keep one previous log once it passes 1 MiB. A file another VNPM still writes to
+# is copied and emptied: renamed, it would take that one's lines along for good.
+log_in_use() {
+    local open_file
+    for open_file in /proc/[0-9]*/fd/*; do
+        [ "${open_file}" -ef "$1" ] && return 0
+    done 2>/dev/null
+    return 1
+}
+
 rotate_vnpm_log() {
-    local log="$1"
-    if [ -f "${log}" ]; then
-        local size
-        size="$(stat -c%s "${log}")"
-        if [ "${size}" -gt 1048576 ]; then
-            mv -f "${log}" "${log}.1"
-        fi
+    local log="$1" size
+    [ -f "${log}" ] || return 0
+    size="$(stat -c%s "${log}")"
+    [ "${size:-0}" -gt 1048576 ] || return 0
+    if ! log_in_use "${log}"; then
+        mv -f "${log}" "${log}.1"
+    elif cp "${log}" "${log}.1.vnpm-partial" && mv -f "${log}.1.vnpm-partial" "${log}.1"; then
+        : > "${log}"
+    else
+        rm -f "${log}.1.vnpm-partial"
     fi
 }
 # --- end rotate_vnpm_log ---
 
 # --- vnpm_launcher_main ---
-# Without a terminal (desktop entry, Steam shortcut) everything, including a
-# repair, goes to vnpm.log.
-if [ ! -t 1 ]; then
-    rotate_vnpm_log "${LOG_FILE}"
+# True when standard output is the journal of systemd. Programs started from the
+# desktop inherit JOURNAL_STREAM as well, so the variable alone says nothing.
+stdout_is_the_journal() {
+    local stream
+    [ -n "${JOURNAL_STREAM:-}" ] || return 1
+    exec 3>&1
+    stream="$(stat -L -c '%d:%i' /proc/self/fd/3 2>/dev/null)"
+    exec 3>&-
+    [ "${stream}" = "${JOURNAL_STREAM}" ]
+}
+
+# Without a terminal nobody sees what the window (desktop entry, Steam shortcut)
+# or a daemon prints, so it goes to vnpm.log; the window's footer names that file.
+# The user unit's daemon has the journal. A command such as --list prints to
+# wherever its caller wants it.
+rotate_vnpm_log "${LOG_FILE}"
+if [ ! -t 1 ] && { [ "${MODE}" = window ] || { [ "${MODE}" = daemon ] && ! stdout_is_the_journal; }; }; then
     exec >> "${LOG_FILE}" 2>&1
 fi
 
+# Sets VENV_PYTHON to a Python that can run VNPM. Returns 1 with REPAIR_ERROR.
 VENV_PYTHON=""
-if [ ! -d "${VENV_DIR}" ] && [ -x "${SCRIPT_DIR}/.venv/bin/python3" ]; then
-    # Source checkout with a developer-managed .venv.
-    VENV_PYTHON="${SCRIPT_DIR}/.venv/bin/python3"
-elif venv_is_current "${VENV_DIR}"; then
-    VENV_PYTHON="${VENV_DIR}/bin/python3"
-else
-    echo "Preparing VNPM's Python environment (details in ${LOG_FILE})..."
-    log_line "Python environment missing or out of date; rebuilding"
-    if build_venv >> "${LOG_FILE}" 2>&1; then
-        log_line "Python environment ready"
-        VENV_PYTHON="${VENV_DIR}/bin/python3"
-    elif [ "${SETUP_ONLY}" = 0 ] && [ -x "${VENV_DIR}/bin/python3" ] && venv_imports "${VENV_DIR}"; then
-        log_line "Repair failed (${REPAIR_ERROR}); starting with the existing environment"
+find_environment() {
+    if [ ! -d "${VENV_DIR}" ] && [ -x "${SCRIPT_DIR}/.venv/bin/python3" ]; then
+        # Source checkout with a developer-managed .venv.
+        VENV_PYTHON="${SCRIPT_DIR}/.venv/bin/python3"
+    elif venv_is_current "${VENV_DIR}"; then
         VENV_PYTHON="${VENV_DIR}/bin/python3"
     else
-        show_launch_error "VNPM could not start because ${REPAIR_ERROR}. Connect to the internet and start VNPM again."
+        return 1
+    fi
+}
+
+ready_environment() {
+    if [ "${SETUP_ONLY}" = 0 ] && [ ! -f "${UPDATE_MARKER}" ] && find_environment; then
+        return 0
+    fi
+    lock_setup
+    if [ "${PREPARE}" = 1 ]; then
+        if { venv_is_current "${VENV_DIR}" && venv_imports "${VENV_DIR}"; } || make_venv >> "${LOG_FILE}" 2>&1; then
+            VENV_PYTHON=prepared
+        fi
+        unlock_setup
+        [ -n "${VENV_PYTHON}" ]
+        return
+    fi
+    if ! finish_update 2>> "${LOG_FILE}"; then
+        REPAIR_ERROR="the new version could not be put in place completely (see ${LOG_FILE})"
+        REPAIR_HINT="Run the VNPM installer again."
+        unlock_setup
+        return 1
+    fi
+    # The one that had the lock may have done it. An installation that prepared a
+    # new environment did so because the one in use is stale or damaged.
+    if { [ "${SETUP_ONLY}" = 1 ] && venv_is_current "${VENV_DIR}.new"; } || ! find_environment; then
+        echo "Preparing VNPM's Python environment (details in ${LOG_FILE})..." >&2
+        log_line "Python environment missing or out of date; rebuilding"
+        if build_venv >> "${LOG_FILE}" 2>&1; then
+            log_line "Python environment ready"
+            VENV_PYTHON="${VENV_DIR}/bin/python3"
+        elif [ "${SETUP_ONLY}" = 0 ] && [ -x "${VENV_DIR}/bin/python3" ] && venv_imports "${VENV_DIR}"; then
+            log_line "Repair failed (${REPAIR_ERROR}); starting with the existing environment"
+            VENV_PYTHON="${VENV_DIR}/bin/python3"
+        fi
+    fi
+    unlock_setup
+    [ -n "${VENV_PYTHON}" ]
+}
+
+# systemd starts the daemon again 10 seconds after a failure. That is right for a
+# daemon that waits for an older one to finish its job (exit code 10), but a
+# repair that fails offline would run all day. So under the user unit the launcher
+# itself waits, longer each time, and goes on as soon as the environment is ready.
+wait_for_environment() {
+    local waited=0
+    while [ "${waited}" -lt "$1" ]; do
+        sleep "${RETRY_STEP}"
+        waited=$((waited + RETRY_STEP))
+        find_environment && return 0
+    done
+    return 1
+}
+
+RETRY_STEP="${VNPM_RETRY_STEP:-10}"  # a test hook
+retry_after="${RETRY_STEP}"
+until ready_environment; do
+    if [ "${SETUP_ONLY}" = 1 ]; then
+        show_launch_error "${REPAIR_ERROR}"
+    else
+        show_launch_error "VNPM could not start because ${REPAIR_ERROR}. ${REPAIR_HINT}"
+    fi
+    if [ "${MODE}" != daemon ] || [ "${VNPM_SERVICE:-}" != 1 ]; then
         exit 1
     fi
-fi
+    log_line "The daemon tries again in ${retry_after} seconds"
+    wait_for_environment "${retry_after}" && break
+    retry_after=$((retry_after * 2))
+    [ "${retry_after}" -le $((RETRY_STEP * 60)) ] || retry_after=$((RETRY_STEP * 60))
+    rotate_vnpm_log "${LOG_FILE}"
+done
 
 if [ "${SETUP_ONLY}" = 1 ]; then
     exit 0
@@ -479,12 +988,57 @@ fi
 exec "${VENV_PYTHON}" -m vnpatchmanager "$@"
 # --- end vnpm_launcher_main ---
 EOF
-chmod +x "${LAUNCHER}"
-echo "📦 Setting up the isolated Python environment (pinned packages)..."
-if ! "${LAUNCHER}" --vnpm-setup; then
-    echo "❌ Error: The Python environment could not be set up. See ${INSTALL_DIR}/vnpm.log"
+chmod 755 "${LAUNCHER}" || return 1
+}
+if ! write_launcher "${STAGE}/bin/vnpm"; then
+    echo "❌ Error: The launcher could not be written. Nothing was changed."
     exit 1
 fi
+
+# The virtual environment is built by the launcher from the pinned
+# vnpatchmanager/requirements-lock.txt, so install and repair share one code path.
+echo "📦 Setting up the isolated Python environment (pinned packages)..."
+if ! "${STAGE}/bin/vnpm" --vnpm-prepare; then
+    echo "❌ Error: The Python environment could not be set up. Nothing was changed. See ${INSTALL_DIR}/vnpm.log"
+    exit 1
+fi
+
+# 5b. Put the new version in place
+# --- vnpm_commit ---
+commit_update() {
+    local marker="${INSTALL_DIR}/.vnpm-update"
+    sync -f "${STAGE}" 2>/dev/null || sync || true  # a power cut must not leave empty files behind the marker
+    printf '%s\n' "${STAGE##*/}" > "${marker}.vnpm-partial" || return 1
+    mv -fT "${marker}.vnpm-partial" "${marker}" || return 1
+    COMMITTED=true
+    # Written beside and renamed: bash reads a running launcher from its file.
+    # From here on the launcher finishes the update, now or at the next start.
+    cp "${STAGE}/bin/vnpm" "${LAUNCHER}.vnpm-partial" || return 1
+    mv -fT "${LAUNCHER}.vnpm-partial" "${LAUNCHER}" || return 1
+}
+# --- end vnpm_commit ---
+pause_daemon
+# Stopping the daemon can take long enough for a window to be opened.
+if ! wait_for_vnpm_to_close "${INSTALL_DIR}"; then
+    echo ""
+    echo "Nothing was changed."
+    exit 1
+fi
+if ! commit_update || ! "${LAUNCHER}" --vnpm-setup; then
+    echo "❌ Error: The new version could not be put in place. See ${INSTALL_DIR}/vnpm.log, then run the installer again."
+    exit 1
+fi
+
+problem() {
+    echo "⚠️  $1"
+    PROBLEMS+=("$1")
+}
+
+# Runs the installed Python with VNPM's modules, away from the user's folder:
+# Python imports from the current folder first.
+run_installed() {
+    (cd / && PYTHONPATH="${INSTALL_DIR}" "${INSTALL_DIR}/venv/bin/python3" "$@")
+}
 
 # Symlink into ~/.local/bin/vnpm for CLI access, unless that name is taken by
 # something that does not start this install.
@@ -507,161 +1061,79 @@ if [ -e "${CLI_COMMAND}" ] || [ -L "${CLI_COMMAND}" ]; then
     fi
 fi
 if [ "${CLI_COMMAND}" != "${LAUNCHER}" ]; then
-    ln -sf "${LAUNCHER}" "${CLI_COMMAND}"
+    ln -sfn "${LAUNCHER}" "${CLI_COMMAND}" || problem "The command ${CLI_COMMAND} could not be created."
 fi
 # --- end vnpm_cli_link ---
 
 # 6. Create Desktop Shortcuts (.desktop)
-ICON_PATH="${INSTALL_DIR}/assets/app_icon.png"
-DESKTOP_FILE="${APPS_DIR}/vnpm.desktop"
+# --- vnpm_desktop_entry ---
+# A program path for Exec=. By the desktop entry rules one with anything special
+# is put in double quotes with \ before " ` $ and \, a % is doubled, and then each \
+# is doubled once more, as in every value of the file.
+desktop_exec() {
+    local path="$1" quote
+    if [[ "${path}" =~ ^[A-Za-z0-9/._+:,@-]+$ ]]; then
+        printf '%s' "${path}"
+        return
+    fi
+    for quote in '\' '"' '`' '$'; do
+        path="${path//"${quote}"/"\\${quote}"}"
+    done
+    path="${path//%/%%}"
+    printf '"%s"' "${path//'\'/'\\'}"
+}
 
-cat << EOF > "${DESKTOP_FILE}"
+write_desktop_entry() {
+    local file="$1" icon
+    icon="${INSTALL_DIR}/assets/app_icon.png"
+    icon="${icon//'\'/'\\'}"
+    cat << EOF > "${file}.vnpm-partial" || return 1
 [Desktop Entry]
 Name=VN Patch Manager
 GenericName=Visual Novel Patch Manager
 Comment=Automated Visual Novel patch manager for Linux and Steam Deck
-Exec=${LAUNCHER}
-Icon=${ICON_PATH}
+Exec=$(desktop_exec "${LAUNCHER}")
+Icon=${icon}
 Terminal=false
 Type=Application
 Categories=Game;Utility;
 Keywords=visual;novel;patch;steam;vndb;
 StartupWMClass=VNPatchManager
 EOF
-chmod +x "${DESKTOP_FILE}"
-
+    chmod 755 "${file}.vnpm-partial" && mv -fT "${file}.vnpm-partial" "${file}"
+}
+# --- end vnpm_desktop_entry ---
+write_desktop_entry "${APPS_DIR}/vnpm.desktop" || problem "The application menu entry could not be written."
 if [ -d "${DESKTOP_DIR}" ]; then
-    cp "${DESKTOP_FILE}" "${DESKTOP_DIR}/vnpm.desktop"
-    chmod +x "${DESKTOP_DIR}/vnpm.desktop"
+    write_desktop_entry "${DESKTOP_DIR}/vnpm.desktop" || problem "The desktop icon could not be written."
 fi
 
 # 6b. Background daemon for the Quick Access plugin (systemd user unit).
-# --- vnpm_user_service ---
-# The Quick Access plugin talks to `vnpm --daemon` over its socket. A systemd
-# *user* unit starts it with the session as the desktop user (the daemon
-# refuses to run as root) and restarts it after a crash. On stop or SIGTERM the
-# daemon first lets the running job finish, so TimeoutStopSec must cover the
-# longest job limit (4 hours for apply_patch, restore_backup and
-# restore_via_steam) plus the 30 second stop grace; it is 4 h 1.5 min here.
-# KillMode=mixed sends SIGTERM to the daemon only, never to a patch installer
-# it is waiting for.
-VNPM_SERVICE_NAME="vnpm.service"
-vnpm_service_unit_path() {
-    printf '%s/systemd/user/%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}" "${VNPM_SERVICE_NAME}"
-}
-
-# Stop a VNPM daemon that was started by hand (not by the user unit) so that
-# only the unit-managed daemon is left running. Only this user's own processes
-# whose command line is the VNPM launcher (or `-m vnpatchmanager`) with
-# --daemon are signalled, and never one that lives in the vnpm.service cgroup.
-# SIGTERM only: the daemon lets a running job finish. VNPM_PROC_DIR is a test
-# hook for a fake /proc.
-stop_hand_started_daemon() {
-    local launcher="$1" proc="${VNPM_PROC_DIR:-/proc}" dir pid i arg matched has_daemon
-    local -a args
-    local -a stopped=()
-    for dir in "${proc}"/[0-9]*; do
-        [ -r "${dir}/cmdline" ] && [ -O "${dir}" ] || continue
-        pid="${dir##*/}"
-        [ "${pid}" = "$$" ] && continue
-        args=()
-        mapfile -d '' -t args < "${dir}/cmdline" 2>/dev/null || continue
-        matched=0
-        has_daemon=0
-        for i in "${!args[@]}"; do
-            arg="${args[$i]}"
-            [ "${arg}" = "--daemon" ] && has_daemon=1
-            if [ "${i}" -le 2 ] && { [ "${arg}" = "${launcher}" ] || [ "${arg##*/}" = "vnpm" ] \
-                || [ "${arg}" = "vnpatchmanager" ]; }; then
-                matched=1
-            fi
-        done
-        [ "${matched}" = 1 ] && [ "${has_daemon}" = 1 ] || continue
-        if [ -r "${dir}/cgroup" ] && [[ "$(< "${dir}/cgroup")" == *"${VNPM_SERVICE_NAME}"* ]]; then
-            continue
-        fi
-        if kill -TERM "${pid}" 2>/dev/null; then
-            stopped+=("${pid}")
-        fi
-    done
-    [ "${#stopped[@]}" -gt 0 ] || return 0
-    echo "• Stopped a VNPM daemon that was started by hand (pid ${stopped[*]}); the user service takes over."
-    for pid in "${stopped[@]}"; do
-        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-            kill -0 "${pid}" 2>/dev/null || break
-            sleep 0.25
-        done
-        if kill -0 "${pid}" 2>/dev/null; then
-            echo "  (pid ${pid} is still finishing a running job and will exit when it is done)"
-        fi
-    done
-    return 0
-}
-
-install_vnpm_service() {
-    local launcher="$1" unit
-    unit="$(vnpm_service_unit_path)"
-    if ! mkdir -p "$(dirname "${unit}")"; then
-        echo "⚠️  Could not create $(dirname "${unit}"); start the daemon by hand with: ${launcher} --daemon"
-        return 0
-    fi
-    if ! cat > "${unit}" << UNIT
-[Unit]
-Description=VN Patch Manager daemon (backend of the Steam Deck Quick Access plugin)
-
-[Service]
-Type=simple
-ExecStart="${launcher}" --daemon
-Restart=on-failure
-RestartSec=10
-KillMode=mixed
-TimeoutStopSec=14490
-
-[Install]
-WantedBy=default.target
-UNIT
-    then
-        echo "⚠️  Could not write ${unit}; start the daemon by hand with: ${launcher} --daemon"
-        return 0
-    fi
-    if ! command -v systemctl >/dev/null 2>&1; then
-        echo "⚠️  systemctl not found; start the daemon by hand with: ${launcher} --daemon"
-        return 0
-    fi
-    stop_hand_started_daemon "${launcher}"
-    # --no-block: a reinstall does not wait for a running job of the old daemon.
-    if systemctl --user daemon-reload \
-        && systemctl --user enable "${VNPM_SERVICE_NAME}" \
-        && systemctl --user --no-block restart "${VNPM_SERVICE_NAME}"; then
-        echo "✓ VNPM daemon installed as the user service ${VNPM_SERVICE_NAME}"
-    else
-        echo "⚠️  The user service could not be enabled now. Enable it later with:"
-        echo "    systemctl --user enable --now ${VNPM_SERVICE_NAME}"
-    fi
-    return 0
-}
-# --- end vnpm_user_service ---
 echo "🔧 Installing the VNPM daemon as a user service..."
 install_vnpm_service "${LAUNCHER}"
+
+# 6c. Steam starts games through the LunaTranslator wrapper, if there is one.
+if [ -f "${INSTALL_DIR}/bin/luna-launch" ]; then
+    run_installed -c 'import sys; from pathlib import Path; from vnpatchmanager.luna import refresh_wrapper; refresh_wrapper(Path(sys.argv[1]))' \
+        "${INSTALL_DIR}" || problem "The LunaTranslator wrapper could not be brought up to date."
+fi
 
 # 7. Add to Steam Game Mode with Custom Artwork. add_to_steam.py skips this
 #    step while Steam runs (Steam would undo it on exit) and prints how to
 #    rerun it once Steam is closed.
 echo "🎮 Registering VN Patch Manager into Steam Game Mode..."
-if [ -f "${INSTALL_DIR}/scripts/add_to_steam.py" ]; then
-    PYTHONPATH="${INSTALL_DIR}${PYTHONPATH:+:$PYTHONPATH}" \
-        "${INSTALL_DIR}/venv/bin/python3" "${INSTALL_DIR}/scripts/add_to_steam.py" "${LAUNCHER}" "${INSTALL_DIR}/assets" || true
-fi
+run_installed "${INSTALL_DIR}/scripts/add_to_steam.py" "${LAUNCHER}" "${INSTALL_DIR}/assets" \
+    || problem "VN Patch Manager could not be added to Steam."
 
-# 8. Archive tools. 7z is downloaded; innoextract was copied from the source tree.
-echo "📦 Installing 7-Zip ${SEVEN_ZIP_VERSION}..."
-if ! install_7zip; then
-    exit 1
-fi
-echo "✓ Archive tools installed in ${INSTALL_DIR}/bin"
-
-# 9. Success Banner
+# 8. Result
 echo ""
+if [ "${#PROBLEMS[@]}" -gt 0 ]; then
+    echo "⚠️  VN Patch Manager was installed, but not everything worked:"
+    printf '  • %s\n' "${PROBLEMS[@]}"
+    echo "Fix these and run the installer again. Start VNPM with: ${CLI_COMMAND}"
+    echo ""
+    return 1
+fi
 echo "========================================================"
 echo "  ✨ Installation Complete!"
 echo "========================================================"
@@ -673,4 +1145,4 @@ echo "========================================================"
 echo ""
 }
 
-{ vnpm_install "$@"; exit $?; }
+{ VNPM_INSTALLER="${BASH_SOURCE[0]:-}" vnpm_install "$@"; exit $?; }

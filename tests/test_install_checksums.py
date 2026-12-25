@@ -1,7 +1,10 @@
+import hashlib
 import os
 import subprocess
 import tarfile
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = (ROOT / "install.sh").read_text(encoding="utf-8")
@@ -179,3 +182,43 @@ def test_verify_source_archive_rejects_a_different_commit(tmp_path):
         text=True,
     )
     assert result.returncode != 0, result.stdout + result.stderr
+
+
+# ------------------------------------------------------------------ the functions together with the real sha256sum
+
+
+def _bash(tmp_path, script: str) -> subprocess.CompletedProcess:
+    """``script`` with a curl that writes GOOD to the file named by -o, and notes its arguments."""
+    curl = tmp_path / "bin" / "curl"
+    curl.parent.mkdir(exist_ok=True)
+    curl.write_text(
+        f'#!/bin/bash\necho "$*" >> "{tmp_path}/curl.log"\n'
+        'while [ $# -gt 0 ]; do [ "$1" = -o ] && printf GOOD > "$2"; shift; done\n', encoding="utf-8",
+    )
+    curl.chmod(0o755)
+    env = {**os.environ, "PATH": f"{curl.parent}:{os.environ['PATH']}"}
+    return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=30)
+
+
+
+@pytest.mark.parametrize("wanted, kept", [("good", True), ("0" * 64, False), ("", False)])
+def test_fetch_checked_really_compares_the_file_with_the_checksum(tmp_path, wanted, kept):
+    good = hashlib.sha256(b"GOOD").hexdigest()
+    dest = tmp_path / "my file"
+    script = _between(INSTALL, "# --- fetch_checked ---", "# --- end fetch_checked ---")
+    script += f'fetch_checked "https://example.invalid/x" "{dest}" "{good if wanted == "good" else wanted}"\n'
+    result = _bash(tmp_path, script)
+    assert (result.returncode == 0) is kept, result.stderr
+    assert dest.exists() is kept
+    assert (tmp_path / "curl.log").read_text().strip().endswith("https://example.invalid/x")
+
+
+def test_the_launcher_refuses_a_runtime_with_another_checksum(tmp_path):
+    body = _between(INSTALL, "fetch_runtime() {\n", "\n}\n")
+    script = (
+        f'SCRIPT_DIR="{tmp_path}"\nPY_URL="https://example.invalid/python.tar.gz"\nPY_SHA256="{"0" * 64}"\n'
+        "tar() { echo unpacked; }\nfetch_runtime() {\n" + body + "\n}\nfetch_runtime\n"
+    )
+    result = _bash(tmp_path, script)
+    assert result.returncode != 0 and "unpacked" not in result.stdout
+    assert not (tmp_path / "python_runtime.tar.gz").exists()

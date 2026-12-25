@@ -139,6 +139,10 @@ mistake; it can be there in every state.
 `busy: true` is added only while a job that ran past its time limit is still
 working; new jobs end as `install_busy` until it finishes.
 
+`version` starts with three numbers. An installed copy may add where it came
+from: `0.2.0+g1234567` (a download of that commit), `+modified` (the source had
+changed files). Compare only the numbers.
+
 `status` is `"running"` for a live daemon. `mode` and `local_path` come from
 `~/.config/vnpatchmanager/config.json`.
 
@@ -751,6 +755,17 @@ systemctl --user status vnpm.service
 systemctl --user restart vnpm.service
 ```
 
+The unit's output is in the journal: `journalctl --user -u vnpm`. A daemon started
+by hand without a terminal writes to `~/.local/share/vnpm/vnpm.log`.
+
+`install.sh` stops the daemon before it puts a new version in place, waits for
+its running job, and starts it again. The socket is gone meanwhile.
+
+When the Python environment of an installed copy is damaged and cannot be
+repaired (offline), there is no socket either. The unit then stays active and the
+launcher tries again by itself, after 10 seconds, then 20, up to every 10
+minutes. The unit sets `VNPM_SERVICE=1` for this. Each try is in the journal.
+
 `uninstall.sh` stops and disables the unit (waiting for a running job) and
 removes the file. The Decky plugin should not start its own daemon; if the
 socket is missing it can ask the user to run
@@ -768,7 +783,7 @@ vnpm --daemon
 | Exit code | Meaning |
 |---|---|
 | `0` | Stopped by `stop` or a signal. |
-| `1` | A crash. The traceback is in the log. |
+| `1` | A crash, with its traceback in the output, or the launcher could not prepare the Python environment. |
 | `2` | A mistyped option. |
 | `10` | Another daemon is already running, or still finishing its last job. |
 | `11` | Started as root. |

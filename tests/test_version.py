@@ -1,7 +1,9 @@
+import json
 import subprocess
 import sys
 from unittest.mock import patch, MagicMock
 from pathlib import Path
+from vnpatchmanager import version
 from vnpatchmanager.version import get_version, DEFAULT_VERSION
 
 
@@ -145,3 +147,64 @@ def test_importing_the_package_starts_no_git():
         capture_output=True, text=True, timeout=60,
     )
     assert (done.stdout, done.returncode) == ("True True\n", 0), done.stderr
+
+
+# ------------------------------------------------------------------ an installed copy
+
+
+def _git(folder, *args):
+    subprocess.run(
+        ["git", "-c", "user.name=Developer", "-c", "user.email=dev@example.invalid", "-c", "commit.gpgsign=false", *args],
+        cwd=folder, check=True, capture_output=True,
+    )
+
+
+def _installed(tmp_path, source, commit=""):
+    """The package folder of a copy, with what install.sh records about ``source``."""
+    package = tmp_path / "installed" / "vnpatchmanager"
+    package.mkdir(parents=True, exist_ok=True)
+    done = subprocess.run(
+        [sys.executable, "-I", str(Path(version.__file__)), str(source), str(package / "build_info.json"), commit],
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    return package
+
+
+def test_an_installed_copy_knows_the_version_of_the_checkout_it_came_from(tmp_path):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q")
+    for number in range(3):
+        (checkout / "file").write_text(str(number))
+        _git(checkout, "add", "file")
+        _git(checkout, "commit", "-q", "-m", "x")
+    package = _installed(tmp_path, checkout)
+    assert get_version(package.parent) == get_version(checkout) == "0.2.2"
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, capture_output=True, text=True).stdout.strip()
+    assert json.loads((package / "build_info.json").read_text())["commit"] == head
+
+    (checkout / "file").write_text("changed")
+    assert get_version(_installed(tmp_path, checkout).parent) == "0.2.2+modified"
+
+
+def test_a_download_says_its_commit_and_counts_nothing(tmp_path):
+    package = _installed(tmp_path, tmp_path, "1234567" + "a" * 33)
+    assert get_version(package.parent) == f"{DEFAULT_VERSION}+g1234567"
+
+
+def test_a_copy_of_unknown_origin_claims_nothing(tmp_path):
+    package = _installed(tmp_path, tmp_path)
+    assert json.loads((package / "build_info.json").read_text()) == {"version": DEFAULT_VERSION}
+    for damaged in ("", "[1]", '{"version": 3}'):
+        (package / "build_info.json").write_text(damaged)
+        assert get_version(package.parent) == DEFAULT_VERSION
+
+
+def test_a_checkout_does_not_read_the_record(tmp_path):
+    package = _installed(tmp_path, tmp_path, "b" * 40)
+    _git(package.parent, "init", "-q")
+    (package / "x").write_text("x")
+    _git(package.parent, "add", "vnpatchmanager/x")
+    _git(package.parent, "commit", "-q", "-m", "x")
+    assert get_version(package.parent) == "0.2.0"

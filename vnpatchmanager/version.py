@@ -4,17 +4,55 @@ Computes semantic versions automatically from Git tags and commit offsets:
 - Tag 'v0.1.0' with 0 commits -> '0.1.0'
 - Tag 'v0.1.0' with 3 commits -> '0.1.3'
 - Tag 'v1.0.0' with 2 commits -> '1.0.2'
-Falls back to importlib.metadata or DEFAULT_VERSION when running outside a git repository.
+An installed copy has no repository: install.sh runs this file to record the version
+and the commit of what it installs in BUILD_INFO_NAME. A download from GitHub has no
+history to count commits in, so its version is DEFAULT_VERSION with the commit behind it
+('0.2.0+g1234567'). Changed files in the checkout add '+modified'.
+Without either it falls back to importlib.metadata or DEFAULT_VERSION.
 """
 
 import functools
+import json
 from pathlib import Path
 import re
 import subprocess
-from typing import Optional
+import sys
+from typing import Dict, List, Optional
 
 DEFAULT_VERSION = "0.2.0"
 APP_NAME = "VN Patch Manager"
+BUILD_INFO_NAME = "build_info.json"
+
+
+def _read_build_info(path: Path) -> Dict[str, str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {key: value for key, value in data.items() if isinstance(value, str)} if isinstance(data, dict) else {}
+
+
+def _git(root: Path, *args: str) -> Optional[str]:
+    try:
+        done = subprocess.run(
+            ["git", *args], cwd=str(root), capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def build_info(source: Path, downloaded_commit: str = "") -> Dict[str, str]:
+    """What can be said about the source in ``source``: ``version``, and ``commit`` when it is known."""
+    if downloaded_commit:
+        return {"version": f"{DEFAULT_VERSION}+g{downloaded_commit[:7]}", "commit": downloaded_commit}
+    commit = _git(source, "rev-parse", "HEAD") if (source / ".git").exists() else None
+    if not commit:
+        return {"version": DEFAULT_VERSION}
+    version = _resolve_version(source)
+    if _git(source, "status", "--porcelain", "--untracked-files=no"):
+        version += "+modified"
+    return {"version": version, "commit": commit}
 
 
 def _resolve_version(repo_root: Optional[Path] = None) -> str:
@@ -60,7 +98,12 @@ def _resolve_version(repo_root: Optional[Path] = None) -> str:
     except Exception:
         pass
 
-    # 2. Try resolving via package metadata (installed wheel / egg)
+    # 2. What install.sh recorded for this copy
+    recorded = _read_build_info(repo_root / "vnpatchmanager" / BUILD_INFO_NAME).get("version")
+    if recorded:
+        return recorded
+
+    # 3. Try resolving via package metadata (installed wheel / egg)
     try:
         from importlib.metadata import version
         pkg_version = version("vnpatchmanager")
@@ -69,7 +112,7 @@ def _resolve_version(repo_root: Optional[Path] = None) -> str:
     except Exception:
         pass
 
-    # 3. Static fallback default
+    # 4. Static fallback default
     return DEFAULT_VERSION
 
 
@@ -103,3 +146,15 @@ __version__: str
 __all__ = ["APP_NAME", "APP_VERSION", "__version__", "DEFAULT_VERSION", "get_version"]
 
 
+def _record(args: List[str]) -> int:
+    """``version.py SOURCE OUTPUT [COMMIT]``, run by install.sh."""
+    if len(args) not in (2, 3):
+        print("Usage: version.py SOURCE OUTPUT [COMMIT]", file=sys.stderr)
+        return 2
+    info = build_info(Path(args[0]), args[2] if len(args) == 3 else "")
+    Path(args[1]).write_text(json.dumps(info) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_record(sys.argv[1:]))

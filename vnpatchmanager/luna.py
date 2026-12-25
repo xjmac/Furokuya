@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import subprocess
 import zipfile
@@ -17,7 +18,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import requests
 
-from . import steam_guard
+from . import running_game, steam_guard
 from .codec_fixer import CodecFixer
 from .exceptions import LunaError, PatchSecurityError
 from .patch_execution import PatchExecutionEngine
@@ -29,10 +30,15 @@ logger = logging.getLogger(__name__)
 GITHUB_RELEASES_URL = "https://api.github.com/repos/HIllya51/LunaTranslator/releases/latest"
 LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 LUNA_ASSET_NAME = "LunaTranslator_x64.zip"
-LUNA_EXE_RELATIVE = Path("LunaTranslator_x64") / "LunaTranslator.exe"
-LUNA_USERCONFIG_RELATIVE = Path("LunaTranslator_x64") / "userconfig"
+LUNA_APP_NAME = "LunaTranslator_x64"
+LUNA_EXE_RELATIVE = Path(LUNA_APP_NAME) / "LunaTranslator.exe"
+LUNA_USERCONFIG_RELATIVE = Path(LUNA_APP_NAME) / "userconfig"
+# What LunaTranslator writes itself: its settings, and the translation history,
+# models, dictionaries and logins. uninstall.sh keeps the same two folders.
+LUNA_KEPT_PARTS = ("userconfig", "cache")
 LUNA_HTTP_TIMEOUT = 30
 LUNA_DOWNLOAD_TIMEOUT = 120
+LUNA_MAX_DOWNLOAD_BYTES = 2 * 1024**3  # several times a real release
 
 WRAPPER_NAME = "luna-launch"
 
@@ -45,20 +51,30 @@ WRAPPER_SCRIPT = r"""#!/usr/bin/env bash
 #
 # Optional environment:
 #   LUNA_DELAY=8      seconds to wait after the game starts (default 8)
+#   LUNA_WAIT=1200    --steam-appid: seconds to wait for the game to appear
 #   LUNA_EXE=/path    LunaTranslator.exe to use
 #   LUNA_OFF=1        just run the game, no LunaTranslator
 #   LUNA_DRY_RUN=1    print what would run, start nothing
 #   LUNA_PROTONTRICKS=/path  protontricks-launch to use
-#   VNPM_SHARE_DIR    VNPM data dir (default: ${XDG_DATA_HOME:-$HOME/.local/share}/vnpm)
+#   VNPM_SHARE_DIR    VNPM data dir (default: the one this file is in)
 set -u
 
-_VNPM_SHARE="${VNPM_SHARE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/vnpm}"
+# This file is <data dir>/bin/luna-launch. Steam can have another HOME or
+# XDG_DATA_HOME than the VNPM that put it there.
+_self="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null)"
+_VNPM_SHARE="${_self%/bin/*}"
+[[ "$_self" == */bin/* ]] || _VNPM_SHARE="$HOME/.local/share/vnpm"
+_VNPM_SHARE="${VNPM_SHARE_DIR:-$_VNPM_SHARE}"
 # The protontricks-launch command the VNPM window found (one argument per
 # line). Steam starts this wrapper with its own PATH, which can lack a folder
 # only the window's session has.
 PT_STORED="$_VNPM_SHARE/protontricks-launch.cmd"
 LUNA_EXE="${LUNA_EXE:-$_VNPM_SHARE/lunatranslator/LunaTranslator_x64/LunaTranslator.exe}"
 LUNA_DELAY="${LUNA_DELAY:-8}"
+LUNA_WAIT="${LUNA_WAIT:-1200}"
+[[ "$LUNA_WAIT" =~ ^[0-9]+$ ]] || LUNA_WAIT=1200
+LUNA_STEAM_WAIT="${LUNA_STEAM_WAIT:-90}"  # without any sign of Steam
+[[ "$LUNA_STEAM_WAIT" =~ ^[0-9]+$ ]] || LUNA_STEAM_WAIT=90
 LOG="${XDG_CACHE_HOME:-$HOME/.cache}/luna-launch.log"
 mkdir -p "$(dirname "$LOG")"
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
@@ -196,6 +212,40 @@ start_luna_later() {
     echo $!
 }
 
+# When the process started, in clock ticks since the system did.
+start_time() {
+    local stat
+    stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+    read -r -a stat <<<"${stat##*) }"
+    echo "${stat[19]}"
+}
+
+# True when another luna-launch already starts LunaTranslator for the game in
+# this prefix: the one in its Steam launch option, or an earlier press of the button.
+served_by_another() {
+    local p="$1" dir pid arg mode mine start
+    mine="$(start_time "$$")"
+    for dir in /proc/[0-9]*; do
+        pid="${dir#/proc/}"
+        [[ "$pid" == "$$" ]] && continue
+        mode=""
+        while IFS= read -r -d '' arg; do
+            if [[ "$mode" == next ]]; then
+                mode="$arg"
+                break
+            fi
+            [[ "${arg##*/}" == luna-launch ]] && mode=next
+        done 2>/dev/null <"$dir/cmdline"
+        [[ -n "$mode" ]] && in_prefix "$pid" "$p" || continue
+        [[ "$mode" == --steam-appid ]] || return 0
+        start="$(start_time "$pid")" || continue
+        if ((start < mine || (start == mine && pid < $$))); then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Close only the LunaTranslator this wrapper started for this game.
 close_luna() {
     local luna_pid="$1" prefix="${2:-}" pid
@@ -207,6 +257,26 @@ close_luna() {
         done
         log "LunaTranslator closed"
     fi
+}
+
+# A start that still waits for its delay is given up. A LunaTranslator that runs stays.
+cancel_luna() {
+    if [[ -n "$luna_pid" ]] && ! proc_env_has "$luna_pid" "VNPM_LUNA_TAG=$LUNA_TAG"; then
+        kill "$luna_pid" 2>/dev/null || true
+    fi
+}
+
+# Steam's Stop, a logout or Ctrl-C reaches this script, not always the game.
+# The game always gets TERM: what a script starts in the background ignores INT.
+stopped=""
+game_pid=""
+luna_pid=""
+stop_game() {
+    stopped=1
+    if [[ -n "$game_pid" ]]; then
+        kill -TERM "$game_pid" 2>/dev/null || true
+    fi
+    cancel_luna
 }
 
 if [[ $# -eq 0 ]]; then
@@ -243,43 +313,48 @@ if [[ "${1:-}" == "--steam-appid" ]]; then
     helper_pid=$!
     log "steam uri started (pid $helper_pid, appid $appid, game id $game_id)"
     prefix="${STEAM_COMPAT_DATA_PATH:-}"
-    game_pid=""
-    if [[ -n "$prefix" ]] && command -v pgrep >/dev/null; then
-        n=0
-        while [[ $n -lt 90 ]]; do
-            game_pid="$(find_prefix_wineserver "$prefix" || true)"
-            if [[ -n "$game_pid" ]]; then
-                log "game found (wineserver pid $game_pid)"
-                break
-            fi
-            sleep 1
-            n=$((n + 1))
-        done
-    fi
-    luna_pid=""
-    if [[ ! "$appid" =~ ^[0-9]+$ ]]; then
-        log "no Proton prefix (app id not numeric), skipping LunaTranslator"
+    # The game and perhaps the Steam client (when it was not running, the command
+    # above becomes it) are Steam's. Only LunaTranslator is closed.
+    trap 'log "stopped"; close_luna "$luna_pid" "$prefix"; exit 143' TERM INT HUP
+    # Ends with these when it goes without LunaTranslator; the VNPM window tells
+    # the user why (LAUNCH_SKIPPED in luna.py). The game was started all the same.
+    if [[ ! "$appid" =~ ^[0-9]+$ || -z "$prefix" ]]; then
+        log "no Proton prefix, skipping LunaTranslator"
+        exit 21
     elif [[ ! -f "$LUNA_EXE" ]]; then
         log "LunaTranslator not found at $LUNA_EXE"
+        exit 22
     elif ! find_protontricks; then
         log "protontricks-launch not installed (PATH, ~/.local/bin, Flatpak)"
-    elif [[ -z "$game_pid" ]]; then
-        log "game process not found, skipping LunaTranslator"
-    else
-        luna_pid="$(start_luna_later "$game_pid" "$appid")"
-        log "LunaTranslator scheduled (pid $luna_pid)"
-        if [[ -n "$prefix" ]] && command -v pgrep >/dev/null; then
-            while [[ -n "$(find_prefix_wineserver "$prefix" || true)" ]]; do
-                sleep 2
-            done
-        else
-            wait "$helper_pid" || true
+        exit 23
+    fi
+    # Steam may have to start, update the game and build its shaders first.
+    begin=$SECONDS
+    steam_seen=$SECONDS
+    while ! game_pid="$(find_prefix_wineserver "$prefix")"; do
+        if ((SECONDS - begin >= LUNA_WAIT)); then
+            log "game process not found within $LUNA_WAIT seconds, skipping LunaTranslator"
+            exit 24
         fi
-        log "game exited"
-        close_luna "$luna_pid" "$prefix"
+        if pgrep -x 'steam|steam\.sh|steamwebhelper' >/dev/null; then
+            steam_seen=$SECONDS
+        elif ((SECONDS - steam_seen >= LUNA_STEAM_WAIT)); then
+            log "Steam does not run, skipping LunaTranslator"
+            exit 25
+        fi
+        sleep 1
+    done
+    log "game found (wineserver pid $game_pid)"
+    if served_by_another "$prefix"; then
+        log "another luna-launch already starts LunaTranslator for this game"
         exit 0
     fi
-    wait "$helper_pid" || true
+    luna_pid="$(start_luna_later "$game_pid" "$appid")"
+    log "LunaTranslator scheduled (pid $luna_pid)"
+    while [[ -n "$(find_prefix_wineserver "$prefix")" ]]; do
+        sleep 2
+    done
+    log "game exited"
     close_luna "$luna_pid" "$prefix"
     exit 0
 fi
@@ -295,11 +370,12 @@ if [[ "${LUNA_DRY_RUN:-0}" == 1 ]]; then
     exit 0
 fi
 
+trap stop_game TERM INT HUP
 "$@" &
 game_pid=$!
 log "game started (pid $game_pid, appid ${appid:-none})"
+[[ -n "$stopped" ]] && kill -TERM "$game_pid" 2>/dev/null  # it came before there was a game
 
-luna_pid=""
 if [[ ! "$appid" =~ ^[0-9]+$ ]]; then
     log "no Proton prefix (STEAM_COMPAT_DATA_PATH unset), skipping LunaTranslator"
 elif [[ ! -f "$LUNA_EXE" ]]; then
@@ -311,8 +387,15 @@ else
     log "LunaTranslator scheduled (pid $luna_pid)"
 fi
 
-wait "$game_pid"
-status=$?
+[[ -n "$stopped" ]] && cancel_luna
+# A signal ends "wait" while the game may still be saving, so wait again.
+while :; do
+    stopped=""
+    wait "$game_pid"
+    status=$?
+    [[ -n "$stopped" ]] || break
+    log "asked the game to stop"
+done
 log "game exited ($status)"
 close_luna "$luna_pid" "${STEAM_COMPAT_DATA_PATH:-}"
 exit "$status"
@@ -560,6 +643,29 @@ def wrapper_is_full(share_dir: Optional[Path] = None) -> bool:
         return False
 
 
+def refresh_wrapper(share_dir: Optional[Path] = None) -> bool:
+    """Bring a wrapper an older VNPM wrote up to date. True when it was replaced.
+
+    Steam starts the file for every game with the launch option, so a fix has to
+    reach the file itself. Only VNPM's own full wrapper is replaced: never a stub,
+    and nothing is made where there is no wrapper.
+    """
+    path = luna_wrapper_path(share_dir)
+    try:
+        if not luna_is_installed(share_dir) or path.is_symlink() or not path.is_file():
+            return False
+        text = path.read_text(encoding="utf-8", errors="replace")
+        head = "\n".join(text.splitlines()[:5])
+        if text == WRAPPER_SCRIPT or "# luna-launch: Steam launch-option wrapper" not in head or "Written by VNPM" not in head:
+            return False
+        write_wrapper(share_dir)
+    except OSError as exc:
+        logger.warning("The LunaTranslator wrapper could not be brought up to date: %s", exc)
+        return False
+    logger.info("Brought the LunaTranslator wrapper up to date")
+    return True
+
+
 def ensure_wrapper_for_option(wrapper_path: Path, share_dir: Optional[Path] = None) -> None:
     """Make sure ``wrapper_path`` starts LunaTranslator before a Steam option names it.
 
@@ -597,14 +703,49 @@ def _write_wrapper_text(dest: Path, text: str) -> Path:
     return dest
 
 
+def _unix_path(argument: str, process_folder: Path) -> str:
+    """A path from a command line of Wine, such as ``Z:\\home\\user\\x.exe``, as a Linux path in lower case."""
+    path = argument.replace("\\", "/")
+    drive = re.match(r"([a-z]:)/", path, re.IGNORECASE)
+    if drive is None:
+        return path.lower()
+    root = "/"
+    if drive[1].lower() != "z:":  # Z: is the whole system
+        try:
+            environ = os.fsdecode((process_folder / "environ").read_bytes()).split("\0")
+            prefix = next(item.partition("=")[2] for item in environ if item.startswith("WINEPREFIX="))
+            root = os.path.realpath(os.path.join(prefix, "dosdevices", drive[1].lower()))
+        except (OSError, StopIteration):
+            pass
+    return os.path.join(root, path[3:]).lower()
+
+
 def luna_is_running(share_dir: Optional[Path] = None) -> bool:
-    """True when a LunaTranslator process started from the managed install is running."""
-    exe = str(luna_exe_path(share_dir))
+    """True when a program from the managed LunaTranslator folder is running.
+
+    Wine shows such a program with the Linux path it was started with or with
+    its Windows path, so both count. So does one that has program files from
+    the folder open, whatever its command line says.
+    """
+    app = luna_install_dir(share_dir) / LUNA_APP_NAME
+    folders = {f"{path}/".lower() for path in (app, os.path.realpath(app))}
     try:
-        result = subprocess.run(["pgrep", "-f", "--", exe], capture_output=True, check=False)
-    except (OSError, subprocess.SubprocessError):
+        pids = [name for name in os.listdir(running_game.PROC_ROOT) if name.isdigit()]
+    except OSError:
         return False
-    return result.returncode == 0
+    for pid in pids:
+        folder = running_game.PROC_ROOT / pid
+        try:
+            arguments = os.fsdecode((folder / "cmdline").read_bytes()).split("\0")
+        except OSError:
+            continue  # it has just ended
+        for argument in arguments:
+            if ".exe" not in argument.lower():
+                continue
+            path = _unix_path(argument, folder)
+            if any(luna in path and ".exe" in path.partition(luna)[2] for luna in folders):
+                return True
+    return bool(running_game.programs_using(app, lambda name: not name.lower().endswith((".exe", ".dll"))))
 
 
 def _github_headers() -> Dict[str, str]:
@@ -659,6 +800,8 @@ def fetch_release_asset() -> Dict[str, Any]:
     size = asset.get("size")
     if not isinstance(size, int) or size <= 0:
         raise LunaError("Release asset size is missing")
+    if size > LUNA_MAX_DOWNLOAD_BYTES:
+        raise LunaError(f"Release asset size of {size} bytes is too large to be LunaTranslator")
     digest = parse_asset_digest(asset.get("digest"))
     url = asset.get("browser_download_url")
     if not isinstance(url, str) or not url.startswith("https://"):
@@ -678,6 +821,7 @@ def _download_verified_zip(url: str, dest: Path, *, size: int, sha256: str) -> N
     dest.parent.mkdir(parents=True, exist_ok=True)
     hasher = hashlib.sha256()
     total = 0
+    response: Any = None
     try:
         response = _http_get(url, stream=True, timeout=LUNA_DOWNLOAD_TIMEOUT)
         response.raise_for_status()
@@ -685,9 +829,11 @@ def _download_verified_zip(url: str, dest: Path, *, size: int, sha256: str) -> N
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 if not chunk:
                     continue
+                total += len(chunk)
+                if total > size:
+                    raise LunaError("Downloaded LunaTranslator zip is larger than the size of the release asset")
                 handle.write(chunk)
                 hasher.update(chunk)
-                total += len(chunk)
             handle.flush()
             os.fsync(handle.fileno())
     except LunaError:
@@ -698,6 +844,9 @@ def _download_verified_zip(url: str, dest: Path, *, size: int, sha256: str) -> N
         if dest.exists():
             dest.unlink()
         raise LunaError(f"Failed to download LunaTranslator: {exc}") from exc
+    finally:
+        if hasattr(response, "close"):
+            response.close()
     if total != size:
         dest.unlink(missing_ok=True)
         raise LunaError("Downloaded LunaTranslator zip size does not match the release asset")
@@ -722,44 +871,204 @@ def _extract_luna_zip(archive: Path, dest: Path) -> None:
         raise LunaError("LunaTranslator zip did not contain LunaTranslator_x64/LunaTranslator.exe")
 
 
-def _preserve_userconfig(install_dir: Path, staging: Path) -> None:
-    src = install_dir / LUNA_USERCONFIG_RELATIVE
-    dest = staging / LUNA_USERCONFIG_RELATIVE
-    if not src.exists():
-        return
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        shutil.rmtree(dest)
-    shutil.copytree(src, dest, symlinks=True)
+def _beside(install_dir: Path, suffix: str) -> Path:
+    return install_dir.with_name(install_dir.name + suffix)
 
 
-def _replace_install_dir(install_dir: Path, staging: Path) -> None:
-    install_dir.parent.mkdir(parents=True, exist_ok=True)
-    old = install_dir.with_name(install_dir.name + ".vnpm-old")
-    if old.exists():
-        shutil.rmtree(old)
-    replaced = False
+def _old_dir(install_dir: Path) -> Path:
+    """Where an update puts the previous version while it swaps. Known to uninstall.sh."""
+    return _beside(install_dir, ".vnpm-old")
+
+
+def _partial_dir(install_dir: Path) -> Path:
+    """Where an update unpacks the new version. Known to uninstall.sh."""
+    return _beside(install_dir, ".vnpm-partial")
+
+
+def _download(install_dir: Path) -> Path:
+    return _beside(install_dir, ".vnpm-download.zip")
+
+
+def _removal_copy(install_dir: Path) -> Path:
+    """The copy of ``userconfig`` a removal by an older VNPM can have left. Known to uninstall.sh."""
+    return _beside(install_dir, "-userconfig.vnpm-keep")
+
+
+def _found_dirs(install_dir: Path) -> List[Path]:
+    """Settings that did not fit beside the ones in use. Known to uninstall.sh."""
+    return sorted(install_dir.parent.glob(f"{install_dir.name}-settings.vnpm-found*"))
+
+
+def _delete(path: Path) -> None:
+    """Delete a file, a link or a folder. Nothing behind a link is touched."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        path.unlink()
+
+
+def _delete_cache_leavings(app: Path) -> None:
+    """Unfinished downloads and scratch files, which nobody needs back."""
+    cache = app / "cache"
+    if cache.is_dir() and not cache.is_symlink():
+        for item in (cache / "temp", *cache.glob("update*")):
+            _delete(item)
+
+
+def _same_or_cut_off(source: Path, dest: Path, cut_off: bool) -> bool:
+    """True when ``source`` holds all of ``dest``: the same bytes or, with ``cut_off``, more of them."""
+    if source.is_symlink() or dest.is_symlink():
+        return source.is_symlink() and dest.is_symlink() and os.readlink(source) == os.readlink(dest)
+    if not (source.is_file() and dest.is_file()):
+        return False
+    size, more = dest.stat().st_size, source.stat().st_size
+    if size != more and not (cut_off and size < more):
+        return False
+    with open(source, "rb") as left, open(dest, "rb") as right:
+        while chunk := right.read(1024 * 1024):
+            if left.read(len(chunk)) != chunk:
+                return False
+    return True
+
+
+def _take_in(source: Path, dest: Path, cut_off: bool) -> bool:
+    """Move into ``dest`` what only ``source`` has. True when nothing is left in ``source``.
+
+    What ``dest`` has stays as it is, except a file that is a cut-off copy.
+    """
+    if not os.path.lexists(source):
+        return True
+    if not os.path.lexists(dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(dest)
+        return True
+    if any(path.is_symlink() or not path.is_dir() for path in (source, dest)):
+        if not _same_or_cut_off(source, dest, cut_off):
+            return False
+        source.replace(dest)
+        return True
+    complete = True
+    present = set(os.listdir(dest))
+    for name in sorted(os.listdir(source)):
+        # The journal of a database only fits the database it was written for.
+        database = re.sub(r"-(wal|shm|journal)$", "", name)
+        if database != name and database in present and name not in present:
+            complete = False
+        elif not _take_in(source / name, dest / name, cut_off):
+            complete = False
+    if complete:
+        source.rmdir()
+    return complete
+
+
+def _set_aside(source: Path, install_dir: Path, name: str) -> None:
+    """Keep ``source`` as ``name`` in the first folder for such finds that does not have one yet."""
+    number = 1
+    while True:
+        found = _beside(install_dir, "-settings.vnpm-found" + (f"-{number}" if number > 1 else ""))
+        if not os.path.lexists(found / name):
+            break
+        number += 1
+    found.mkdir(exist_ok=True)
+    source.rename(found / name)
+
+
+def _recover_leftovers(install_dir: Path) -> None:
+    """Bring back what an interrupted update or removal left beside the install.
+
+    Only renames, so it can be interrupted as well and done again. A leftover is
+    deleted only after everything of the user's was moved out of it. When both
+    it and the install have a file, the install keeps its own and the other one
+    is kept in a folder of its own (``_found_dirs``).
+    """
+    old, partial = _old_dir(install_dir), _partial_dir(install_dir)
+    if os.path.lexists(old) and not os.path.lexists(install_dir):
+        # An update that stopped between its two renames: undo it.
+        for part in LUNA_KEPT_PARTS:
+            there = old / LUNA_APP_NAME / part
+            moved = partial / LUNA_APP_NAME / part
+            if os.path.lexists(moved) and not os.path.lexists(there):
+                moved.rename(there)
+        old.rename(install_dir)
+        logger.info("Put LunaTranslator back after an interrupted update")
+    app = install_dir / LUNA_APP_NAME
+    # Without the program the rest is what an interrupted removal left. An older
+    # VNPM was copying the settings back then, so a file can be cut short.
+    cut_off = not (install_dir / LUNA_EXE_RELATIVE).is_file()
+    if old.is_symlink():
+        _set_aside(old, install_dir, install_dir.name)  # an older VNPM renamed a link of the user's
+    _delete_cache_leavings(old / LUNA_APP_NAME)
+    leftovers = [(_removal_copy(install_dir), "userconfig")]
+    leftovers += [(old / LUNA_APP_NAME / part, part) for part in LUNA_KEPT_PARTS]
+    for source, part in leftovers:
+        if not _take_in(source, app / part, cut_off):
+            _set_aside(source, install_dir, part)
+    for rubbish in (old, partial, _download(install_dir)):
+        _delete(rubbish)
+
+
+def _refuse_links(install_dir: Path) -> None:
+    for path in (install_dir, install_dir / LUNA_APP_NAME):
+        if path.is_symlink():
+            raise LunaError(f"{path} is a link. VNPM does not change LunaTranslator behind a link; nothing was changed.")
+
+
+def _prepare_change(install_dir: Path) -> List[str]:
+    """Before an update or removal: recover leftovers. Returns notes for the user."""
+    _refuse_links(install_dir)
     try:
-        if install_dir.exists():
+        _recover_leftovers(install_dir)
+    except OSError as exc:
+        raise LunaError(f"What an interrupted LunaTranslator update or removal left could not be put back: {exc}") from exc
+    _refuse_links(install_dir)
+    return [
+        f"{path} has LunaTranslator settings from before an interrupted update or removal. They differ from the "
+        "ones in use, so VNPM kept both. Delete that folder if you do not need it."
+        for path in _found_dirs(install_dir) if any(path.iterdir())
+    ]
+
+
+def _swap_in(install_dir: Path, staging: Path) -> None:
+    """Put the unpacked version in place of the installed one, with the user's own folders in it.
+
+    Only renames: the folders can be many GB. Leaves everything as it was when
+    it fails. See ``_recover_leftovers`` for when it is killed.
+    """
+    app, new_app, old = install_dir / LUNA_APP_NAME, staging / LUNA_APP_NAME, _old_dir(install_dir)
+    try:
+        kept = [part for part in LUNA_KEPT_PARTS if os.path.lexists(app / part)]
+        for part in kept:
+            _delete(new_app / part)
+        if os.path.lexists(install_dir):
             install_dir.rename(old)
-            replaced = True
+        for part in kept:
+            (old / LUNA_APP_NAME / part).rename(new_app / part)
         staging.rename(install_dir)
-    except Exception:
-        if replaced and old.exists() and not install_dir.exists():
-            old.rename(install_dir)
+    except BaseException as exc:
+        if os.path.lexists(old):
+            _recover_leftovers(install_dir)
+        if isinstance(exc, OSError):
+            raise LunaError(f"LunaTranslator could not be replaced: {exc}") from exc
         raise
-    if old.exists():
-        shutil.rmtree(old, ignore_errors=True)
+    try:
+        _delete_cache_leavings(install_dir / LUNA_APP_NAME)
+        _delete(old)
+    except OSError as exc:
+        # The next update or removal deletes it.
+        logger.warning("The previous LunaTranslator could not be deleted completely: %s", exc)
 
 
 def install_luna(
     *,
     share_dir: Optional[Path] = None,
     config: Optional[Dict[str, Any]] = None,
-    preserve_userconfig: bool = True,
     log_callback: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
-    """Download, verify, and extract the official x64 zip into the VNPM data dir."""
+    """Download, verify, and extract the official x64 zip into the VNPM data dir.
+
+    ``userconfig`` and ``cache`` of an installed or removed copy are kept.
+    ``notes`` in the result is for the user.
+    """
     def log(message: str) -> None:
         logger.info(message)
         if log_callback:
@@ -769,26 +1078,26 @@ def install_luna(
     install_dir = luna_install_dir(share)
     if luna_is_running(share):
         raise LunaError("LunaTranslator is running. Close it before installing it.")
-    staging = share / "lunatranslator.vnpm-partial"
-    archive = share / "lunatranslator.vnpm-download.zip"
+    notes = _prepare_change(install_dir)
+    staging = _partial_dir(install_dir)
+    archive = _download(install_dir)
     log("Looking up the official LunaTranslator release")
     asset = fetch_release_asset()
     try:
         log(f"Downloading {asset['name']} ({asset['tag'] or 'latest'})")
         _download_verified_zip(asset["url"], archive, size=asset["size"], sha256=asset["sha256"])
-        if staging.exists():
-            shutil.rmtree(staging)
         staging.mkdir(parents=True, exist_ok=True)
         log("Verifying and extracting LunaTranslator")
         _extract_luna_zip(archive, staging)
-        if preserve_userconfig:
-            _preserve_userconfig(install_dir, staging)
-        _replace_install_dir(install_dir, staging)
+        if luna_is_running(share):  # started during the download
+            raise LunaError("LunaTranslator was started in the meantime. Close it, then try again. Nothing was changed.")
+        _swap_in(install_dir, staging)
         write_wrapper(share)
     finally:
         if archive.exists():
             archive.unlink()
-        if staging.exists():
+        # With the install missing, the user's folders may be in here.
+        if staging.exists() and not _old_dir(install_dir).exists():
             shutil.rmtree(staging, ignore_errors=True)
 
     info = {
@@ -807,7 +1116,7 @@ def install_luna(
     if config is not None:
         config["luna"] = info
     log(f"LunaTranslator {info['version'] or 'release'} installed")
-    return info
+    return {**info, "notes": notes}
 
 
 def update_luna(
@@ -816,13 +1125,21 @@ def update_luna(
     config: Optional[Dict[str, Any]] = None,
     log_callback: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
-    """Re-download the official zip and keep an existing ``userconfig`` directory."""
-    return install_luna(
-        share_dir=share_dir,
-        config=config,
-        preserve_userconfig=True,
-        log_callback=log_callback,
-    )
+    """Re-download the official zip and keep the settings and the history."""
+    return install_luna(share_dir=share_dir, config=config, log_callback=log_callback)
+
+
+def _strip_to_settings(install_dir: Path) -> None:
+    """Delete LunaTranslator in place, around the folders to keep. The program goes first, so it is gone at once."""
+    app = install_dir / LUNA_APP_NAME
+    _delete(install_dir / LUNA_EXE_RELATIVE)
+    for entry in [*install_dir.iterdir(), *(app.iterdir() if app.is_dir() else ())]:
+        if entry != app and not (entry.parent == app and entry.name in LUNA_KEPT_PARTS):
+            _delete(entry)
+    _delete_cache_leavings(app)
+    for folder in (app, install_dir):
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
 
 
 def remove_luna(
@@ -831,33 +1148,25 @@ def remove_luna(
     config: Optional[Dict[str, Any]] = None,
     wipe_userconfig: bool = False,
 ) -> Dict[str, Any]:
-    """Delete the managed install. ``userconfig`` is kept unless ``wipe_userconfig`` is true.
+    """Delete the managed install. ``userconfig`` and ``cache`` are kept unless ``wipe_userconfig`` is true.
 
     The wrapper is replaced by a passthrough stub rather than deleted, so a
     Steam launch option that still names it keeps launching the game.
+    ``notes`` in the result is for the user.
     """
     share = vnpm_share_dir(share_dir)
     install_dir = luna_install_dir(share)
     if luna_is_running(share):
         raise LunaError("LunaTranslator is running. Close it before removing it.")
-    kept_userconfig = False
-    if install_dir.exists():
-        userconfig = install_dir / LUNA_USERCONFIG_RELATIVE
-        saved = share / "lunatranslator-userconfig.vnpm-keep"
-        if not wipe_userconfig and userconfig.exists():
-            if saved.exists():
-                shutil.rmtree(saved)
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(userconfig, saved, symlinks=True)
-            kept_userconfig = True
-        shutil.rmtree(install_dir)
-        if kept_userconfig and saved.exists():
-            restore = luna_userconfig_path(share)
-            restore.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(saved, restore, symlinks=True)
-            shutil.rmtree(saved, ignore_errors=True)
-        elif saved.exists():
-            shutil.rmtree(saved, ignore_errors=True)
+    notes = _prepare_change(install_dir)
+    if wipe_userconfig:
+        _delete(luna_exe_path(share))
+        for path in (install_dir, *_found_dirs(install_dir)):
+            _delete(path)
+        notes = []
+    elif install_dir.exists():
+        _strip_to_settings(install_dir)
+    kept_userconfig = install_dir.exists()
     write_passthrough_wrapper(share)
     try:
         # A queued "on" would name the wrapper again after this removal.
@@ -874,7 +1183,27 @@ def remove_luna(
                 "path": str(install_dir),
                 "userconfig": str(luna_userconfig_path(share)),
             }
-    return {"removed": True, "kept_userconfig": kept_userconfig}
+    return {"removed": True, "kept_userconfig": kept_userconfig, "notes": notes}
+
+
+# Exit codes of the wrapper in --steam-appid mode when it went without LunaTranslator.
+LAUNCH_SKIPPED = {
+    21: "the game has no Proton prefix yet. Start it once through Steam first.",
+    22: "LunaTranslator.exe is missing. Install LunaTranslator again in Settings.",
+    23: "protontricks-launch was not found.",
+    24: "the game did not start within 20 minutes. If it runs by now, press the button again.",
+    25: "Steam does not run. Start Steam, then try again.",
+}
+
+
+def wait_for_skip_reason(launched: Any) -> str:
+    """Wait until the wrapper ``launch_game_with_luna`` started ends, usually with the game.
+
+    Returns why LunaTranslator was not started, or "". Blocks: not for the Tk thread.
+    """
+    if not isinstance(launched, subprocess.Popen):
+        return ""
+    return LAUNCH_SKIPPED.get(launched.wait(), "")
 
 
 def launch_game_with_luna(
@@ -907,7 +1236,11 @@ def launch_game_with_luna(
         raise LunaError("protontricks-launch was not found")
     if prefix is None or not str(app_id).isdigit():
         raise LunaError("No Proton prefix / app id")
-    return subprocess.Popen(command, env=env, start_new_session=True)
+    # In a session of its own: it outlives this window, and so do the game and LunaTranslator.
+    return subprocess.Popen(
+        command, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
 
 
 def wrapper_launch_option(wrapper_path: Optional[Path] = None, share_dir: Optional[Path] = None) -> str:
