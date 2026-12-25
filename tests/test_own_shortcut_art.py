@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import vdf
 
 from scripts import add_to_steam
 from vnpatchmanager import steam_guard
@@ -71,3 +72,22 @@ def test_removing_deletes_every_format_and_no_other_art(steam, remove):
     (steam.grid / "900001p.png").write_bytes(b"another game")
     assert remove(steam)
     assert _art(steam) == {"900001p.png": b"another game"}
+
+
+@pytest.mark.parametrize("remove", [
+    lambda steam: add_to_steam.remove_shortcut(LAUNCHER, [steam.user]) == 1,
+    lambda steam: add_to_steam.remove_own_shortcuts(LAUNCHER, [steam.user]) == (1, []),
+])
+def test_removing_keeps_art_that_another_shortcut_uses(steam, remove):
+    shared = 0x80000001
+    entries = [
+        {"appid": shared - 0x100000000, "AppName": add_to_steam.APP_NAME, "Exe": f'"{LAUNCHER}"'},
+        {"appid": shared - 0x100000000, "AppName": "Another", "Exe": '"/usr/bin/true"'},
+    ]
+    (steam.user / "config" / "shortcuts.vdf").write_bytes(
+        vdf.binary_dumps({"shortcuts": {str(index): entry for index, entry in enumerate(entries)}})
+    )
+    for app_id in (shared, steam.app_id):
+        (steam.grid / f"{app_id}p.jpg").write_bytes(b"art")
+    assert remove(steam)
+    assert _art(steam) == {f"{shared}p.jpg": b"art"}

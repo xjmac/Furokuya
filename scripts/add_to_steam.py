@@ -8,7 +8,7 @@ custom grid artwork (vertical capsule, wide capsule, hero banner, and app icon).
 import sys
 import zlib
 from pathlib import Path
-from typing import Any, Dict, List, NoReturn, Optional, Tuple
+from typing import Any, Dict, List, NoReturn, Optional, Set, Tuple
 
 # Run as a file, Python only looks in scripts/ for modules. The package is one
 # folder up, both in an install and in a source checkout.
@@ -34,6 +34,7 @@ try:
     from vnpatchmanager.launch_option_words import names_wrapper
     from vnpatchmanager.safe_write import atomic_write_bytes
     from vnpatchmanager.shortcuts_vdf import (
+        appids_in_use,
         edit_shortcuts,
         entry_appid32,
         field,
@@ -284,9 +285,10 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
             continue
 
         dropped: List[Dict[str, Any]] = []
+        ids_left: Set[int] = set()
 
         def _change(data: Dict[str, Any]) -> bool:
-            nonlocal dropped
+            nonlocal dropped, ids_left
             shortcuts = data[shortcuts_key(data)]
             drop = [
                 str(idx) for idx, entry in shortcuts.items()
@@ -294,7 +296,8 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
                 and (normalize_exe(field(entry, "Exe")) in candidates or entry_appid32(entry) in appids)
             ]
             dropped = [shortcuts[idx] for idx in drop]
-            data[shortcuts_key(data)] = renumber_shortcuts(shortcuts, drop)
+            data[shortcuts_key(data)] = left = renumber_shortcuts(shortcuts, drop)
+            ids_left = appids_in_use(left)
             return bool(drop)
 
         try:
@@ -312,18 +315,22 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
             stored = entry_appid32(entry)
             if stored is not None:
                 art_ids.add(stored)
-        for art_id in art_ids:
+        for art_id in art_ids - ids_left:  # another shortcut with the same id keeps its art
             remove_art(grid_dir, art_id)
 
     return removed_count
 
 
-def _drop_own_entries(shortcuts_file: Path, exe: Path) -> List[Optional[int]]:
-    """Remove the entries that start ``exe`` from one file. Returns their stored app ids."""
+def _drop_own_entries(shortcuts_file: Path, exe: Path) -> Tuple[List[Optional[int]], Set[int]]:
+    """Remove the entries that start ``exe`` from one file.
+
+    Returns their stored app ids, and the ids of the shortcuts that stay.
+    """
     dropped: List[Dict[str, Any]] = []
+    ids_left: Set[int] = set()
 
     def _change(data: Dict[str, Any]) -> bool:
-        nonlocal dropped
+        nonlocal dropped, ids_left
         shortcuts = data[shortcuts_key(data)]
         drop = [
             str(idx) for idx, entry in shortcuts.items()
@@ -331,11 +338,12 @@ def _drop_own_entries(shortcuts_file: Path, exe: Path) -> List[Optional[int]]:
             and any(same_exe(value, str(exe)) for key, value in entry.items() if str(key).lower() == "exe")
         ]
         dropped = [shortcuts[idx] for idx in drop]
-        data[shortcuts_key(data)] = renumber_shortcuts(shortcuts, drop)
+        data[shortcuts_key(data)] = left = renumber_shortcuts(shortcuts, drop)
+        ids_left = appids_in_use(left)
         return bool(drop)
 
     edit_shortcuts(shortcuts_file, _change)
-    return [entry_appid32(entry) for entry in dropped]
+    return [entry_appid32(entry) for entry in dropped], ids_left
 
 
 def remove_own_shortcuts(
@@ -363,14 +371,14 @@ def remove_own_shortcuts(
             continue
         problem = "it is used in a way VNPM does not edit"
         try:
-            dropped = _drop_own_entries(shortcuts_file, exe)
+            dropped, ids_left = _drop_own_entries(shortcuts_file, exe)
         except (SteamFileError, OSError) as exc:
-            dropped = []
+            dropped, ids_left = [], set()
             problem = str(exc)
         if dropped:
             removed += 1
             print(f"✅ Removed '{APP_NAME}' from Steam profile {user_dir.name}.")
-            for art_id in {own_id, *dropped}:
+            for art_id in {own_id, *dropped} - ids_left:  # another shortcut with the same id keeps its art
                 if art_id is not None:
                     remove_art(user_dir / "config" / "grid", art_id)
         try:

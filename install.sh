@@ -205,6 +205,10 @@ provide_7zip() {
     install_7zip && return 0
     for other in "${current}" "$(command -v 7z)"; do
         if [ -n "${other}" ] && seven_zip_works "${other}"; then
+            # VNPM takes its own copy before any other, so one that does not run has to go.
+            if [ "${other}" != "${current}" ] && [ -e "${current}" ]; then
+                rm -f "${current}" || return 1
+            fi
             echo "⚠️  7-Zip ${SEVEN_ZIP_VERSION} could not be downloaded. VNPM goes on using ${other}."
             return 0
         fi

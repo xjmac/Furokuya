@@ -94,7 +94,8 @@ def test_all_profiles_removes_only_entries_that_start_this_launcher(install):
     assert result.returncode == 0, result.stdout + result.stderr
     assert list(load_shortcuts_vdf(first / "shortcuts.vdf")["shortcuts"].values()) == others
     assert load_shortcuts_vdf(second / "shortcuts.vdf")["shortcuts"] == {}
-    assert [path.name for path in (first / "grid").iterdir()] == ["900001p.jpg"]
+    # "Edited" has the same id, so the art is its art too.
+    assert sorted(path.name for path in (first / "grid").iterdir()) == [f"{app_id}p.jpg", "900001p.jpg"]
 
 
 def test_all_profiles_reports_a_shortcut_it_could_not_remove(install):

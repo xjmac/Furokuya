@@ -152,6 +152,7 @@
 - `vnpm --daemon` says so in one line when the home folder is missing or cannot be written to. It used to end in a traceback.
 - `~/.cache/vnpatchmanager` is mode `0700`. If the daemon cannot set the socket to mode `0600`, it logs the failure and keeps listening.
 - Command line: exit codes are usable in scripts (1 failed, 2 mistyped, and 3 when `--list` could not read the patch folder), errors go to stderr, and a mistake never opens the window. `--export-licenses` leaves out games without a name and says how many, and only you can read the file.
+- `vnpm`, `vnpm --list` and `vnpm --sync-vndb` say so in one line and exit with 12 when the home or cache folder is missing or cannot be written to. They used to end in a traceback.
 - `vnpm` without a display says so in one line. It used to end in a traceback.
 - `vnpm --list` and other commands print to where they are called from, also into a pipe or a file. They used to print into `vnpm.log` there. The daemon of the user unit writes to the journal, and never opens an error window.
 - Relative paths given to `vnpm` are those of the folder you are in.
@@ -172,6 +173,7 @@
 
 - The installer makes the new version complete beside the installed one and then swaps it in. A failed download, a full disk or an interruption leaves the old version, or is finished at the next start. It used to overwrite the files of the running version first.
 - The installer waits for an open VNPM window and stops the daemon after its running job, then starts it again. It does not download 7-Zip again when it is up to date, and lists what failed at the end with exit status 1.
+- The installer removes VNPM's own `7z` when that does not run, cannot be downloaded again and the system has a working one. It said that VNPM uses the working one, and VNPM went on with the broken one.
 - `curl … | bash` always installs from GitHub. Started in a folder that held a `vnpatchmanager` folder, it installed that one. Install folders with spaces, `%`, `$` or quotes in their path work.
 - An installed copy knows its version and commit (`0.2.0+g1234567`).
 - Several VNPMs that start at once with a damaged Python environment no longer break each other's repair. A daemon that cannot repair it offline tries again after 10 seconds, and later only every 10 minutes.
@@ -180,6 +182,7 @@
 - The checksum of the bundled `innoextract` is recorded and tested. Where the file came from is not known.
 - VNPM installed with `pip` has the offline VNDB list, the window icon and the list of pinned packages. They were missing.
 - Uninstalling no longer leaves a dead VNPM shortcut or launch option in Steam. The script now really cleans Steam (its helper used to fail unnoticed), covers every Steam profile, and deletes nothing while Steam runs or while VNPM's shortcut cannot be removed. When something cannot be deleted it finishes the rest, exits with status 1 and lists what is left.
+- Uninstalling keeps the art of VNPM's shortcut when another shortcut in that Steam profile has the same app id.
 - The uninstaller stops the daemon before it cleans Steam, so the daemon cannot put anything back, and starts it again if nothing was deleted.
 - The uninstaller keeps LunaTranslator's `userconfig` and `cache` unless you pass `--purge`, refuses unknown options, does not empty an install folder that is a link without asking, and leaves a `~/.local/bin/vnpm` of another program alone. So does the installer. A cut-off download of either script does nothing.
 

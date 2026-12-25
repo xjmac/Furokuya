@@ -40,7 +40,9 @@ CI runs these checks on Ubuntu 24.04 for Python 3.10 through 3.14. It also runs 
 
 ## Commits
 
-Use `type(scope): imperative` for the subject, for example `fix(patch): refuse a relative Proton library path`.
+Write the subject as a plain imperative sentence that says what changes for the user, without a prefix or a full stop, for example `Look at the game again after the new copy is on the drive`.
+
+In the body, say why: what went wrong before, for whom, and what happens now. Put one logical change in a commit, together with its test, and a line in [CHANGELOG.md](CHANGELOG.md) when users notice the change.
 
 ## Privacy
 

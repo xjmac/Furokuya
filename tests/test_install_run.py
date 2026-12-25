@@ -13,6 +13,7 @@ import pytest
 from tests._installed import write_script
 from tests._installer import DONE, Computer
 from vnpatchmanager import luna
+from vnpatchmanager.patch_execution import resolve_tool
 
 @pytest.fixture
 def computer(tmp_path):
@@ -276,6 +277,40 @@ def test_without_internet_a_working_older_7zip_is_kept(computer):
     result = computer.install(source)
     assert result.returncode == 0 and "goes on using" in result.stdout and DONE in result.stdout, result.stdout
     assert "echo old" in seven.read_text()
+
+
+def _tool_vnpm_uses(computer: Computer, monkeypatch) -> str:
+    monkeypatch.setenv("VNPM_TOOL_BIN", str(computer.install_dir / "bin"))
+    monkeypatch.setenv("PATH", computer.env()["PATH"])
+    return resolve_tool("7z")
+
+
+def test_without_internet_the_working_7zip_of_the_system_replaces_a_broken_one(computer, monkeypatch):
+    source = computer.source()
+    computer.install(source)
+    own = _older_7zip(computer, works=False)
+    system = write_script(computer.tools / "7z", "#!/bin/sh\nexit 0\n")
+    computer.offline.touch()
+    for _ in range(2):  # running it again changes nothing
+        result = computer.install(source)
+        assert result.returncode == 0 and f"goes on using {system}" in result.stdout, result.stdout
+        assert _tool_vnpm_uses(computer, monkeypatch) == str(system)
+    computer.offline.unlink()
+    assert computer.install(source).returncode == 0
+    assert _tool_vnpm_uses(computer, monkeypatch) == str(own)
+    assert "7-Zip from the test" in computer.run([str(own), "i"]).stdout
+
+
+def test_a_broken_7zip_stays_when_there_is_no_other(computer):
+    source = computer.source()
+    computer.install(source)
+    _older_7zip(computer, works=False)
+    write_script(computer.tools / "7z", "#!/bin/sh\nexit 1\n")
+    before = computer.installed()
+    computer.offline.touch()
+    result = computer.install(source)
+    assert result.returncode == 1 and "Nothing was changed" in result.stdout, result.stdout
+    assert computer.installed() == before
 
 
 @pytest.mark.parametrize("broken", ["7z", "version file only"])

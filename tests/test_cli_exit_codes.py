@@ -11,6 +11,7 @@ import pytest
 
 from vnpatchmanager import cli, patch_repository
 from vnpatchmanager.config_manager import ConfigManager
+from vnpatchmanager.ipc_service import EXIT_NO_SOCKET
 from vnpatchmanager.steam_scanner import SteamScanner
 from vnpatchmanager.vndb_scanner import VNDBScanner
 
@@ -147,3 +148,39 @@ def test_another_fault_of_the_window_is_not_blamed_on_the_display():
     with patch("vnpatchmanager.gui.VNPatchManagerApp", side_effect=tkinter.TclError("bad option")):
         with pytest.raises(tkinter.TclError, match="bad option"):
             cli.main([])
+
+
+# ------------------------------------------------------------------ a home folder that cannot be used
+
+
+def _vnpm(home: Path, *argv: str) -> subprocess.CompletedProcess:
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    return subprocess.run(
+        [sys.executable, "-m", "vnpatchmanager", *argv], env=env, cwd=home.parent, capture_output=True, text=True, timeout=60
+    )
+
+
+@pytest.mark.parametrize("argv", [["--list"], ["--sync-vndb"], []], ids=["list", "sync", "window"])
+@pytest.mark.parametrize("fault", ["home is a file", "cache is a file"])
+def test_a_home_folder_that_cannot_be_used_is_said_in_one_line(tmp_path, argv, fault):
+    home = tmp_path / "home"
+    if fault == "home is a file":
+        home.write_text("", encoding="utf-8")
+    else:
+        home.mkdir()
+        (home / ".cache").write_text("", encoding="utf-8")
+    result = _vnpm(home, *argv)
+    assert result.returncode == cli.EXIT_NO_USER_FOLDER == EXIT_NO_SOCKET, result.stderr
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1 and str(home / ".cache" / "vnpatchmanager") in result.stderr
+
+
+def test_the_window_needs_the_folder_of_the_pictures_too(tmp_path):
+    home = tmp_path / "home"
+    covers = home / ".cache" / "vnpatchmanager" / "covers"
+    covers.parent.mkdir(parents=True)
+    covers.write_text("", encoding="utf-8")
+    result = _vnpm(home)
+    assert result.returncode == cli.EXIT_NO_USER_FOLDER, result.stderr
+    assert len(result.stderr.splitlines()) == 1 and str(covers) in result.stderr
+    assert _vnpm(home, "--list").returncode == 1  # no Steam here; the list needs no pictures

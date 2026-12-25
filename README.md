@@ -292,7 +292,7 @@ With the package installed, `vnpm` opens the CustomTkinter window. `python vnpat
 | `--export-licenses [FILE]` | Read Steam AppIDs from `FILE` (default `raw_licenses.txt`) and export the names Steam's local cache has for them |
 | `--output-file`, `-o FILE` | Output path for `--export-licenses` (default `my_steam_games.txt` in the current folder). Only you can read the file |
 
-`--list`, `--daemon`, `--sync-vndb` and `--export-licenses` go one at a time. Exit codes: `0` it worked, `1` it failed, `2` the command line has a mistake (the window never opens then). Errors go to stderr. Without a display the window cannot open: `vnpm` says so in one line and exits with `1`; `--list`, `--daemon` and the other commands work. The codes of the daemon are in [docs/IPC.md](docs/IPC.md#start).
+`--list`, `--daemon`, `--sync-vndb` and `--export-licenses` go one at a time. Exit codes: `0` it worked, `1` it failed, `2` the command line has a mistake (the window never opens then), `12` VNPM cannot make or use its folder in your home folder. Errors go to stderr. Without a display the window cannot open: `vnpm` says so in one line and exits with `1`; `--list`, `--daemon` and the other commands work. The codes of the daemon are in [docs/IPC.md](docs/IPC.md#start).
 
 ---
 

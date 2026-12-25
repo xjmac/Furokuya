@@ -4,6 +4,7 @@ Command-line interface (CLI) and execution router for Visual Novel Patch Manager
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Optional, List
@@ -15,6 +16,9 @@ from .version import get_version
 # it. The list was printed, but patches can be missing in it. 1 is any other failure
 # and 2 a mistyped command line; the daemon has codes of its own (``ipc_service``).
 EXIT_PATCH_FOLDER_UNREADABLE = 3
+# VNPM's own folder in the home folder cannot be made or used. The daemon ends with
+# the same number then (``ipc_service.EXIT_NO_SOCKET``).
+EXIT_NO_USER_FOLDER = 12
 
 
 def _error(message: str) -> None:
@@ -47,6 +51,27 @@ def setup_logging(debug: bool = False):
     logging.basicConfig(level=level, format=log_format, datefmt="%Y-%m-%d %H:%M:%S")
 
 
+def _require_cache_folder(*, covers: bool = False) -> None:
+    """End VNPM with one sentence when its cache folder, and with ``covers`` that of the pictures, cannot be used."""
+    from .utils import ensure_private_cache_dir
+    from .vndb_scanner import VNDBScanner
+
+    folder = VNDBScanner.CACHE_FILE.parent
+    try:
+        ensure_private_cache_dir(folder)
+        if covers:
+            from .cover_art_manager import CoverArtManager
+
+            folder = CoverArtManager.CACHE_DIR
+            folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        _error(
+            f"Error: VNPM cannot use its folder {folder} ({exc.strerror or exc}). "
+            f"Check that your home folder (HOME is {os.environ.get('HOME', 'not set')}) exists and that you can write to it."
+        )
+        sys.exit(EXIT_NO_USER_FOLDER)
+
+
 def cmd_list_games(args) -> int:
     """Scans and prints detected visual novels in the terminal. Returns the exit code."""
     from .steam_scanner import SteamScanner
@@ -56,6 +81,7 @@ def cmd_list_games(args) -> int:
     from .patch_execution import PatchExecutionEngine
     from .scan_status import FAILED, PARTIAL
 
+    _require_cache_folder()
     cm = ConfigManager()
     if cm.load_warning:
         _error(cm.load_warning)
@@ -134,6 +160,7 @@ def cmd_sync_vndb(args) -> int:
     """Force-refreshes the local VNDB database snapshot from query.vndb.org. Returns the exit code."""
     from .vndb_scanner import VNDBScanner
 
+    _require_cache_folder()
     print("Syncing latest VNDB visual novel index (this may take 2-4 seconds)...")
     vndb = VNDBScanner()
     success = vndb.sync_vndb_snapshot(force=True)
@@ -191,6 +218,7 @@ def main(argv: Optional[List[str]] = None):
     else:
         # Default mode: launch GUI
         try:
+            _require_cache_folder(covers=True)  # first: customtkinter has lines of its own about such a home folder
             import customtkinter as ctk
             ctk.set_appearance_mode("Dark")
             ctk.set_default_color_theme("blue")
