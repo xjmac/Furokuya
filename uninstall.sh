@@ -1,9 +1,154 @@
 #!/usr/bin/env bash
-set -e
-
 # ==============================================================================
 #  🎮 Visual Novel Patch Manager (VNPM) - Uninstaller
 # ==============================================================================
+# Everything runs from functions called on the last line, so a download that is
+# cut off part-way does nothing.
+#
+# Order: nothing is deleted before VNPM's own Steam shortcut is gone and the
+# file LunaTranslator launch options may name is one that still starts the game.
+# A delete that fails does not stop the later steps; the script then ends with
+# status 1 and says what is left.
+
+# ------------------------------------------------------------------ Steam
+
+# A Python that can really run the Steam helper: the one VNPM installed, or
+# another one with VNPM's packages when a system update broke that.
+find_helper_python() {
+    local python site
+    HELPER_PYTHON=""
+    HELPER_PATH="${INSTALL_DIR}"
+    [ -f "${STEAM_HELPER}" ] || return 0
+    for site in "${INSTALL_DIR}"/venv/lib/python3*/site-packages; do
+        [ -d "${site}" ] && HELPER_PATH="${HELPER_PATH}:${site}"
+    done
+    for python in "${INSTALL_DIR}/venv/bin/python3" "${INSTALL_DIR}/python/bin/python3" python3; do
+        command -v "${python}" >/dev/null 2>&1 || continue
+        HELPER_PYTHON="${python}"
+        if run_helper -c "import vdf, vnpatchmanager.steam_guard, vnpatchmanager.shortcuts_vdf, vnpatchmanager.steam_launch_options" \
+            >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    HELPER_PYTHON=""
+}
+
+run_helper() {
+    (cd / && PYTHONPATH="${HELPER_PATH}" PYTHONDONTWRITEBYTECODE=1 "${HELPER_PYTHON}" "$@")
+}
+
+# STEAM_STATE is "running", "stopped" or "unknown". Only a clear answer counts.
+read_steam_state() {
+    local pid_file pid arg
+    STEAM_STATE="unknown"
+    if [ -n "${HELPER_PYTHON}" ]; then
+        run_helper "${STEAM_HELPER}" --steam-running
+        case "$?" in
+            0) STEAM_STATE="running"; return 0 ;;
+            1) STEAM_STATE="stopped"; return 0 ;;
+        esac
+    fi
+    # Without the helper, look at the process Steam's own pid file names.
+    for pid_file in "${HOME}/.steam/steam.pid" "${HOME}/.var/app/com.valvesoftware.Steam/.steam/steam.pid"; do
+        [ -r "${pid_file}" ] || continue
+        pid="$(tr -cd '0-9' < "${pid_file}")"
+        [ -n "${pid}" ] && [ -r "/proc/${pid}/cmdline" ] || continue
+        while IFS= read -r arg; do
+            case "${arg##*/}" in
+                steam|steam.sh) STEAM_STATE="running"; return 0 ;;
+            esac
+        done < <(cat "/proc/${pid}/comm"; tr '\0' '\n' < "/proc/${pid}/cmdline" | head -n 2)
+    done
+}
+
+# Returns 1 when the uninstall must stop: Steam runs, or its files cannot be
+# edited and hold a shortcut that would be dead without VNPM.
+wait_for_steam_to_close() {
+    local answer
+    while :; do
+        read_steam_state
+        [ "${STEAM_STATE}" = "stopped" ] && return 0
+        if [ "${STEAM_STATE}" = "running" ]; then
+            echo "⚠️  Steam is running. It rewrites its config files when it exits, so VNPM's shortcut cannot be"
+            echo "    removed now, and it would not start anything once VNPM is gone."
+            echo "    Exit Steam (in Game Mode: switch to Desktop Mode first), then run the uninstaller again."
+        elif steam_names_launcher; then
+            echo "⚠️  Steam has a shortcut that starts VNPM, but VNPM's own files are too damaged to remove it."
+            echo "    Remove 'VN Patch Manager' from your Steam library, exit Steam, then run the uninstaller again."
+        else
+            return 0  # nothing in Steam that could break, and nothing is written
+        fi
+        [ -t 0 ] || return 1
+        echo ""
+        answer=""
+        read -r -p "Press Enter to check again, or type q to stop: " answer || return 1
+        case "${answer}" in
+            [qQ]*) return 1 ;;
+        esac
+    done
+}
+
+# Run "$1 <file>" for the given Steam files of every profile until it succeeds.
+any_steam_file() {
+    local check="$1" root name file
+    shift
+    for root in "${HOME}/.local/share/Steam" "${HOME}/.steam/steam" "${HOME}/.steam/root" \
+        "${HOME}/.var/app/com.valvesoftware.Steam/.local/share/Steam" \
+        "${HOME}/.var/app/com.valvesoftware.Steam/.steam/steam"; do
+        for name in "$@"; do
+            for file in "${root}"/userdata/*/config/"${name}"; do
+                [ -f "${file}" ] || continue
+                # A file that cannot be read may name anything.
+                [ -r "${file}" ] || return 0
+                "${check}" "${file}" && return 0
+            done
+        done
+    done
+    return 1
+}
+
+steam_names_launcher() {
+    any_steam_file file_names_launcher shortcuts.vdf
+}
+
+steam_names_luna_wrapper() {
+    any_steam_file file_names_luna_wrapper localconfig.vdf shortcuts.vdf
+}
+
+file_names_launcher() {
+    file_names_path "$1" "${LAUNCHER}" && return 0
+    file_names_path "$1" "$(readlink -f "${LAUNCHER}")" && return 0
+    [ "${CLI_LINK_IS_OURS}" = true ] && file_names_path "$1" "${BIN_DIR}/vnpm"
+}
+
+file_names_luna_wrapper() {
+    file_names_path "$1" "${LUNA_WRAPPER}" && return 0
+    # shellcheck disable=SC2016,SC2088  # the text itself, as a user may have typed it
+    grep -aqF -e '$HOME/.local/share/vnpm/bin/luna-launch' -e '${HOME}/.local/share/vnpm/bin/luna-launch' \
+        -e '~/.local/share/vnpm/bin/luna-launch' "$1"
+}
+
+# True when the file holds exactly this path, not a longer one that starts with it.
+file_names_path() {
+    local file="$1" path="$2" pattern
+    [ -n "${path}" ] || return 1
+    pattern="$(printf '%s' "${path}" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+    tr '\0' '\n' < "${file}" \
+        | LC_ALL=C grep -aqE "(^|[^A-Za-z0-9_./~-])${pattern}(\$|[^A-Za-z0-9_./-])"
+}
+
+# ------------------------------------------------------------------ uninstall
+
+vnpm_uninstall() {
+HOME="${HOME:-}"
+HOME="${HOME%/}"
+case "${HOME}/" in
+    *//*|*/./*|*/../*) HOME="" ;;
+esac
+if [ "${HOME#/}" = "${HOME}" ] || [ ! -d "${HOME}" ]; then
+    echo "❌ HOME is not set to a home folder, so nothing was changed." >&2
+    return 1
+fi
 
 INSTALL_DIR="${HOME}/.local/share/vnpm"
 BIN_DIR="${HOME}/.local/bin"
@@ -11,6 +156,9 @@ APPS_DIR="${HOME}/.local/share/applications"
 DESKTOP_DIR="${HOME}/Desktop"
 CONFIG_DIR="${HOME}/.config/vnpatchmanager"
 CACHE_DIR="${HOME}/.cache/vnpatchmanager"
+LAUNCHER="${INSTALL_DIR}/bin/vnpm"
+PROBLEMS=()  # what failed
+KEPT=()      # what was left on purpose
 
 # 0. Parse arguments
 PURGE_DATA=false
@@ -20,9 +168,13 @@ for arg in "$@"; do
             PURGE_DATA=true
             ;;
         --help|-h)
-            echo "Usage: ./uninstall.sh [--purge | -y]"
-            echo "  --purge, -y   Automatically remove user configuration and cover art cache"
-            exit 0
+            usage
+            return 0
+            ;;
+        *)
+            echo "Unknown option: ${arg}" >&2
+            usage >&2
+            return 2
             ;;
     esac
 done
@@ -34,52 +186,79 @@ echo "========================================================"
 echo ""
 
 STEAM_HELPER="${INSTALL_DIR}/scripts/add_to_steam.py"
-HELPER_PYTHON=""
-if [ -f "${STEAM_HELPER}" ] && [ -x "${INSTALL_DIR}/venv/bin/python3" ]; then
-    HELPER_PYTHON="${INSTALL_DIR}/venv/bin/python3"
-elif command -v python3 >/dev/null 2>&1 && [ -f "${STEAM_HELPER}" ]; then
-    HELPER_PYTHON="python3"
+find_helper_python
+
+CLI_LINK_IS_OURS=false
+if link_starts_launcher "${BIN_DIR}/vnpm" "${LAUNCHER}"; then
+    CLI_LINK_IS_OURS=true
 fi
 
 # LunaTranslator wrapper named in Steam launch options ("<wrapper>" %command%).
+# It also counts when only a Steam file still names it: an earlier uninstall
+# may have failed before it left the stub.
 LUNA_WRAPPER="${INSTALL_DIR}/bin/luna-launch"
 HAD_LUNA_WRAPPER=false
-if [ -e "${LUNA_WRAPPER}" ] || [ -L "${LUNA_WRAPPER}" ]; then
+if [ -e "${LUNA_WRAPPER}" ] || [ -L "${LUNA_WRAPPER}" ] || steam_names_luna_wrapper; then
     HAD_LUNA_WRAPPER=true
 fi
 
-# Steam rewrites shortcuts.vdf and localconfig.vdf when it exits, so the Steam
-# steps are skipped while it runs.
-STEAM_RUNNING=false
-if [ -n "${HELPER_PYTHON}" ] && "${HELPER_PYTHON}" "${STEAM_HELPER}" --steam-running; then
-    STEAM_RUNNING=true
-    echo "⚠️  Steam is running, so the Steam steps are skipped."
-    echo "    Steam rewrites its config files when it exits and would undo them."
-    echo "    To include them, stop here (Ctrl+C), exit Steam and run ./uninstall.sh again."
-    echo "    Otherwise remove the 'VN Patch Manager' shortcut from your Steam library by hand."
-    echo "    Any LunaTranslator launch option keeps working through a passthrough stub."
-    if [ -t 0 ]; then
-        read -r -p "Press Enter to continue without the Steam steps: " _
-    fi
+# Steam rewrites shortcuts.vdf and localconfig.vdf when it exits, so nothing is
+# written or deleted while it runs: VNPM's own shortcut would be left dead.
+if ! wait_for_steam_to_close; then
+    echo ""
+    echo "Nothing was deleted."
+    return 1
 fi
+STEAM_RUNNING=true  # also when it is not known: no Steam file is written then
+[ "${STEAM_STATE}" = "stopped" ] && STEAM_RUNNING=false
 
 # 1. Remove Steam shortcut and artwork
 if [ -n "${HELPER_PYTHON}" ] && [ "$STEAM_RUNNING" = false ]; then
     echo "🎮 Checking and removing Steam Game Mode shortcuts..."
-    # Only the shortcut that starts this install's launcher is removed.
-    "${HELPER_PYTHON}" "${STEAM_HELPER}" --remove "${INSTALL_DIR}/bin/vnpm" || true
+    # Only shortcuts that start this install's launcher, in every profile.
+    run_helper "${STEAM_HELPER}" --remove "${INSTALL_DIR}/bin/vnpm" --all-profiles
+fi
+if steam_names_launcher; then
+    echo "❌ Steam still has a shortcut that starts VNPM, and it could not be removed."
+    echo "   Remove 'VN Patch Manager' from your Steam library, exit Steam, then run the uninstaller again."
+    echo ""
+    echo "Nothing was deleted."
+    return 1
 fi
 
 # 1b. Strip the LunaTranslator wrapper from Steam launch options
 if [ "$HAD_LUNA_WRAPPER" = true ] && [ "$STEAM_RUNNING" = false ]; then
     echo "🎮 Removing the LunaTranslator wrapper from Steam launch options..."
     if [ -n "${HELPER_PYTHON}" ]; then
-        "${HELPER_PYTHON}" "${STEAM_HELPER}" --clear-luna "${LUNA_WRAPPER}" || \
-            echo "⚠️  Some launch options could not be cleared; a passthrough stub keeps those games launching."
+        run_helper "${STEAM_HELPER}" --clear-luna "${LUNA_WRAPPER}" || true
     fi
 fi
 
-# 1c. Stop and remove the daemon's systemd user unit before its files go away.
+# 1c. Put the passthrough stub in place before anything is deleted.
+if [ "$HAD_LUNA_WRAPPER" = true ]; then
+    if ! write_luna_stub; then
+        echo "❌ Could not write ${LUNA_WRAPPER}, which Steam launch options may still use to start games."
+        echo ""
+        echo "Nothing was deleted."
+        return 1
+    fi
+    if steam_names_luna_wrapper; then
+        problem "Some Steam launch options still name LunaTranslator's wrapper. Those games keep starting through ${LUNA_WRAPPER}; edit their Launch Options in Steam to remove it."
+    fi
+fi
+
+# 1d. Ask about the user's own data before the files around it go away.
+if [ "$PURGE_DATA" = false ] && [ -t 0 ]; then
+    echo "VNPM's settings and cover art cache are in ~/.config/vnpatchmanager and ~/.cache/vnpatchmanager."
+    if [ -d "${INSTALL_DIR}/lunatranslator" ]; then
+        echo "LunaTranslator's settings are in ${INSTALL_DIR}/lunatranslator."
+    fi
+    if ask_yes "Do you want to delete these settings and the cache too?"; then
+        PURGE_DATA=true
+    fi
+fi
+
+# 1e. Stop and remove the daemon's systemd user unit before its files go away.
 # --- vnpm_user_service_remove ---
 # Stopping waits for a running patch or restore job of the daemon to finish.
 remove_vnpm_service() {
@@ -91,8 +270,11 @@ remove_vnpm_service() {
         systemctl --user disable --now vnpm.service >/dev/null 2>&1 || true
     fi
     if [ -f "${unit}" ] || [ -L "${unit}" ]; then
-        rm -f "${unit}"
-        echo "Removed the user service ${unit}"
+        if rm -f "${unit}"; then
+            echo "Removed the user service ${unit}"
+        else
+            problem "Could not delete ${unit}"
+        fi
     fi
     if command -v systemctl >/dev/null 2>&1; then
         systemctl --user daemon-reload >/dev/null 2>&1 || true
@@ -103,13 +285,216 @@ remove_vnpm_service() {
 remove_vnpm_service
 
 # 2. Remove application files
-echo "Removing application files from ${INSTALL_DIR}..."
-rm -rf "${INSTALL_DIR}"
+remove_app_files
 
-# 2b. Leave a passthrough stub where the LunaTranslator wrapper was, so any
-#     launch option Steam still holds keeps starting the game.
+# 3. Remove executable symlink
+if [ "${CLI_LINK_IS_OURS}" = true ]; then
+    echo "Removing executable symlink..."
+    remove_path "${BIN_DIR}/vnpm"
+elif [ -e "${BIN_DIR}/vnpm" ] || [ -L "${BIN_DIR}/vnpm" ]; then
+    KEPT+=("${BIN_DIR}/vnpm, which does not belong to this install")
+fi
+
+# 4. Remove desktop shortcuts
+echo "Removing desktop shortcuts..."
+remove_path "${APPS_DIR}/vnpm.desktop"
+remove_path "${DESKTOP_DIR}/vnpm.desktop"
+
+# 5. Optional cleanup of config and cache
+if [ "$PURGE_DATA" = true ]; then
+    echo "Purging configuration directory ${CONFIG_DIR}..."
+    remove_path "${CONFIG_DIR}"
+    echo "Purging cover art cache directory ${CACHE_DIR}..."
+    remove_path "${CACHE_DIR}"
+elif [ -e "${CONFIG_DIR}" ] || [ -e "${CACHE_DIR}" ]; then
+    KEPT+=("VNPM's configuration and cache in ~/.config/vnpatchmanager and ~/.cache/vnpatchmanager (--purge deletes them)")
+fi
+
+# 6. Say what is left
 if [ "$HAD_LUNA_WRAPPER" = true ]; then
-    mkdir -p "$(dirname "${LUNA_WRAPPER}")"
+    KEPT+=("${LUNA_WRAPPER}, a passthrough stub that starts the game for any launch option that still names it (safe to delete once no Steam launch option names it)")
+fi
+echo ""
+if [ "${#KEPT[@]}" -gt 0 ]; then
+    echo "Left in place on purpose:"
+    printf '  • %s\n' "${KEPT[@]}"
+fi
+echo "Any downloaded patches and saved backups remain in your configured folders."
+echo ""
+if [ "${#PROBLEMS[@]}" -gt 0 ]; then
+    echo "⚠️  VN Patch Manager was uninstalled, but not everything worked:"
+    printf '  • %s\n' "${PROBLEMS[@]}"
+    echo "Fix these and run the uninstaller again, or delete what is left by hand."
+    echo ""
+    return 1
+fi
+echo "✓ VN Patch Manager has been uninstalled successfully."
+echo ""
+}
+
+usage() {
+    echo "Usage: ./uninstall.sh [--purge | -y]"
+    echo "  --purge, -y   Also delete VNPM's configuration and cover art cache,"
+    echo "                and LunaTranslator's settings"
+    echo "  --help, -h    Show this help"
+}
+
+problem() {
+    PROBLEMS+=("$1")
+}
+
+# Yes/no question on the terminal. Anything but yes means no.
+ask_yes() {
+    local answer=""
+    read -r -p "$1 [y/N]: " answer || true
+    case "${answer}" in
+        [yY]|[yY][eE][sS]) return 0 ;;
+    esac
+    return 1
+}
+
+# --- link_starts_launcher ---
+# True when the link starts this install's launcher, also after that is gone.
+link_starts_launcher() {
+    local link="$1" launcher="$2" target
+    [ -L "${link}" ] || return 1
+    [ "$(readlink "${link}")" = "${launcher}" ] && return 0
+    target="$(readlink -f "${link}")" || return 1
+    [ -n "${target}" ] && [ "${target}" = "$(readlink -f "${launcher}")" ]
+}
+# --- end link_starts_launcher ---
+
+# ------------------------------------------------------------------ files
+
+# Delete one path below the home folder and note what could not be deleted.
+remove_path() {
+    local path="$1" real errors
+    case "${path}/" in
+        */../*|*/./*|*//*) problem "Refused to delete the unexpected path '${path}'"; return 1 ;;
+        "${HOME}"/?*) ;;
+        *) problem "Refused to delete the unexpected path '${path}'"; return 1 ;;
+    esac
+    [ -e "${path}" ] || [ -L "${path}" ] || return 0
+    if [ -L "${path}" ] && [ -d "${path}" ]; then
+        real="$(readlink -f "${path}")"
+        KEPT+=("${real}: ${path} was a link to this folder, and only the link was deleted")
+    fi
+    errors="$(rm -rf -- "${path}" 2>&1)"
+    errors="$(printf '%s\n' "${errors}" | head -n 3)"
+    if [ -e "${path}" ] || [ -L "${path}" ]; then
+        problem "Could not delete ${path}${errors:+ (${errors//$'\n'/; })}"
+        return 1
+    fi
+}
+
+# Delete everything in a folder except the given names. Never goes through a
+# link inside the install folder.
+remove_all_but() {
+    local dir="$1" item name keep
+    local -a items=()
+    shift
+    if [ -L "${dir}" ] && [ "${dir}" != "${INSTALL_DIR}" ]; then
+        KEPT+=("${dir}, which is a link to $(readlink -f "${dir}")")
+        return 0
+    fi
+    [ -d "${dir}" ] || return 0
+    mapfile -d '' -t items < <(find "${dir}/" -mindepth 1 -maxdepth 1 -printf '%f\0')
+    for name in "${items[@]}"; do
+        for keep in "$@"; do
+            [ "${name}" = "${keep}" ] && continue 2
+        done
+        item="${dir}/${name}"
+        remove_path "${item}" || true
+    done
+}
+
+# Keep only LunaTranslator's settings and history of one managed copy. A copy
+# that is a link is left alone altogether.
+keep_luna_settings() {
+    local copy="$1" app="$1/LunaTranslator_x64" part item
+    remove_all_but "${copy}" LunaTranslator_x64
+    [ -L "${copy}" ] && return 0
+    remove_all_but "${app}" userconfig cache
+    [ -L "${app}" ] && return 0
+    if [ ! -L "${app}/cache" ]; then
+        for item in "${app}/cache/temp" "${app}"/cache/update*; do
+            remove_path "${item}" || true
+        done
+    fi
+    for part in userconfig cache; do
+        [ -e "${app}/${part}" ] && KEPT+=("LunaTranslator's ${part} in ${app}/${part} (--purge deletes it)")
+    done
+}
+
+has_luna_settings() {
+    [ -e "$1/LunaTranslator_x64/userconfig" ] || [ -e "$1/LunaTranslator_x64/cache" ]
+}
+
+remove_app_files() {
+    local real="" copy
+    local -a keep=()
+    [ "$HAD_LUNA_WRAPPER" = true ] && keep+=(bin)
+    if [ "$PURGE_DATA" = false ]; then
+        # The second one is what an interrupted LunaTranslator update leaves.
+        for copy in lunatranslator lunatranslator.vnpm-old; do
+            if has_luna_settings "${INSTALL_DIR}/${copy}"; then
+                keep+=("${copy}")
+                break
+            fi
+        done
+        # Left by an interrupted removal: it can be the only copy.
+        if [ -e "${INSTALL_DIR}/lunatranslator-userconfig.vnpm-keep" ]; then
+            keep+=(lunatranslator-userconfig.vnpm-keep)
+            KEPT+=("LunaTranslator's userconfig in ${INSTALL_DIR}/lunatranslator-userconfig.vnpm-keep (--purge deletes it)")
+        fi
+    fi
+
+    if [ -L "${INSTALL_DIR}" ] && [ -d "${INSTALL_DIR}" ]; then
+        real="$(readlink -f "${INSTALL_DIR}")"
+        echo "ℹ️  ${INSTALL_DIR} is a link. VNPM's files are really in ${real}."
+        if ! folder_is_an_install "${real}" || [ ! -t 0 ] || ! ask_yes "Delete everything in ${real}?"; then
+            KEPT+=("VNPM's files in ${real} (delete that folder yourself if you do not need it)")
+            if [ "$HAD_LUNA_WRAPPER" = true ]; then
+                KEPT+=("the link ${INSTALL_DIR}, because the passthrough stub is behind it")
+            else
+                rm -f "${INSTALL_DIR}" || problem "Could not delete the link ${INSTALL_DIR}"
+            fi
+            return 0
+        fi
+    fi
+
+    echo "Removing application files from ${INSTALL_DIR}..."
+    if [ "${#keep[@]}" -eq 0 ] && [ -z "${real}" ]; then
+        if ! rm -rf "${INSTALL_DIR}"; then
+            problem "Could not delete all of ${INSTALL_DIR}"
+        fi
+        return 0
+    fi
+    remove_all_but "${INSTALL_DIR}" "${keep[@]}"
+    if [ "$HAD_LUNA_WRAPPER" = true ]; then
+        remove_all_but "${INSTALL_DIR}/bin" luna-launch
+    fi
+    for copy in lunatranslator lunatranslator.vnpm-old; do
+        case " ${keep[*]} " in
+            *" ${copy} "*) keep_luna_settings "${INSTALL_DIR}/${copy}" ;;
+        esac
+    done
+    if [ -n "${real}" ] && [ "${#keep[@]}" -eq 0 ] && rmdir "${real}" 2>/dev/null; then
+        rm -f "${INSTALL_DIR}" || problem "Could not delete the link ${INSTALL_DIR}"
+    fi
+}
+
+# Only a folder that holds VNPM and is not the home folder or above it.
+folder_is_an_install() {
+    local home_real
+    home_real="$(readlink -f "${HOME}")"
+    case "${home_real}/" in
+        "${1%/}"/*) return 1 ;;
+    esac
+    [ -d "$1/vnpatchmanager" ]
+}
+
+luna_stub_text() {
     printf '%s\n' \
         '#!/bin/sh' \
         '# luna-launch: passthrough stub left by VNPM after LunaTranslator was removed.' \
@@ -117,43 +502,26 @@ if [ "$HAD_LUNA_WRAPPER" = true ]; then
         'if [ "$#" -eq 0 ]; then' \
         '    exit 0' \
         'fi' \
-        'exec "$@"' > "${LUNA_WRAPPER}"
-    chmod 755 "${LUNA_WRAPPER}"
-    echo "ℹ️  Left a passthrough stub at ${LUNA_WRAPPER} (safe to delete once no Steam launch option names it)."
-fi
+        'exec "$@"'
+}
 
-# 3. Remove executable symlink
-echo "Removing executable symlink..."
-rm -f "${BIN_DIR}/vnpm"
+# Leave a passthrough stub where the LunaTranslator wrapper was, so any launch
+# option Steam still holds keeps starting the game. Written beside it and moved
+# over it: there is a working file at every moment.
+write_luna_stub() {
+    local partial="${LUNA_WRAPPER}.vnpm-partial"
+    if [ -f "${LUNA_WRAPPER}" ] && [ "$(cat "${LUNA_WRAPPER}")" = "$(luna_stub_text)" ]; then
+        [ -x "${LUNA_WRAPPER}" ] || chmod 755 "${LUNA_WRAPPER}"
+        return
+    fi
+    if [ -L "${INSTALL_DIR}" ] && [ ! -e "${INSTALL_DIR}" ]; then
+        rm -f "${INSTALL_DIR}" || return 1  # a dead link: nothing can start through it
+    fi
+    mkdir -p "${INSTALL_DIR}/bin" || return 1
+    if ! luna_stub_text > "${partial}" || ! chmod 755 "${partial}" || ! mv -fT "${partial}" "${LUNA_WRAPPER}"; then
+        rm -f "${partial}"
+        return 1
+    fi
+}
 
-# 4. Remove desktop shortcuts
-echo "Removing desktop shortcuts..."
-rm -f "${APPS_DIR}/vnpm.desktop"
-if [ -d "${DESKTOP_DIR}" ]; then
-    rm -f "${DESKTOP_DIR}/vnpm.desktop"
-fi
-
-# 5. Optional cleanup of config and cache
-
-if [ "$PURGE_DATA" = false ] && [ -t 0 ]; then
-    read -p "Do you want to delete user configuration and cover art cache? (~/.config/vnpatchmanager and ~/.cache/vnpatchmanager) [y/N]: " confirm
-    case "$confirm" in
-        [yY][eE][sS]|[yY]) PURGE_DATA=true ;;
-        *) PURGE_DATA=false ;;
-    esac
-fi
-
-if [ "$PURGE_DATA" = true ]; then
-    echo "Purging configuration directory ${CONFIG_DIR}..."
-    rm -rf "${CONFIG_DIR}"
-    echo "Purging cover art cache directory ${CACHE_DIR}..."
-    rm -rf "${CACHE_DIR}"
-    echo "✓ Configuration and cache files removed."
-else
-    echo "ℹ️  Configuration and cache preserved in ~/.config/vnpatchmanager and ~/.cache/vnpatchmanager"
-fi
-
-echo ""
-echo "✓ VN Patch Manager has been uninstalled successfully."
-echo "Note: Any downloaded patches and saved backups remain in your configured folders."
-echo ""
+{ vnpm_uninstall "$@"; exit $?; }

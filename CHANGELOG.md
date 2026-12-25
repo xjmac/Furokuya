@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Uninstalling no longer leaves a dead VNPM shortcut or launch option in Steam. The script now really cleans Steam (its helper used to fail unnoticed), covers every Steam profile, and deletes nothing while Steam runs or while VNPM's shortcut cannot be removed. When something cannot be deleted it finishes the rest, exits with status 1 and lists what is left.
+- The uninstaller keeps LunaTranslator's `userconfig` and `cache` unless you pass `--purge`, refuses unknown options, does not empty an install folder that is a link without asking, and leaves a `~/.local/bin/vnpm` of another program alone. So does the installer. A cut-off download of either script does nothing.
+- Launch options: only VNPM's own LunaTranslator wrapper is removed, as a whole word. Options such as `bash "…/luna-launch" %command%` are left working and reported instead of being broken, and options that never had the wrapper are not touched.
+- The LunaTranslator launch option is refused on Flatpak Steam, is added only for the active Steam account, and is never added when the wrapper is missing or LunaTranslator was removed in the meantime.
+- In Game Mode, trying to remove LunaTranslator while it runs no longer clears every game's launch option later.
 - Saves are safe from patches: a patch that ships save files never overwrites yours, and more save names are recognised (`Save Data`, `savegame`, `sav`, `UserData`, `*.sav`, LiveMaker, RPG Maker, NScripter). Art in folders such as `gui/save/` is no longer mistaken for saves.
 - A restore keeps your version of original files you changed, linked save folders, and saves written while it runs. Files it moves are named in a dialog and in the daemon's `notes`.
 - VNPM refuses to patch or restore while the game is running (`game_running` for daemon clients).

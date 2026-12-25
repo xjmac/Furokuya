@@ -349,6 +349,28 @@ def queue_change(
     return entry
 
 
+def _drop_where(unwanted: Callable[[Change], bool], share_dir: Optional[Path]) -> int:
+    path = pending_file(share_dir)
+    if not path.exists():
+        return 0
+    with _file_lock(path):
+        changes = _load_unlocked(share_dir)
+        kept = [item for item in changes if not unwanted(item)]
+        if len(kept) != len(changes):
+            _save_unlocked(kept, share_dir)
+    return len(changes) - len(kept)
+
+
+def drop_pending_luna_enables(share_dir: Optional[Path] = None) -> int:
+    """Forget queued changes that would add the LunaTranslator option (it is being removed)."""
+    return _drop_where(lambda item: item.get("kind") == KIND_LUNA_OPTION and bool(item.get("enabled")), share_dir)
+
+
+def withdraw_change(change_id: str, share_dir: Optional[Path] = None) -> bool:
+    """Take back a queued change whose action did not go ahead."""
+    return _drop_where(lambda item: item.get("id") == change_id, share_dir) > 0
+
+
 def pending_for_app(app_id: str, *, share_dir: Optional[Path] = None) -> List[Change]:
     return [
         item for item in load_pending(share_dir)
@@ -376,6 +398,7 @@ def default_handlers(
     non_steam_manager: Optional[Callable[[], Any]] = None,
 ) -> Dict[str, Handler]:
     """Writers for each change kind. ``non_steam_manager`` builds a NonSteamManager on first use."""
+    from .luna import ensure_wrapper_for_option
     from .steam_launch_options import apply_luna_launch_option, clear_luna_launch_options
 
     manager_cache: Dict[str, Any] = {}
@@ -397,6 +420,7 @@ def default_handlers(
             wrapper_path=Path(change["wrapper_path"]),
             is_non_steam=bool(change.get("is_non_steam")),
             steam_root=steam_root,
+            prepare=lambda: ensure_wrapper_for_option(Path(change["wrapper_path"])),
         )
         return bool(result.get("success")), str(result.get("message") or "")
 
@@ -587,6 +611,19 @@ def finish_plugin_change(
                 _save_unlocked(changes, share_dir)
                 return {"id": change_id, "status": "pending", "label": PENDING_LABEL}
     return {"id": change_id, "status": "missing"}
+
+
+def check_luna_enable(wrapper_path: str, steam_root: Optional[Path] = None) -> None:
+    """Raise LunaError when the plugin must not add the LunaTranslator option."""
+    from .exceptions import LunaError
+    from .luna import ensure_wrapper_for_option, luna_wrapper_path
+    from .steam_launch_options import luna_unsupported_reason
+
+    reason = luna_unsupported_reason(steam_root)
+    if reason:
+        raise LunaError(reason)
+    if Path(wrapper_path) == luna_wrapper_path():
+        ensure_wrapper_for_option(Path(wrapper_path))
 
 
 def compute_launch_options(current: str, wrapper_path: str, enabled: bool) -> str:

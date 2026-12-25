@@ -1381,8 +1381,9 @@ class VNPatchManagerApp(
         Stripping works without LunaTranslator installed, so an option left
         behind by an earlier removal can still be cleared here.
         """
-        from ..luna import luna_is_installed, luna_wrapper_path, write_wrapper
-        from ..steam_launch_options import apply_luna_launch_option
+        from ..exceptions import LunaError
+        from ..luna import ensure_wrapper_for_option, luna_is_installed, luna_wrapper_path
+        from ..steam_launch_options import apply_luna_launch_option, luna_unsupported_reason
 
         if getattr(self, "_mutation_in_flight", False):
             self.lbl_status.configure(
@@ -1402,7 +1403,25 @@ class VNPatchManagerApp(
                 )
                 return
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
+        if enabled:
+            reason = luna_unsupported_reason(steam_root)
+            if reason:
+                dialogs.notify(self, "LunaTranslator", reason, level="error")
+                self.lbl_status.configure(
+                    text="LunaTranslator launch options do not work with Flatpak Steam. Nothing was changed.",
+                    text_color=COLOR_STATUS_RED,
+                )
+                return
         wrapper = luna_wrapper_path()
+        if enabled:
+            # Before anything is written or queued: a queued change can be
+            # applied by the Decky plugin without this window.
+            try:
+                ensure_wrapper_for_option(wrapper)
+            except LunaError as exc:
+                dialogs.notify(self, "LunaTranslator", str(exc), level="error")
+                self.lbl_status.configure(text=str(exc), text_color=COLOR_STATUS_RED)
+                return
         is_non_steam = bool(game_data.get("is_non_steam"))
 
         def _report(result: Dict[str, Any]) -> None:
@@ -1424,14 +1443,13 @@ class VNPatchManagerApp(
             # does it so the window stays responsive (and a hung mount cannot
             # freeze it). The result is shown on the Tk thread.
             try:
-                if enabled:
-                    write_wrapper()
                 result = apply_luna_launch_option(
                     str(app_id),
                     enabled,
                     wrapper_path=wrapper,
                     is_non_steam=is_non_steam,
                     steam_root=steam_root,
+                    prepare=lambda: ensure_wrapper_for_option(wrapper),
                 )
             except Exception as exc:
                 logger.error("Changing the Steam launch option failed: %s", exc, exc_info=True)
@@ -1521,11 +1539,19 @@ class VNPatchManagerApp(
         The wrapper is always stripped from Steam launch options first, and a
         passthrough stub replaces it so any option Steam keeps still launches.
         """
+        from .. import steam_guard
         from ..exceptions import LunaError
         from ..luna import luna_is_running, luna_wrapper_path, remove_luna
         from ..steam_launch_options import clear_luna_launch_options
 
         if game_action_blocked(self):
+            return
+        if luna_is_running():
+            # Checked before the Steam step: a refused removal must not leave
+            # a queued "clear every game" behind, or ask Steam to exit.
+            message = "LunaTranslator is running. Close it before removing it."
+            self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
+            dialogs.notify(self, "LunaTranslator", message, level="error")
             return
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
         wrapper = luna_wrapper_path()
@@ -1592,6 +1618,11 @@ class VNPatchManagerApp(
             except Exception as exc:
                 logger.error("LunaTranslator remove failed: %s", exc, exc_info=True)
                 detail = str(exc)
+                if "entry" in queued:
+                    try:
+                        steam_guard.withdraw_change(str(queued["entry"].get("id")))
+                    except OSError as error:
+                        logger.error("Could not take back the queued clear: %s", error)
 
                 def _fail(message=detail):
                     self._stop_progress()

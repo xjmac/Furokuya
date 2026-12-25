@@ -274,7 +274,8 @@ back when it exits, so VNPM never writes those files while Steam runs:
 
 - **Desktop Mode:** the window refuses the write and offers
   "Exit Steam and apply" (`steam -shutdown`, wait for Steam to exit, then write).
-  `install.sh` and `uninstall.sh` print the same advice and skip their Steam step.
+  `install.sh` prints the same advice and skips its Steam step. `uninstall.sh`
+  stops before it deletes anything (in a terminal it waits for Steam to be closed).
 - **Game Mode:** Steam always runs. The change goes into a pending queue
   (`$VNPM_SHARE_DIR/steam-pending.json`, default `~/.local/share/vnpm`). The
   plugin applies it through `SteamClient` when it is connected and said it can.
@@ -291,6 +292,12 @@ Each pending change has `id`, `kind`, `queued_at`, `plugin_failed` and:
 | `clear_luna` | `wrapper_path` | for every app whose options contain `wrapper_path`: compute with `enabled: false`, then `SetAppLaunchOptions` |
 | `add_shortcut` | `game_path`, `app_name`, `replace_same_name` | `SteamClient.Apps.AddShortcut(...)` |
 | `remove_shortcut` | `app_name`, `appid_32` and/or `exe_path` (at least one) | `SteamClient.Apps.RemoveShortcut(...)` |
+
+`luna_option` with `enabled: true` is refused when Steam is the Flatpak version
+(it cannot see the wrapper) and when LunaTranslator is no longer installed. The
+file writer adds it only in the active Steam account's profile; switching it off
+and `clear_luna` cover every profile. Removing LunaTranslator drops queued
+changes with `enabled: true`.
 
 A newer change for the same target (same app for `luna_option`, same
 `game_path` for `add_shortcut`, same `appid_32`/`exe_path` for
@@ -349,6 +356,13 @@ No params. Result: `{ "changes": [ { "id": "<id>", "kind": "luna_option", ... } 
 Params: `{ "current": "<options now>", "wrapper_path": "<path>", "enabled": true }`.
 Result: `{ "launch_options": "<options to set>" }`. This is the same insert or
 strip VNPM uses for the files, so both routes produce the same text.
+
+- With `enabled: true` the call fails with an error message on Flatpak Steam,
+  when LunaTranslator is not installed, or when the wrapper cannot be written.
+  Set nothing and report `ok: false` with that message.
+- With `enabled: false` the text comes back unchanged when the wrapper is used
+  in a way VNPM does not edit (for example `bash "<wrapper>" %command%`). The
+  game still starts, because a working file stays at the wrapper's path.
 
 ### `steam_change_done` (immediate)
 

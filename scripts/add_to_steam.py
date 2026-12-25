@@ -8,35 +8,50 @@ custom grid artwork (vertical capsule, wide capsule, hero banner, and app icon).
 import sys
 import zlib
 from pathlib import Path
-from typing import List, Optional
+from typing import List, NoReturn, Optional, Tuple
+
+# Run as a file, Python only looks in scripts/ for modules. The package is one
+# folder up, both in an install and in a source checkout.
+_ROOT = str(Path(__file__).resolve().parent.parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+# "Could not check or do anything", never to be read as a yes (0) or a no (1).
+EXIT_UNAVAILABLE = 3
+
+
+def _unavailable(reason: object) -> NoReturn:
+    print(f"Warning: the Steam step could not run: {reason}", file=sys.stderr)
+    sys.exit(EXIT_UNAVAILABLE)
+
 
 try:
     import vdf
-except ImportError:
-    print("Warning: 'vdf' package not installed. Skipping Steam shortcut registration.")
-    sys.exit(0)
+
+    from vnpatchmanager import steam_guard, steam_paths
+    from vnpatchmanager.launch_option_words import names_wrapper
+    from vnpatchmanager.safe_write import atomic_write_bytes
+    from vnpatchmanager.shortcuts_vdf import (
+        ShortcutsVdfError,
+        backup_shortcuts_vdf,
+        entry_appid32,
+        find_entry_by_exe,
+        find_same_name_entries,
+        load_shortcuts_vdf,
+        merge_vnpm_entry,
+        next_shortcut_index,
+        normalize_exe,
+        quote_path,
+        renumber_shortcuts,
+        same_exe,
+        shortcuts_write_lock,
+        write_shortcuts_vdf,
+    )
+except ImportError as exc:
+    _unavailable(exc)
 
 if getattr(vdf, "binary_dumps", None) is None:
-    print("Warning: 'vdf' package not installed. Skipping Steam shortcut registration.")
-    sys.exit(0)
-
-from vnpatchmanager import steam_guard, steam_paths
-from vnpatchmanager.safe_write import atomic_write_bytes
-from vnpatchmanager.shortcuts_vdf import (
-    ShortcutsVdfError,
-    backup_shortcuts_vdf,
-    entry_appid32,
-    find_entry_by_exe,
-    find_same_name_entries,
-    load_shortcuts_vdf,
-    merge_vnpm_entry,
-    next_shortcut_index,
-    normalize_exe,
-    quote_path,
-    renumber_shortcuts,
-    shortcuts_write_lock,
-    write_shortcuts_vdf,
-)
+    _unavailable("the 'vdf' package is not usable")
 
 APP_NAME = "VN Patch Manager"
 
@@ -76,9 +91,9 @@ def calculate_shortcut_appid(exe_path: str, app_name: str) -> tuple[int, str]:
 def find_steam_userdata_dirs(all_roots: bool = False) -> List[Path]:
     """Steam profile folders of the Steam root VNPM uses (the same resolver as the app).
 
-    ``all_roots`` takes every native and Flatpak tree; the LunaTranslator
-    clear uses it so no copy is missed. Shortcuts use
-    ``find_active_userdata_dir`` instead.
+    ``all_roots`` takes every native and Flatpak tree. Only clean-up uses it
+    (the LunaTranslator clear and ``remove_own_shortcuts``), so no copy is
+    missed. Adding uses ``find_active_userdata_dir`` instead.
     """
     return steam_paths.userdata_dirs(all_roots=all_roots)
 
@@ -299,6 +314,72 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
     return removed_count
 
 
+def _drop_own_entries(shortcuts_file: Path, exe: Path) -> List[Optional[int]]:
+    """Remove the entries that start ``exe`` from one file. Returns their stored app ids."""
+    with shortcuts_write_lock():
+        data = load_shortcuts_vdf(shortcuts_file)
+        shortcuts = data.get("shortcuts", {})
+        drop = []
+        for idx, entry in shortcuts.items():
+            if isinstance(entry, dict):
+                exe_values = [value for key, value in entry.items() if str(key).lower() == "exe"]
+                if any(same_exe(value, str(exe)) for value in exe_values):
+                    drop.append(str(idx))
+        if not drop:
+            return []
+        data["shortcuts"] = renumber_shortcuts(shortcuts, drop)
+        backup_shortcuts_vdf(shortcuts_file)
+        write_shortcuts_vdf(shortcuts_file, data)
+    return [entry_appid32(shortcuts[idx]) for idx in drop]
+
+
+def remove_own_shortcuts(
+    exe_path: Path, userdata_dirs: Optional[List[Path]] = None
+) -> Tuple[int, List[str]]:
+    """Uninstall: remove the shortcuts that start exactly this launcher from every Steam profile.
+
+    The launcher is about to be deleted, so a shortcut left in another account
+    would be dead. An entry that starts anything else stays, whatever its name
+    or app id. Returns the number of files changed and one error per file that
+    still names the launcher.
+    """
+    exe = Path(exe_path)
+    rerun = _rerun_command("--remove", str(exe), "--all-profiles")
+    if steam_running_skip(f"removing '{APP_NAME}' from Steam", rerun):
+        return 0, [steam_guard.STEAM_RUNNING_MESSAGE]
+    if userdata_dirs is None:
+        userdata_dirs = find_steam_userdata_dirs(all_roots=True)
+    own_id = int(calculate_shortcut_appid(str(exe), APP_NAME)[1])
+    removed = 0
+    errors: List[str] = []
+    for user_dir in userdata_dirs:
+        shortcuts_file = user_dir / "config" / "shortcuts.vdf"
+        if not shortcuts_file.is_file():
+            continue
+        problem = "it is used in a way VNPM does not edit"
+        try:
+            dropped = _drop_own_entries(shortcuts_file, exe)
+        except (ShortcutsVdfError, OSError) as exc:
+            dropped = []
+            problem = str(exc)
+        if dropped:
+            removed += 1
+            print(f"✅ Removed '{APP_NAME}' from Steam profile {user_dir.name}.")
+            for art_id in {own_id, *dropped} - {None}:
+                for name in _art_names(str(art_id)):
+                    try:
+                        (user_dir / "config" / "grid" / name).unlink()
+                    except OSError:
+                        pass
+        try:
+            left = names_wrapper(shortcuts_file.read_bytes().decode("utf-8", errors="replace"), exe)
+        except OSError as exc:
+            left, problem = True, str(exc)
+        if left:
+            errors.append(f"{shortcuts_file} may still have a shortcut to {exe}: {problem}")
+    return removed, errors
+
+
 def clear_luna_launch_option(wrapper_path: Path, userdata_dirs: Optional[List[Path]] = None) -> bool:
     """Strip the VNPM LunaTranslator wrapper from every Steam launch option.
 
@@ -325,7 +406,11 @@ def clear_luna_launch_option(wrapper_path: Path, userdata_dirs: Optional[List[Pa
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--steam-running":
         # Exit 0 when Steam is running, 1 when it is not (for the shell scripts).
-        sys.exit(0 if steam_guard.is_steam_running() else 1)
+        try:
+            running = steam_guard.is_steam_running()
+        except Exception as exc:
+            _unavailable(exc)
+        sys.exit(0 if running else 1)
 
     if len(sys.argv) > 1 and sys.argv[1] == "--clear-luna":
         if len(sys.argv) < 3:
@@ -336,12 +421,18 @@ def main():
 
     if len(sys.argv) > 1 and sys.argv[1] == "--remove":
         launcher = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+        if "--all-profiles" in sys.argv[3:]:
+            _removed, errors = remove_own_shortcuts(launcher or default_launcher_path())
+            for error in errors:
+                print(f"Warning: {error}")
+            sys.exit(1 if errors else 0)
         remove_shortcut(launcher)
         return
 
     if len(sys.argv) < 3:
         print("Usage: python3 add_to_steam.py <path_to_vnpm_executable> <path_to_assets_dir>")
         print("       python3 add_to_steam.py --remove [path_to_vnpm_executable]")
+        print("       python3 add_to_steam.py --remove <path_to_vnpm_executable> --all-profiles")
         print("       python3 add_to_steam.py --clear-luna <path_to_luna-launch>")
         print("       python3 add_to_steam.py --steam-running")
         sys.exit(1)

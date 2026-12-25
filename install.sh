@@ -8,6 +8,11 @@ set -e
 #  100% persistent across SteamOS system updates (No sudo or read-only bypass required)
 # ==============================================================================
 
+# Everything runs from one function called on the last line, so a download that
+# is cut off part-way does nothing. The body is not indented: it holds files
+# written word for word.
+vnpm_install() {
+
 INSTALL_DIR="${HOME}/.local/share/vnpm"
 BIN_DIR="${HOME}/.local/bin"
 APPS_DIR="${HOME}/.local/share/applications"
@@ -481,8 +486,30 @@ if ! "${LAUNCHER}" --vnpm-setup; then
     exit 1
 fi
 
-# Symlink into ~/.local/bin/vnpm for CLI access
-ln -sf "${LAUNCHER}" "${BIN_DIR}/vnpm"
+# Symlink into ~/.local/bin/vnpm for CLI access, unless that name is taken by
+# something that does not start this install.
+# --- link_starts_launcher ---
+# True when the link starts this install's launcher, also after that is gone.
+link_starts_launcher() {
+    local link="$1" launcher="$2" target
+    [ -L "${link}" ] || return 1
+    [ "$(readlink "${link}")" = "${launcher}" ] && return 0
+    target="$(readlink -f "${link}")" || return 1
+    [ -n "${target}" ] && [ "${target}" = "$(readlink -f "${launcher}")" ]
+}
+# --- end link_starts_launcher ---
+# --- vnpm_cli_link ---
+CLI_COMMAND="${BIN_DIR}/vnpm"
+if [ -e "${CLI_COMMAND}" ] || [ -L "${CLI_COMMAND}" ]; then
+    if ! link_starts_launcher "${CLI_COMMAND}" "${LAUNCHER}"; then
+        echo "ℹ️  ${CLI_COMMAND} belongs to something else, so it was left alone. Start VNPM with ${LAUNCHER}"
+        CLI_COMMAND="${LAUNCHER}"
+    fi
+fi
+if [ "${CLI_COMMAND}" != "${LAUNCHER}" ]; then
+    ln -sf "${LAUNCHER}" "${CLI_COMMAND}"
+fi
+# --- end vnpm_cli_link ---
 
 # 6. Create Desktop Shortcuts (.desktop)
 ICON_PATH="${INSTALL_DIR}/assets/app_icon.png"
@@ -640,7 +667,10 @@ echo "  ✨ Installation Complete!"
 echo "========================================================"
 echo "  • Launch in Steam Game Mode under 'Non-Steam' games"
 echo "  • Launch from Desktop icon or Application Menu"
-echo "  • Command line: ~/.local/bin/vnpm"
+echo "  • Command line: ${CLI_COMMAND}"
 echo "  • Plugin daemon: systemctl --user status vnpm.service"
 echo "========================================================"
 echo ""
+}
+
+{ vnpm_install "$@"; exit $?; }

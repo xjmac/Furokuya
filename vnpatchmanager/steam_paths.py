@@ -47,6 +47,14 @@ def candidate_steam_roots(home: Optional[Path] = None) -> List[Path]:
     ]
 
 
+def is_flatpak_root(root: Optional[Path]) -> bool:
+    """True when ``root`` belongs to the Flatpak Steam, which cannot see VNPM's own folder."""
+    if root is None:
+        return False
+    marker = f"/{FLATPAK_APP.as_posix()}/"
+    return any(marker in f"{path}/" for path in (Path(root).as_posix(), _same_dir_key(Path(root))))
+
+
 def _looks_like_steam_root(path: Path) -> bool:
     return (path / "steamapps").is_dir() or (path / "userdata").is_dir()
 

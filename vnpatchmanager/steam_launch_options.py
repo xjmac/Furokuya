@@ -11,11 +11,10 @@ covers every Steam tree.
 from __future__ import annotations
 
 import logging
-import re
 import threading
 from io import StringIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 try:
     import vdf
@@ -24,12 +23,25 @@ except ImportError:
 
 from . import steam_guard, steam_paths
 from .exceptions import LunaError, ShortcutsVdfError
+from .launch_option_words import COMMAND_TOKEN, names_wrapper, strip_wrapper
 from .safe_write import atomic_write_text, bounded_backup
 from .shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 
 logger = logging.getLogger(__name__)
 
-_WRAPPER_COMMAND = "%command%"
+FLATPAK_MESSAGE = (
+    "LunaTranslator launch options do not work with the Flatpak version of Steam. Flatpak keeps Steam away from "
+    "the folder VNPM's wrapper is in, so the game would not start. Nothing was changed. To use this option, "
+    "install Steam as a normal package instead of the Flatpak."
+)
+NO_ACTIVE_ACCOUNT_MESSAGE = (
+    "Could not tell which Steam account is in use, so nothing was changed. "
+    "Log in to Steam with the account you play on, exit Steam, then try again."
+)
+KEPT_OPTION_MESSAGE = (
+    "This launch option uses the LunaTranslator wrapper in a way VNPM does not edit, so it was left as it is. "
+    "The game still starts. To change it, open the game's Properties in Steam and edit Launch Options."
+)
 
 # localconfig.vdf can be several MB; keep only this many backups per file.
 BACKUP_KEEP = 5
@@ -60,41 +72,23 @@ def wrapper_token(wrapper_path: Path) -> str:
 
 
 def launch_options_have_wrapper(text: str, wrapper_path: Path) -> bool:
-    return str(wrapper_path) in (text or "")
+    """True when the options name exactly this wrapper (also as ``$HOME/...`` or ``~/...``)."""
+    return names_wrapper(text, wrapper_path)
 
 
 def insert_wrapper(text: str, wrapper_path: Path) -> str:
     """Put the VNPM wrapper immediately before ``%command%``, keeping other tokens."""
     token = wrapper_token(wrapper_path)
     raw = (text or "").strip()
-    if str(wrapper_path) in raw:
+    if names_wrapper(raw, wrapper_path):
         return raw
-    if _WRAPPER_COMMAND in raw:
-        return raw.replace(_WRAPPER_COMMAND, f"{token} {_WRAPPER_COMMAND}", 1)
+    if COMMAND_TOKEN in raw:
+        return raw.replace(COMMAND_TOKEN, f"{token} {COMMAND_TOKEN}", 1)
     if not raw:
-        return f"{token} {_WRAPPER_COMMAND}"
+        return f"{token} {COMMAND_TOKEN}"
     # Options without %command% are arguments for the game. Steam only runs the
     # wrapper when %command% is present, so keep the arguments after it.
-    return f"{token} {_WRAPPER_COMMAND} {raw}"
-
-
-def strip_wrapper(text: str, wrapper_path: Path) -> str:
-    """Remove only the VNPM wrapper path. Other launch-option text stays."""
-    raw = text or ""
-    token = str(wrapper_path)
-    patterns = [
-        rf'"{re.escape(token)}"',
-        rf"'{re.escape(token)}'",
-        re.escape(token),
-    ]
-    result = raw
-    for pattern in patterns:
-        # Drop the token and the spaces after it. The user's own text keeps its spacing.
-        result = re.sub(rf"{pattern}[ \t]*", "", result)
-    result = result.strip()
-    if result in ("", _WRAPPER_COMMAND):
-        return ""
-    return result
+    return f"{token} {COMMAND_TOKEN} {raw}"
 
 
 def backup_steam_file(path: Path, *, keep: int = BACKUP_KEEP) -> Path:
@@ -110,6 +104,19 @@ def _atomic_write_text(path: Path, text: str) -> None:
     atomic_write_text(Path(path), text)
 
 
+def luna_unsupported_reason(steam_root: Optional[Path] = None) -> str:
+    """Why the wrapper must not be added for this Steam install (or the resolved one), or ""."""
+    root = steam_root if steam_root is not None else steam_paths.resolve_steam_root()
+    return FLATPAK_MESSAGE if steam_paths.is_flatpak_root(root) else ""
+
+
+def _values_ci(mapping: Any, name: str) -> List[Any]:
+    """Every value stored under ``name`` in any upper/lower case. Steam ignores the case of key names."""
+    if not isinstance(mapping, dict):
+        return []
+    return [value for key, value in mapping.items() if str(key).lower() == name.lower()]
+
+
 def _parse_localconfig(raw: bytes) -> Dict[str, Any]:
     if vdf is None:
         raise LunaError("vdf module not available")
@@ -119,8 +126,7 @@ def _parse_localconfig(raw: bytes) -> Dict[str, Any]:
         raise LunaError(f"Failed to parse localconfig.vdf: {exc}") from exc
     if not isinstance(parsed, dict):
         raise LunaError("localconfig.vdf is not a dictionary")
-    store = parsed.get("UserLocalConfigStore")
-    if not isinstance(store, dict):
+    if not any(isinstance(store, dict) for store in _values_ci(parsed, "UserLocalConfigStore")):
         raise LunaError("localconfig.vdf is missing UserLocalConfigStore")
     return parsed
 
@@ -133,39 +139,53 @@ def _dump_localconfig(data: Dict[str, Any]) -> str:
     return buffer.getvalue()
 
 
-def _steam_apps(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    store = data.get("UserLocalConfigStore")
-    if not isinstance(store, dict):
-        return None
-    software = store.get("Software")
-    if not isinstance(software, dict):
-        return None
-    valve = software.get("Valve")
-    if not isinstance(valve, dict):
-        return None
-    steam = valve.get("Steam")
-    if not isinstance(steam, dict):
-        return None
-    apps = steam.get("apps")
-    if apps is None:
-        apps = steam.get("Apps")
-    if not isinstance(apps, dict):
-        return None
-    return apps
+def _steam_app_entries(data: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any]]]:
+    """``(app id, entry)`` for every app in localconfig.vdf, whatever the case of the section names."""
+    level: List[Any] = [data]
+    for name in ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps"):
+        level = [value for parent in level for value in _values_ci(parent, name)]
+    return [
+        (str(key), entry)
+        for apps in level if isinstance(apps, dict)
+        for key, entry in apps.items() if isinstance(entry, dict)
+    ]
 
 
-def _app_entry(apps: Dict[Any, Any], app_id: str) -> Optional[Dict[str, Any]]:
-    if app_id in apps and isinstance(apps[app_id], dict):
-        return apps[app_id]
-    if app_id.isdigit():
-        as_int = int(app_id)
-        if as_int in apps and isinstance(apps[as_int], dict):
-            return apps[as_int]
-    return None
+def _app_entries(data: Dict[str, Any], app_id: str) -> List[Dict[str, Any]]:
+    return [entry for key, entry in _steam_app_entries(data) if key == str(app_id)]
+
+
+def _option_keys(entry: Dict[str, Any]) -> List[str]:
+    """The entry's own spelling(s) of ``LaunchOptions``."""
+    return [key for key, value in entry.items() if str(key).lower() == "launchoptions" and not isinstance(value, dict)]
+
+
+def _read_options(entry: Dict[str, Any]) -> str:
+    texts = [str(entry[key] or "") for key in _option_keys(entry)]
+    return next((text for text in texts if text), "")
+
+
+def _entry_has_wrapper(entry: Dict[str, Any], wrapper_path: Path) -> bool:
+    return any(names_wrapper(str(entry[key] or ""), wrapper_path) for key in _option_keys(entry))
+
+
+def _rewrite_entry(entry: Dict[str, Any], enabled: bool, wrapper_path: Path) -> bool:
+    """Add or strip the wrapper in one app or shortcut entry. True when its text changed."""
+    keys = _option_keys(entry)
+    if enabled:
+        keys = keys[:1] or ["LaunchOptions"]
+    changed = False
+    for key in keys:
+        current = str(entry.get(key) or "")
+        updated = insert_wrapper(current, wrapper_path) if enabled else strip_wrapper(current, wrapper_path)
+        if updated != current:
+            entry[key] = updated
+            changed = True
+    return changed
 
 
 def _shortcut_id_strings(entry: Dict[str, Any]) -> List[str]:
-    raw = entry.get("appid", entry.get("AppID"))
+    raw = next(iter(_values_ci(entry, "appid")), None)
     ids: List[str] = []
     if raw is None:
         return ids
@@ -182,87 +202,85 @@ def _shortcut_id_strings(entry: Dict[str, Any]) -> List[str]:
     return ids
 
 
-def _find_shortcut(shortcuts: Dict[str, Any], app_id: str) -> Optional[Dict[str, Any]]:
+def _shortcut_entries(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [
+        entry
+        for shortcuts in _values_ci(data, "shortcuts") if isinstance(shortcuts, dict)
+        for entry in shortcuts.values() if isinstance(entry, dict)
+    ]
+
+
+def _find_shortcuts(data: Dict[str, Any], app_id: str) -> List[Dict[str, Any]]:
     wanted = {str(app_id)}
     if str(app_id).isdigit():
         number = int(app_id)
         wanted.add(str(number))
         if number > 0x7FFFFFFF:
             wanted.add(str(number - 0x100000000))
-        if number < 0:
-            wanted.add(str(number + 0x100000000))
-    for entry in shortcuts.values():
-        if not isinstance(entry, dict):
-            continue
-        if wanted.intersection(_shortcut_id_strings(entry)):
-            return entry
-    return None
+    return [entry for entry in _shortcut_entries(data) if wanted.intersection(_shortcut_id_strings(entry))]
 
 
-def _rewrite_options(current: str, enabled: bool, wrapper_path: Path) -> str:
+def _load_shortcuts(path: Path) -> Dict[str, Any]:
+    data = load_shortcuts_vdf(path)
+    # load_shortcuts_vdf adds an empty "shortcuts" when the file spells the key
+    # another way; it must not be written back beside the real one.
+    if data.get("shortcuts") == {} and len(_values_ci(data, "shortcuts")) > 1:
+        del data["shortcuts"]
+    return data
+
+
+class _FileResult(NamedTuple):
+    """What happened to one Steam file for one app."""
+
+    found: bool = False
+    changed: bool = False
+    kept: bool = False  # still names the wrapper after a removal
+    backup: Optional[Path] = None
+    error: Optional[str] = None
+
+
+def _apply_file(
+    path: Path,
+    app_id: str,
+    enabled: bool,
+    wrapper_path: Path,
+    is_non_steam: bool,
+    prepare: Optional[Callable[[], None]],
+) -> _FileResult:
+    """Edit one app or shortcut in one Steam file. A file that will not parse is left alone (no backup either)."""
+    try:
+        if is_non_steam:
+            data = _load_shortcuts(path)
+            entries = _find_shortcuts(data, app_id)
+        else:
+            data = _parse_localconfig(path.read_bytes())
+            entries = _app_entries(data, app_id)
+    except (LunaError, ShortcutsVdfError) as exc:
+        # On a removal an unreadable file matters only when it names the wrapper.
+        return _FileResult(error=str(exc) if enabled or _file_names_wrapper(path, wrapper_path) else None)
+    if not entries:
+        return _FileResult()
     if enabled:
-        return insert_wrapper(current, wrapper_path)
-    return strip_wrapper(current, wrapper_path)
-
-
-def _apply_localconfig(
-    path: Path,
-    app_id: str,
-    enabled: bool,
-    wrapper_path: Path,
-) -> Tuple[bool, Optional[Path], Optional[str]]:
-    """Return (changed, backup_path, error). A parse error leaves the file alone (no backup either)."""
-    original = path.read_bytes()
-    try:
-        data = _parse_localconfig(original)
-    except LunaError as exc:
-        return False, None, str(exc)
-    apps = _steam_apps(data)
-    entry = _app_entry(apps, app_id) if apps is not None else None
-    if entry is None:
-        return False, None, None
-    current = str(entry.get("LaunchOptions") or "")
-    updated = _rewrite_options(current, enabled, wrapper_path)
-    if updated == current:
-        return False, None, None
+        entries = entries[:1]
+        if prepare is not None:
+            try:
+                prepare()
+            except LunaError as exc:
+                return _FileResult(found=True, error=str(exc))
+    changes = [_rewrite_entry(entry, enabled, wrapper_path) for entry in entries]
+    kept = not enabled and any(_entry_has_wrapper(entry, wrapper_path) for entry in entries)
+    if not any(changes):
+        return _FileResult(found=True, kept=kept)
     backup = backup_steam_file(path)
-    entry["LaunchOptions"] = updated
     try:
-        _atomic_write_text(path, _dump_localconfig(data))
+        if is_non_steam:
+            write_shortcuts_vdf(path, data)
+        else:
+            _write_localconfig(path, data)
     except Exception as exc:
         logger.error("Failed to write %s: %s", path, exc)
-        return False, backup, f"Failed to write localconfig.vdf: {exc}"
-    return True, backup, None
-
-
-def _apply_shortcuts(
-    path: Path,
-    app_id: str,
-    enabled: bool,
-    wrapper_path: Path,
-) -> Tuple[bool, Optional[Path], Optional[str]]:
-    try:
-        data = load_shortcuts_vdf(path)
-    except ShortcutsVdfError as exc:
-        return False, None, str(exc)
-    shortcuts = data.get("shortcuts")
-    if not isinstance(shortcuts, dict):
-        return False, None, None
-    entry = _find_shortcut(shortcuts, app_id)
-    if entry is None:
-        return False, None, None
-    current = str(entry.get("LaunchOptions") or "")
-    updated = _rewrite_options(current, enabled, wrapper_path)
-    if updated == current:
-        return False, None, None
-    backup = backup_steam_file(path) if path.exists() else None
-    entry["LaunchOptions"] = updated
-    try:
-        write_shortcuts_vdf(path, data)
-    except Exception as exc:
-        logger.error("Failed to write %s: %s", path, exc)
-        return False, backup, f"Failed to write shortcuts.vdf: {exc}"
-    return True, backup, None
+        return _FileResult(found=True, backup=backup, error=f"Failed to write {path.name}: {exc}")
+    return _FileResult(found=True, changed=True, kept=kept, backup=backup)
 
 
 def apply_luna_launch_option(
@@ -273,14 +291,25 @@ def apply_luna_launch_option(
     is_non_steam: bool = False,
     steam_root: Optional[Path] = None,
     userdata_dirs: Optional[Sequence[Path]] = None,
+    prepare: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Write or strip the VNPM Luna wrapper on an existing Steam app or shortcut.
 
     Call this only after the user confirms. It never adds a library entry.
+    The wrapper is added in the active account's profile only and stripped from
+    every profile of the Steam root.
+    ``prepare`` runs right before the wrapper is added to an entry and raises
+    LunaError to stop it (``luna.ensure_wrapper_for_option``).
     Nothing is written while Steam runs (``steam_running`` is set instead).
     """
     if not str(app_id).isdigit():
         return {"success": False, "message": "App id is missing.", "backups": []}
+    if enabled:
+        roots = [steam_root] if userdata_dirs is None else [*([steam_root] if steam_root else []), *userdata_dirs]
+        for root in roots:
+            reason = luna_unsupported_reason(root)
+            if reason:
+                return {"success": False, "message": reason, "backups": []}
     if steam_guard.is_steam_running(steam_root=steam_root):
         return {
             "success": False,
@@ -291,54 +320,34 @@ def apply_luna_launch_option(
     profiles = resolve_userdata_dirs(steam_root, userdata_dirs)
     if not profiles:
         return {"success": False, "message": "No Steam profile was found.", "backups": []}
+    if enabled and userdata_dirs is None:
+        # Adding goes to the account in use only; removing covers every profile.
+        active = steam_paths.active_userdata_dir(steam_root or steam_paths.resolve_steam_root())
+        if active is None:
+            return {"success": False, "message": NO_ACTIVE_ACCOUNT_MESSAGE, "backups": []}
+        profiles = [active]
 
     backups: List[str] = []
     changed = 0
-    parse_errors: List[str] = []
+    errors: List[str] = []
     found = False
-
+    kept = False
+    name = "shortcuts.vdf" if is_non_steam else "localconfig.vdf"
     for user_dir in profiles:
-        if is_non_steam:
-            path = Path(user_dir) / "config" / "shortcuts.vdf"
-            if not path.exists():
-                continue
-            did_change, backup, error = _apply_shortcuts(path, str(app_id), enabled, wrapper_path)
-        else:
-            path = Path(user_dir) / "config" / "localconfig.vdf"
-            if not path.is_file():
-                continue
-            did_change, backup, error = _apply_localconfig(path, str(app_id), enabled, wrapper_path)
-        if backup is not None:
-            backups.append(str(backup))
-        if error:
-            parse_errors.append(error)
+        path = Path(user_dir) / "config" / name
+        if not path.is_file():
             continue
-        if did_change:
-            found = True
-            changed += 1
-            continue
-        if is_non_steam:
-            try:
-                data = load_shortcuts_vdf(path)
-                if _find_shortcut(data.get("shortcuts") or {}, str(app_id)) is not None:
-                    found = True
-            except ShortcutsVdfError:
-                pass
-        else:
-            try:
-                data = _parse_localconfig(path.read_bytes())
-                apps = _steam_apps(data)
-                if apps is not None and _app_entry(apps, str(app_id)) is not None:
-                    found = True
-            except LunaError:
-                pass
+        outcome = _apply_file(path, str(app_id), enabled, wrapper_path, is_non_steam, prepare)
+        if outcome.backup is not None:
+            backups.append(str(outcome.backup))
+        if outcome.error:
+            errors.append(outcome.error)
+        found = found or outcome.found
+        kept = kept or outcome.kept
+        changed += int(outcome.changed)
 
-    if parse_errors and changed == 0 and not found:
-        return {
-            "success": False,
-            "message": parse_errors[0],
-            "backups": backups,
-        }
+    if errors:
+        return {"success": False, "message": "; ".join(errors), "backups": backups, "changed": changed}
     if not found:
         target = "shortcut" if is_non_steam else "Steam app"
         return {
@@ -346,6 +355,8 @@ def apply_luna_launch_option(
             "message": f"No existing {target} with this id was found. VNPM did not add a library entry.",
             "backups": backups,
         }
+    if kept:
+        return {"success": False, "message": KEPT_OPTION_MESSAGE, "backups": backups, "changed": changed}
     action = "wrote" if enabled else "removed"
     return {
         "success": True,
@@ -372,11 +383,8 @@ def read_luna_launch_option(
                 path = Path(user_dir) / "config" / "shortcuts.vdf"
                 if not path.exists():
                     continue
-                data = load_shortcuts_vdf(path)
-                entry = _find_shortcut(data.get("shortcuts") or {}, str(app_id))
-                if entry is None:
-                    continue
-                if launch_options_have_wrapper(str(entry.get("LaunchOptions") or ""), wrapper_path):
+                entries = _find_shortcuts(_load_shortcuts(path), str(app_id))
+                if any(_entry_has_wrapper(entry, wrapper_path) for entry in entries):
                     return True
             else:
                 path = Path(user_dir) / "config" / "localconfig.vdf"
@@ -415,17 +423,9 @@ def _cached_launch_options(path: Path) -> Dict[str, str]:
             return cached[1]
     raw = path.read_bytes()
     data = _parse_localconfig(raw)
-    apps = _steam_apps(data) or {}
     options: Dict[str, str] = {}
-    for app_key, entry in apps.items():
-        if not isinstance(entry, dict):
-            continue
-        text = str(entry.get("LaunchOptions") or "")
-        # A string key wins over the same id stored as a number (_app_entry).
-        if isinstance(app_key, str):
-            options[app_key] = text
-        else:
-            options.setdefault(str(app_key), text)
+    for app_id, entry in _steam_app_entries(data):
+        options[app_id] = options.get(app_id) or _read_options(entry)
     # Steam may have replaced the file while it was read: keep the result
     # only when the file is still the one that was measured.
     if _file_signature(path) == signature:
@@ -448,9 +448,9 @@ def clear_luna_launch_options(
     """Strip the VNPM wrapper from every existing app and shortcut that has it.
 
     Returns ``success`` False with one entry in ``errors`` per Steam file that
-    could not be read, parsed, backed up or written. A file that still names
-    the wrapper is listed in ``errors`` and left unchanged. Nothing is
-    written while Steam runs (``steam_running`` is set instead).
+    could not be read, parsed, backed up or written, or that still names the
+    wrapper afterwards (an option VNPM does not edit). Nothing is written
+    while Steam runs (``steam_running`` is set instead).
     """
     if steam_guard.is_steam_running(steam_root=steam_root):
         return {
@@ -467,17 +467,14 @@ def clear_luna_launch_options(
     changed = 0
     for user_dir in profiles:
         config_dir = Path(user_dir) / "config"
-        for path, loader, writer in (
-            (config_dir / "localconfig.vdf", _load_localconfig_entries, _write_localconfig),
-            (config_dir / "shortcuts.vdf", _load_shortcut_entries, write_shortcuts_vdf),
-        ):
+        for name in ("localconfig.vdf", "shortcuts.vdf"):
+            path = config_dir / name
             if not path.is_file():
                 continue
-            outcome = _clear_file(path, wrapper_path, loader, writer, backups)
-            if outcome is True:
-                changed += 1
-            elif isinstance(outcome, str):
-                errors.append(outcome)
+            written, error = _clear_file(path, wrapper_path, backups)
+            changed += int(written)
+            if error:
+                errors.append(error)
     result: Dict[str, Any] = {
         "success": not errors,
         "changed": changed,
@@ -487,57 +484,61 @@ def clear_luna_launch_options(
     return result
 
 
-def _load_localconfig_entries(path: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    data = _parse_localconfig(path.read_bytes())
-    apps = _steam_apps(data)
-    entries = [entry for entry in (apps or {}).values() if isinstance(entry, dict)]
-    return data, entries
-
-
-def _load_shortcut_entries(path: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    data = load_shortcuts_vdf(path)
-    shortcuts = data.get("shortcuts")
-    entries = [entry for entry in (shortcuts or {}).values() if isinstance(entry, dict)] if isinstance(shortcuts, dict) else []
-    return data, entries
-
-
 def _write_localconfig(path: Path, data: Dict[str, Any]) -> None:
     _atomic_write_text(path, _dump_localconfig(data))
 
 
-def _clear_file(
-    path: Path,
-    wrapper_path: Path,
-    loader: Callable[[Path], Tuple[Dict[str, Any], List[Dict[str, Any]]]],
-    writer: Callable[[Path, Dict[str, Any]], None],
-    backups: List[str],
-) -> Union[bool, str, None]:
-    """Strip the wrapper from one Steam file. True if written, None if nothing to do, else an error string."""
+def _file_names_wrapper(path: Path, wrapper_path: Path) -> bool:
+    """True when the raw file names the wrapper, or cannot be read at all."""
     try:
-        data, entries = loader(path)
+        return names_wrapper(path.read_bytes().decode("utf-8", errors="replace"), wrapper_path)
+    except OSError:
+        return True
+
+
+def _wrapper_places(value: Any, wrapper_path: Path, trail: Tuple[str, ...] = ()) -> List[str]:
+    """Where parsed Steam data still names the wrapper, as readable key paths."""
+    if isinstance(value, dict):
+        return [
+            place
+            for key, item in value.items()
+            for place in _wrapper_places(item, wrapper_path, (*trail, str(key)))
+        ]
+    if isinstance(value, str) and names_wrapper(value, wrapper_path):
+        return ["/".join(trail[-3:])]
+    return []
+
+
+def _clear_file(path: Path, wrapper_path: Path, backups: List[str]) -> Tuple[bool, Optional[str]]:
+    """Strip the wrapper from one Steam file. Returns (written, error text or None)."""
+    is_shortcuts = path.name == "shortcuts.vdf"
+    try:
+        if is_shortcuts:
+            data = _load_shortcuts(path)
+            entries = _shortcut_entries(data)
+        else:
+            data = _parse_localconfig(path.read_bytes())
+            entries = [entry for _app_id, entry in _steam_app_entries(data)]
     except (LunaError, ShortcutsVdfError, OSError) as exc:
         logger.error("Could not read %s: %s", path, exc)
-        mentions = False
+        if not _file_names_wrapper(path, wrapper_path):
+            return False, None
+        return False, f"{path}: could not read the file ({exc}). The LunaTranslator option was left in place."
+    changes = [_rewrite_entry(entry, False, wrapper_path) for entry in entries]
+    if any(changes):
         try:
-            mentions = str(wrapper_path).encode("utf-8") in path.read_bytes()
-        except OSError:
-            mentions = True
-        if not mentions:
-            return None
-        return f"{path}: could not read the file ({exc}). The LunaTranslator option was left in place."
-    file_changed = False
-    for entry in entries:
-        current = str(entry.get("LaunchOptions") or "")
-        updated = strip_wrapper(current, wrapper_path)
-        if updated != current:
-            entry["LaunchOptions"] = updated
-            file_changed = True
-    if not file_changed:
-        return None
-    try:
-        backups.append(str(backup_steam_file(path)))
-        writer(path, data)
-    except Exception as exc:
-        logger.error("Failed to write %s: %s", path, exc)
-        return f"{path}: could not write the file ({exc}). The LunaTranslator option was left in place."
-    return True
+            backups.append(str(backup_steam_file(path)))
+            if is_shortcuts:
+                write_shortcuts_vdf(path, data)
+            else:
+                _write_localconfig(path, data)
+        except Exception as exc:
+            logger.error("Failed to write %s: %s", path, exc)
+            return False, f"{path}: could not write the file ({exc}). The LunaTranslator option was left in place."
+    places = _wrapper_places(data, wrapper_path)
+    if places:
+        return any(changes), (
+            f"{path}: still names the LunaTranslator wrapper in a way VNPM does not edit ({', '.join(places)}). "
+            "It was left as it is. To change it, edit the game's Launch Options in Steam."
+        )
+    return any(changes), None

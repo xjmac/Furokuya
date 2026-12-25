@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import requests
 
+from . import steam_guard
 from .codec_fixer import CodecFixer
 from .exceptions import LunaError, PatchSecurityError
 from .patch_execution import PatchExecutionEngine
@@ -547,6 +548,26 @@ def wrapper_is_full(share_dir: Optional[Path] = None) -> bool:
         return False
 
 
+def ensure_wrapper_for_option(wrapper_path: Path, share_dir: Optional[Path] = None) -> None:
+    """Make sure ``wrapper_path`` starts LunaTranslator before a Steam option names it.
+
+    Raises LunaError when LunaTranslator is not installed (it may have been
+    removed since the change was queued) or the wrapper cannot be written, so
+    no launch option ever names a missing file.
+    """
+    if not luna_is_installed(share_dir):
+        raise LunaError("LunaTranslator is not installed, so its launch option was not added.")
+    path = Path(wrapper_path)
+    if path == luna_wrapper_path(share_dir):
+        try:
+            if not wrapper_is_full(share_dir) or not os.access(path, os.X_OK):
+                write_wrapper(share_dir)
+        except OSError as exc:
+            raise LunaError(f"The LunaTranslator wrapper could not be written ({exc}), so nothing was changed.") from exc
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise LunaError(f"The LunaTranslator wrapper {path} is missing, so its launch option was not added.")
+
+
 def _write_wrapper_text(dest: Path, text: str) -> Path:
     """Write the wrapper through a temp file and rename, so a running bash never sees a half-written script."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -826,6 +847,12 @@ def remove_luna(
         elif saved.exists():
             shutil.rmtree(saved, ignore_errors=True)
     write_passthrough_wrapper(share)
+    try:
+        # A queued "on" would name the wrapper again after this removal.
+        steam_guard.drop_pending_luna_enables(share)
+    except OSError as exc:
+        # It is refused anyway when it is applied without LunaTranslator installed.
+        logger.warning("Could not drop queued LunaTranslator launch options: %s", exc)
     if config is not None:
         if wipe_userconfig or not kept_userconfig:
             config.pop("luna", None)

@@ -1014,11 +1014,14 @@ class IPCServer:
             if not isinstance(wrapper, str) or not wrapper:
                 raise ValueError("wrapper_path is required")
             current = params.get("current")
+            enabled = bool(params.get("enabled"))
+            if enabled:
+                steam_guard.check_luna_enable(wrapper, self._steam_root())
             return {
                 "launch_options": steam_guard.compute_launch_options(
                     current if isinstance(current, str) else "",
                     wrapper,
-                    bool(params.get("enabled")),
+                    enabled,
                 )
             }
         if method == "steam_change_done":
@@ -1029,10 +1032,12 @@ class IPCServer:
                 params.get("ok") is True,
                 error=str(error) if error is not None else None,
             )
+        return steam_guard.pending_status(steam_root=self._steam_root())
+
+    def _steam_root(self) -> Optional[Path]:
         scanner = getattr(self.service, "steam_scanner", None)
         root = scanner.get_steam_root() if scanner is not None else None
-        steam_root = Path(root) if isinstance(root, (str, Path)) and str(root) else None
-        return steam_guard.pending_status(steam_root=steam_root)
+        return Path(root) if isinstance(root, (str, Path)) and str(root) else None
 
     def _enqueue(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """Record a job and hand it to the single worker. The caller returns now."""

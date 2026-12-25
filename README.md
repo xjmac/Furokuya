@@ -61,7 +61,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 - **🌙 Optional LunaTranslator launch**
   - Settings can download the official x64 [LunaTranslator](https://github.com/HIllya51/LunaTranslator) release (GPLv3) on request, verify its size and sha256 digest, and store it under `~/.local/share/vnpm/lunatranslator/`. It is not bundled, not a VNPM dependency, and is not downloaded until you ask.
   - A game page button starts the game and schedules LunaTranslator in that Proton prefix through `~/.local/share/vnpm/bin/luna-launch`. The button stays disabled until LunaTranslator is installed, `protontricks-launch` is on `PATH`, and a Proton prefix exists. VNPM does not install protontricks.
-  - A separate per-game toggle can write a Steam launch option after a confirm dialog. VNPM copies the Steam config it is about to edit, keeps other launch-option text, and never adds a game to the library. Update keeps `userconfig`; remove asks before deleting it or clearing launch options.
+  - A separate per-game toggle can write a Steam launch option after a confirm dialog. VNPM copies the Steam config it is about to edit, keeps other launch-option text, and never adds a game to the library. The option is added only in the active Steam account's profile. It is refused on the Flatpak version of Steam, which cannot see VNPM's folder; switching it off still works there. Update keeps `userconfig`; remove asks before deleting it, and always clears VNPM's wrapper from the launch options of every Steam profile.
 
 ---
 
@@ -114,7 +114,16 @@ To cleanly remove VN Patch Manager and its shortcuts:
 curl -sSL https://raw.githubusercontent.com/xjmac/Visual-Novel-Patch-Manager/main/uninstall.sh | bash
 ```
 
-`uninstall.sh` leaves the `luna-launch` passthrough stub in place on purpose, so a Steam launch option that still names it keeps starting the game.
+Exit Steam first (from Game Mode, switch to Desktop Mode). While Steam runs the uninstaller deletes nothing: run in a terminal it asks you to close Steam and checks again, and piped as above it stops and says so.
+
+It removes VNPM's own shortcut from every Steam profile, clears LunaTranslator launch options, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
+
+Left in place on purpose, and listed at the end:
+
+- `~/.local/share/vnpm/bin/luna-launch`, if LunaTranslator was ever set up: a small stub, so a Steam launch option that still names it keeps starting the game.
+- VNPM's settings and cover art cache, and LunaTranslator's `userconfig` and `cache` under `~/.local/share/vnpm/lunatranslator/`. To delete these too, answer yes when asked, or pass `--purge` (`... | bash -s -- --purge`).
+- Your VNPM files, if `~/.local/share/vnpm` is a link to another folder: the script names that folder and only empties it when you agree in a terminal.
+- `~/.local/bin/vnpm`, if it does not start this install.
 
 ---
 
@@ -143,6 +152,8 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 
 - A change queued while Steam runs (Game Mode) that fails when it is later applied with Steam closed is reported once and dropped. There is no retry queue; do the action again from VNPM.
 - A queued `add_shortcut` that meets a same-name shortcut is reported once and dropped. Add it again from the desktop window and confirm the replace.
+- VNPM removes its LunaTranslator wrapper from a launch option only where the rest still works without it (`"…/luna-launch" %command%`, also after variables or a program such as `gamemoderun`). Anything else that names it, such as `bash "…/luna-launch" %command%`, is left as it is and named in the message. It keeps starting the game; edit it in the game's Properties in Steam.
+- Removing LunaTranslator drops queued changes that would switch its launch option on.
 - Shortcut `.bak` files are kept next to `shortcuts.vdf` in Steam's `userdata/<id>/config` folder.
 - Luna in `--steam-appid` mode keeps the prefix running, so VNPM closes Luna only after you close it.
 - The running-Luna check uses `pgrep -f` on the managed exe path; it has not been tried against a real process.
@@ -239,6 +250,7 @@ Visual-Novel-Patch-Manager/
 │   ├── codec_fixer.py        # Proton video codec fixes
 │   ├── luna.py               # Optional LunaTranslator download, wrapper, and launch
 │   ├── steam_launch_options.py  # Confirm-gated Steam LaunchOptions edits
+│   ├── launch_option_words.py   # Finds the wrapper in launch-option text
 │   ├── steam_scanner.py      # Steam library and game manifest detection
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
 │   ├── patch_repository.py   # Local and SMB patch discovery
