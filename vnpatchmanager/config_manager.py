@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 CONFIG_DIR = Path.home() / ".config" / "vnpatchmanager"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
+# The user's answers to "which game is this patch for", see ``patch_choices``.
+PATCH_CHOICES_KEY = "patch_choices"
+
 # A save that races a writer on another thread is retried this many times.
 _SNAPSHOT_ATTEMPTS = 5
 
@@ -65,6 +68,7 @@ class ConfigManager:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._load_failed = False
+        self._unsaved_choices: Dict[str, Any] = {}
         self.load_warning: Optional[str] = None
         self.config: Dict[str, Any] = {
             "mode": "local", # 'local' or 'smb'
@@ -74,6 +78,7 @@ class ConfigManager:
             "smb_path": "",
             "smb_username": "",
             "smb_password": "",
+            "smb_guest": False,  # log in to the share without an account
             "steamgriddb_api_key": "",
             "steamgriddb_nsfw": True,
             "steamgriddb_animated": True
@@ -197,6 +202,9 @@ class ConfigManager:
                 )
                 return False
             try:
+                choices = self.patch_choices()
+                if choices:
+                    self.config[PATCH_CHOICES_KEY] = choices
                 text = self._snapshot_text()
                 cfg_dir.mkdir(parents=True, exist_ok=True)
                 _atomic_write_text(cfg_file, text)
@@ -204,6 +212,7 @@ class ConfigManager:
                 logger.error(f"Failed to save config: {e}")
                 return False
             self._load_failed = False
+            self._unsaved_choices = {}
             try:
                 _atomic_write_text(_backup_path(cfg_file), text)
             except Exception as e:
@@ -218,6 +227,25 @@ class ConfigManager:
         """
         with self._lock:
             return copy.deepcopy(self.config)
+
+    def patch_choices(self) -> Dict[str, Any]:
+        """The user's answers to "which game is this patch for", by the patch's location.
+
+        The window and the daemon both store them, so they come from the file
+        and not from what this process read when it started.
+        """
+        with self._lock:
+            try:
+                saved = _read_config_object(Path(_get_config_file())).get(PATCH_CHOICES_KEY)
+            except (OSError, ValueError):
+                saved = self.config.get(PATCH_CHOICES_KEY)
+            return {**(saved if isinstance(saved, dict) else {}), **self._unsaved_choices}
+
+    def remember_patch_choice(self, location: str, choice: Dict[str, Any]) -> bool:
+        """Store one answer. False when it could not be saved; it then counts until VNPM closes."""
+        with self._lock:
+            self._unsaved_choices[location] = choice
+            return self.update_and_save({})
 
     def update_and_save(
         self, changes: Dict[str, Any], remove: tuple = (), *, user_confirmed: bool = False

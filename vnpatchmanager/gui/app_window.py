@@ -55,7 +55,7 @@ from .constants import (
     COMPACT_GEOMETRY,
     DEFAULT_GEOMETRY,
 )
-from . import dialogs
+from . import dialogs, patch_question
 from .action_state import (
     BUSY_MESSAGE,
     RESCAN_BUSY_MESSAGE,
@@ -865,8 +865,12 @@ class VNPatchManagerApp(
             supported[app_id] = cast(LibraryGame, game_data)
 
         # Pre-compute status & search index for each supported game in background
-        for aid, gdata in supported.items():
-            gdata["status_info"] = self._compute_status_info(aid, gdata)
+        for aid, gdata in list(supported.items()):
+            try:
+                gdata["status_info"] = self._compute_status_info(aid, gdata)
+            except Exception as exc:  # one game must not hide the others
+                logger.error("Left out %s: %s", gdata.get("name", aid), exc, exc_info=True)
+                del supported[aid]
         return supported
 
     @staticmethod
@@ -914,15 +918,15 @@ class VNPatchManagerApp(
         has_message = self._pending_success_message is not None
         self._populate_game_list(supported)
         if not has_message:
-            self._show_offline_note()
+            self._show_scan_note()
 
-    def _show_offline_note(self) -> None:
-        """Main thread: say that the library comes from saved data."""
-        if self._is_offline():
-            self.lbl_status.configure(
-                text="Offline: showing saved data (patch share or VNDB not reachable).",
-                text_color=COLOR_STATUS_READY,
-            )
+    def _show_scan_note(self) -> None:
+        """Main thread: say what the scan could not read, and what the user can do about it."""
+        text = patch_question.scan_note(self.repo, self._all_supported_games)
+        if not text and self._is_offline():
+            text = "Offline: showing saved data (patch share or VNDB not reachable)."
+        if text:
+            self.lbl_status.configure(text=text, text_color=COLOR_STATUS_READY)
 
     def _scan_worker_done(self) -> None:
         """Main thread: the scan worker ended. Run one queued rescan, or unblock actions."""

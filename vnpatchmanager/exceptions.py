@@ -52,6 +52,16 @@ class NetworkError(VNPatchError):
     """Raised when external network requests (VNDB, SteamGridDB, SMB) fail."""
     pass
 
+class PatchSourceError(NetworkError):
+    """The SMB share of the patches cannot be used. The message is for the user.
+
+    ``reason`` is a reason of ``scan_status``.
+    """
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
 class SteamScanError(VNPatchError):
     """Raised when discovering or parsing Steam libraries and shortcuts fails."""
 

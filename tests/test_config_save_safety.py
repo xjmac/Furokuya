@@ -278,6 +278,7 @@ def _settings_host(cm):
         var_mode=SimpleNamespace(get=lambda: "local"),
         entry_local_path=entry("/home/user/patches"),
         entry_sgdb_key=entry(""),
+        switch_smb_guest=SimpleNamespace(get=lambda: 0),
         switch_sgdb_nsfw=SimpleNamespace(get=lambda: 1),
         switch_sgdb_animated=SimpleNamespace(get=lambda: 1),
         steamgriddb_client=MagicMock(),

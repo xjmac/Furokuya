@@ -1,4 +1,6 @@
 import json
+from types import SimpleNamespace
+
 import pytest
 import vdf
 import vnpatchmanager
@@ -35,6 +37,26 @@ def collect_garbage_after_tk_destroy(monkeypatch):
     if destroyed:
         # After the test and its fixtures dropped their references.
         gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def smb_scandir_of_the_fake_share(monkeypatch):
+    """``smbclient.scandir`` made of ``listdir`` and ``stat``, which the tests replace.
+
+    An entry without an answer of ``stat`` is a folder, as in a real listing.
+    """
+    import smbclient
+
+    def scandir(path):
+        for name in smbclient.listdir(path):
+            try:
+                is_dir = bool(smbclient.stat(rf"{path}\{name}").st_mode & 0o040000)
+            except OSError:
+                is_dir = True
+            info = SimpleNamespace(file_attributes=0x10 if is_dir else 0x20, ea_size=0)
+            yield SimpleNamespace(name=name, smb_info=info)
+
+    monkeypatch.setattr(smbclient, "scandir", scandir)
 
 
 @pytest.fixture

@@ -71,6 +71,10 @@ files = [
     "vnpatchmanager/wine_processes.py",
     "vnpatchmanager/ipc_service.py",
     "vnpatchmanager/patch_repository.py",
+    "vnpatchmanager/patch_titles.py",
+    "vnpatchmanager/patch_manifest.py",
+    "vnpatchmanager/archive_types.py",
+    "vnpatchmanager/scan_status.py",
     "vnpatchmanager/config_manager.py",
     "vnpatchmanager/safe_write.py",
     "vnpatchmanager/steam_paths.py",
@@ -89,7 +93,7 @@ warn_unused_ignores = true
 show_error_codes = true
 
 [[tool.mypy.overrides]]
-module = ["smbclient", "smbclient.*", "vdf", "vdf.*"]
+module = ["smbclient", "smbclient.*", "smbprotocol.*", "vdf", "vdf.*"]
 ignore_missing_imports = true
 
 [tool.pyright]

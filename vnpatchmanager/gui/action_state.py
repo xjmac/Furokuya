@@ -11,6 +11,7 @@ from .theme import COLOR_STATUS_READY
 
 BUSY_MESSAGE = "Another job is still running. Try again when it finishes."
 RESCAN_BUSY_MESSAGE = "Updating the library after the last change. Try again in a moment."
+SCAN_BUSY_MESSAGE = "VNPM is still scanning. Try again when that has finished."
 WAITING_FOR_STEAM_MESSAGE = "VNPM is waiting for Steam to exit. Try again when that has finished."
 
 

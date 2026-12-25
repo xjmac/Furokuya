@@ -37,6 +37,7 @@ from ..controller_manager import (
 from ..steam_paths import library_folders
 from ..steamos_helper import SteamOSHelper
 from .constants import COLOR_BG_BLACK
+from .scroll_focus import scroll_into_view
 from .theme import (
     COLOR_BORDER_1,
     COLOR_BORDER_2,
@@ -67,6 +68,8 @@ PICK_FOLDER_OR_FILE = "folder_or_file"
 
 MEDIA_ROOT = Path("/run/media")
 MAX_LISTED = 400
+# More stacked buttons than this scroll.
+MAX_STACKED = 7
 _PAGE_STEP = 8
 
 _TITLE_COLORS = {
@@ -343,13 +346,24 @@ class ButtonDialog(OverlayDialog):
         focus_index: int = 0,
         level: str = "info",
         host: Any = None,
+        stacked: bool = False,
     ):
         super().__init__(app, host, title, body, level=level)
+        self.button_list: Any = None
+        if stacked and len(options) > MAX_STACKED:
+            self.button_list = self.button_row = ctk.CTkScrollableFrame(
+                self.content, fg_color="transparent", width=440, height=MAX_STACKED * (MIN_TOUCH_TARGET + 8)
+            )
+            self.button_list.pack(fill="both", expand=True)
+        elif stacked:
+            self.button_row.pack(padx=16, pady=(8, 16), fill="x")
         self.on_result = on_result
         self.cancel_value = cancel_value
         self.values = [value for _text, value, _style in options]
         for index, (text, _value, style) in enumerate(options):
-            self.add_button(text, lambda i=index: self.choose(self.values[i]), style)
+            button = self.add_button(text, lambda i=index: self.choose(self.values[i]), style)
+            if stacked:
+                button.pack(side="top", fill="x", padx=4, pady=4)
         self.focus_index = max(0, min(focus_index, len(self.buttons) - 1))
         self.paint()
 
@@ -371,6 +385,11 @@ class ButtonDialog(OverlayDialog):
     def button_texts(self) -> List[str]:
         return [button.cget("text") for button in self.buttons]
 
+    def paint(self) -> None:
+        super().paint()
+        if self.button_list is not None and self.buttons:
+            scroll_into_view(self.button_list, self.buttons[self.focus_index])
+
     def on_action(self, action: str) -> None:
         if action in (ACTION_LEFT, ACTION_UP):
             self.focus_index = max(0, self.focus_index - 1)
@@ -387,6 +406,17 @@ class ButtonDialog(OverlayDialog):
             # Every other press is dropped while the dialog is open.
             return
         self.paint()
+
+
+def wrap_to_parent(label: Any, padding: int = 0) -> None:
+    """Wrap the text of ``label`` at the width its parent really has, minus ``padding``."""
+
+    def _resized(event: Any) -> None:
+        width = max(int(event.width / label._get_widget_scaling()) - padding, 120)
+        if label.winfo_exists() and width != label.cget("wraplength"):
+            label.configure(wraplength=width)
+
+    label.master.bind("<Configure>", _resized, add="+")
 
 
 def confirm(
@@ -448,8 +478,9 @@ def choose(
     danger_values: Sequence[Any] = (),
     level: str = "info",
     host: Any = None,
+    stacked: bool = False,
 ) -> ButtonDialog:
-    """Several buttons; B answers ``cancel_value``."""
+    """Several buttons; B answers ``cancel_value``. ``stacked`` puts them below each other, for long texts."""
     specs = [
         (text, value, STYLE_DANGER if value in danger_values else STYLE_NORMAL)
         for text, value in options
@@ -464,6 +495,7 @@ def choose(
         focus_index=focus_index,
         level=level,
         host=host,
+        stacked=stacked,
     )
 
 

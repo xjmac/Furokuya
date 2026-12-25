@@ -24,8 +24,10 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 
 - **📁 Flexible Patch Sources (Local & SMB / Network Shares)**
   - Scan local directories or SMB network storage for patches.
-  - Recursive search automatically pairs patch files/archives with your installed games.
-  - The first `patch.json` for a Steam app id is kept. A later `patch.json`, RPA folder, engine payload, or archive does not replace it. Auto-detected names must match the normalized title, including part numbers. A partial title does not match.
+  - Recursive search automatically pairs patch files/archives with your installed games, up to 10 folders deep.
+  - A `patch.json` wins over a folder or archive VNPM recognised by its name, wherever they are. Of two `patch.json` files for one Steam app id the first one counts, in the order of the folder names.
+  - Names have to match the title of the game. Capitals, punctuation, words such as "patch", "R18", "Uncensor" or "English", version numbers and joined-up words (`SampleVN`) do not matter. Part numbers do, in any form (`Vol. 2`, `Part 2`, `II`, or just `2`): a patch for part 2 is never offered for part 1. A partial title does not match.
+  - When a name still fits several games, VNPM asks which one it is for and remembers the answer.
   - Supports standard archive formats (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`, etc.). `7z` listings stop after 5 minutes and extracts after 15. An archive, or the tree it unpacks, is refused when it has more than 100,000 files or more than 32 GiB, when it holds links, or when it needs a password.
   - Finds the files a patch replaces as Windows does, without regard to case: `Data.xp3` replaces `data.xp3`. In `patch.json`, `\` separates folders like `/`.
 
@@ -182,13 +184,23 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - After a timeout no new job starts until the timed-out thread has finished.
 - The user unit's `TimeoutStopSec` is a fixed number kept in step with the job limits by a test. Raise it if a job limit is raised.
 - A joined IPC caller may receive a scan that began just before it arrived. The offline window is a fixed 120 s (a manual Scan bypasses it). Luna, non-Steam add/remove and Fix video still use the full scan afterwards. `restore_backup` and `restore_via_steam` refresh patches once per job.
-- The Decky plugin is a separate project and still has to consume the daemon fields `config_warning`, `dismiss_config_warning`, the restore warnings, `backup_build_mismatch`, `game_running`, `game_folder_unconfirmed`, `game_folder_refused` and `notes`. The daemon's `dismiss_config_warning` sets `load_warning` directly.
+- The Decky plugin is a separate project and still has to consume the daemon fields `config_warning`, `dismiss_config_warning`, the restore warnings, `backup_build_mismatch`, `game_running`, `game_folder_unconfirmed`, `game_folder_refused`, `patch_ambiguous`, `patch_questions`, `choose_patch_game`, `patch_source`, `patch_source_unavailable` and `notes`. The daemon's `dismiss_config_warning` sets `load_warning` directly.
 
 ### Patch sources and VNDB
 
 - A second patch goes on top of the first. Files of the first one that the second does not bring stay in the game, and VNPM names them. If the two do not go together, restore the original files and apply the second one again.
 - When a game holds two files whose names differ only in case, and the patch spells neither of them exactly, VNPM cannot tell which one to replace and changes nothing. The same goes for a patch that holds two files for one file of the game.
-- Links inside a local patch folder are followed. One that leads out of the folder, back to its own folder or to nothing stops the action. On an SMB share the server follows links, and VNPM does not see them.
+- When VNPM applies a patch, it follows links inside a local patch folder. One that leads out of the folder, back to its own folder or to nothing stops the action. On an SMB share the server may follow links by itself, and VNPM does not see those. The search for patches follows no links to folders.
+- Which game a patch is for: VNPM looks at the installed games first, then at the others you own, then at all known ones. An exact title beats a similar one. When several games are left, or the number in the name is not in the title, the game's page asks "Choose its game" and the patch is offered to no game until you answer. "None of these games" is an answer too; VNPM asks again when a game it did not ask about could fit. The answers are in `config.json` (`patch_choices`).
+- A folder with several archives for one game: only the first is installed, and the game's page names the others. To install more than one, add a `patch.json`. Archives in pieces are found by their first piece; `.7z.001` pieces cannot be unpacked and are only mentioned.
+- `Sample.part2.rar` without a `.part1.rar` beside it is the patch for part 2, or a piece whose first one is missing. VNPM never picks a game for it by itself: it asks when you have a game it may be for, and otherwise says that a piece is missing.
+- A `patch.json` that cannot be used is reported with its path and the reason. When it says which game it is for, VNPM does not make up other steps for that folder. An installer gets the game folder in its arguments as `/DIR={game_dir_win}`, without quotes.
+- When the patch folder or share cannot be read, VNPM says why and goes on showing the patches it found before. When only some folders cannot be read, that goes for these. After a change of the folder or server nothing old is kept.
+- "No patches found in …" also appears when a memory card or drive is missing but its empty folder is still there. VNPM cannot tell the two apart.
+- A scan stops after 20,000 folders (5,000 on a share) and says so. `lost+found`, `#recycle`, `@eaDir`, `$RECYCLE.BIN` and `System Volume Information` are left out.
+- A scan gives up when a share does not answer for 30 seconds, and leaves it alone for two minutes. "Scan" tries it again at once.
+- An SMB share needs a username. For a share without accounts, turn on "Guest login" in Settings. A guest login is not protected: nothing on that connection is signed, so another device on the network could change the files on their way. The server may be typed as `nas`, `\\nas` or `smb://nas`.
+- A new SMB login is used at once, except while a patch is still copied with the old one; then VNPM asks to try again in a moment.
 - A patch or a step that brings no files is an error, and the game is not marked as patched.
 - When an SMB share sends nothing for 60 seconds while a patch is copied, the job fails and the game is left untouched. Wake the NAS and try again.
 - The bundled `innoextract` reads installers made with Inno Setup up to 6.0.5.
@@ -277,6 +289,9 @@ Visual-Novel-Patch-Manager/
 │   ├── steam_scanner.py      # Steam library and game manifest detection
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
 │   ├── patch_repository.py   # Local and SMB patch discovery
+│   ├── patch_titles.py       # Which game the name of a patch means
+│   ├── patch_manifest.py     # Reads and checks patch.json
+│   ├── scan_status.py        # How a scan ended, in words for the user
 │   ├── grid_art.py           # The files of one app in Steam's grid folder
 │   └── cover_art_manager.py  # Local caching and fetching of game cover art
 ├── scripts/                  # add_to_steam.py and VNDB/license helpers

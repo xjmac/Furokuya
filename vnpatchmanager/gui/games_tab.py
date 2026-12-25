@@ -13,6 +13,7 @@ from .constants import (
     FILTER_ORDER,
     SORT_ORDER,
 )
+from . import patch_question
 from .action_state import game_action_blocked
 from .links import open_link
 from .mixin_host import MixinHost
@@ -25,6 +26,7 @@ from .theme import (
     COLOR_ELEVATION_3,
     COLOR_PRIMARY_BLUE,
     COLOR_PRIMARY_HOVER,
+    COLOR_STATUS_READY,
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     MIN_TOUCH_TARGET,
@@ -488,9 +490,13 @@ class GamesTabMixin(MixinHost):
         else:
             self._render_poster_view(sorted_games)
         status = f"Showing {len(matched_games)} of {total_vns} Visual Novel(s)."
+        note = patch_question.scan_note(self.repo, self._all_supported_games)
         if moved_from is not None:
             gone = (self._all_supported_games.get(moved_from) or {}).get("name") or moved_from
             status += f" {gone} is no longer in this view; focus moved to the next game."
+        elif note:  # stays while the user looks around; the count is above the list as well
+            self.lbl_status.configure(text=note, text_color=COLOR_STATUS_READY)
+            return
         self.lbl_status.configure(text=status, text_color="gray")
 
     def _card_signature(self, view: str, game_data: LibraryGame, status_info: LibraryStatusInfo) -> tuple:

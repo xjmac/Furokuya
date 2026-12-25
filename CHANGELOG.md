@@ -44,6 +44,16 @@
 - Ctrl-C or a closed terminal no longer ends `7z` or `innoextract` in the middle of a job. The daemon finishes the job on SIGHUP as it does on SIGTERM.
 - When a patch fails, the message names the file as it is in the patch folder and gives the reason `7z`, `innoextract` or Proton gave, instead of only an exit code or a temporary folder.
 - Non-Steam games: the window asks once whether the folder holds only that game. Shared folders such as `Downloads` are refused. The daemon reports `game_folder_unconfirmed` or `game_folder_refused`.
+- Patches go to the right game. The part number in a name counts in every form (`Vol. 2`, `Part 2`, `II`, or just `2`), so a patch for one part is no longer offered for another. Names such as `SampleVN_R18patch.zip`, `[English] Sample VN v1.2.zip` or `Sample VN Uncensor Patch` are recognised.
+- A lone `.part2.rar` is no longer taken for the whole patch of a game. VNPM asks, or says that the first piece is missing.
+- When a patch still fits several games, its game page asks which one it is for. VNPM remembers the answer, and you can change it.
+- A `patch.json` always wins over a folder VNPM only recognised by its name. One with a mistake is reported with the reason; it used to stop the scan, or the whole window.
+- Folders with several archives for one game: the page names the ones that are not installed. Every type VNPM can unpack is found, such as `.tgz`, `.tar.xz` and `.part1.rar`, also in capitals. Japanese readmes are read in their own encoding.
+- A patch folder or share that cannot be read no longer looks like an empty one: the patches found before stay, and the footer, `--list` and the daemon say why. `~` works in the patch folder.
+- A NAS that freezes during a scan no longer blocks every later scan. VNPM gives up after 30 seconds. Scans of a share ask the server far less and do not follow links.
+- A changed SMB username or password is used at once. The server may be typed as `\\nas` or `smb://nas`.
+- An SMB share needs a username now. For shares without accounts there is the new setting "Guest login", off by default.
+- For the Decky plugin: `patch_source` in `get_status` and in finished scan jobs, `patch_questions` in `scan_games`, the method `choose_patch_game`, and the error codes `patch_ambiguous` and `patch_source_unavailable`. See `docs/IPC.md`.
 - Backups now include the game's own links and empty folders, and files with unusual names can be restored. A folder that cannot be read, an empty game folder or a damaged backup list stops the action instead of losing files. Older backups still restore.
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own VNPM shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.

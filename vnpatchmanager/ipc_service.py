@@ -24,7 +24,7 @@ from .backup_manager import BackupManager
 from .patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
 from .codec_fixer import CodecFixer
 from .install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
-from .exceptions import BackupBuildMismatchError, GameRunningError
+from .exceptions import BackupBuildMismatchError, GameRunningError, PatchSourceError
 from . import install_folder, steam_guard
 from .vndb_scanner import VNDBScanner
 from .types import GameData, PatchData, ScanGameSummary, UserNote
@@ -40,6 +40,10 @@ GAME_RUNNING_ERROR_CODE = "game_running"
 # things (never used), or not confirmed by the user in the window yet.
 FOLDER_REFUSED_ERROR_CODE = "game_folder_refused"
 FOLDER_UNCONFIRMED_ERROR_CODE = "game_folder_unconfirmed"
+# ``error_code`` of an apply when the only patch may be for another game too.
+PATCH_AMBIGUOUS_ERROR_CODE = "patch_ambiguous"
+# ``error_code`` of an apply when the patch folder or share cannot be read now.
+PATCH_SOURCE_ERROR_CODE = "patch_source_unavailable"
 # ``warning_code`` of a Steam restore that started validation but left files behind.
 STEAM_RESTORE_LEFTOVERS_WARNING = "steam_restore_leftovers"
 
@@ -213,7 +217,12 @@ class VNPMService:
             "local_path": str(self.config_manager.config.get("local_path") or ""),
             "steam_root": str(self.steam_scanner.get_steam_root() or ""),
             "config_warning": self.config_warning(),
+            "patch_source": self.patch_source(),
         }
+
+    def patch_source(self) -> Dict[str, Any]:
+        """How the last look into the patch folder ended: ``state``, ``reason``, ``message``, ``folder``, ``warnings``."""
+        return self.repo.scan_status.as_dict()
 
     def _vn_info_for(self, app_id: str) -> Dict[str, Any]:
         """Bundled or cached VNDB record for one app. Cache wins when it is a VN."""
@@ -304,7 +313,11 @@ class VNPMService:
 
         summary: Dict[str, ScanGameSummary] = {}
         for raw_id, gdata in all_games.items():
-            entry = self._game_summary(str(raw_id), gdata)
+            try:
+                entry = self._game_summary(str(raw_id), gdata)
+            except Exception as exc:  # one game must not hide the others
+                logger.error("Left out app %s: %s", raw_id, exc, exc_info=True)
+                continue
             if entry is not None:
                 summary[entry["app_id"]] = entry
         return summary
@@ -322,7 +335,7 @@ class VNPMService:
         has_backup = bool(install_path and BackupManager.has_backup(install_path))
         has_clean = bool(install_path and BackupManager.has_clean_backup(install_path))
 
-        return {
+        entry: ScanGameSummary = {
             "app_id": app_id,
             "name": self._library_name(gdata, vn_info, patch_data),
             "is_non_steam": gdata.get("is_non_steam", False),
@@ -338,6 +351,10 @@ class VNPMService:
             "developer": vn_info.get("developer"),
             "released": vn_info.get("released"),
         }
+        questions = self.repo.questions_for(app_id)
+        if questions:
+            entry["patch_questions"] = questions
+        return entry
 
     @staticmethod
     def _library_path_value(gdata: Dict[str, Any]) -> str:
@@ -490,6 +507,14 @@ class VNPMService:
                 "installed_build": exc.installed_build,
                 "logs": logs,
             }
+        except PatchSourceError as exc:
+            logger.error("The patch could not be read: %s", exc)
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_code": PATCH_SOURCE_ERROR_CODE,
+                "logs": logs,
+            }
         except GameRunningError as exc:
             logger.warning("Refused while the game is running: %s", exc)
             return {
@@ -519,13 +544,24 @@ class VNPMService:
         IPC callers pass only ``app_id``. The desktop window passes the game
         record and patch manifest it has already resolved.
         """
+        note = ""
         if game_data is None:
             self._reload_config()
             self.repo.refresh_patches(join_running=True)
             if patch_data is None:
                 patch_data = self.repo.available_patches.get(str(app_id))
+                note = self.repo.unused_note(str(app_id))  # the window shows it before
+            source = self.repo.scan_status
+            # A share may be back since then, so a patch on one is tried.
+            if source.failed and not (patch_data and self.repo.smb_offline):
+                return {
+                    "success": False,
+                    "error": source.message,
+                    "error_code": PATCH_SOURCE_ERROR_CODE,
+                    "logs": [],
+                }
             if not patch_data:
-                return {"success": False, "error": f"No patch available for app {app_id}"}
+                return self._no_patch(str(app_id))
             # The patch map was just refreshed: one patch-folder walk per job.
             game_data = self._scanned_game(app_id, refresh_patches=False)
             if game_data is None:
@@ -539,16 +575,37 @@ class VNPMService:
         if refusal is not None:
             return refusal
         install_path = str(game_data.get("path") or "")
-        return self._run_mutation(
-            install_path,
-            log_callback,
-            lambda _log: PatchExecutionEngine.apply_patch(
-                game_data,
-                patch_data,
-                self.config_manager,
-                log_callback=_log,
-            ),
-        )
+
+        def _apply(_log: Callable[[str], None]) -> bool:
+            done = PatchExecutionEngine.apply_patch(
+                game_data, patch_data, self.config_manager, log_callback=_log
+            )
+            if done and note:
+                _log(UserNote(note))
+            return done
+
+        return self._run_mutation(install_path, log_callback, _apply)
+
+    def _no_patch(self, app_id: str) -> Dict[str, Any]:
+        """Why ``apply_patch`` has nothing to apply."""
+        questions = [q for q in self.repo.questions_for(app_id) if q["answer"] is None]
+        if questions:
+            return {
+                "success": False,
+                "error": (
+                    f"The patch {questions[0]['name']} may be for this game, but VNPM cannot tell. "
+                    "Choose which game it is for first."
+                ),
+                "error_code": PATCH_AMBIGUOUS_ERROR_CODE,
+                "patch_questions": questions,
+                "logs": [],
+            }
+        return {"success": False, "error": f"No patch available for app {app_id}"}
+
+    def choose_patch_game(self, patch: str, app_id: str) -> Dict[str, Any]:
+        """Store which game a patch is for ("" for none of the candidates)."""
+        saved = self.repo.choose_patch_game(patch, app_id)
+        return {"patch": patch, "app_id": app_id, "saved": saved}
 
     def restore_backup(
         self,
@@ -1035,6 +1092,13 @@ class IPCServer:
                 res = self._list_jobs()
             elif method == "cancel_job":
                 res = self._cancel_job(params.get("job_id"))
+            elif method == "choose_patch_game":
+                location, chosen = params.get("patch"), params.get("app_id")
+                if not isinstance(location, str) or not location:
+                    raise ValueError("patch is required")
+                if chosen is not None and not isinstance(chosen, (str, int)):
+                    raise ValueError("app_id must be an app id, or null for none of the games")
+                res = self.service.choose_patch_game(location, "" if chosen is None else str(chosen))
             elif method == "stop":
                 threading.Thread(target=self.stop, daemon=True).start()
                 res = {"status": "stopping"}
@@ -1177,7 +1241,9 @@ class IPCServer:
                 self._finish_job(job_id, "failed", error=str(exc))
                 return
             cancelled = isinstance(result, dict) and result.get("error_code") == CANCELLED_ERROR_CODE
-            self._finish_job(job_id, "cancelled" if cancelled else "succeeded", result=result)
+            # The result of a scan is a map of games, so this stands beside it.
+            source = self.service.patch_source() if method == "scan_games" else None
+            self._finish_job(job_id, "cancelled" if cancelled else "succeeded", result=result, patch_source=source)
 
         thread = threading.Thread(target=_run, name=f"VNPMJob-{method}-{job_id[:8]}", daemon=True)
         thread.start()
@@ -1205,7 +1271,14 @@ class IPCServer:
         self._abandoned = [t for t in self._abandoned if t.is_alive()]
         return list(self._abandoned)
 
-    def _finish_job(self, job_id: str, status: str, result: Any = None, error: Optional[str] = None) -> None:
+    def _finish_job(
+        self,
+        job_id: str,
+        status: str,
+        result: Any = None,
+        error: Optional[str] = None,
+        patch_source: Optional[Dict[str, Any]] = None,
+    ) -> None:
         with self._jobs_lock:
             self._cancel_events.pop(job_id, None)
             current = self._jobs.get(job_id)
@@ -1219,6 +1292,8 @@ class IPCServer:
             current["result"] = result
             if error is not None:
                 current["error"] = error
+            if isinstance(patch_source, dict):
+                current["patch_source"] = patch_source
             self._trim_finished_locked()
 
     def _cancel_job(self, job_id: Any) -> Dict[str, Any]:
@@ -1274,6 +1349,7 @@ class IPCServer:
             "result": record["result"],
             "error": record["error"],
             "logs": list(record["logs"]),
+            **({"patch_source": record["patch_source"]} if "patch_source" in record else {}),
         }
 
     def _get_job(self, job_id: Any) -> Dict[str, Any]:
@@ -1383,6 +1459,10 @@ class VNPMClient:
 
     def apply_patch(self, app_id: str) -> Dict[str, Any]:
         return self.submit("apply_patch", {"app_id": str(app_id)})
+
+    def choose_patch_game(self, patch: str, app_id: Optional[str]) -> Dict[str, Any]:
+        """Say which game a patch is for. ``app_id`` None means none of the candidates."""
+        return self.call("choose_patch_game", {"patch": patch, "app_id": app_id})
 
     def restore_backup(self, app_id: str, allow_build_mismatch: bool = False) -> Dict[str, Any]:
         params: Dict[str, Any] = {"app_id": str(app_id)}

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 import customtkinter as ctk
 
+from ..utils import user_folder
 from ..version import APP_NAME, APP_VERSION
 from . import dialogs
 from .action_state import game_action_blocked
@@ -40,8 +41,7 @@ class SettingsTabMixin(MixinHost):
         It starts in the folder already typed (if it exists). ``on_done`` gets
         the chosen folder, or None when the picker was cancelled.
         """
-        typed = self.entry_local_path.get().strip()
-        initial = Path(typed).expanduser() if typed else None
+        initial = user_folder(self.entry_local_path.get())
 
         def _picked(selected: Optional[Path]) -> None:
             if selected:
@@ -178,7 +178,7 @@ class SettingsTabMixin(MixinHost):
             ("Server", "smb_server", "192.168.1.20"),
             ("Share", "smb_share", "Patches"),
             ("Subfolder", "smb_path", "Optional"),
-            ("Username", "smb_username", "Optional"),
+            ("Username", "smb_username", "Required"),
             ("Password", "smb_password", ""),
         ]
         self.smb_entries = {}
@@ -195,9 +195,35 @@ class SettingsTabMixin(MixinHost):
                 border_color=COLOR_BORDER_2,
                 text_color=COLOR_TEXT_PRIMARY,
             )
-            entry.insert(0, self.config_manager.config.get(key, ""))
+            stored = self.config_manager.config.get(key, "")
+            if stored:  # inserting nothing would take the placeholder away
+                entry.insert(0, stored)
             entry.grid(row=3 + idx * 2, column=0, sticky="ew", pady=(4, 0))
             self.smb_entries[key] = entry
+        self.switch_smb_guest = ctk.CTkSwitch(
+            self.frame_smb,
+            text="Guest login",
+            font=ctk.CTkFont(size=15),
+            text_color=COLOR_TEXT_PRIMARY,
+            progress_color=COLOR_PRIMARY_BLUE,
+        )
+        if self.config_manager.config.get("smb_guest"):
+            self.switch_smb_guest.select()
+        self.switch_smb_guest.grid(row=12, column=0, sticky="w", pady=(12, 0))
+        guest_note = ctk.CTkLabel(
+            self.frame_smb,
+            text=(
+                "For a share that needs no account; the username and password are not used. "
+                "A guest login is not protected: another device on the network could change the files on their way."
+            ),
+            font=ctk.CTkFont(size=12),
+            text_color=COLOR_TEXT_MUTED,
+            anchor="w",
+            wraplength=420,
+            justify="left",
+        )
+        guest_note.grid(row=13, column=0, sticky="ew")
+        dialogs.wrap_to_parent(guest_note)
 
         art = ctk.CTkFrame(body, fg_color="transparent")
         art.grid(row=3, column=0, sticky="ew", padx=16, pady=(16, 8))
@@ -416,6 +442,7 @@ class SettingsTabMixin(MixinHost):
             items.extend([self.entry_local_path, self._btn_browse])
         else:
             items.extend(self.smb_entries[key] for key in ("smb_server", "smb_share", "smb_path", "smb_username", "smb_password"))
+            items.append(self.switch_smb_guest)
         items.extend([
             self.entry_sgdb_key,
             self._btn_get_key,
@@ -521,6 +548,7 @@ class SettingsTabMixin(MixinHost):
         state: dict = {
             "mode": "smb" if mode_val in ("smb", MODE_SMB_DISPLAY, "Network") else "local",
             "local_path": self.entry_local_path.get(),
+            "smb_guest": bool(self.switch_smb_guest.get()),
             "steamgriddb_api_key": self.entry_sgdb_key.get(),
             "steamgriddb_nsfw": bool(self.switch_sgdb_nsfw.get()),
             "steamgriddb_animated": bool(self.switch_sgdb_animated.get()),
@@ -534,6 +562,7 @@ class SettingsTabMixin(MixinHost):
         state: dict = {
             "mode": "smb" if config.get("mode", "local") == "smb" else "local",
             "local_path": config.get("local_path", ""),
+            "smb_guest": bool(config.get("smb_guest", False)),
             "steamgriddb_api_key": config.get("steamgriddb_api_key", ""),
             "steamgriddb_nsfw": bool(config.get("steamgriddb_nsfw", True)),
             "steamgriddb_animated": bool(config.get("steamgriddb_animated", True)),
@@ -559,6 +588,7 @@ class SettingsTabMixin(MixinHost):
             entry.delete(0, "end")
             entry.insert(0, stored[key])
         for switch, key in (
+            (self.switch_smb_guest, "smb_guest"),
             (self.switch_sgdb_nsfw, "steamgriddb_nsfw"),
             (self.switch_sgdb_animated, "steamgriddb_animated"),
         ):
@@ -601,9 +631,8 @@ class SettingsTabMixin(MixinHost):
         mode_val = self.var_mode.get()
         mode = "smb" if mode_val in ("smb", MODE_SMB_DISPLAY, "Network") else "local"
         local_path = self.entry_local_path.get().strip()
-        folder_problem = (
-            mode == "local" and bool(local_path) and not Path(local_path).expanduser().is_dir()
-        )
+        folder = user_folder(local_path)
+        folder_problem = mode == "local" and folder is not None and not folder.is_dir()
         if local_path != self.entry_local_path.get():
             self.entry_local_path.delete(0, "end")
             self.entry_local_path.insert(0, local_path)
@@ -611,6 +640,7 @@ class SettingsTabMixin(MixinHost):
         changes: dict = {
             "mode": mode,
             "local_path": local_path,
+            "smb_guest": bool(self.switch_smb_guest.get()),
             "steamgriddb_api_key": sgdb_key,
             "steamgriddb_nsfw": bool(self.switch_sgdb_nsfw.get()),
             "steamgriddb_animated": bool(self.switch_sgdb_animated.get()),

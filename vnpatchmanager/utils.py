@@ -4,6 +4,7 @@ Shared utilities for Visual Novel Patch Manager (VNPM).
 
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -30,6 +31,17 @@ def find_database_file(explicit_path: Optional[Path] = None) -> Path:
     return candidates[0]
 
 
+def user_folder(text: object) -> Optional[Path]:
+    """The folder a user typed: without spaces around it and with ``~`` expanded. None when there is none."""
+    typed = str(text or "").strip()
+    if not typed:
+        return None
+    try:
+        return Path(typed).expanduser()
+    except RuntimeError:  # "~name" without such a user
+        return Path(typed)
+
+
 def ensure_private_cache_dir(path: Path) -> None:
     """Create `path`. Set mode 0700 only when the directory name is vnpatchmanager.
 
@@ -42,23 +54,58 @@ def ensure_private_cache_dir(path: Path) -> None:
     os.chmod(path, 0o700)
 
 
-def extract_part_numbers(title: str) -> set[int]:
-    """
-    Extracts integer part numbers from title string (e.g. Part I -> 1, Part 2 -> 2, 1st offence -> 1).
-    Returns a set of extracted integer part numbers.
-    """
-    if not title:
-        return set()
-    import re
+_ROMAN_PARTS = {
+    "i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
+}
+_PART_WORD = r"(?:part|pt|vol(?:ume)?|ch(?:apter)?|offence|ep(?:isode)?)"
+# "18+" is an age rating.
+_PART_VALUE = r"(?!18\s*\+)\d{1,3}(?:\.\d)?(?![\d])"
+_LABELLED_PART = re.compile(
+    rf"\b{_PART_WORD}[\s.:#-]*({_PART_VALUE}(?:(?:\s*[&,+]\s*|\s+and\s+|[-~]){_PART_VALUE})*)", re.I
+)
+_LABELLED_ROMAN = re.compile(rf"\b{_PART_WORD}[\s.:#-]+([ivx]+)\b", re.I)
+_ORDINAL_PART = re.compile(rf"\b(\d+)(?:st|nd|rd|th)\s+{_PART_WORD}\b", re.I)
+# A number at the end of a title, or before its subtitle or volume. Larger numbers
+# belong to the title ("Sample 2000"), and a single I, V or X is as often a word.
+_BARE_PART = re.compile(
+    r"[^\W\d_][^:]*?\s#?(\d{1,2}(?:\.5)?|ii|iii|iv|vi|vii|viii|ix)"
+    rf"(?=\s*$|\s*[:~]|\s+[-–—]\s|\s+{_PART_WORD}[\s.]*\d)",
+    re.I,
+)
+_LARGEST_BARE_PART = 17
 
-    roman_map = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10}
-    parts = set()
-    for m in re.finditer(r"\b(?:part|vol(?:ume)?|ch(?:apter)?|offence|episode)\s+([ivx]+)\b", title, re.I):
-        val = roman_map.get(m.group(1).lower())
-        if val:
-            parts.add(val)
-    for m in re.finditer(r"\b(?:part|vol(?:ume)?|ch(?:apter)?|offence|episode)\s+(\d+)\b", title, re.I):
-        parts.add(int(m.group(1)))
-    for m in re.finditer(r"\b(\d+)(?:st|nd|rd|th)\s+(?:part|vol(?:ume)?|ch(?:apter)?|offence|episode)\b", title, re.I):
-        parts.add(int(m.group(1)))
+
+def labelled_part_numbers(title: str) -> set[float]:
+    """The numbers of ``title`` that say what they count: Part I, Vol.2, Vol. 1-3, 2nd chapter."""
+    text = (title or "").replace("_", " ")
+    parts: set[float] = set()
+    for match in _LABELLED_PART.finditer(text):
+        parts.update(float(value) for value in re.findall(r"\d+(?:\.\d)?", match.group(1)))
+        for first, last in re.findall(r"(\d+)[-~](\d+)", match.group(1)):
+            if int(last) - int(first) < 20:
+                parts.update(float(value) for value in range(int(first), int(last)))
+    for match in _LABELLED_ROMAN.finditer(text):
+        value = _ROMAN_PARTS.get(match.group(1).lower())
+        if value:
+            parts.add(value)
+    for match in _ORDINAL_PART.finditer(text):
+        parts.add(int(match.group(1)))
+    return parts
+
+
+def extract_part_numbers(title: str) -> set[float]:
+    """
+    The part numbers of a title: Part I -> 1, Vol.2 -> 2, Vol. 5.5 -> 5.5, 1st offence -> 1.
+
+    Also a small number, or a Roman one from II, at the end of the title or before
+    its subtitle ("Title 2", "Title III: Subtitle"). A number that belongs to the
+    title ("Title 2000", "Title 18+") is not a part.
+    """
+    parts = labelled_part_numbers(title)
+    bare = _BARE_PART.match((title or "").replace("_", " ").strip())
+    if bare:
+        text = bare.group(1).lower()
+        value = _ROMAN_PARTS.get(text) or float(text)
+        if 0 < value <= _LARGEST_BARE_PART:
+            parts.add(value)
     return parts

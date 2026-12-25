@@ -247,3 +247,38 @@ def test_status_tracking_file_wins_even_with_unknown_source(tmp_path):
     (game / ".patch_applied.json").write_text("{}")
     data = {"steam_app_id": 900001, "patch_source_dir": "", "actions": _ACTIONS}
     assert PatchExecutionEngine.get_patch_status(game, data) is True
+
+
+# --- how the fields may be typed --------------------------------------------------------
+
+
+@pytest.mark.parametrize("server, share, path, expected", [
+    (" nas.example ", " VNShare ", " Patches ", r"\\nas.example\VNShare\Patches"),
+    (r"\\nas.example", "VNShare", "", r"\\nas.example\VNShare"),
+    ("smb://nas.example/", "/VNShare/", "", r"\\nas.example\VNShare"),
+    ("SMB://someone@nas.example", "VNShare", "", r"\\nas.example\VNShare"),
+    (r"\\nas.example\VNShare\Patches", "", "", r"\\nas.example\VNShare\Patches"),
+    ("smb://nas.example/VNShare", "", "Patches", r"\\nas.example\VNShare\Patches"),
+    ("smb://nas.example/Other", "VNShare", "", r"\\nas.example\VNShare"),
+    ("nas.example", "VNShare/Patches", "Sub", r"\\nas.example\VNShare\Patches\Sub"),
+])
+def test_ways_to_type_the_share(server, share, path, expected):
+    assert smb_base_unc({"smb_server": server, "smb_share": share, "smb_path": path}) == expected
+
+
+def test_the_login_uses_the_cleaned_fields(temp_config_dir):
+    cm = ConfigManager()
+    _smb_config(cm, smb_server=r" \\nas.example ", smb_username=" vnuser ")
+    with patch("smbclient.register_session") as reg, patch("smbclient.listdir", return_value=[]):
+        PatchRepository(cm).refresh_patches()
+    assert reg.call_args.args == ("nas.example",)
+    assert reg.call_args.kwargs["username"] == "vnuser" and reg.call_args.kwargs["password"] == SECRET
+
+
+def test_a_server_without_a_share_is_not_set_up(temp_config_dir):
+    cm = ConfigManager()
+    _smb_config(cm, smb_share=" ", smb_path="Patches")
+    repo = PatchRepository(cm)
+    with patch("smbclient.register_session") as reg:
+        repo.refresh_patches()
+    assert repo.scan_status.state == "not_configured" and not reg.called

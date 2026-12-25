@@ -16,12 +16,13 @@ import logging
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple, Union
 
 from . import proton_builds, tool_output, wine_processes
+from .archive_types import ARCHIVE_SUFFIXES, TAR_SUFFIXES
 from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
 from .config_manager import config_snapshot
 from .exceptions import (
-    BackupError, NetworkError, PatchCopyError, PatchExtractionError, PatchSecurityError, ProtonExecutionError,
-    VNPatchError,
+    BackupError, NetworkError, PatchCopyError, PatchExtractionError, PatchSecurityError, PatchSourceError,
+    ProtonExecutionError, VNPatchError,
 )
 from .installed_names import InstalledNames
 from .types import GameData, PatchData, UserNote
@@ -37,8 +38,6 @@ STEAM_VALIDATE_STARTED_MESSAGE = "Steam verification initiated! Steam will valid
 # extraction does not fill the small /tmp tmpfs used on SteamOS. The game
 # clone stays a sibling of the install; this directory is not that clone.
 PATCH_SOURCE_ROOT = Path.home() / ".cache" / "vnpatchmanager" / "patch-sources"
-
-_SUPPORTED_ARCHIVE_SUFFIXES = ".zip, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tar.xz, .txz, .7z, .rar"
 
 
 class _SteamPurge(NamedTuple):
@@ -925,10 +924,15 @@ class PatchExecutionEngine:
         if patch_data and isinstance(patch_data, dict) and source_known:
             patch_src_dir = Path(str(raw_source_dir))
             actions = patch_data.get("actions", [])
-            for action in actions:
+            for action in actions if isinstance(actions, list) else []:
+                if not isinstance(action, dict):
+                    continue
                 atype = action.get("type")
-                source = PatchExecutionEngine._forward_slashes(action.get("source", ""))
+                raw_source = action.get("source", "")
                 destination = action.get("destination", "{game_dir}/")
+                if not isinstance(raw_source, str) or not isinstance(destination, str):
+                    continue  # applying the patch says what is wrong with it
+                source = PatchExecutionEngine._forward_slashes(raw_source)
                 try:
                     PatchExecutionEngine._resolve_action_destination(destination, game_path, exact=True)
                     dest_clean = PatchExecutionEngine._destination_rel(destination)
@@ -1125,7 +1129,7 @@ class PatchExecutionEngine:
                         if not PatchExecutionEngine._zip_member_is_dir(info, member):
                             members.append(member.replace("\\", "/"))
                     return members
-            if name.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):
+            if name.endswith(TAR_SUFFIXES):
                 with tarfile.open(arc_path, "r:*") as tf:
                     return [member.name for member in tf.getmembers() if member.isfile()]
             if name.endswith((".7z", ".rar")):
@@ -1947,7 +1951,7 @@ class PatchExecutionEngine:
         if arc_name.endswith('.zip'):
             with zipfile.ZipFile(arc_file, 'r') as zf:
                 PatchExecutionEngine._safe_extract_zip(zf, extract_dir)
-        elif arc_name.endswith(('.tar.gz', '.tar.bz2', '.tar.xz', '.tar', '.tgz', '.tbz2', '.txz')):
+        elif arc_name.endswith(TAR_SUFFIXES):
             with tarfile.open(arc_file, 'r') as tar:
                 PatchExecutionEngine._safe_extract_tar(tar, extract_dir)
         elif arc_file.suffix.lower() in {".7z", ".rar"}:
@@ -1973,7 +1977,7 @@ class PatchExecutionEngine:
         else:
             raise PatchExtractionError(
                 f"Unsupported archive type '{arc_file.name}'. "
-                f"Supported suffixes: {_SUPPORTED_ARCHIVE_SUFFIXES}."
+                f"Supported suffixes: {', '.join(ARCHIVE_SUFFIXES)}."
             )
         PatchExecutionEngine._finish_extract(extract_dir, before)
         if records is not None:
@@ -2210,8 +2214,8 @@ class PatchExecutionEngine:
             # Only the files the actions use are copied (and hashed below), not
             # the whole folder: a flat folder of archives may hold many games.
             if mode == 'smb':
-                from .patch_repository import SMB_CONNECT_TIMEOUT, redact_secret, smb_session
-                smb_config = settings
+                from .patch_repository import SMB_CONNECT_TIMEOUT, redact_secret, share_settings, smb_session
+                smb_config = share_settings(settings)
                 # Do not rely on a session an earlier scan may have opened. A
                 # failed copy makes the next session start on fresh connections.
                 with contextlib.ExitStack() as session:
@@ -2222,11 +2226,14 @@ class PatchExecutionEngine:
                             session.enter_context(
                                 smb_session(smb_config, connect_timeout=SMB_CONNECT_TIMEOUT)
                             )
+                        except PatchSourceError:
+                            raise
                         except Exception as exc:
-                            raise PatchExtractionError(
+                            raise PatchSourceError(
                                 f"Could not connect to the SMB share (no answer within "
                                 f"{SMB_CONNECT_TIMEOUT} seconds, or it refused the login): "
-                                + redact_secret(exc, smb_config.get('smb_password'))
+                                + redact_secret(exc, smb_config.get('smb_password')),
+                                "server_unreachable",
                             ) from None
                     PatchExecutionEngine._stage_patch_sources(
                         actions, _SmbPatchSource(source_dir), working_source

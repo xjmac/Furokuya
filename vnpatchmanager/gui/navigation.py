@@ -318,7 +318,7 @@ class NavigationMixin(MixinHost):
             command = getattr(widget, "_command", None)
             if command:
                 command()
-        elif widget in (self.switch_sgdb_nsfw, self.switch_sgdb_animated):
+        elif widget in (self.switch_smb_guest, self.switch_sgdb_nsfw, self.switch_sgdb_animated):
             if widget.get():
                 widget.deselect()
             else:

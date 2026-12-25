@@ -126,12 +126,15 @@ def test_scan_smb_success(temp_config_dir):
     repo = PatchRepository(cm)
 
     # Mock directory items
-    mock_items = ["SyntheticAlphaPatch", "File.txt", "SyntheticBetaPatch"]
+    def mock_items(path):
+        if path.endswith(("SyntheticAlphaPatch", "SyntheticBetaPatch")):
+            return ["patch.json"]
+        return ["SyntheticAlphaPatch", "File.txt", "SyntheticBetaPatch"]
 
     # Mock stat returning directory mode (0o040000) for dirs, regular file for File.txt
     def mock_stat(path):
         stat_res = MagicMock()
-        if "SyntheticAlphaPatch" in path or "SyntheticBetaPatch" in path:
+        if path.endswith(("SyntheticAlphaPatch", "SyntheticBetaPatch")):
             stat_res.st_mode = 0o040755
         else:
             stat_res.st_mode = 0o100644
@@ -141,15 +144,15 @@ def test_scan_smb_success(temp_config_dir):
     def mock_open_file(path, mode='r'):
         if r"SyntheticAlphaPatch\patch.json" in path:
             content = json.dumps({"steam_app_id": 900001, "title": "Synthetic VN Alpha SMB Patch"})
-            return io.StringIO(content)
+            return io.BytesIO(content.encode())
         elif r"SyntheticBetaPatch\patch.json" in path:
             content = json.dumps({"steam_app_id": 900002, "title": "Synthetic VN Beta SMB Patch"})
-            return io.StringIO(content)
+            return io.BytesIO(content.encode())
         else:
             raise OSError(2, "File not found")
 
     with patch("smbclient.register_session") as mock_reg, \
-         patch("smbclient.listdir", return_value=mock_items) as mock_list, \
+         patch("smbclient.listdir", side_effect=mock_items) as mock_list, \
          patch("smbclient.stat", side_effect=mock_stat), \
          patch("smbclient.open_file", side_effect=mock_open_file):
 
@@ -169,6 +172,7 @@ def test_scan_smb_connection_error(temp_config_dir, caplog):
     cm = ConfigManager()
     cm.config["mode"] = "smb"
     cm.config["smb_server"] = "192.168.1.100"
+    cm.config["smb_username"] = "vnuser"
     cm.config["smb_share"] = "VNShare"
 
     repo = PatchRepository(cm)
@@ -298,6 +302,7 @@ def test_scan_smb_rpa_auto_detection_and_oserrors(temp_config_dir, tmp_path):
     cm = ConfigManager()
     cm.config["mode"] = "smb"
     cm.config["smb_server"] = "192.168.1.100"
+    cm.config["smb_username"] = "vnuser"
     cm.config["smb_share"] = "VNShare"
     cm.config["smb_path"] = "Patches/"
 
@@ -482,6 +487,7 @@ def test_scan_smb_engine_payload_and_archive_auto_detection(temp_config_dir):
     cm = ConfigManager()
     cm.config["mode"] = "smb"
     cm.config["smb_server"] = "192.168.1.100"
+    cm.config["smb_username"] = "vnuser"
     cm.config["smb_share"] = "VNShare"
     cm.config["smb_path"] = "Patches/"
 
@@ -742,6 +748,7 @@ def test_smb_first_patch_json_wins_over_later_json_and_xp3(temp_config_dir):
     cm = ConfigManager()
     cm.config["mode"] = "smb"
     cm.config["smb_server"] = "192.168.1.100"
+    cm.config["smb_username"] = "vnuser"
     cm.config["smb_share"] = "VNShare"
     cm.config["smb_path"] = "Patches/"
     repo = PatchRepository(cm)
@@ -766,16 +773,16 @@ def test_smb_first_patch_json_wins_over_later_json_and_xp3(temp_config_dir):
 
     def mock_open(path, mode="r"):
         if str(path).endswith(r"FirstJson\patch.json"):
-            return io.StringIO(json.dumps({
+            return io.BytesIO(json.dumps({
                 "steam_app_id": "900501",
                 "extra_key": "keep",
                 "actions": [{"type": "copy_file", "source": "from_first", "destination": "{game_dir}/"}],
-            }))
+            }).encode())
         if str(path).endswith(r"LaterJson\patch.json"):
-            return io.StringIO(json.dumps({
+            return io.BytesIO(json.dumps({
                 "steam_app_id": "900501",
                 "actions": [{"type": "copy_file", "source": "from_later", "destination": "{game_dir}/"}],
-            }))
+            }).encode())
         raise OSError(2, "missing")
 
     def mock_match(query):

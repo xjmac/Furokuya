@@ -69,9 +69,35 @@ No params. Result:
   "mode": "local",
   "local_path": "/home/deck/patches",
   "steam_root": "/home/deck/.local/share/Steam",
-  "config_warning": null
+  "config_warning": null,
+  "patch_source": {
+    "state": "complete",
+    "reason": "",
+    "message": "",
+    "folder": "/home/deck/patches",
+    "warnings": []
+  }
 }
 ```
+
+`patch_source` says how the last scan of the patch folder or share ended:
+
+| `state` | Meaning |
+|---|---|
+| `not_scanned` | No scan since the daemon started. |
+| `not_configured` | No patch folder, or no SMB server and share, is set. |
+| `complete` | Everything was read. With `reason` `no_patches` nothing was found; also when a card is missing but its empty folder is still there. |
+| `partial` | Some folders were not read. The patches known from them are kept. |
+| `failed` | Nothing was read. The patches of the last scan of the same folder are kept. |
+
+`message` is a sentence for the user, or `""`. `reason` is for programs: for
+`failed` it is `folder_missing`, `not_a_folder`, `not_readable`,
+`server_unreachable`, `server_not_answering`, `connection_lost`,
+`connection_failed`, `share_missing`, `login_refused`, `login_busy`,
+`username_missing`, `smb_support_missing` or `error`; for `partial` it is
+`not_readable` or `limit`. Treat an unknown one like `error`. `warnings` lists
+what the user can put right in the patch folder, such as a `patch.json` with a
+mistake; it can be there in every state.
 
 `busy: true` is added only while a job that ran past its time limit is still
 working; new jobs end as `install_busy` until it finishes.
@@ -91,6 +117,16 @@ until the user saves Settings in the window). The message stays in every
 No params. Clears `config_warning` after the client has shown it. Result:
 `{ "dismissed": true }` (`false` when there was nothing to clear).
 
+### `choose_patch_game`
+
+Params: `{ "patch": "<patch>", "app_id": "<steam app id>" }`. Stores which game a
+patch is for (see "Patches that fit several games"). `patch` and `app_id` come from
+a `patch_questions` entry; `app_id` `null` means none of its candidates. Result:
+`{ "patch": ..., "app_id": ..., "saved": true }`. With `saved` false the answer
+counts only until the daemon stops, because the settings could not be written. The
+answer is used at once; `scan_games` again to refresh a list. A patch that is not
+in the last scan, or a game that is no candidate, is an error.
+
 ### `get_job`
 
 Params: `{ "job_id": "<id>" }`. Result:
@@ -108,6 +144,10 @@ Params: `{ "job_id": "<id>" }`. Result:
 
 `status` is one of `queued`, `running`, `succeeded`, `failed`, `cancelled`, or
 `missing`. Unknown or empty ids return `{ "job_id": ..., "status": "missing" }`.
+
+A finished `scan_games` job also has `patch_source`, the same object as in
+`get_status`. It stands beside `result`, which is the map of games. Check it: when
+the share is down the scan still succeeds, with the patches known from before.
 
 A service dict with `success: false` is still job status `succeeded`. An
 escaped exception is `failed`, and so is a job that ran past its time limit
@@ -171,8 +211,9 @@ cancelled.
 Not implemented in this repository: the Decky plugin is a separate project. It
 still has to consume `config_warning`, `dismiss_config_warning`, the restore
 warnings (`warning_code`), the `backup_build_mismatch` result with its
-`actions`, the error codes `game_running`, `game_folder_unconfirmed` and
-`game_folder_refused`, and `notes`.
+`actions`, the error codes `game_running`, `game_folder_unconfirmed`,
+`game_folder_refused`, `patch_ambiguous` and `patch_source_unavailable`, the
+fields `patch_source`, `patch_questions` and `notes`, and `choose_patch_game`.
 
 IPC callers pass `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
@@ -231,6 +272,38 @@ opened in there counts too. The check runs before the work starts and again
 right before the changed folder is swapped in. Show `error` and let the user
 try again after closing the game.
 
+`apply_patch` answers `"success": false`, `"error_code":
+"patch_source_unavailable"` when the patch folder or share cannot be read, or the
+share goes away while the patch is copied. The game is unchanged. Show `error`; it
+says why. "No patch available" means that the folder was read and has none.
+
+#### Patches that fit several games
+
+VNPM offers a patch only when its name clearly means one game. When several games
+are left, `scan_games` adds `patch_questions` to the entry of each of them:
+
+```json
+"patch_questions": [
+  {
+    "patch": "/home/deck/patches/Sample Saga Patch.zip",
+    "name": "Sample Saga Patch.zip",
+    "candidates": [
+      { "app_id": "900001", "name": "Sample Saga Vol. 1" },
+      { "app_id": "900002", "name": "Sample Saga Vol. 2" }
+    ],
+    "answer": null
+  }
+]
+```
+
+`answer` is `null` while the question is open, the chosen `app_id`, or `""` for
+none of them. The key is missing when there is no question. One candidate alone is
+possible: the number in the patch's name is then not in the title, or the patch is a
+`.part2.rar` (or a later one) without its first piece. Ask the user, and
+send the answer with `choose_patch_game`. `apply_patch` on a game whose only patch
+has an open question changes nothing and answers `"error_code": "patch_ambiguous"`
+with the same `patch_questions`.
+
 `apply_patch` with a Windows installer also fails, without an `error_code`, when
 other programs still run in the game's Proton prefix; `error` names them.
 
@@ -243,6 +316,8 @@ also when the job succeeded. They say for example:
 - that files of an earlier patch stay in the game, because the new one does not
   bring them.
 - that an installer changed no file in the game folder.
+- that the folder of the patch holds other archives for this game, which were not
+  installed.
 - that the Proton build picked in Steam is not installed, and which one was used.
 
 The key is missing when there is nothing to say. The same lines are in `logs`.

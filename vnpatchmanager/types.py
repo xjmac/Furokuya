@@ -33,6 +33,20 @@ class PatchData(TypedDict, total=False):
     version: Optional[str]
 
 
+class PatchCandidate(TypedDict):
+    app_id: str
+    name: str
+
+
+class PatchQuestion(TypedDict):
+    """A patch that may be for several games, or for one with a doubt."""
+
+    patch: str  # where it is: its folder, or the archive in it
+    name: str
+    candidates: List[PatchCandidate]
+    answer: Optional[str]  # the app id the user chose, "" for none of them, None while it is open
+
+
 class VNInfo(TypedDict, total=False):
     vn_id: str
     title: str
@@ -81,6 +95,7 @@ class ScanGameSummary(TypedDict, total=False):
     path: str
     library_path: str
     has_local_patch: bool
+    patch_questions: List[PatchQuestion]  # only when a patch may be for this game
     has_vndb_18_patch: bool
     is_patched: bool
     has_backup: bool

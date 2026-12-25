@@ -19,7 +19,8 @@ from ...controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from ..dialogs import STYLE_DANGER, STYLE_NORMAL, dialog_button, dialog_card, paint_focus
+from ..dialogs import STYLE_DANGER, STYLE_NORMAL, dialog_button, dialog_card, paint_focus, wrap_to_parent
+from .. import patch_question
 from ..links import open_link
 from ..scroll_focus import scroll_into_view
 from ..status import show_backup_mark, status_color, status_word
@@ -253,6 +254,7 @@ class GamePage(ctk.CTkFrame):
 
         self._build_hero(scroll)
         self._build_status(scroll)
+        self._build_patch_notes(scroll)
         self._build_synopsis(scroll)
         self._build_actions(scroll)
 
@@ -353,6 +355,37 @@ class GamePage(ctk.CTkFrame):
                 text_color=COLOR_TEXT_MUTED,
             ).pack(side="right")
 
+    def _patch_note(self) -> str:
+        """What the user should know about the patch before applying it."""
+        note = getattr(getattr(self.parent, "repo", None), "unused_note", None)
+        text = note(self.app_id) if note is not None else ""
+        return text if isinstance(text, str) else ""
+
+    def _build_patch_notes(self, parent):
+        self.lbl_patch_note = None
+        text = self._patch_note()
+        if text:
+            self.lbl_patch_note = ctk.CTkLabel(
+                parent, text=text, font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_SECONDARY,
+                wraplength=380, justify="left", anchor="w",
+            )
+            self.lbl_patch_note.grid(row=2, column=0, sticky="ew", padx=16, pady=(8, 0))
+            wrap_to_parent(self.lbl_patch_note, padding=32)
+
+    def _build_patch_questions(self, parent):
+        """A line and a button for each patch that may be for this game."""
+        finder = getattr(getattr(self.parent, "repo", None), "questions_for", None)
+        questions = finder(self.app_id) if finder is not None else []
+        for question in questions if isinstance(questions, list) else []:
+            label = ctk.CTkLabel(
+                parent, text=patch_question.describe(question), font=ctk.CTkFont(size=13),
+                text_color=COLOR_TEXT_SECONDARY, wraplength=380, justify="left", anchor="w",
+            )
+            label.pack(fill="x", pady=(8, 0))
+            wrap_to_parent(label)
+            text = "Choose its game" if question["answer"] is None else "Change that"
+            self._row_button(parent, text, lambda q=question: patch_question.ask(self.parent, q))
+
     def _build_synopsis(self, parent):
         text = ((self.status_info.get("vn_info") or {}).get("description") or "").strip()
         if not text:
@@ -363,7 +396,7 @@ class GamePage(ctk.CTkFrame):
         self._synopsis_collapsible = screen_is_short(self) and len(text) > SYNOPSIS_COLLAPSED_CHARS
         self._synopsis_expanded = not self._synopsis_collapsible
         box = ctk.CTkFrame(parent, fg_color="transparent")
-        box.grid(row=2, column=0, sticky="ew", padx=16, pady=(8, 8))
+        box.grid(row=3, column=0, sticky="ew", padx=16, pady=(8, 8))
         self._lbl_synopsis = ctk.CTkLabel(
             box,
             text=self._synopsis_text(),
@@ -435,11 +468,12 @@ class GamePage(ctk.CTkFrame):
 
     def _build_actions(self, parent):
         box = ctk.CTkFrame(parent, fg_color="transparent")
-        box.grid(row=3, column=0, sticky="ew", padx=16, pady=(4, 12))
+        box.grid(row=4, column=0, sticky="ew", padx=16, pady=(4, 12))
         word = status_word(self.status_info)
         primary = self._primary_spec(word)
         if primary and not self.pinned:
             self._make_primary(box, primary).pack(fill="x", pady=(0, 8))
+        self._build_patch_questions(box)
         if self.status_info.get("has_clean_backup"):
             self._row_button(box, "Restore backup", self._ask_restore)
         self._build_luna_actions(box)

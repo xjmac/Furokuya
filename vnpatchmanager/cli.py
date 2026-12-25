@@ -57,13 +57,19 @@ def cmd_list_games(args):
         if has_repo_patch or has_vndb_18 or vn_info.get("is_vn"):
             matched += 1
             is_installed = bool(gdata.get("is_installed", False)) and bool(gdata.get("path"))
-            is_patched = is_installed and PatchExecutionEngine.get_patch_status(gdata["path"], repo.available_patches.get(app_id), vn_info)
+            try:
+                is_patched = is_installed and PatchExecutionEngine.get_patch_status(gdata["path"], repo.available_patches.get(app_id), vn_info)
+            except Exception as exc:  # one game must not hide the others
+                logging.getLogger(__name__).error("Could not read the state of app %s: %s", app_id, exc)
+                is_patched = False
 
             status_tags = []
             if is_patched:
                 status_tags.append("[Patched]")
             elif has_repo_patch:
                 status_tags.append("[Patch Ready]")
+            elif any(question["answer"] is None for question in repo.questions_for(app_id)):
+                status_tags.append("[Patch?]")
             elif has_vndb_18:
                 status_tags.append("[18+ on VNDB]")
 
@@ -80,7 +86,12 @@ def cmd_list_games(args):
             )
             print(f"  {app_id:>8} | {status_display:<24} | {name}{rating_str}")
 
-    print(f"\nTotal visual novels found: {matched}\n")
+    print(f"\nTotal visual novels found: {matched}")
+    status = repo.scan_status
+    for line in ([status.message] if status.message not in status.warnings else []) + list(status.warnings):
+        if line:
+            print(f"Patch folder: {line}")
+    print()
 
 
 def cmd_export_licenses(args):
