@@ -346,6 +346,11 @@ class BackupManager:
             return []
 
     @staticmethod
+    def has_interrupted_swap(install_dir: Union[str, Path]) -> bool:
+        """True when ``recover_interrupted_swap`` has a previous copy of the game to look at."""
+        return os.path.lexists(BackupManager._old_tree_path(Path(install_dir)))
+
+    @staticmethod
     def recover_interrupted_swap(install_dir: Union[str, Path]) -> None:
         """Finish or undo a directory swap that stopped between the two renames.
 

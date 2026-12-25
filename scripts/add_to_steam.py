@@ -30,14 +30,15 @@ try:
 
     from vnpatchmanager import steam_guard, steam_paths
     from vnpatchmanager.exceptions import SteamFileError
+    from vnpatchmanager.grid_art import remove_art, slot_files
     from vnpatchmanager.launch_option_words import names_wrapper
     from vnpatchmanager.safe_write import atomic_write_bytes
     from vnpatchmanager.shortcuts_vdf import (
         edit_shortcuts,
         entry_appid32,
         field,
+        find_conflicting_entries,
         find_entry_by_exe,
-        find_same_name_entries,
         merge_vnpm_entry,
         next_shortcut_index,
         normalize_exe,
@@ -45,6 +46,8 @@ try:
         renumber_shortcuts,
         same_exe,
         shortcuts_key,
+        signed_appid,
+        stored_appid,
     )
 except ImportError as exc:
     _unavailable(exc)
@@ -128,7 +131,8 @@ def register_shortcut(
     """Registers VNPM as a Non-Steam Game and deploys its grid artwork.
 
     Only the active Steam account's profile is written (``userdata_dirs``
-    overrides the lookup). Existing art files are replaced in place.
+    overrides the lookup). Only empty art slots are filled: art that is there
+    may be the user's own choice.
     """
     rerun = _rerun_command(str(exe_path), str(assets_dir))
     if userdata_dirs is None:
@@ -140,7 +144,7 @@ def register_shortcut(
     if steam_running_skip("adding VN Patch Manager to Steam", rerun):
         return 0
 
-    signed_appid, appid_32 = calculate_shortcut_appid(str(exe_path), APP_NAME)
+    _, appid_32 = calculate_shortcut_appid(str(exe_path), APP_NAME)
     icon_path = assets_dir / "steam_icon.jpg"
 
     registered_count = 0
@@ -155,20 +159,31 @@ def register_shortcut(
         quoted_start_dir = quote_path(str(exe_path.parent) + "/")
 
         others: List[str] = []
+        id_taken_by = ""
+        art_id = appid_32
 
         def _change(data: Dict[str, Any]) -> bool:
-            nonlocal others
+            nonlocal others, id_taken_by, art_id
             shortcuts = data[shortcuts_key(data)]
             # Only VNPM's own entry (same launcher path) is updated. An older
             # "VN Patch Manager" shortcut that points elsewhere is left alone.
-            existing_idx = find_entry_by_exe(shortcuts, str(exe_path), int(appid_32))
-            same_name = [] if existing_idx is not None else find_same_name_entries(shortcuts, APP_NAME, str(exe_path))
-            others = [normalize_exe(field(shortcuts[idx], "Exe")) for idx in same_name]
+            existing_idx = find_entry_by_exe(shortcuts, str(exe_path), APP_NAME)
+            clashing = [] if existing_idx is not None else [
+                shortcuts[idx] for idx in find_conflicting_entries(shortcuts, APP_NAME, str(exe_path), int(appid_32))
+            ]
+            others = [normalize_exe(field(entry, "Exe")) for entry in clashing]
+            id_taken_by = others[0] if clashing and stored_appid(clashing[0]) == int(appid_32) else ""
+            if id_taken_by:
+                return False  # VNPM's own shortcut, made to start something else in Steam
             target_idx = existing_idx if existing_idx is not None else next_shortcut_index(shortcuts)
+            existing = shortcuts[existing_idx] if existing_idx is not None else None
+            # Steam finds the prefix, art and settings by the stored id, so a shortcut keeps it.
+            entry_id = (stored_appid(existing) if existing is not None else None) or int(appid_32)
+            art_id = str(entry_id)
             shortcuts[target_idx] = merge_vnpm_entry(
-                shortcuts.get(target_idx) if existing_idx is not None else None,
+                existing,
                 {
-                    "appid": signed_appid,
+                    "appid": signed_appid(entry_id),
                     "AppName": APP_NAME,
                     "Exe": quoted_exe,
                     "StartDir": quoted_start_dir,
@@ -195,6 +210,12 @@ def register_shortcut(
         except (SteamFileError, OSError) as e:
             print(f"Warning: '{APP_NAME}' was not added to {shortcuts_file}: {e}")
             continue
+        if id_taken_by:
+            print(
+                f"ℹ️ Left the '{APP_NAME}' shortcut alone in profile {user_dir.name}: it was changed in Steam "
+                f"and starts {id_taken_by} now. Remove it in Steam to get a new one."
+            )
+            continue
         for other_exe in others:
             print(
                 f"ℹ️ Left another '{APP_NAME}' shortcut alone in profile {user_dir.name} "
@@ -208,14 +229,14 @@ def register_shortcut(
         logo_src = assets_dir / "steam_logo.png"
         icon_src = assets_dir / "steam_icon.jpg"
 
-        for src, name in (
-            (portrait_src, f"{appid_32}p.jpg"),
-            (landscape_src, f"{appid_32}.jpg"),
-            (hero_src, f"{appid_32}_hero.jpg"),
-            (logo_src, f"{appid_32}_logo.png"),
-            (icon_src, f"{appid_32}_icon.jpg"),
+        for slot, src, name in (
+            ("capsule", portrait_src, f"{art_id}p.jpg"),
+            ("wide", landscape_src, f"{art_id}.jpg"),
+            ("hero", hero_src, f"{art_id}_hero.jpg"),
+            ("logo", logo_src, f"{art_id}_logo.png"),
+            ("icon", icon_src, f"{art_id}_icon.jpg"),
         ):
-            if src.is_file():
+            if src.is_file() and not slot_files(grid_dir, art_id, slot):
                 atomic_write_bytes(grid_dir / name, src.read_bytes(), follow_symlinks=False)
 
         registered_count += 1
@@ -227,10 +248,6 @@ def register_shortcut(
 def default_launcher_path() -> Path:
     """The launcher install.sh registers: <install dir>/bin/vnpm next to this script's folder."""
     return Path(__file__).resolve().parent.parent / "bin" / "vnpm"
-
-
-def _art_names(appid_32: str) -> List[str]:
-    return [f"{appid_32}p.jpg", f"{appid_32}.jpg", f"{appid_32}_hero.jpg", f"{appid_32}_logo.png", f"{appid_32}_icon.jpg"]
 
 
 def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[List[Path]] = None) -> int:
@@ -295,13 +312,8 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
             stored = entry_appid32(entry)
             if stored is not None:
                 art_ids.add(stored)
-        if grid_dir.exists():
-            for art_id in art_ids:
-                for name in _art_names(str(art_id)):
-                    try:
-                        (grid_dir / name).unlink()
-                    except OSError:
-                        pass
+        for art_id in art_ids:
+            remove_art(grid_dir, art_id)
 
     return removed_count
 
@@ -358,12 +370,9 @@ def remove_own_shortcuts(
         if dropped:
             removed += 1
             print(f"✅ Removed '{APP_NAME}' from Steam profile {user_dir.name}.")
-            for art_id in {own_id, *dropped} - {None}:
-                for name in _art_names(str(art_id)):
-                    try:
-                        (user_dir / "config" / "grid" / name).unlink()
-                    except OSError:
-                        pass
+            for art_id in {own_id, *dropped}:
+                if art_id is not None:
+                    remove_art(user_dir / "config" / "grid", art_id)
         try:
             left = names_wrapper(shortcuts_file.read_bytes().decode("utf-8", errors="replace"), exe)
         except OSError as exc:

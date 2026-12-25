@@ -59,8 +59,10 @@ class GameData(TypedDict, total=False):
     is_installed: bool
     is_non_steam: bool
     exe_path: str  # non-Steam games only: the executable Steam starts
+    shortcut_app_id: str  # non-Steam games only: the id Steam names its prefix and art after
     appid: str
     steam_app_id: str
+    state_flags: Optional[int]  # Steam games only: ``StateFlags`` of the manifest
     has_backup: bool
     is_clean: bool
     has_patch: bool
@@ -119,8 +121,11 @@ class LibraryGame(TypedDict, total=False):
     is_installed: bool
     is_non_steam: bool
     exe_path: str
+    shortcut_app_id: str
+    old_app_id: str  # the id older VNPM versions listed this shortcut under, when it is another one
     appid: str
     steam_app_id: str
+    state_flags: Optional[int]  # Steam games only: ``StateFlags`` of the manifest
     has_backup: bool
     is_clean: bool
     has_patch: bool

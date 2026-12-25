@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Optional, Any
 from PIL import Image, ImageDraw, ImageOps
+from . import grid_art
 from .safe_write import atomic_write_bytes
 from .utils import ensure_private_cache_dir
 
@@ -361,6 +362,35 @@ class CoverArtManager:
             pass
         self.invalidate_memory_cache(str(app_id))
 
+    def adopt_art(self, app_id: str, old_app_id: str) -> None:
+        """Give a shortcut the art VNPM stored under the id it used for it before.
+
+        Copies the cached cover and hero, and the pictures in the active
+        account's Steam grid, where ``app_id`` has none of its own yet.
+        """
+        aid, old = self._valid_app_id(app_id), self._valid_app_id(old_app_id)
+        if aid is None or old is None or aid == old:
+            return
+        try:
+            for endings in ((".jpg", ".header-only"), ("_hero.jpg",)):
+                if (self.cache_dir / f"{aid}{endings[0]}").exists():
+                    continue
+                for ending in endings:
+                    cached = self.cache_dir / f"{old}{ending}"
+                    if cached.is_file():
+                        atomic_write_bytes(self.cache_dir / f"{aid}{ending}", cached.read_bytes())
+                        self.invalidate_memory_cache(aid)
+            grid_dir = self.active_grid_dir()
+            if grid_dir is None or not grid_dir.is_dir():
+                return
+            for slot in self.GRID_SLOT_PATTERNS:
+                pictures = self._slot_files(grid_dir, old, slot)
+                if pictures and not self._slot_files(grid_dir, aid, slot):
+                    target = grid_dir / (aid + pictures[0].name[len(old):])
+                    atomic_write_bytes(target, pictures[0].read_bytes(), follow_symlinks=False)
+        except OSError as exc:
+            logger.warning("Could not take over the art of shortcut %s from its old id %s: %s", aid, old, exc)
+
     def download_cover(
         self,
         app_id: str,
@@ -627,13 +657,15 @@ class CoverArtManager:
     # Grid writes are not gated on a running Steam: Steam does not rewrite
     # grid files when it exits (owner decision).
 
-    GRID_SLOT_PATTERNS = {
-        "capsule": ("{app_id}p.*",),
-        "wide": ("{app_id}.jpg", "{app_id}.png", "{app_id}.jpeg", "{app_id}.webp"),
-        "hero": ("{app_id}_hero.*",),
-        "logo": ("{app_id}_logo.*",),
-        "icon": ("{app_id}_icon.*",),
-    }
+    GRID_SLOT_PATTERNS = grid_art.GRID_SLOT_PATTERNS
+
+    # Slots VNPM can make from a cover: (slot, end of the file name, size).
+    _FITTED_SLOTS = (
+        ("wide", ".jpg", (920, 430)),
+        ("capsule", "p.jpg", (600, 900)),
+        ("hero", "_hero.jpg", (1920, 620)),
+        ("icon", "_icon.jpg", (32, 32)),
+    )
 
     @staticmethod
     def _valid_app_id(app_id: Any) -> Optional[str]:
@@ -661,12 +693,7 @@ class CoverArtManager:
         return self._asset_problems.get((str(app_id), asset_type), "")
 
     def _slot_files(self, grid_dir: Path, app_id: str, slot: str) -> list[Path]:
-        found: list[Path] = []
-        for pattern in self.GRID_SLOT_PATTERNS[slot]:
-            for path in grid_dir.glob(pattern.format(app_id=app_id)):
-                if path.is_file() and path not in found:
-                    found.append(path)
-        return found
+        return grid_art.slot_files(grid_dir, app_id, slot)
 
     def _replace_slot(self, grid_dir: Path, app_id: str, slot: str, target: Path, data: bytes, replace: bool) -> bool:
         """Write ``data`` to ``target`` for one grid slot. Returns False when the slot was kept.
@@ -731,22 +758,43 @@ class CoverArtManager:
             grid_dir = self.active_grid_dir(steam_root)
             if grid_dir is not None:
                 grid_dir.mkdir(parents=True, exist_ok=True)
-                for slot, name, size in (
-                    ("wide", f"{aid}.jpg", (920, 430)),
-                    ("capsule", f"{aid}p.jpg", (600, 900)),
-                    ("hero", f"{aid}_hero.jpg", (1920, 620)),
-                    ("icon", f"{aid}_icon.jpg", (32, 32)),
-                ):
+                for slot, ending, size in self._FITTED_SLOTS:
                     if self._slot_files(grid_dir, aid, slot) and not replace:
                         continue
                     fitted = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
-                    self._replace_slot(grid_dir, aid, slot, grid_dir / name, self._encode(fitted, "JPEG"), replace)
+                    self._replace_slot(
+                        grid_dir, aid, slot, grid_dir / f"{aid}{ending}", self._encode(fitted, "JPEG"), replace
+                    )
 
             self.invalidate_memory_cache(aid)
             return grid_dir is not None or self._resolve_steam_root(steam_root) is None
         except Exception as e:
             logger.error(f"Failed to apply custom artwork for app {app_id}: {e}")
             return False
+
+    def fill_grid_from_cache(self, app_id: str, steam_root: Optional[Path] = None) -> None:
+        """Give the active account's empty Steam slots the cover and hero VNPM has already.
+
+        A shortcut that is added again has them in the cache, so nothing is
+        downloaded for it, but its Steam art went when it was removed.
+        """
+        aid = self._valid_app_id(app_id)
+        grid_dir = self.active_grid_dir(steam_root) if aid is not None else None
+        if aid is None or grid_dir is None:
+            return
+        cover, hero = self.get_cached_path(aid), self.get_cached_hero_path(aid)
+        for slot, ending, size in self._FITTED_SLOTS:
+            if self._slot_files(grid_dir, aid, slot):
+                continue
+            for source in (hero, cover) if slot in ("hero", "wide") else (cover,):
+                try:
+                    with Image.open(source) as picture:
+                        fitted = ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC)
+                except (OSError, ValueError) as exc:
+                    logger.debug("No %s art for app %s from %s: %s", slot, aid, source.name, exc)
+                    continue
+                self._replace_slot(grid_dir, aid, slot, grid_dir / f"{aid}{ending}", self._encode(fitted, "JPEG"), False)
+                break
 
     def set_specific_grid_asset(
         self,

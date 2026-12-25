@@ -720,6 +720,9 @@ class VNPatchManagerApp(
                 installed_games = self.steam_scanner.get_installed_games()
                 owned_games = self.steam_scanner.get_owned_games()
                 all_games = {**owned_games, **installed_games}
+                for app_id, game in installed_games.items():
+                    if game.get("old_app_id"):
+                        self.cover_manager.adopt_art(app_id, game["old_app_id"])
 
                 # 1b. First scan of this session: show the saved library (cached
                 # VNDB data and whatever patch map exists) before any network wait.
@@ -1751,21 +1754,26 @@ class VNPatchManagerApp(
         """Removes a non-Steam visual novel shortcut from Steam and VNPM on a background thread.
 
         The game page asks first (one confirm); this runner opens no dialog of
-        its own. The shortcut is found by its app id (computed from its Exe),
-        never by name, so another shortcut with the same title stays.
+        its own. The shortcut is found by its app id and its executable, never
+        by name, so another shortcut with the same title stays.
         """
         if game_action_blocked(self):
             return
         name = game_data.get("name", "")
-        aid_32 = int(app_id) if str(app_id).isdigit() else None
-        change = {"kind": "remove_shortcut", "app_name": str(name), "appid_32": aid_32}
+        shortcut_id = str(game_data.get("shortcut_app_id") or app_id)
+        aid_32 = int(shortcut_id) if shortcut_id.isdigit() else None
+        key: Dict[str, Any] = {"appid_32": aid_32}
+        exe_path = game_data.get("exe_path")
+        if exe_path:
+            key["exe_path"] = str(exe_path)
+        change = {"kind": "remove_shortcut", "app_name": str(name), **key}
 
         def _worker():
             success, msg = False, ""
 
             def _remove() -> bool:
                 nonlocal success, msg
-                success, msg = self.non_steam_manager.remove_non_steam_game(app_name=name, appid_32=aid_32)
+                success, msg = self.non_steam_manager.remove_non_steam_game(app_name=name, **key)
                 return success
 
             try:

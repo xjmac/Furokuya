@@ -122,10 +122,11 @@ def atomic_write_text(
     text: str,
     *,
     encoding: str = "utf-8",
+    errors: str = "strict",
     mode: Optional[int] = None,
     before_replace: Optional[Callable[[], None]] = None,
 ) -> None:
-    atomic_write_bytes(path, text.encode(encoding), mode=mode, before_replace=before_replace)
+    atomic_write_bytes(path, text.encode(encoding, errors), mode=mode, before_replace=before_replace)
 
 
 def _backup_age(name: str, stamp: str, utc: str, extra: Optional[str]) -> Tuple[datetime, int, str]:

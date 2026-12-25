@@ -12,9 +12,10 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 
 - **🎮 Automatic Steam Library Detection**
   - Scans Steam libraries across default paths, secondary storage, and microSD cards.
-  - Full support for both native Linux Steam and Flatpak Steam installations.
+  - Full support for both native Linux Steam and Flatpak Steam installations. One library that is damaged or not mounted does not hide the others.
+  - A game whose manifest is still there but whose folder is gone is shown as not installed.
   - Automatically identifies installed Visual Novels using `appmanifest` files and internal database matching.
-  - The desktop window and Quick Access use one list. A Steam app appears when its VNDB record has `is_vn` and `has_18plus_en_patch`. A non-Steam shortcut appears when its normalized name is one of those titles. A patch file alone does not add a Steam game.
+  - The desktop window and Quick Access use one list. A Steam app appears when its VNDB record has `is_vn` and `has_18plus_en_patch`. A non-Steam shortcut of the Steam account in use appears when its normalized name is one of those titles. A patch file alone does not add a Steam game.
 
 - **📖 VNDB Integration & Cover Art**
   - Matches Steam App IDs against VNDB (Visual Novel Database) metadata.
@@ -29,7 +30,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 
 - **⚙️ Multi-Mode Patch Installer**
   - Direct file extraction & replacement for data/archive patches.
-  - Wine/Proton execution support for Windows `.exe` patch installers. Proton runs only when the game record has an absolute Steam library path, and the prefix is `<library>/steamapps/compatdata/<app id>`.
+  - Wine/Proton execution support for Windows `.exe` patch installers. Proton runs only when the game record has an absolute Steam library path, and the prefix is `<library>/steamapps/compatdata/<app id>`. For a non-Steam game it is `compatdata/<id of the shortcut>` in Steam's own folder. When the Steam folder is not found, the installer does not run.
 
 - **🛡️ Built-in Backup & Rollback System**
   - Applies a patch to a full clone of the install, writes the backup only after every action succeeds, then swaps that checked tree into place.
@@ -43,8 +44,12 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - Can ask Steam to validate the game's files when a local restore is not enough.
 
 - **🎯 Non-Steam Shortcuts**
-  - The installer adds VN Patch Manager itself as a non-Steam game, with portrait, wide capsule, hero, and icon art.
+  - The installer adds VN Patch Manager itself as a non-Steam game, with portrait, wide capsule, hero, and icon art. Installing again fills only art slots that are empty, so art you picked for it stays.
   - The app can also register a visual novel in Steam's `shortcuts.vdf`. The update is written to a temporary file and moved into place with `os.replace`. Steam rewrites `shortcuts.vdf` when it exits, so VNPM writes it only while Steam is closed.
+  - Steam names a game's Proton prefix (with its saves), art and settings after the id stored in the shortcut. VNPM uses that id and keeps it when it updates or replaces a shortcut, also under a new title.
+  - A shortcut is recognised by the path of its executable. If a different one has the same name or id, VNPM shows it and asks before it replaces it, and it replaces only the one it showed.
+  - When several files in a game folder could start the game, the Add window asks which one. A title from the catalogue is filled in only when the folder's name clearly fits one visual novel.
+  - Removing a shortcut deletes its Steam art in every format. Adding the game again puts back the art VNPM has in its cache.
   - Shortcuts and their art (VNPM's own and the ones added from the app) go only to the active Steam account's profile, never to every profile under the Steam folder. Removing a shortcut also changes only that profile. If several profiles exist and Steam has not recorded which one logged in last, nothing is written and VNPM asks you to log in to Steam with the account you play on and try again.
 
 - **📱 Steam Deck & Touch-Friendly UI**
@@ -56,7 +61,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - The Quick Access plugin lives in the standalone local project `decky-vnpm` (it is not published as a GitHub repository). The socket contract is in [docs/IPC.md](docs/IPC.md).
 
 - **🎬 Codec Fixes**
-  - Applies Proton video codec fixes for a Steam app from the desktop window or from the daemon.
+  - Applies Proton video codec fixes for a game from the desktop window or from the daemon. The prefix in the Steam library that holds the game is used first; the message says so when only another library has one. The first run keeps a copy of the registry as `user.reg.vnpm_bak` in the prefix.
 
 - **🌙 Optional LunaTranslator launch**
   - Settings can download the official x64 [LunaTranslator](https://github.com/HIllya51/LunaTranslator) release (GPLv3) on request, verify its size and sha256 digest, and store it under `~/.local/share/vnpm/lunatranslator/`. It is not bundled, not a VNPM dependency, and is not downloaded until you ask.
@@ -155,6 +160,11 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - VNPM checks that Steam is closed and that the file has not changed right before it replaces a Steam file. If Steam starts in the instant after that check, a change can still be lost.
 - A Steam file that VNPM could not write back without losing something (text that is not UTF-8, the same entry twice) is left alone, and the message says so.
 - "Stop waiting" while VNPM waits for Steam to exit changes nothing, but Steam has already been asked to exit and may still close.
+- A shortcut that gets a new title keeps the art it has, because its id stays the same. Pick other art in the artwork browser if it does not fit.
+- VNPM versions before this one gave a shortcut a new id each time they updated it. Such a shortcut keeps the id it has now. The id it had before is in the `shortcuts.vdf.vnpm-*.bak` files of that time, and its old prefix is still in `compatdata/<old id>` unless you deleted it.
+- Only shortcuts of the Steam account in use are listed. When Steam does not say which account that is, the shortcuts of all accounts are.
+- Two shortcuts with the same id share one Proton prefix and one set of art in Steam. VNPM lists both, but art you pick for the second one does not show in Steam.
+- Removing a shortcut is refused when several match and VNPM cannot tell which one is meant. Remove the right one in Steam.
 - A queued `add_shortcut` that meets a same-name shortcut is dropped and reported in the same way. Add it again from the desktop window and confirm the replace.
 - VNPM removes its LunaTranslator wrapper from a launch option only where the rest still works without it (`"…/luna-launch" %command%`, also after variables or a program such as `gamemoderun`). Anything else that names it, such as `bash "…/luna-launch" %command%`, is left as it is and named in the message. It keeps starting the game; edit it in the game's Properties in Steam.
 - Removing LunaTranslator drops queued changes that would switch its launch option on.
@@ -258,6 +268,7 @@ Visual-Novel-Patch-Manager/
 │   ├── steam_scanner.py      # Steam library and game manifest detection
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
 │   ├── patch_repository.py   # Local and SMB patch discovery
+│   ├── grid_art.py           # The files of one app in Steam's grid folder
 │   └── cover_art_manager.py  # Local caching and fetching of game cover art
 ├── scripts/                  # add_to_steam.py and VNDB/license helpers
 ├── tests/                    # Automated unit and integration tests

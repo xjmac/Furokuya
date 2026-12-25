@@ -26,7 +26,7 @@ from . import steam_guard, steam_paths
 from .exceptions import LunaError, ShortcutsVdfError, SteamFileError, SteamRunningError
 from .launch_option_words import COMMAND_TOKEN, names_wrapper, strip_wrapper
 from .safe_write import atomic_write_text, bounded_backup
-from .shortcuts_vdf import edit_shortcuts, load_shortcuts_vdf
+from .shortcuts_vdf import edit_shortcuts, find_entries_by_appid, load_shortcuts_vdf
 from .steam_files import BACKUP_KEEP, SteamEdit, edit_steam_file, lossy_file_error
 
 logger = logging.getLogger(__name__)
@@ -220,24 +220,6 @@ def _rewrite_entry(entry: Dict[str, Any], enabled: bool, wrapper_path: Path) -> 
     return changed
 
 
-def _shortcut_id_strings(entry: Dict[str, Any]) -> List[str]:
-    raw = next(iter(_values_ci(entry, "appid")), None)
-    ids: List[str] = []
-    if raw is None:
-        return ids
-    ids.append(str(raw))
-    try:
-        number = int(raw)
-    except (TypeError, ValueError):
-        return ids
-    ids.append(str(number))
-    if number < 0:
-        ids.append(str(number + 0x100000000))
-    elif number > 0x7FFFFFFF:
-        ids.append(str(number - 0x100000000))
-    return ids
-
-
 def _shortcut_entries(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [
         entry
@@ -247,13 +229,8 @@ def _shortcut_entries(data: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _find_shortcuts(data: Dict[str, Any], app_id: str) -> List[Dict[str, Any]]:
-    wanted = {str(app_id)}
-    if str(app_id).isdigit():
-        number = int(app_id)
-        wanted.add(str(number))
-        if number > 0x7FFFFFFF:
-            wanted.add(str(number - 0x100000000))
-    return [entry for entry in _shortcut_entries(data) if wanted.intersection(_shortcut_id_strings(entry))]
+    entries = {str(index): entry for index, entry in enumerate(_shortcut_entries(data))}
+    return [entries[index] for index in find_entries_by_appid(entries, int(app_id))]
 
 
 def _edit_file(path: Path, change: Callable[[Dict[str, Any]], bool], steam_root: Optional[Path]) -> SteamEdit:

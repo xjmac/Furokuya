@@ -1,7 +1,5 @@
 import re
 import logging
-import struct
-import zlib
 from pathlib import Path
 from typing import Any, Optional
 
@@ -13,12 +11,16 @@ except ImportError:
 from . import steam_guard, steam_paths
 from .exceptions import SteamFileError, SteamRunningError
 from .shortcuts_vdf import (
+    ShortcutRef,
     ShortcutsVdfError,
+    appids_in_use,
+    calculate_shortcut_appid,
+    computed_appid,
     edit_shortcuts,
-    entry_appid32,
     field,
+    find_conflicting_entries,
+    find_entries_by_appid,
     find_entry_by_exe,
-    find_same_name_entries,
     load_shortcuts_vdf,
     merge_vnpm_entry,
     next_shortcut_index,
@@ -26,28 +28,20 @@ from .shortcuts_vdf import (
     quote_path,
     renumber_shortcuts,
     same_exe,
+    shortcut_ref,
     shortcuts_key,
+    signed_appid,
+    stored_appid,
 )
+from .grid_art import remove_art
 from .safe_write import atomic_write_bytes
 from .steam_scanner import SteamScanner
 from .vndb_scanner import VNDBScanner
 from .cover_art_manager import CoverArtManager
 
+__all__ = ["NonSteamManager", "calculate_shortcut_appid"]
+
 logger = logging.getLogger(__name__)
-
-
-def calculate_shortcut_appid(exe_path: str, app_name: str) -> tuple[int, int]:
-    """
-    Calculates Steam's 64-bit and 32-bit AppID hashes for non-Steam shortcuts.
-    Algorithm: CRC32(quoted_exe + app_name) with high bit set.
-    """
-    formatted_exe = f'"{exe_path}"' if not (str(exe_path).startswith('"') and str(exe_path).endswith('"')) else str(exe_path)
-    combined = f"{formatted_exe}{app_name}".encode("utf-8")
-    crc = zlib.crc32(combined) | 0x80000000
-    signed_crc = struct.unpack("i", struct.pack("I", crc))[0]
-    appid_32 = crc & 0xFFFFFFFF
-    return signed_crc, appid_32
-
 
 
 class NonSteamManager:
@@ -68,7 +62,7 @@ class NonSteamManager:
         self.vndb_scanner = vndb_scanner or VNDBScanner()
         self.cover_manager = cover_manager or CoverArtManager()
         self._title_index: dict[str, tuple[str, dict]] = {}
-        self._title_list: list[tuple[str, str, dict]] = []
+        self._title_list: list[tuple[str, str, dict]] = []  # (title as " words with spaces ", app id, entry)
         self._index_built = False
 
     def _ensure_title_index(self):
@@ -87,7 +81,7 @@ class NonSteamManager:
             if t_alpha:
                 if t_alpha not in self._title_index:
                     self._title_index[t_alpha] = (aid_str, entry)
-                self._title_list.append((t_alpha, aid_str, entry))
+                self._title_list.append((self._spaced_words(vn_title), aid_str, entry))
         self._index_built = True
 
     @staticmethod
@@ -101,13 +95,14 @@ class NonSteamManager:
             return ""
         # 1. Remove bracketed / parenthetical / curly tags: [...], (...), {...}
         cleaned = re.sub(r'\[.*?\]|\(.*?\)|{.*?}', ' ', name)
+        # Version numbers go while their dots are still there: the 2 of "v1.2" is not a sequel.
+        cleaned = re.sub(r'(?<![^\W_])(?:v|ver|version)[\s._]*\d+(?:[._]\d+)*[a-z]?(?![^\W_])', ' ', cleaned, flags=re.IGNORECASE)
 
         # 2. Normalize separators to spaces for clean word boundary matching
         cleaned = re.sub(r'[\-_+.]+', ' ', cleaned)
 
         # 3. Remove common release tags and suffixes
         tags_to_strip = [
-            r'\b(v|ver|version)\s*\d+(\.\d+)*\b',
             r'\b(uncensored|censored|repack|remastered|hd|edition|directors cut|complete edition)\b',
             r'\brj\d+\b',
             r'\bdlsite\b',
@@ -134,50 +129,96 @@ class NonSteamManager:
         return cleaned or name
 
     def find_game_executable(self, game_dir: Path) -> Optional[Path]:
-        """Finds the primary game executable in a directory."""
+        """Finds the primary game executable in a directory: always the same one for the same files."""
         if not game_dir.is_dir():
             if game_dir.is_file() and any(game_dir.name.lower().endswith(ext) for ext in self.EXECUTABLE_EXTENSIONS):
                 return game_dir
             return None
+        ranked = self._ranked_executables(game_dir)
+        return ranked[0][1] if ranked else None
 
-        # 1. Look for obvious game executables
-        candidates = []
-        for item in game_dir.iterdir():
-            if item.is_file():
-                lname = item.name.lower()
+    def equal_executables(self, game_dir: Path) -> list[Path]:
+        """The executables that may each be the game, when more than one looks as good as the best. Else []."""
+        ranked = self._ranked_executables(game_dir) if game_dir.is_dir() else []
+        best = [path for rank, path in ranked if rank == ranked[0][0]]
+        return best if len(best) > 1 else []
+
+    def _ranked_executables(self, game_dir: Path) -> list[tuple[tuple[int, int], Path]]:
+        """``(rank, executable)`` of a game folder, or of its game/bin/app folder. Best first, equals by name."""
+        def _executables(folder: Path) -> list[Path]:
+            return [
+                item for item in folder.iterdir()
+                if item.is_file()
                 # Skip uninstaller/setup
-                if any(x in lname for x in ("unins", "setup", "patch", "crash", "unitycrash", "config")):
-                    continue
-                if any(lname.endswith(ext) for ext in self.EXECUTABLE_EXTENSIONS):
-                    candidates.append(item)
+                and not any(x in item.name.lower() for x in ("unins", "setup", "patch", "crash", "config"))
+                and item.name.lower().endswith(self.EXECUTABLE_EXTENSIONS)
+            ]
 
-        if not candidates:
+        candidates = _executables(game_dir) or [
             # Check 1 level deeper (e.g. game/ directory or bin/)
-            for sub in game_dir.iterdir():
-                if sub.is_dir() and sub.name.lower() in ("game", "bin", "app"):
-                    for item in sub.iterdir():
-                        if item.is_file() and any(item.name.lower().endswith(ext) for ext in self.EXECUTABLE_EXTENSIONS):
-                            candidates.append(item)
+            item for sub in game_dir.iterdir() if sub.is_dir() and sub.name.lower() in ("game", "bin", "app")
+            for item in _executables(sub)
+        ]
+        # Prefer .exe over .sh / scripts, prefer matching folder name
+        ranked = [(
+            (0 if path.suffix.lower() == ".exe" else 1, 0 if path.stem.lower() in game_dir.name.lower() else 1), path
+        ) for path in candidates]
+        return sorted(ranked, key=lambda item: (item[0], item[1].name.lower(), str(item[1])))
 
-        if candidates:
-            # Prefer .exe over .sh / scripts, prefer matching folder name
-            candidates.sort(key=lambda p: (
-                0 if p.suffix.lower() == ".exe" else 1,
-                0 if p.stem.lower() in game_dir.name.lower() else 1
-            ))
-            return candidates[0]
+    # Shorter names are in too many others.
+    MIN_PHRASE_LENGTH = 4
+    # Executables that have the same name in many games.
+    GENERIC_EXE_NAMES = frozenset({"game", "launch", "launcher", "main", "play", "player", "run", "start"})
+    # A word that makes it another game of the same series: "Title 2" is not "Title".
+    _SEQUEL_WORD = re.compile(r"\d+\w{0,2}|i{1,3}|iv|vi{0,3}|ix|x")
 
-        return None
+    @staticmethod
+    def _spaced_words(text: str) -> str:
+        """The words of ``text`` in lower case, with one space around each."""
+        words = re.findall(r"[^\W_]+", text.lower())
+        return f" {' '.join(words)} "
+
+    def _clear_phrase_match(self, name: str) -> Optional[tuple[str, dict]]:
+        """The one catalogue entry whose title is in ``name``, or has ``name`` in it, as whole words.
+
+        The shared phrase has to be at least two thirds of the longer one, and
+        the words left over must not be a sequel number. None when two visual
+        novels fit equally well: a wrong title brings the wrong art along.
+        """
+        words = self._spaced_words(name)
+        size = len(words.replace(" ", ""))
+        if size < self.MIN_PHRASE_LENGTH:
+            return None
+        found: dict[Any, tuple[int, str, dict]] = {}
+        for title, aid_str, entry in self._title_list:
+            if title not in words and words not in title:
+                continue
+            title_size = len(title.replace(" ", ""))
+            shorter, longer = sorted((size, title_size))
+            if shorter < self.MIN_PHRASE_LENGTH or shorter * 3 < longer * 2:
+                continue
+            rest = words.replace(title, " ", 1) if title in words else title.replace(words, " ", 1)
+            if any(self._SEQUEL_WORD.fullmatch(word) for word in rest.split()):
+                continue
+            # Among titles that are in the name the longest says most. Of several longer ones, none does.
+            weight = min(title_size, size + 1)
+            found.setdefault(entry.get("vn_id") or title, (weight, aid_str, entry))
+        best = max((weight for weight, _aid, _entry in found.values()), default=0)
+        clear = [(aid_str, entry) for weight, aid_str, entry in found.values() if weight == best]
+        return clear[0] if len(clear) == 1 else None
 
     def match_vn_metadata(self, folder_name: str, exe_name: str = "") -> dict:
         """Matches a folder or executable name against the VNDB database with multi-stage normalization."""
         cleaned_folder = self.clean_folder_name(folder_name)
-        cleaned_exe = self.clean_folder_name(exe_name) if exe_name else ""
+        if exe_name.lower().endswith(self.EXECUTABLE_EXTENSIONS):
+            exe_name = Path(exe_name).stem
+        if exe_name.lower() in self.GENERIC_EXE_NAMES or len(exe_name) < self.MIN_PHRASE_LENGTH:
+            exe_name = ""  # says nothing about the game
 
         queries_to_try = [
             cleaned_folder,
             folder_name,
-            cleaned_exe,
+            self.clean_folder_name(exe_name),
             exe_name
         ]
         # Deduplicate non-empty queries
@@ -207,23 +248,18 @@ class NonSteamManager:
                     "matched_app_id": aid_str
                 }
 
-        # Stage 2: Fast Substring / Sub-phrase Match (minimum 4 chars to prevent false positives)
+        # Stage 2: one title and the name share a phrase that is most of both
         for query in candidates:
-            q_clean = query.lower()
-            q_alpha = re.sub(r'\W+', '', q_clean)
-            if len(q_alpha) < 4:
-                continue
-
-            for t_alpha, aid_str, entry in self._title_list:
-                if q_alpha in t_alpha or t_alpha in q_alpha:
-                    return {
-                        "vndb_id": entry.get("vn_id"),
-                        "title": entry.get("vn_title", ""),
-                        "rating": entry.get("rating"),
-                        "vndb_url": entry.get("vndb_url"),
-                        "matched_app_id": aid_str
-                    }
-
+            match = self._clear_phrase_match(query)
+            if match is not None:
+                aid_str, entry = match
+                return {
+                    "vndb_id": entry.get("vn_id"),
+                    "title": entry.get("vn_title", ""),
+                    "rating": entry.get("rating"),
+                    "vndb_url": entry.get("vndb_url"),
+                    "matched_app_id": aid_str
+                }
 
         fallback_title = (cleaned_folder or folder_name).replace("_", " ").replace("-", " ").title()
         return {
@@ -256,11 +292,12 @@ class NonSteamManager:
         return user_dir, ""
 
     def find_same_name_shortcuts(self, game_path: Path, app_name: str) -> list[dict]:
-        """Shortcuts named ``app_name`` that point at a different executable.
+        """Shortcuts named ``app_name``, or with the id it would get, that start a different executable.
 
         Read only (safe while Steam runs). Register refuses to touch these
         unless the caller asked the user and passes ``replace_same_name=True``.
-        Each item has ``user``, ``index``, ``AppName`` and ``Exe``.
+        The first one is the one to ask about; its ``ref`` goes back to register.
+        Each item has ``user``, ``index``, ``AppName``, ``Exe`` and ``ref``.
         """
         exe_file = self.find_game_executable(Path(game_path))
         if not exe_file:
@@ -273,18 +310,19 @@ class NonSteamManager:
         except ShortcutsVdfError:
             return []
         shortcuts = data[shortcuts_key(data)]
-        # An exact Exe match means register updates that entry instead.
-        _, appid_32 = calculate_shortcut_appid(str(exe_file), app_name)
-        if find_entry_by_exe(shortcuts, str(exe_file), appid_32) is not None:
+        # A shortcut for the same executable means register updates that entry instead.
+        if find_entry_by_exe(shortcuts, str(exe_file)) is not None:
             return []
+        _, appid_32 = calculate_shortcut_appid(str(exe_file), app_name)
         found: list[dict] = []
-        for idx in find_same_name_entries(shortcuts, app_name, str(exe_file)):
+        for idx in find_conflicting_entries(shortcuts, app_name, str(exe_file), appid_32):
             entry = shortcuts[idx]
             found.append({
                 "user": user_dir.name,
                 "index": idx,
                 "AppName": field(entry, "AppName", ""),
                 "Exe": normalize_exe(field(entry, "Exe")),
+                "ref": shortcut_ref(entry),
             })
         return found
 
@@ -294,17 +332,25 @@ class NonSteamManager:
         app_name: str,
         custom_artwork: Optional[dict] = None,
         replace_same_name: bool = False,
+        replace_target: Optional[ShortcutRef] = None,
     ) -> tuple[bool, str, Optional[int]]:
         """
         Creates or updates the Steam shortcut for the game's executable and deploys grid artwork.
 
         Only the active Steam account's profile is written; with no active
         account (several profiles and no recorded login) nothing is written.
-        The shortcut is found by its exact ``Exe`` (or the appid computed from it).
-        Updating it changes only the fields VNPM owns and keeps the user's launch
-        options, play time and tags. A different shortcut with the same name is
-        left alone and the write is refused, unless ``replace_same_name`` is True
-        (the user was asked first); then the first such entry is updated in place.
+        The shortcut is found by its ``Exe``: the same path, else one that leads to
+        the same file. Updating it changes only the fields VNPM owns and keeps the
+        user's launch options, play time and tags. A different shortcut with the
+        same name, or with the id a new one would get, is left alone and the write
+        is refused, unless ``replace_same_name`` is True (the user was asked
+        first). Then ``replace_target``, the one the user was shown, is updated in
+        place. The write is refused when it is not there any more, or when it is
+        not given and there is more than one.
+        A shortcut that already has an app id keeps it, also under a new title,
+        because Steam names its Proton prefix, with the saves in it, and its art
+        after it. So does a replaced one: it has the title the user gave this
+        game, so it is most often the same game at an older path.
         shortcuts.vdf is backed up before each write; grid art is replaced in place.
         Returns: (success: bool, message: str, appid_32: Optional[int])
         """
@@ -325,7 +371,8 @@ class NonSteamManager:
         if user_dir is None:
             return False, reason, None
 
-        signed_crc, appid_32 = calculate_shortcut_appid(str(exe_file), app_name)
+        _, new_appid = calculate_shortcut_appid(str(exe_file), app_name)
+        appid_32 = new_appid
         start_dir = str(exe_file.parent) + "/"
 
         config_dir = user_dir / "config"
@@ -333,13 +380,12 @@ class NonSteamManager:
         shortcuts_file = config_dir / "shortcuts.vdf"
 
         owned = {
-            "appid": signed_crc,
             "AppName": app_name,
             "Exe": quote_path(str(exe_file)),
             "StartDir": quote_path(start_dir),
         }
         defaults = {
-            "icon": str(grid_dir / f"{appid_32}_icon.jpg"),
+            "icon": str(grid_dir / f"{new_appid}_icon.jpg"),
             "ShortcutPath": "",
             "LaunchOptions": "",
             "IsHidden": 0,
@@ -353,29 +399,37 @@ class NonSteamManager:
             "FlatpakAppID": "",
             "tags": {"0": "Visual Novel", "1": "VNPM"},
         }
-        other_shortcut = False
+        refusal = ""
 
         def _change(data: dict[str, Any]) -> bool:
-            nonlocal other_shortcut
+            nonlocal refusal, appid_32
             shortcuts = data[shortcuts_key(data)]
-            target_idx = find_entry_by_exe(shortcuts, str(exe_file), appid_32)
-            same_name = [] if target_idx is not None else find_same_name_entries(shortcuts, app_name, str(exe_file))
-            other_shortcut = bool(same_name) and not replace_same_name
-            if other_shortcut:
+            target_idx = find_entry_by_exe(shortcuts, str(exe_file), app_name)
+            others = [] if target_idx is not None else find_conflicting_entries(
+                shortcuts, app_name, str(exe_file), new_appid
+            )
+            refusal = ""
+            if others:
+                target_idx = self._agreed_entry(shortcuts, others, replace_same_name, replace_target)
+            if others and target_idx is None:
+                other_name = field(shortcuts[others[0]], "AppName", "")
                 logger.warning(
                     "Left shortcut '%s' in profile %s alone: it points at %s, not %s",
-                    app_name, user_dir.name, normalize_exe(field(shortcuts[same_name[0]], "Exe")), exe_file,
+                    other_name, user_dir.name, normalize_exe(field(shortcuts[others[0]], "Exe")), exe_file,
+                )
+                refusal = self.REPLACE_CHANGED_MESSAGE if replace_same_name else (
+                    f"A different Steam shortcut named '{other_name}' already exists. VNPM left it alone; "
+                    "choose another title or confirm replacing it."
                 )
                 return False
-            if same_name:
-                target_idx = same_name[0]
             existing = shortcuts.get(target_idx) if target_idx is not None else None
             if target_idx is None:
                 target_idx = next_shortcut_index(shortcuts)
-            changed = dict(owned)
+            appid_32 = (stored_appid(existing) if existing is not None else None) or new_appid
+            changed: dict[str, Any] = {**owned, "appid": signed_appid(appid_32)}
             if existing is not None and not same_exe(field(existing, "Exe"), str(exe_file)):
-                # A replaced entry gets the icon slot of the new appid.
-                changed["icon"] = defaults["icon"]
+                # A replaced entry shows the icon VNPM puts in its own art slot.
+                changed["icon"] = str(grid_dir / f"{appid_32}_icon.jpg")
             shortcuts[target_idx] = merge_vnpm_entry(existing, changed, defaults)
             return True
 
@@ -390,13 +444,8 @@ class NonSteamManager:
                 f"Refused to update shortcuts.vdf for '{app_name}': existing file could not be updated safely. {e}",
                 appid_32,
             )
-        if other_shortcut:
-            return (
-                False,
-                f"A different Steam shortcut named '{app_name}' already exists. VNPM left it alone; "
-                "choose another title or confirm replacing it.",
-                appid_32,
-            )
+        if refusal:
+            return False, refusal, appid_32
         grid_dir.mkdir(parents=True, exist_ok=True)
 
         # Deploy the art picked in the Add modal only after the shortcut file is in place.
@@ -427,26 +476,40 @@ class NonSteamManager:
                     }
                 }
                 cam.download_cover(str(appid_32), game_data=mock_game_data)
+                cam.fill_grid_from_cache(str(appid_32), steam_root=self.steam_root)
             except Exception as ex:
                 logger.warning(f"Failed to auto-fetch cover art for non-Steam game '{app_name}': {ex}")
 
         return True, f"Successfully registered '{app_name}' in Steam profile {user_dir.name}.", appid_32
 
+    REPLACE_CHANGED_MESSAGE = (
+        "The shortcut you agreed to replace is not the one that is in Steam now, so nothing was changed. "
+        "Add the game again to see which one would be replaced."
+    )
+
     @staticmethod
-    def _matches_key(entry: dict, appid_32: Optional[int], exe_path: Optional[str]) -> bool:
-        """True when ``entry`` is the shortcut named by the stable key (never by name alone)."""
-        entry_exe = normalize_exe(field(entry, "Exe"))
-        if exe_path and entry_exe and same_exe(entry_exe, exe_path):
-            return True
-        if appid_32 is None:
-            return False
-        if entry_appid32(entry) == appid_32:
-            return True
-        entry_name = field(entry, "AppName")
-        if entry_exe and isinstance(entry_name, str):
-            _, calc_32 = calculate_shortcut_appid(entry_exe, entry_name)
-            return calc_32 == appid_32
-        return False
+    def _agreed_entry(
+        shortcuts: dict, others: list[str], agreed: bool, target: Optional[ShortcutRef]
+    ) -> Optional[str]:
+        """Index of the shortcut in ``others`` the user agreed to replace, or None."""
+        if not agreed:
+            return None
+        if target is None:
+            return others[0] if len(others) == 1 else None
+        return next((idx for idx in others if shortcut_ref(shortcuts[idx]) == target), None)
+
+    @staticmethod
+    def _entries_to_remove(shortcuts: dict, appid_32: Optional[int], exe_path: Optional[str]) -> list[str]:
+        """Indexes of the shortcut named by the stable key (never by name alone). More than one: cannot tell."""
+        by_exe = [
+            str(idx) for idx, entry in shortcuts.items()
+            if exe_path and isinstance(entry, dict) and same_exe(field(entry, "Exe"), exe_path)
+        ]
+        if not appid_32:
+            return by_exe
+        # A caller that also knows the executable never means the id older versions computed.
+        found = find_entries_by_appid(shortcuts, appid_32, old_ids=not exe_path)
+        return [idx for idx in found if idx in by_exe] or found if len(found) > 1 else found
 
     def remove_non_steam_game(
         self,
@@ -458,6 +521,8 @@ class NonSteamManager:
         """
         Removes the non-Steam shortcut with this appid (or exact Exe) from the active profile.
 
+        With both, the executable decides between shortcuts that share the id.
+        When more than one still matches, nothing is removed.
         Other Steam profiles are left alone; with no active account nothing is removed.
 
         ``app_name`` is only used in messages: another shortcut with the same
@@ -470,7 +535,7 @@ class NonSteamManager:
         if not self.steam_root:
             return False, "Steam installation directory not found"
 
-        if appid_32 is None and not exe_path:
+        if not appid_32 and not exe_path:
             return False, f"Cannot tell which shortcut is '{app_name}' (no app id or executable). Nothing was removed."
 
         if steam_guard.is_steam_running(steam_root=self.steam_root):
@@ -488,18 +553,21 @@ class NonSteamManager:
         if not shortcuts_file.exists():
             return not_found
 
-        dropped: list[dict[str, Any]] = []
+        matches = 0
+        dropped: dict[str, Any] = {}
+        ids_left: set[int] = set()
 
         def _change(data: dict[str, Any]) -> bool:
-            nonlocal dropped
+            nonlocal matches, dropped, ids_left
             shortcuts = data[shortcuts_key(data)]
-            drop = [
-                str(idx) for idx, entry in shortcuts.items()
-                if isinstance(entry, dict) and self._matches_key(entry, appid_32, exe_path)
-            ]
-            dropped = [shortcuts[idx] for idx in drop]
-            data[shortcuts_key(data)] = renumber_shortcuts(shortcuts, drop)
-            return bool(drop)
+            drop = self._entries_to_remove(shortcuts, appid_32, exe_path)
+            matches = len(drop)
+            if matches != 1:
+                return False
+            dropped = shortcuts[drop[0]]
+            data[shortcuts_key(data)] = left = renumber_shortcuts(shortcuts, drop)
+            ids_left = appids_in_use(left)
+            return True
 
         try:
             edit_shortcuts(shortcuts_file, _change, steam_root=self.steam_root)
@@ -511,32 +579,17 @@ class NonSteamManager:
         except (SteamFileError, OSError) as e:
             logger.error(f"Failed to write updated {shortcuts_file}: {e}")
             return False, f"Could not remove '{app_name}' from Steam. {e}"
-        if not dropped:
+        if matches > 1:
+            return False, (
+                f"{matches} Steam shortcuts match '{app_name}' and VNPM cannot tell which one is meant, "
+                "so nothing was removed. Remove the right one in Steam."
+            )
+        if not matches:
             return not_found
 
-        art_ids = {appid_32} if appid_32 is not None else set()
-        for entry in dropped:
-            stored = entry_appid32(entry)
-            if stored is not None:
-                art_ids.add(stored)
-            entry_exe = normalize_exe(field(entry, "Exe"))
-            entry_name = field(entry, "AppName")
-            if entry_exe and isinstance(entry_name, str):
-                art_ids.add(calculate_shortcut_appid(entry_exe, entry_name)[1])
-        if grid_dir.exists():
-            for art_id in art_ids:
-                for art_pattern in (
-                    f"{art_id}p.jpg",
-                    f"{art_id}.jpg",
-                    f"{art_id}_hero.jpg",
-                    f"{art_id}_logo.png",
-                    f"{art_id}_icon.jpg"
-                ):
-                    art_f = grid_dir / art_pattern
-                    if art_f.exists():
-                        try:
-                            art_f.unlink()
-                        except OSError:
-                            pass
+        # Older versions put the art under the computed id. Another shortcut with the same id keeps its art.
+        for art_id in {stored_appid(dropped), computed_appid(dropped)} - ids_left:
+            if art_id is not None:
+                remove_art(grid_dir, art_id)
 
         return True, f"Successfully removed '{app_name}' from Steam profile {user_dir.name}."

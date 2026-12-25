@@ -535,7 +535,8 @@ class GamePage(ctk.CTkFrame):
         try:
             from ... import steam_guard
 
-            pending = steam_guard.pending_for_app(str(self.app_id))
+            old_app_id = str((getattr(self, "game_data", None) or {}).get("old_app_id") or "")
+            pending = steam_guard.pending_for_app(str(self.app_id), old_app_id=old_app_id)
         except Exception:
             return base
         if not pending:

@@ -1,10 +1,12 @@
 import sys
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import vdf
 
-from .shortcuts_vdf import field
+from .backup_manager import BackupManager
+from .shortcuts_vdf import computed_appid, field, shortcut_appid
+from .steam_paths import active_account_id, library_folders, profile_dirs
 
 logger = logging.getLogger(__name__)
 
@@ -68,86 +70,126 @@ class SteamScanner:
             logger.warning("Steam installation not found.")
             return {}
 
-        library_vdf = steam_root / "steamapps" / "libraryfolders.vdf"
-        if not library_vdf.exists():
-            return {}
+        installed_games: Dict[str, Dict[str, Any]] = {}
+        for library in library_folders(steam_root):
+            try:
+                installed_games.update(SteamScanner._library_games(library))
+            except OSError as e:
+                logger.warning(f"Could not read the Steam library {library}: {e}")
 
-        installed_games = {}
-
-        try:
-            with open(library_vdf, 'r') as f:
-                data = vdf.load(f)
-
-            # libraryfolders.vdf has numeric keys (0, 1, 2) for each library location
-            for key, library in data.get("libraryfolders", {}).items():
-                lib_path = Path(library.get("path"))
-                steamapps_path = lib_path / "steamapps"
-
-                if not steamapps_path.exists():
+        shortcuts_found: Dict[str, Dict[str, Any]] = {}
+        for shortcuts_file in SteamScanner._shortcut_files(steam_root):
+            try:
+                shortcuts = field(vdf.binary_loads(shortcuts_file.read_bytes()), "shortcuts", {})
+                entries = [entry for entry in shortcuts.values() if isinstance(entry, dict)]
+            except Exception as e:  # vdf raises several types on bad input
+                logger.warning(f"Could not read the non-Steam games in {shortcuts_file}: {e}")
+                continue
+            # Another account's shortcut for the same game is the same game.
+            known = {(game["name"], game["exe_path"]) for game in shortcuts_found.values()}
+            for entry in entries:
+                try:
+                    game = SteamScanner._shortcut_game(entry)
+                except Exception as e:
+                    logger.warning(f"Skipped a non-Steam game in {shortcuts_file}: {e}")
                     continue
-
-                # Parse all appmanifest_*.acf files in this library folder
-                for acf_file in steamapps_path.glob("appmanifest_*.acf"):
-                    try:
-                        with open(acf_file, 'r') as acf_f:
-                            acf_data = vdf.load(acf_f)
-                            app_state = acf_data.get("AppState", {})
-                            app_id = app_state.get("appid")
-                            name = app_state.get("name")
-                            install_dir = app_state.get("installdir")
-
-                            if app_id and name and install_dir:
-                                if SteamScanner._is_dlc_or_addon(name):
-                                    continue
-                                full_install_path = steamapps_path / "common" / install_dir
-                                installed_games[str(app_id)] = {
-                                    "name": name,
-                                    "path": full_install_path,
-                                    "library_path": lib_path,
-                                    "is_installed": True,
-                                    "steam_app_id": str(app_id),
-                                }
-                    except Exception as e:
-                        logger.warning(f"Failed to parse {acf_file}: {e}")
-
-        except Exception as e:
-            logger.error(f"Error reading libraryfolders.vdf: {e}")
-
-        # Parse non-Steam shortcuts from userdata/*/config/shortcuts.vdf
-        userdata_dir = steam_root / "userdata"
-        if userdata_dir.exists():
-            for user_folder in userdata_dir.iterdir():
-                if not user_folder.is_dir() or not user_folder.name.isdigit():
+                if game is None or (game["name"], game["exe_path"]) in known:
                     continue
-                shortcuts_file = user_folder / "config" / "shortcuts.vdf"
-                if shortcuts_file.exists():
-                    try:
-                        with open(shortcuts_file, "rb") as f:
-                            s_data = vdf.binary_loads(f.read())
-                            shortcuts = field(s_data, "shortcuts", {})
-                            for s_entry in shortcuts.values():
-                                if not isinstance(s_entry, dict):
-                                    continue
-                                app_name = field(s_entry, "AppName")
-                                exe = field(s_entry, "Exe", "").strip('"')
-                                if app_name and exe:
-                                    from .non_steam_manager import calculate_shortcut_appid
-                                    _, appid_32 = calculate_shortcut_appid(exe, app_name)
-                                    aid_str = str(appid_32)
-                                    if aid_str not in installed_games:
-                                        exe_path = Path(exe)
-                                        installed_games[aid_str] = {
-                                            "name": app_name,
-                                            "path": exe_path.parent if exe_path.is_file() else exe_path,
-                                            "library_path": exe_path.parent,
-                                            "exe_path": exe,
-                                            "is_installed": exe_path.exists(),
-                                            "is_non_steam": True
-                                        }
-                    except Exception as e:
-                        logger.debug(f"Error parsing shortcuts.vdf in {user_folder}: {e}")
+                key = SteamScanner._shortcut_key(game, {**installed_games, **shortcuts_found})
+                shortcuts_found[key] = game
 
+        installed_games.update(shortcuts_found)
+        in_use = {*installed_games, *(game["shortcut_app_id"] for game in shortcuts_found.values())}
+        for game in shortcuts_found.values():
+            if game["old_app_id"] in in_use:
+                game["old_app_id"] = ""  # what is stored under it is, or may be, another game's
         return installed_games
+
+    @staticmethod
+    def _library_games(library: Path) -> Dict[str, Dict[str, Any]]:
+        """The Steam games of one library, from its appmanifest files.
+
+        Steam keeps the manifest of a game whose folder was deleted by hand:
+        such a game is listed as not installed. ``state_flags`` is Steam's
+        ``StateFlags`` (4: ready to play, other bits: an update or repair is
+        due or running), or None when the manifest has none.
+        """
+        games: Dict[str, Dict[str, Any]] = {}
+        steamapps_path = library / "steamapps"
+        for acf_file in steamapps_path.glob("appmanifest_*.acf"):
+            try:
+                with open(acf_file, 'r', encoding='utf-8', errors='replace') as acf_f:
+                    app_state = vdf.load(acf_f).get("AppState", {})
+                app_id = app_state.get("appid")
+                name = app_state.get("name")
+                install_dir = app_state.get("installdir")
+                flags = str(app_state.get("StateFlags") or "")
+                if app_id and name and install_dir and not SteamScanner._is_dlc_or_addon(name):
+                    folder = steamapps_path / "common" / install_dir
+                    games[str(app_id)] = {
+                        "name": name,
+                        "path": folder,
+                        "library_path": library,
+                        "is_installed": SteamScanner._has_game_folder(folder),
+                        "steam_app_id": str(app_id),
+                        "state_flags": int(flags) if flags.isascii() and flags.isdigit() else None,
+                    }
+            except Exception as e:
+                logger.warning(f"Failed to parse {acf_file}: {e}")
+        return games
+
+    @staticmethod
+    def _has_game_folder(folder: Path) -> bool:
+        """True when the game is there, also while VNPM's own copy waits to be put back after a crash."""
+        return folder.is_dir() or BackupManager.has_interrupted_swap(folder)
+
+    @staticmethod
+    def _shortcut_files(steam_root: Path) -> List[Path]:
+        """``shortcuts.vdf`` of the account in use, the only one VNPM changes shortcuts of.
+
+        When it is not known which account that is, every account's, so the
+        games in them can still be patched.
+        """
+        account = active_account_id(steam_root)
+        profiles = [d for d in profile_dirs(steam_root) if account is None or d.name == account]
+        return [path for d in profiles if (path := d / "config" / "shortcuts.vdf").is_file()]
+
+    @staticmethod
+    def _shortcut_game(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The game record of one non-Steam shortcut, or None when it has no name or executable.
+
+        ``shortcut_app_id`` is the id Steam uses for it. ``old_app_id`` is the
+        computed one that VNPM listed it under before: cached covers and patch
+        files may still have it. It is empty when there is no such difference.
+        """
+        name, exe = field(entry, "AppName"), field(entry, "Exe")
+        exe = exe.strip('"') if isinstance(exe, str) else ""
+        if not isinstance(name, str) or not name or not exe:
+            return None
+        app_id, computed = str(shortcut_appid(entry)), str(computed_appid(entry))
+        exe_path = Path(exe)
+        return {
+            "name": name,
+            "path": exe_path.parent if exe_path.is_file() else exe_path,
+            "library_path": exe_path.parent,
+            "exe_path": exe,
+            "is_installed": exe_path.exists(),
+            "is_non_steam": True,
+            "shortcut_app_id": app_id,
+            "old_app_id": computed if computed != app_id else "",
+        }
+
+    @staticmethod
+    def _shortcut_key(game: Dict[str, Any], taken: Dict[str, Any]) -> str:
+        """The id to list a shortcut under: Steam's own, or a free one when another game has that already."""
+        app_id = str(game["shortcut_app_id"])
+        if app_id not in taken:
+            return app_id
+        key = int(game["old_app_id"] or app_id)
+        while str(key) in taken:
+            key += 1
+        logger.warning("The shortcut '%s' shares its app id %s with another game; listed as %s", game["name"], app_id, key)
+        return str(key)
 
     @staticmethod
     def get_owned_games() -> Dict[str, Dict[str, Any]]:

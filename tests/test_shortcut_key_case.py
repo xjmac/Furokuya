@@ -47,9 +47,8 @@ def test_register_updates_the_shortcut_and_keeps_its_spelling(steam):
     _write(steam, _entry(steam.exe))
     ok, message, _ = steam.manager.register_non_steam_game(steam.game, "New name")
     assert ok, message
-    signed, _ = calculate_shortcut_appid(steam.exe, "New name")
     assert _read(steam) == {"0": {
-        "AppID": signed, "appname": "New name", "exe": f'"{steam.exe}"', "startdir": f'"{steam.game}/"',
+        "AppID": -7, "appname": "New name", "exe": f'"{steam.exe}"', "startdir": f'"{steam.game}/"',
         "Icon": "/old.png", "launchoptions": "-a",
     }}
 

@@ -34,6 +34,7 @@ from ..controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
+from ..steam_paths import library_folders
 from ..steamos_helper import SteamOSHelper
 from .constants import COLOR_BG_BLACK
 from .theme import (
@@ -470,26 +471,14 @@ def choose(
 
 
 def steam_library_dirs(steam_root: Any) -> List[Path]:
-    """Game folders of every Steam library in libraryfolders.vdf."""
-    if not steam_root:
-        return []
-    vdf_path = Path(steam_root) / "steamapps" / "libraryfolders.vdf"
-    try:
-        import vdf
-
-        data = vdf.loads(vdf_path.read_text(encoding="utf-8", errors="replace"))
-    except Exception:
-        return []
-    folders = data.get("libraryfolders") if isinstance(data, dict) else None
-    if not isinstance(folders, dict):
-        return []
+    """Game folders of every Steam library."""
     result: List[Path] = []
-    for library in folders.values():
-        if not isinstance(library, dict) or not library.get("path"):
-            continue
-        base = Path(str(library["path"]))
-        common = base / "steamapps" / "common"
-        result.append(common if common.is_dir() else base)
+    for library in library_folders(Path(steam_root) if steam_root else None):
+        common = library / "steamapps" / "common"
+        try:
+            result.append(common if common.is_dir() else library)
+        except OSError:
+            continue  # not readable: nothing to pick there
     return result
 
 

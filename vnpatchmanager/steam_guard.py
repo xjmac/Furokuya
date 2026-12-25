@@ -406,6 +406,9 @@ def _stored_change(item: Any) -> Change:
     entry["id"] = entry_id if isinstance(entry_id, str) and entry_id else uuid.uuid4().hex
     entry["queued_at"] = queued_at if isinstance(queued_at, (int, float)) else 0
     entry["plugin_failed"] = bool(item.get("plugin_failed"))
+    if entry["kind"] == KIND_ADD_SHORTCUT and "replace_exe" not in item:
+        # An older version did not note which shortcut the user agreed to replace. No guess: ask again.
+        entry["replace_same_name"] = False
     if error is not None:
         entry["plugin_error"] = str(error)
     return entry
@@ -543,11 +546,15 @@ def _validate_fields(change: Mapping[str, Any]) -> Change:
     if kind == KIND_CLEAR_LUNA:
         return {"kind": kind, "wrapper_path": _required_text(change, "wrapper_path")}
     if kind == KIND_ADD_SHORTCUT:
+        replaced_exe, replaced_id = change.get("replace_exe"), change.get("replace_appid_32")
         return {
             "kind": kind,
             "game_path": _required_text(change, "game_path"),
             "app_name": _required_text(change, "app_name"),
             "replace_same_name": bool(change.get("replace_same_name")),
+            # The shortcut the user was shown and agreed to replace.
+            "replace_exe": replaced_exe if isinstance(replaced_exe, str) else None,
+            "replace_appid_32": int(replaced_id) if replaced_id is not None and _is_number(str(replaced_id)) else None,
         }
     if kind == KIND_REMOVE_SHORTCUT:
         raw_id = change.get("appid_32")
@@ -719,11 +726,14 @@ def withdraw_change(change_id: str, share_dir: Optional[Path] = None) -> bool:
     return _drop_where(lambda item: item.get("id") == change_id, share_dir) > 0
 
 
-def pending_for_app(app_id: str, *, share_dir: Optional[Path] = None) -> List[Change]:
-    """Waiting LunaTranslator changes for one app, without those another Steam account made."""
+def pending_for_app(app_id: str, *, old_app_id: str = "", share_dir: Optional[Path] = None) -> List[Change]:
+    """Waiting LunaTranslator changes for one app, without those another Steam account made.
+
+    ``old_app_id`` is the id an older VNPM used for the same shortcut.
+    """
     return [
         item for item in load_pending(share_dir)
-        if item["kind"] == KIND_LUNA_OPTION and item["app_id"] == str(app_id)
+        if item["kind"] == KIND_LUNA_OPTION and item["app_id"] in (str(app_id), old_app_id)
         and _account_status(item, Path(item["steam_root"]) if item.get("steam_root") else None)[0] != WAIT
     ]
 
@@ -768,6 +778,7 @@ def default_handlers(
 ) -> Dict[str, Handler]:
     """Writers for each change kind. ``non_steam_manager`` builds a NonSteamManager on first use."""
     from .luna import ensure_wrapper_for_option
+    from .shortcuts_vdf import ShortcutRef
     from .steam_launch_options import apply_luna_launch_option, clear_luna_launch_options
 
     manager_cache: Dict[str, Any] = {}
@@ -801,10 +812,13 @@ def default_handlers(
         return False, "; ".join(errors) or "The launch option was not cleared."
 
     def _add(change: Change) -> Tuple[bool, str]:
+        exe = change.get("replace_exe")
+        target = ShortcutRef(exe, change.get("replace_appid_32")) if exe is not None else None
         ok, message, _appid = _manager().register_non_steam_game(
             Path(change["game_path"]),
             change["app_name"],
             replace_same_name=bool(change.get("replace_same_name")),
+            replace_target=target,
         )
         return bool(ok), str(message)
 

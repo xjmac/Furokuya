@@ -232,10 +232,22 @@ class PatchRepository:
                 self._building_patches = None
                 self._scan_config = None
                 self._manual_scan = False
+            self._follow_shortcut_ids(building)
             if not self.smb_offline:
                 # An unreachable share keeps the last known patch map.
                 self.available_patches = building
             self._scan_generation += 1
+
+    def _follow_shortcut_ids(self, patches: Dict[str, PatchData]) -> None:
+        """Offer a patch whose patch.json names a shortcut's old, computed id under its real id too."""
+        if not any(key.isdigit() and int(key) > 0x7FFFFFFF for key in patches):
+            return  # no patch names a shortcut
+        from .steam_scanner import SteamScanner
+
+        for app_id, game in SteamScanner.get_installed_games().items():
+            record = patches.get(str(game.get("old_app_id") or ""))
+            if record is not None and app_id not in patches:
+                patches[app_id] = cast(PatchData, {**record, "steam_app_id": app_id})
 
     def _extract_readme_candidates(self, files: list[str], read_func) -> list[str]:
         """

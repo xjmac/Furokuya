@@ -394,6 +394,8 @@ class VNPMService:
         game = self._engine_game(entry, key)
         if gdata.get("exe_path"):
             game["exe_path"] = str(gdata["exe_path"])
+        if gdata.get("shortcut_app_id"):
+            game["shortcut_app_id"] = str(gdata["shortcut_app_id"])
         return game
 
     def _folder_refusal(self, game_data: GameData) -> Optional[Dict[str, Any]]:
@@ -675,7 +677,8 @@ class VNPMService:
         outcome: Dict[str, Any] = {}
 
         def _apply(_log: Callable[[str], None]) -> bool:
-            success, message = CodecFixer.apply_video_fixes(str(app_id))
+            # A shortcut that shares its id is listed under another one, but Steam names its prefix after its own.
+            success, message = CodecFixer.apply_video_fixes(str(game_data.get("shortcut_app_id") or app_id))
             outcome["success"] = success
             outcome["message"] = message
             return success

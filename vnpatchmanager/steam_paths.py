@@ -13,6 +13,9 @@
   ``Timestamp``). Without ``loginusers.vdf`` the only profile is used; with
   several profiles and no way to tell, there is no active account and callers
   write nothing.
+- ``library_folders`` / ``read_library_file``: the Steam libraries of one root,
+  from ``steamapps/libraryfolders.vdf``. Every part of VNPM that needs them
+  uses these, so all of them see the same libraries.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ try:
     import vdf
 except ImportError:  # pragma: no cover - vdf is a hard dependency
     vdf = None
+
+from .exceptions import SteamScanError
 
 logger = logging.getLogger(__name__)
 
@@ -62,23 +67,13 @@ def _looks_like_steam_root(path: Path) -> bool:
 def _same_dir_key(path: Path) -> str:
     try:
         return str(path.resolve())
-    except OSError:
+    except (OSError, RuntimeError):  # RuntimeError: links that go in a circle
         return str(path)
 
 
 def steam_roots(home: Optional[Path] = None) -> List[Path]:
     """Existing Steam roots, each real folder once (symlinks such as ~/.steam/steam collapse)."""
-    found: List[Path] = []
-    seen = set()
-    for root in candidate_steam_roots(home):
-        if not _looks_like_steam_root(root):
-            continue
-        key = _same_dir_key(root)
-        if key in seen:
-            continue
-        seen.add(key)
-        found.append(root)
-    return found
+    return _once([root for root in candidate_steam_roots(home) if _looks_like_steam_root(root)])
 
 
 def _loginusers_mtime(root: Path) -> Optional[float]:
@@ -146,6 +141,94 @@ def userdata_dirs(
             seen.add(key)
             found.append(user_dir)
     return found
+
+
+# Names of Steam's own folder below the home folder.
+_OWN_FOLDER_NAMES = frozenset({
+    Path(".local/share/Steam"), Path(".steam/steam"), Path(".steam/root"), Path(".steam/debian-installation"),
+})
+
+
+def _seen_from_outside(recorded: Path, steam_root: Path) -> Path:
+    """Where a library folder that Steam wrote down really is.
+
+    The Flatpak has a home folder of its own, ``~/.var/app/<app>``, which it
+    sees as ``~``. A path below ``~`` in its files can mean a folder in there,
+    or a real one the user gave it access to. Its own Steam folder is always
+    the one in there, never a native Steam that is also installed.
+    """
+    marker = f"/{FLATPAK_APP.as_posix()}/"
+    root = next((text for text in (steam_root.as_posix(), _same_dir_key(steam_root)) if marker in text), None)
+    if root is None:
+        return recorded
+    home = Path(root.partition(marker)[0] or "/")
+    inside = next((recorded.relative_to(base) for base in (home, Path.home()) if recorded.is_relative_to(base)), None)
+    if inside is None or inside.is_relative_to(FLATPAK_APP):
+        return recorded
+    if inside in _OWN_FOLDER_NAMES:
+        return steam_root
+    mapped = home / FLATPAK_APP / inside
+    return recorded if (recorded / "steamapps").is_dir() and not (mapped / "steamapps").is_dir() else mapped
+
+
+def read_library_file(steam_root: Path) -> Optional[List[Path]]:
+    """The library folders ``libraryfolders.vdf`` names, or None when there is no such file.
+
+    Each numbered entry is a section with a ``path``. In files from older Steam
+    versions it is the path itself, and the root is not named; it is added
+    then. Entries that are neither are skipped. Raises SteamScanError for a
+    file that cannot be read.
+    """
+    steam_root = Path(steam_root)
+    path = steam_root / "steamapps" / "libraryfolders.vdf"
+    if vdf is None or not path.is_file():
+        return None
+    try:
+        parsed = vdf.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except Exception as exc:  # vdf raises several types on bad input
+        raise SteamScanError(f"{path} could not be read: {exc}") from exc
+    entries = _lower_keys(parsed).get("libraryfolders")
+    if not isinstance(entries, dict):
+        raise SteamScanError(f"{path} does not list any library")
+    folders: List[Path] = []
+    for key, entry in entries.items():
+        if not str(key).isdigit():
+            continue
+        if isinstance(entry, str) and steam_root not in folders:
+            folders.insert(0, steam_root)
+        recorded = entry if isinstance(entry, str) else _lower_keys(entry).get("path")
+        if not isinstance(recorded, str) or not Path(recorded).is_absolute():
+            continue
+        try:
+            folder = _seen_from_outside(Path(recorded), steam_root)
+            (folder / "steamapps").stat()
+        except FileNotFoundError:
+            pass  # not mounted, or empty: nothing is found in it
+        except OSError as exc:
+            logger.warning("Skipped the Steam library %s: %s", recorded, exc)
+            continue
+        folders.append(folder)
+    return _once(folders)
+
+
+def _once(folders: List[Path]) -> List[Path]:
+    """Each real folder once, under its first name."""
+    first: Dict[str, Path] = {}
+    for folder in folders:
+        first.setdefault(_same_dir_key(folder), folder)
+    return list(first.values())
+
+
+def library_folders(steam_root: Optional[Path]) -> List[Path]:
+    """Every Steam library of ``steam_root``: the root itself, then the ones it lists."""
+    if steam_root is None:
+        return []
+    try:
+        listed = read_library_file(Path(steam_root)) or []
+    except SteamScanError as exc:
+        logger.warning("Error reading libraryfolders.vdf, so only the main Steam library is used: %s", exc)
+        listed = []
+    return _once([Path(steam_root), *listed])
 
 
 def _lower_keys(value: Any) -> Dict[str, Any]:

@@ -3,11 +3,14 @@
 Also holds the rules VNPM follows when it edits a shortcut (shared by the
 window, the daemon and ``scripts/add_to_steam.py``):
 
-- a shortcut is VNPM's only when its ``Exe`` is exactly the executable VNPM
-  registers (or its ``appid`` is the one computed from that ``Exe``); a
-  shortcut that only has the same name is someone else's;
+- a shortcut is VNPM's only when its ``Exe`` is the executable VNPM registers.
+  One that only has the same name, or the same app id, is someone else's;
 - an update changes only the fields VNPM owns (``OWNED_FIELDS``) and keeps the
   user's launch options, play time, tags and other settings;
+- the stored ``appid`` names the shortcut's Proton prefix, art and per-game
+  settings, and Steam picks a random one for shortcuts added in its own
+  window. The stored one always counts; one is computed from ``Exe`` and name
+  only for an entry without it (``shortcut_appid``);
 - a new entry gets index ``max + 1`` so gaps in the numbering never overwrite
   another entry;
 - entries that are not dictionaries are kept as they are and never matched;
@@ -19,8 +22,10 @@ window, the daemon and ``scripts/add_to_steam.py``):
 """
 
 import os
+import struct
+import zlib
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple
 
 try:
     import vdf
@@ -33,10 +38,16 @@ from .steam_files import SteamEdit, edit_steam_file, lossy_file_error, steam_wri
 
 __all__ = [
     "OWNED_FIELDS",
+    "ShortcutRef",
     "ShortcutsVdfError",
+    "appids_in_use",
+    "calculate_shortcut_appid",
+    "computed_appid",
     "edit_shortcuts",
     "entry_appid32",
     "field",
+    "find_conflicting_entries",
+    "find_entries_by_appid",
     "find_entry_by_exe",
     "find_same_name_entries",
     "load_shortcuts_vdf",
@@ -46,8 +57,12 @@ __all__ = [
     "own_key",
     "quote_path",
     "renumber_shortcuts",
+    "shortcut_appid",
+    "shortcut_ref",
     "shortcuts_key",
     "shortcuts_write_lock",
+    "signed_appid",
+    "stored_appid",
     "write_shortcuts_vdf",
 ]
 
@@ -120,27 +135,96 @@ def entry_appid32(entry: Mapping[str, Any]) -> Optional[int]:
     return None
 
 
+def calculate_shortcut_appid(exe_path: str, app_name: str) -> Tuple[int, int]:
+    """
+    Calculates Steam's 64-bit and 32-bit AppID hashes for non-Steam shortcuts.
+    Algorithm: CRC32(quoted_exe + app_name) with high bit set.
+    """
+    formatted_exe = f'"{exe_path}"' if not (str(exe_path).startswith('"') and str(exe_path).endswith('"')) else str(exe_path)
+    combined = f"{formatted_exe}{app_name}".encode("utf-8")
+    crc = zlib.crc32(combined) | 0x80000000
+    appid_32 = crc & 0xFFFFFFFF
+    return signed_appid(appid_32), appid_32
+
+
+def signed_appid(appid_32: int) -> int:
+    """``appid_32`` as the signed number shortcuts.vdf stores."""
+    return struct.unpack("i", struct.pack("I", appid_32 & 0xFFFFFFFF))[0]
+
+
+def stored_appid(entry: Mapping[str, Any]) -> Optional[int]:
+    """The id Steam uses for this shortcut, or None when none is stored (missing or 0)."""
+    return entry_appid32(entry) or None
+
+
+def computed_appid(entry: Mapping[str, Any]) -> Optional[int]:
+    """The id made from the entry's ``Exe`` and name, or None when one of them is missing."""
+    exe, name = normalize_exe(field(entry, "Exe")), field(entry, "AppName")
+    if not exe or not isinstance(name, str):
+        return None
+    return calculate_shortcut_appid(exe, name)[1]
+
+
+def shortcut_appid(entry: Mapping[str, Any]) -> Optional[int]:
+    """The app id of a shortcut: the stored one, else the computed one."""
+    return stored_appid(entry) or computed_appid(entry)
+
+
+class ShortcutRef(NamedTuple):
+    """Which shortcut the user was shown: its executable and its stored id."""
+
+    exe: str
+    appid_32: Optional[int]
+
+
+def shortcut_ref(entry: Mapping[str, Any]) -> ShortcutRef:
+    return ShortcutRef(normalize_exe(field(entry, "Exe")), stored_appid(entry))
+
+
 def _index_sort_key(key: Any) -> Tuple[int, int, str]:
     text = str(key)
     return (0, int(text), "") if text.isdigit() else (1, 0, text)
 
 
-def find_entry_by_exe(
-    shortcuts: Mapping[str, Any],
-    exe_path: str,
-    appid_32: Optional[int] = None,
-) -> Optional[str]:
-    """Index of the entry whose ``Exe`` is exactly ``exe_path`` (or whose appid is ``appid_32``)."""
+def _entries(shortcuts: Mapping[str, Any]) -> List[Tuple[str, Mapping[str, Any]]]:
+    """``(index, entry)`` of every readable entry, in the order Steam numbers them."""
+    ordered = ((str(idx), shortcuts[idx]) for idx in sorted(shortcuts, key=_index_sort_key))
+    return [(idx, entry) for idx, entry in ordered if isinstance(entry, dict)]
+
+
+def appids_in_use(shortcuts: Mapping[str, Any]) -> Set[int]:
+    """The app id of every shortcut."""
+    return {appid for _idx, entry in _entries(shortcuts) if (appid := shortcut_appid(entry)) is not None}
+
+
+def find_entries_by_appid(shortcuts: Mapping[str, Any], appid_32: int, *, old_ids: bool = True) -> List[str]:
+    """Indexes of the entries with this app id; more than one only when they share it.
+
+    A stored id wins over a computed one, which counts for entries without a
+    stored id. ``old_ids`` adds a last try: older VNPM versions listed every
+    shortcut under its computed id, and changes they queued still name that.
+    """
+    entries = _entries(shortcuts)
+    found = [idx for idx, entry in entries if stored_appid(entry) == appid_32]
+    if not found:
+        found = [idx for idx, entry in entries if shortcut_appid(entry) == appid_32]
+    if not found and old_ids:
+        found = [idx for idx, entry in entries if computed_appid(entry) == appid_32]
+    return found
+
+
+def find_entry_by_exe(shortcuts: Mapping[str, Any], exe_path: str, app_name: str = "") -> Optional[str]:
+    """Index of the entry that starts ``exe_path``.
+
+    The same path comes before one that only leads to the same file through a
+    symlink. Among equals, the one named ``app_name`` wins, then the first.
+    """
     wanted = normalize_exe(exe_path)
-    for idx in sorted(shortcuts, key=_index_sort_key):
-        entry = shortcuts[idx]
-        if not isinstance(entry, dict):
-            continue
-        if wanted and same_exe(field(entry, "Exe"), wanted):
-            return str(idx)
-        if appid_32 is not None and entry_appid32(entry) == appid_32:
-            return str(idx)
-    return None
+    starting = [(idx, entry) for idx, entry in _entries(shortcuts) if same_exe(field(entry, "Exe"), wanted)]
+    exact = [(idx, entry) for idx, entry in starting if normalize_exe(field(entry, "Exe")) == wanted]
+    found = exact or starting
+    named = [idx for idx, entry in found if field(entry, "AppName") == app_name]
+    return named[0] if named else found[0][0] if found else None
 
 
 def find_same_name_entries(
@@ -158,6 +242,21 @@ def find_same_name_entries(
         if field(entry, "AppName") == app_name and not same_exe(field(entry, "Exe"), wanted):
             found.append(str(idx))
     return found
+
+
+def find_conflicting_entries(shortcuts: Mapping[str, Any], app_name: str, exe_path: str, appid_32: int) -> List[str]:
+    """Indexes of other shortcuts a new one for ``exe_path`` would clash with, the first one first.
+
+    First the one that has the new shortcut's id already (its executable was
+    changed in Steam), then the ones with its name. All of them start
+    something else, so the user has to agree before one is replaced.
+    """
+    same_id = [
+        idx for idx, entry in _entries(shortcuts)
+        if stored_appid(entry) == appid_32 and not same_exe(field(entry, "Exe"), exe_path)
+    ]
+    same_name = find_same_name_entries(shortcuts, app_name, exe_path)
+    return same_id + [idx for idx in same_name if idx not in same_id]
 
 
 def next_shortcut_index(shortcuts: Mapping[str, Any]) -> str:

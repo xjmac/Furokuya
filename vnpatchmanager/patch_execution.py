@@ -18,6 +18,7 @@ from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
 from .config_manager import config_snapshot
 from .exceptions import BackupError, PatchSecurityError, PatchExtractionError, ProtonExecutionError
+from .steam_paths import library_folders
 from .types import GameData, PatchData, UserNote
 from .utils import ensure_private_cache_dir
 
@@ -746,6 +747,33 @@ class PatchExecutionEngine:
         return library
 
     @staticmethod
+    def _proton_location(
+        game_data: GameData, app_id: Union[str, int], steam_root: Optional[Path]
+    ) -> tuple[Path, str]:
+        """``(library, id)`` that name the game's prefix: ``library/steamapps/compatdata/id``.
+
+        Steam keeps the prefix of a non-Steam game in its own folder, under the
+        id stored in the shortcut. The game's folder is no Steam library, and
+        the patch may name the id of the same game on Steam.
+        """
+        if not game_data.get("is_non_steam"):
+            return PatchExecutionEngine._proton_library_root(game_data.get("library_path")), str(app_id)
+        if steam_root is None:
+            raise ProtonExecutionError(PatchExecutionEngine._NO_STEAM_FOR_PROTON)
+        prefix_id = str(game_data.get("shortcut_app_id") or game_data.get("steam_app_id") or "")
+        if not prefix_id.isdigit():
+            raise ProtonExecutionError(
+                "This patch runs an installer with Proton, but it is not known which Proton prefix Steam "
+                "uses for this non-Steam game. Refresh the library, then try again."
+            )
+        return Path(steam_root), prefix_id
+
+    _NO_STEAM_FOR_PROTON = (
+        "This patch runs an installer with Proton, but the Steam folder was not found. "
+        "Start Steam once, then try again."
+    )
+
+    @staticmethod
     def _find_proton_executable(library_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
         """
         Attempts to find a Proton installation across:
@@ -764,28 +792,13 @@ class PatchExecutionEngine:
             if p.exists():
                 checked_common_dirs.add(p.resolve())
 
-        # 2. Primary Steam root & registered libraries
+        # 2. and 3. Primary Steam root & registered libraries
         steam_root = SteamScanner.get_steam_root()
         if steam_root:
-            p = steam_root / "steamapps" / "common"
-            if p.exists():
-                checked_common_dirs.add(p.resolve())
-
-            # 3. Parse libraryfolders.vdf
-            vdf_file = steam_root / "steamapps" / "libraryfolders.vdf"
-            if vdf_file.exists():
-                try:
-                    import vdf
-                    with open(vdf_file, "r") as f:
-                        data = vdf.load(f)
-                    for lib in data.get("libraryfolders", {}).values():
-                        lpath = lib.get("path")
-                        if lpath:
-                            c_dir = Path(lpath) / "steamapps" / "common"
-                            if c_dir.exists():
-                                checked_common_dirs.add(c_dir.resolve())
-                except Exception as e:
-                    logger.warning(f"Failed to parse vdf: {e}")
+            for library in library_folders(steam_root):
+                common = library / "steamapps" / "common"
+                if common.exists():
+                    checked_common_dirs.add(common.resolve())
 
             # 4. Compatibility tools (GE-Proton, custom Proton)
             for ct in [steam_root / "compatibilitytools.d", steam_root.parent / "compatibilitytools.d"]:
@@ -1945,9 +1958,8 @@ class PatchExecutionEngine:
                     PatchExecutionEngine._merge_tree(extract_tmp, dest_path, confine_root=stage_root)
 
                 elif action_type == 'run_proton_executable':
-                    library_path = PatchExecutionEngine._proton_library_root(
-                        game_data.get("library_path")
-                    )
+                    steam_root = SteamScanner.get_steam_root()
+                    library_path, prefix_id = PatchExecutionEngine._proton_location(game_data, app_id, steam_root)
                     exe_file = PatchExecutionEngine._resolve_action_source(
                         action.get('source', ''), working_source
                     )
@@ -1972,16 +1984,18 @@ class PatchExecutionEngine:
                     proton_bin = PatchExecutionEngine._find_proton_executable(library_path)
                     if not proton_bin:
                         raise ProtonExecutionError("Could not find a Proton installation in your Steam library.")
+                    if steam_root is None:
+                        raise ProtonExecutionError(PatchExecutionEngine._NO_STEAM_FOR_PROTON)
 
-                    compatdata_path = library_path / "steamapps" / "compatdata" / str(app_id)
+                    compatdata_path = library_path / "steamapps" / "compatdata" / prefix_id
 
                     log_callback(f"Running installer via {proton_bin.parent.name}...")
 
                     # Set up environment variables required by Proton
                     env = os.environ.copy()
                     env["STEAM_COMPAT_DATA_PATH"] = str(compatdata_path)
-                    env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(SteamScanner.get_steam_root())
-                    env["STEAM_COMPAT_APP_ID"] = str(app_id)
+                    env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(steam_root)
+                    env["STEAM_COMPAT_APP_ID"] = prefix_id
                     # Explicitly set WINEPREFIX for better stability
                     env["WINEPREFIX"] = str(compatdata_path / "pfx")
 

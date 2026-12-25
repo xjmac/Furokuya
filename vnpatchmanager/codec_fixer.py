@@ -1,10 +1,12 @@
 import logging
-import shutil
+import re
+import stat
 from pathlib import Path
 from typing import Optional
 
 from .install_lock import install_lock
-from .safe_write import atomic_write_text
+from .safe_write import atomic_write_bytes, atomic_write_text
+from .steam_paths import library_folders
 from .steam_scanner import SteamScanner
 
 logger = logging.getLogger(__name__)
@@ -30,43 +32,48 @@ class CodecFixer:
 
     @staticmethod
     def find_game_prefix(app_id: str) -> Optional[Path]:
-        """Locates the Steam Proton compatdata prefix for a given AppID."""
-        steam_root = SteamScanner.get_steam_root()
-        if not steam_root:
-            return None
+        """Locates the Steam Proton compatdata prefix for a given AppID.
 
-        # Check standard Steam compatdata paths across library folders
-        candidates = [
-            steam_root / "steamapps" / "compatdata" / str(app_id) / "pfx",
-            Path.home() / ".local/share/Steam/steamapps/compatdata" / str(app_id) / "pfx"
-        ]
-
-        # Also search custom steam library folders from libraryfolders.vdf
-        vdf_path = steam_root / "steamapps" / "libraryfolders.vdf"
-        if vdf_path.exists():
-            try:
-                import vdf
-                with open(vdf_path, "r", encoding="utf-8") as f:
-                    data = vdf.load(f)
-                    folders = data.get("libraryfolders", {})
-                    for folder in folders.values():
-                        if isinstance(folder, dict) and "path" in folder:
-                            candidates.append(Path(folder["path"]) / "steamapps" / "compatdata" / str(app_id) / "pfx")
-            except Exception as e:
-                logger.debug(f"Error reading libraryfolders.vdf in CodecFixer: {e}")
-
-        for pfx in candidates:
+        The one in the library that holds the game comes first: a game that
+        was moved can leave an old prefix behind in another library.
+        """
+        libraries = CodecFixer._libraries()
+        home = CodecFixer._game_library(app_id, libraries)
+        for library in ([home] if home is not None else []) + libraries:
+            pfx = library / "steamapps" / "compatdata" / str(app_id) / "pfx"
             if pfx.exists() and (pfx / "user.reg").exists():
                 return pfx
 
         return None
 
     @staticmethod
+    def _libraries() -> list[Path]:
+        steam_root = SteamScanner.get_steam_root()
+        return library_folders(steam_root) if steam_root else []
+
+    @staticmethod
+    def _game_library(app_id: str, libraries: list[Path]) -> Optional[Path]:
+        """The library Steam has the game in. None for a non-Steam game."""
+        manifest = Path("steamapps", f"appmanifest_{app_id}.acf")
+        return next((library for library in libraries if (library / manifest).is_file()), None)
+
+    @staticmethod
+    def _other_library_note(app_id: str, prefix: Path) -> str:
+        """Said with a result when the only prefix is not in the game's own library, else empty."""
+        home = CodecFixer._game_library(app_id, CodecFixer._libraries())
+        if home is None or prefix == home / "steamapps" / "compatdata" / str(app_id) / "pfx":
+            return ""
+        return (
+            f" The game has no Proton prefix in its own Steam library, so the one in {prefix.parent} was used. "
+            "If videos still do not play, start the game once through Steam and apply the fix again."
+        )
+
+    @staticmethod
     def _is_section_header(line: str, name: str) -> bool:
-        """True for ``[name]`` with an optional Wine timestamp after it."""
+        """True for ``[name]``, in any case, with an optional Wine timestamp after it."""
         text = line.strip()
         header = f"[{name}]"
-        if not text.startswith(header):
+        if not text.lower().startswith(header.lower()):
             return False
         rest = text[len(header):].strip()
         return rest == "" or rest.isdigit()
@@ -107,46 +114,48 @@ class CodecFixer:
                     return True
         return False
 
+    # ``"name"=`` or ``"*name"=``. Wine looks at the second form for a DLL that is loaded by its full path.
+    _ENTRY = re.compile(r'\s*"(\*?)([^"\\]+)"\s*=')
+
     @staticmethod
     def _merged_registry(content: str) -> str:
-        """Return user.reg text with the DLL overrides set; unchanged if already set."""
+        """Return user.reg text with the DLL overrides set; unchanged if already set.
+
+        Wine ignores case in the names of sections and DLLs, so an entry is
+        corrected however it is spelled, and a second one is never added.
+        """
         wanted = CodecFixer.DLL_OVERRIDES
         name = CodecFixer.SECTION_NAME
         lines = content.splitlines(keepends=True)
-        start = next((i for i, ln in enumerate(lines) if CodecFixer._is_section_header(ln, name)), None)
-        if start is None:
-            base = content
-            if base and not base.endswith("\n"):
-                base += "\n"
-            block = "".join(f'"{dll}"="{mode}"\n' for dll, mode in wanted.items())
-            return f"{base}\n[{name}]\n{block}"
-
-        end = len(lines)
-        for i in range(start + 1, len(lines)):
-            if lines[i].startswith("["):
-                end = i
-                break
+        inside = False
+        end = 0  # just behind the last line of the (last) section
         seen: set[str] = set()
-        body: list[str] = []
-        for line in lines[start + 1:end]:
-            stripped = line.strip()
-            matched = next((d for d in wanted if stripped.startswith(f'"{d}"=')), None)
-            if matched is None:
-                body.append(line)
+        for i, line in enumerate(lines):
+            if line.startswith("["):
+                inside = CodecFixer._is_section_header(line, name)
+            if not inside:
                 continue
-            seen.add(matched)
-            correct = f'"{matched}"="{wanted[matched]}"'
-            body.append(line if stripped == correct else correct + "\n")
-        # Keep blank separator lines after the new entries, not before them.
-        tail: list[str] = []
-        while body and not body[-1].strip():
-            tail.insert(0, body.pop())
-        if body and not body[-1].endswith("\n"):
-            body[-1] += "\n"
-        for dll, mode in wanted.items():
-            if dll not in seen:
-                body.append(f'"{dll}"="{mode}"\n')
-        return "".join(lines[:start + 1] + body + tail + lines[end:])
+            if line.strip():
+                end = i + 1
+            entry = CodecFixer._ENTRY.match(line)
+            dll = entry.group(2).lower() if entry else ""
+            if entry is None or dll not in wanted:
+                continue
+            if not entry.group(1):
+                seen.add(dll)
+            correct = f'"{entry.group(1)}{entry.group(2)}"="{wanted[dll]}"'
+            if line.strip() != correct:
+                lines[i] = correct + line[len(line.rstrip("\r\n")):]
+
+        missing = [f'"{dll}"="{mode}"\n' for dll, mode in wanted.items() if dll not in seen]
+        if not missing:
+            return "".join(lines)
+        if not end:
+            end = len(lines)
+            missing = ["\n", f"[{name}]\n", *missing]
+        if lines and not lines[end - 1].endswith("\n"):
+            lines[end - 1] += "\n"
+        return "".join(lines[:end] + missing + lines[end:])
 
     @staticmethod
     def apply_video_fixes(app_id: str) -> tuple[bool, str]:
@@ -170,19 +179,28 @@ class CodecFixer:
                         f"The game's Wine server is still running (App #{app_id}). "
                         "Close the game, wait a few seconds, then try again."
                     )
-                content = user_reg.read_text(encoding="utf-8", errors="ignore")
+                # Bytes that are no UTF-8 are kept as they are.
+                original = user_reg.read_bytes()
+                content = original.decode("utf-8", errors="surrogateescape")
                 updated = CodecFixer._merged_registry(content)
                 if updated == content:
-                    return True, f"No change needed: the video overrides are already set (App #{app_id})."
+                    return True, (
+                        f"No change needed: the video overrides are already set (App #{app_id})."
+                        + CodecFixer._other_library_note(app_id, prefix)
+                    )
 
-                # Create safety backup of user.reg if one does not already exist
+                # Create safety backup of user.reg if one does not already exist. It is never
+                # written again, so it gets its name only when it is complete.
                 bak_path = user_reg.with_suffix(".reg.vnpm_bak")
                 if not bak_path.exists():
-                    shutil.copy2(user_reg, bak_path)
+                    atomic_write_bytes(bak_path, original, mode=stat.S_IMODE(user_reg.stat().st_mode))
 
                 # Atomic replace through a unique, fsynced temp file (keeps the file's mode)
-                atomic_write_text(user_reg, updated)
-            return True, f"Successfully applied video playback and Media Foundation fixes to Proton prefix (App #{app_id})."
+                atomic_write_text(user_reg, updated, errors="surrogateescape")
+            return True, (
+                f"Successfully applied video playback and Media Foundation fixes to Proton prefix (App #{app_id})."
+                + CodecFixer._other_library_note(app_id, prefix)
+            )
 
         except Exception as e:
             logger.error(f"Failed to apply video fixes to prefix {prefix}: {e}")

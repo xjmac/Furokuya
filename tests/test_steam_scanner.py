@@ -92,7 +92,7 @@ def test_get_installed_games_corrupted_library_vdf(mock_steam_structure, caplog)
     with patch.object(SteamScanner, "get_steam_root", return_value=steam_root):
         games = SteamScanner.get_installed_games()
 
-    assert games == {}
+    assert list(games) == ["900001"]
     assert "Error reading libraryfolders.vdf" in caplog.text
 
 
@@ -114,7 +114,7 @@ def test_get_installed_games_nonexistent_library_path(mock_steam_structure):
     with patch.object(SteamScanner, "get_steam_root", return_value=steam_root):
         games = SteamScanner.get_installed_games()
 
-    assert games == {}
+    assert list(games) == ["900001"]
 
 
 def test_get_owned_games_includes_installed_and_uninstalled(mock_steam_structure):
@@ -272,3 +272,57 @@ def test_get_owned_games_store_sections_and_corrupt_files(mock_steam_structure):
         assert "900031" in owned
         assert "900032" in owned
 
+
+def test_get_owned_games_ignores_corrupt_files(mock_steam_structure):
+    """The case the test above is named for: damaged files hide only what is in them."""
+    steam_root = mock_steam_structure["steam_root"]
+    config = steam_root / "userdata" / "123456" / "config"
+    config.mkdir(parents=True)
+    (config / "localconfig.vdf").write_text('"UserLocalConfigStore" { "apps" {', encoding="utf-8")
+    (config / "shortcuts.vdf").write_bytes(b"not a shortcuts file")
+    (steam_root / "steamapps" / "appmanifest_900041.acf").write_bytes(b"\xff\xfe\x00 damaged")
+    other = steam_root / "userdata" / "654321" / "config"
+    other.mkdir(parents=True)
+    (other / "localconfig.vdf").write_text(
+        vdf.dumps({"UserLocalConfigStore": {"apps": {"900042": {}}}}), encoding="utf-8"
+    )
+    with patch.object(SteamScanner, "get_steam_root", return_value=steam_root):
+        assert sorted(SteamScanner.get_owned_games()) == ["900001", "900002", "900042"]
+
+
+def _add_manifest(library, app_id: str, folder: str, raw_name: bytes, flags: str = "4") -> None:
+    (library / "steamapps" / f"appmanifest_{app_id}.acf").write_bytes(
+        b'"AppState"\n{\n"appid" "%s"\n"name" "%s"\n"installdir" "%s"\n"StateFlags" "%s"\n}\n'
+        % (app_id.encode(), raw_name, folder.encode(), flags.encode())
+    )
+
+
+@pytest.mark.parametrize("raw, name", [("サンプル".encode(), "サンプル"), (b"Sample \xff VN", "Sample \ufffd VN")])
+def test_names_are_read_as_utf8_in_every_locale(mock_steam_structure, raw, name):
+    """Steam in Game Mode can start VNPM with an ASCII locale."""
+    import subprocess
+    import sys
+
+    root = mock_steam_structure["steam_root"]
+    _add_manifest(root, "900050", "SyntheticVNAlpha", raw)
+    code = (
+        "import sys; from pathlib import Path; from vnpatchmanager.steam_scanner import SteamScanner; "
+        "SteamScanner.get_steam_root = staticmethod(lambda: Path(sys.argv[1])); "
+        "print(ascii(SteamScanner.get_installed_games()['900050']['name']))"
+    )
+    env = {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "PATH": "/usr/bin", "HOME": str(root)}
+    repo = Path(__file__).resolve().parents[1]
+    run = subprocess.run([sys.executable, "-c", code, str(root)], cwd=repo, env=env, capture_output=True, text=True, timeout=30)
+    assert run.stdout.strip() == ascii(name), run.stderr
+
+
+def test_a_manifest_without_its_game_folder_is_not_installed(mock_steam_structure):
+    root = mock_steam_structure["steam_root"]
+    _add_manifest(root, "900050", "Deleted by hand", b"Gone VN", flags="1026")
+    _add_manifest(root, "900051", "Half swapped", b"Swapped VN", flags="odd")
+    (root / "steamapps" / "common" / ".Half swapped.vnpm-old").mkdir()
+    with patch.object(SteamScanner, "get_steam_root", return_value=root):
+        games = SteamScanner.get_installed_games()
+    seen = {app_id: (game["is_installed"], game["state_flags"]) for app_id, game in games.items()}
+    # A patch that was interrupted between its two renames still has the game to put back.
+    assert seen == {"900001": (True, 4), "900002": (True, 4), "900050": (False, 1026), "900051": (True, None)}

@@ -176,6 +176,20 @@ warnings (`warning_code`), the `backup_build_mismatch` result with its
 IPC callers pass `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
 
+`app_id` is the key `scan_games` returns for the game. For a non-Steam game that
+is the unsigned 32-bit id stored in its shortcut (`appid` in `shortcuts.vdf`),
+which is the one Steam uses. Older versions used an id computed from the path and
+the title, so do not keep these ids across an update; scan again. The computed id
+is used only when the shortcut has none. When two shortcuts have the same stored
+id, the second is listed under another free id. Only shortcuts of the Steam
+account in use are listed, or those of every account when it is not known which
+one that is.
+
+A game whose manifest is there but whose folder is gone has `is_installed: false`.
+
+`fix_codecs` changes the prefix in the Steam library that holds the game. When
+only another library has one, that one is changed and `message` says so.
+
 Each backup records the Steam build id of the game it was taken from. If
 Steam updated the game since, `restore_backup` changes nothing and its result
 has `"success": false`, `"error_code": "backup_build_mismatch"`,
@@ -300,7 +314,7 @@ Each pending change has `id`, `kind`, `queued_at`, `plugin_failed`, the
 |---|---|---|
 | `luna_option` | `app_id`, `enabled`, `is_non_steam`, `wrapper_path` | read the app's current launch options, ask `steam_launch_options_compute`, then `SteamClient.Apps.SetAppLaunchOptions(app_id, launch_options)` |
 | `clear_luna` | `wrapper_path` | for every app whose options contain `wrapper_path`: compute with `enabled: false`, then `SetAppLaunchOptions` |
-| `add_shortcut` | `game_path`, `app_name`, `replace_same_name` | `SteamClient.Apps.AddShortcut(...)` |
+| `add_shortcut` | `game_path`, `app_name`, `replace_same_name`, `replace_exe`, `replace_appid_32` | `SteamClient.Apps.AddShortcut(...)` |
 | `remove_shortcut` | `app_name`, `appid_32` and/or `exe_path` (at least one) | `SteamClient.Apps.RemoveShortcut(...)` |
 
 `luna_option` with `enabled: true` is refused when Steam is the Flatpak version
@@ -329,19 +343,30 @@ changing the file, it stays with everything after it.
 
 Shortcut rules (the same for the file writer and the plugin):
 
-- A shortcut is matched by its exact executable (`Exe`) or by the appid
-  computed from it, never by its name. `app_name` is only a label.
+- `add_shortcut` finds its shortcut by the executable (`Exe`): the same path
+  first, then a link to the same file, and among equals the one with the title.
+  `app_name` alone never decides, and neither does the id.
 - `add_shortcut` updates an existing shortcut for the same executable and keeps
-  its launch options, play time and tags. If only a *different* shortcut has the
-  same name, it is left alone and the change fails, unless
-  `replace_same_name` is true: the user was asked and agreed to replace it.
+  its id (also under a new title), launch options, play time and tags. If only a
+  *different* shortcut has the same name, or the id the new one would get, it is
+  left alone and the change fails, unless `replace_same_name` is true: the user
+  was asked and agreed to replace it. Then `replace_exe` and `replace_appid_32`
+  (its `Exe` and stored id, `null` when it had none) say which one the user was
+  shown. Only that one may be replaced; when it is not there any more, the change
+  fails. The replaced shortcut keeps its id.
   The plugin must not replace such a shortcut on its own; report `ok: false`.
-- `remove_shortcut` removes only the shortcut with that `appid_32` or
-  `exe_path`. Another shortcut with the same name stays.
+- A change queued by an older version has no `replace_exe`. It is applied without
+  replacing anything.
+- `remove_shortcut` removes only the shortcut with that `appid_32` (the stored id)
+  or `exe_path`. With both, the path decides between shortcuts that share the id.
+  When several still match, nothing is removed and the change fails. Another
+  shortcut with the same name stays.
 - The file writer changes only the active Steam account's profile (the most
   recently logged-in one); other profiles are never touched. With several
   profiles and no recorded login it writes nothing and the change fails.
-  Grid art for the shortcut is replaced in place, without a backup.
+  `add_shortcut` fills empty art slots of the shortcut from VNPM's cache and
+  keeps the others. `remove_shortcut` deletes its art in every format, except
+  art that another shortcut with the same id still uses.
 - VNPM copies `shortcuts.vdf` to `shortcuts.vdf.vnpm-<UTC time>Z.bak` (newest five
   kept) before each write. Older backups have local time and no `Z`.
 - A file that VNPM could not write back without losing something is left alone

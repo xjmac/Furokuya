@@ -16,6 +16,7 @@ import pytest
 from vnpatchmanager import steam_guard
 from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
 from vnpatchmanager.shortcuts_vdf import (
+    ShortcutRef,
     load_shortcuts_vdf,
     shortcuts_write_lock,
     write_shortcuts_vdf,
@@ -489,7 +490,10 @@ def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
         gui_app._handle_pad_action(ACTION_RIGHT)
         gui_app._handle_pad_action(ACTION_SELECT)  # Replace
         _wait_until(gui_app, lambda: register.called)
-    register.assert_called_once_with(game_path=game, app_name="Sample VN", replace_same_name=True)
+    register.assert_called_once_with(
+        game_path=game, app_name="Sample VN", replace_same_name=True,
+        replace_target=ShortcutRef("/home/user/other/start.exe", 4294967196),
+    )
 
 
 def test_add_modal_runs_through_the_mutation_guard(gui_app, tmp_path):

@@ -49,7 +49,7 @@ from vnpatchmanager.steam_launch_options import apply_luna_launch_option
 
 job, root, games = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 user = root / "userdata" / "10001"
-cover = SimpleNamespace(download_cover=lambda *a, **k: None)
+cover = SimpleNamespace(download_cover=lambda *a, **k: None, fill_grid_from_cache=lambda *a, **k: None)
 manager = NonSteamManager(root, SimpleNamespace(bundled_db={}), cover)
 print("ready", flush=True)
 sys.stdin.readline()

@@ -4,7 +4,7 @@ Modal dialog for registering non-Steam visual novels into Steam with VNDB artwor
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 import customtkinter as ctk
 
 from ...controller_manager import (
@@ -16,6 +16,7 @@ from ...controller_manager import (
     ACTION_BACK,
     ACTION_QUICK_ACTION,
 )
+from ...shortcuts_vdf import ShortcutRef
 from ...steamos_helper import SteamOSHelper
 from ..constants import (
     COLOR_SURFACE_DARK,
@@ -185,6 +186,19 @@ def show_add_non_steam_modal(app: Any):
     )
     btn_browse.grid(row=0, column=1, padx=6, pady=6)
 
+    def _on_executable_chosen(chosen):
+        if not modal.winfo_exists():
+            return
+        if not chosen:
+            lbl_matched_meta.configure(
+                text="Nothing was added: several files could start this game, and none was chosen.",
+                text_color="#f87171",
+            )
+            return
+        entry_path.delete(0, "end")
+        entry_path.insert(0, str(chosen))
+        _on_register()
+
     def _on_register():
         path_str = entry_path.get().strip()
         title_str = entry_title.get().strip()
@@ -203,6 +217,23 @@ def show_add_non_steam_modal(app: Any):
             )
             return
 
+        # The path goes into the queue too, so the answer holds when the game is added later.
+        equals = app.non_steam_manager.equal_executables(game_path)
+        if equals:
+            lbl_matched_meta.configure(
+                text="Several files could start this game. Choose the right one.", text_color="#60a5fa"
+            )
+            dialogs.pick_path(
+                app,
+                _on_executable_chosen,
+                title="Which file starts the game?",
+                mode=dialogs.PICK_FILE,
+                patterns=EXECUTABLE_PATTERNS,
+                initial=equals[0].parent,
+                host=modal,
+            )
+            return
+
         # A different shortcut with the same name is never replaced without asking.
         try:
             conflicts = app.non_steam_manager.find_same_name_shortcuts(game_path, title_str)
@@ -210,7 +241,7 @@ def show_add_non_steam_modal(app: Any):
             logger.warning("Could not check for same-name shortcuts: %s", exc)
             conflicts = []
         if not conflicts:
-            _register(game_path, title_str, replace_same_name=False)
+            _register(game_path, title_str)
             return
 
         def _replace_answer(replace: bool) -> None:
@@ -222,15 +253,18 @@ def show_add_non_steam_modal(app: Any):
                     text_color="#f87171",
                 )
                 return
-            _register(game_path, title_str, replace_same_name=True)
+            _register(game_path, title_str, replaces=shown["ref"])
 
-        targets = "\n".join(f"  • {item['Exe'] or '(no executable)'}" for item in conflicts[:3])
+        # Only the one that would be replaced; the others stay.
+        shown = conflicts[0]
+        others = "\nOther shortcuts with this name stay as they are." if len(conflicts) > 1 else ""
         dialogs.confirm(
             app,
             "Replace existing shortcut?",
-            f"Steam already has a shortcut named '{title_str}' that starts:\n{targets}\n\n"
-            f"Replace: it now starts this game; its launch options and play time are kept.\n"
-            f"Keep it: nothing is changed (you can pick another title).",
+            f"Steam already has a shortcut named '{shown['AppName']}' that starts:\n"
+            f"  • {shown['Exe'] or '(no executable)'}\n\n"
+            f"Replace: it now starts this game; its launch options, play time, art and Proton prefix are kept.\n"
+            f"Keep it: nothing is changed (you can pick another title).{others}",
             _replace_answer,
             yes_text="Replace",
             no_text="Keep it",
@@ -238,12 +272,14 @@ def show_add_non_steam_modal(app: Any):
             host=modal,
         )
 
-    def _register(game_path: Path, title_str: str, *, replace_same_name: bool) -> None:
+    def _register(game_path: Path, title_str: str, *, replaces: Optional[ShortcutRef] = None) -> None:
         change = {
             "kind": "add_shortcut",
             "game_path": str(game_path),
             "app_name": title_str,
-            "replace_same_name": replace_same_name,
+            "replace_same_name": replaces is not None,
+            "replace_exe": replaces.exe if replaces is not None else None,
+            "replace_appid_32": replaces.appid_32 if replaces is not None else None,
         }
 
         def _worker():
@@ -251,8 +287,10 @@ def show_add_non_steam_modal(app: Any):
 
             def _add() -> bool:
                 nonlocal success, msg
+                # A yes counts only for the shortcut the question named.
                 success, msg, _ = app.non_steam_manager.register_non_steam_game(
-                    game_path=game_path, app_name=title_str, replace_same_name=replace_same_name
+                    game_path=game_path, app_name=title_str,
+                    replace_same_name=replaces is not None, replace_target=replaces,
                 )
                 return success
 

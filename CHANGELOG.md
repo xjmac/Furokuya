@@ -12,6 +12,17 @@
 - Backups of Steam's files carry UTC time, a failed copy leaves no half backup, and the backup just made is never the one that is cleaned up.
 - Changes made in Game Mode are no longer lost when Steam starts again at the wrong moment, when VNPM is stopped half-way, or when their file is damaged. They go only to the Steam account that made them, are applied in order, and never undo something newer. The daemon applies them within half a minute after Steam closes, not only when it starts. If one fails, the window always says so.
 - After such changes were applied the library is read again and the message stays visible.
+- Non-Steam games keep their saves: updating or replacing a shortcut no longer gives it a new id, after which Steam started the game with an empty Proton prefix. That also holds when its title changes. Shortcuts that older versions changed keep the id they have now; the README says where the old saves are.
+- A non-Steam game is now known by the id Steam uses for it. For a game you added in Steam itself, the LunaTranslator option, the art and the video fix used to go to an id Steam does not know. Covers, art and patch files stored under the old id are taken over.
+- Shortcuts are recognised by the path of their executable. VNPM asks before it replaces a different one, replaces only the one it showed, also when the change is applied later, and removes nothing when it cannot tell which one is meant.
+- Only the non-Steam games of the Steam account in use are listed.
+- "Launch with LunaTranslator" starts non-Steam games. It passed Steam an id that starts nothing.
+- Steam libraries: a damaged list, a damaged entry or a missing drive no longer hides the games of the others, the older file format is read, and a Flatpak Steam is not mixed up with a native one. A game whose folder was deleted is shown as not installed.
+- Adding a game: a catalogue title is used only when it clearly fits the folder's name (a folder called "Killing Game" became "NG"), and the window asks which file starts the game when several could.
+- Steam art: a game that is added again gets its art back, removing one deletes its art in every format, and reinstalling VNPM keeps the art you picked for its own shortcut.
+- A patch with a Windows installer uses the right Proton prefix for a non-Steam game, and does not run when the Steam folder is not found.
+- The video fix changes the prefix the game uses and not an old one in another library, finds existing overrides in any spelling, keeps text that is not UTF-8, and never keeps a cut-off registry backup.
+- For the Decky plugin: `app_id` of a non-Steam game is the id stored in its shortcut, and `add_shortcut` has the new fields `replace_exe` and `replace_appid_32`. See `docs/IPC.md`.
 - The artwork browser no longer says "Applied" when the picture did not reach Steam because it is not known which account is in use. It says whether VNPM kept the picture for its own pages, and what to do.
 - "Stop waiting" ends the wait for Steam at once and says that Steam may still close.
 - The uninstaller stops the daemon before it cleans Steam, so the daemon cannot put anything back, and starts it again if nothing was deleted.

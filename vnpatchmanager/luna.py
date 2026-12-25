@@ -218,24 +218,30 @@ if [[ "${1:-}" == "--steam-appid" ]]; then
         usage
     fi
     appid="$2"
-    steam_uri="steam steam://rungameid/${appid}"
+    # protontricks and the prefix use the app id. Steam starts a non-Steam
+    # shortcut, whose app id always has the highest bit set, by its 64-bit game id.
+    game_id="$appid"
+    if [[ "$appid" =~ ^[0-9]{10}$ ]] && ((appid >= 0x80000000 && appid <= 0xFFFFFFFF)); then
+        printf -v game_id '%u' "$(((appid << 32) | 0x02000000))"
+    fi
+    steam_uri="steam steam://rungameid/${game_id}"
     if [[ "${LUNA_DRY_RUN:-0}" == 1 ]]; then
         print_plan "$steam_uri" "$appid"
         exit 0
     fi
     if [[ "${LUNA_OFF:-0}" == 1 ]]; then
         if command -v steam >/dev/null; then
-            exec steam "steam://rungameid/${appid}"
+            exec steam "steam://rungameid/${game_id}"
         fi
-        exec xdg-open "steam://rungameid/${appid}"
+        exec xdg-open "steam://rungameid/${game_id}"
     fi
     if command -v steam >/dev/null; then
-        steam "steam://rungameid/${appid}" &
+        steam "steam://rungameid/${game_id}" &
     else
-        xdg-open "steam://rungameid/${appid}" &
+        xdg-open "steam://rungameid/${game_id}" &
     fi
     helper_pid=$!
-    log "steam uri started (pid $helper_pid, appid $appid)"
+    log "steam uri started (pid $helper_pid, appid $appid, game id $game_id)"
     prefix="${STEAM_COMPAT_DATA_PATH:-}"
     game_pid=""
     if [[ -n "$prefix" ]] && command -v pgrep >/dev/null; then
@@ -450,12 +456,18 @@ def protontricks_available() -> bool:
     return protontricks_launch_command() is not None
 
 
+def _steam_app_id(app_id: str, game_data: Optional[Mapping[str, Any]]) -> str:
+    """The id Steam uses for the game. A shortcut that shares its id is listed under another one."""
+    return str((game_data or {}).get("shortcut_app_id") or app_id)
+
+
 def find_compatdata_path(
     app_id: str,
     game_data: Optional[Mapping[str, Any]] = None,
 ) -> Optional[Path]:
     """Return the Proton prefix directory (``compatdata/<appid>``) when it exists."""
-    if not str(app_id).isdigit():
+    app_id = _steam_app_id(app_id, game_data)
+    if not app_id.isdigit():
         return None
     candidates = []
     if game_data:
@@ -888,7 +900,7 @@ def launch_game_with_luna(
         env["STEAM_COMPAT_DATA_PATH"] = str(prefix)
     if dry_run:
         env["LUNA_DRY_RUN"] = "1"
-    command = [str(wrapper), "--steam-appid", str(app_id)]
+    command = [str(wrapper), "--steam-appid", _steam_app_id(app_id, game_data)]
     if dry_run:
         return subprocess.run(command, env=env, capture_output=True, text=True, check=False)
     if not protontricks_available():
