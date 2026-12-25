@@ -64,7 +64,7 @@ def screen_is_short(widget: Any) -> bool:
 
 
 APPLY = "Apply patch"
-# So long "Apply patch" takes no press where it came up under a finger.
+# So long "Apply patch" takes no press where it came up under a finger, or right after the press that opened the page.
 NEW_APPLY_PAUSE_MS = 600
 STORAGE_ROW = 3
 SYNOPSIS_ROW = 4
@@ -422,9 +422,15 @@ class GamePage(ctk.CTkFrame):
             self._add_storage_note(BACKUP_UNREADABLE_NOTE)
         path = self.game_data.get("path")
         if path:
-            self.storage_looked_up = self._run_off_tk(
-                lambda: describe_left_copies(path), self._show_left_copies, "left copies"
-            )
+
+            def look() -> List[str]:
+                try:
+                    return describe_left_copies(path)
+                except OSError as exc:  # no note then, also not the one of the page before
+                    logger.warning("The copies VNPM left of this game could not be measured: %s", exc)
+                    return []
+
+            self.storage_looked_up = self._run_off_tk(look, self._show_left_copies, "left copies")
 
     def _show_left_copies(self, texts: List[str]) -> None:
         """Measuring them can take long, so a finger may be on its way to a button by now."""
@@ -1083,17 +1089,19 @@ class GamePage(ctk.CTkFrame):
         A scan that ends can bring another status, a note or a question about a patch, and a finger
         may be on its way to a button then. What is new goes above the buttons that stay.
         """
-        self._fill_left_copies(old.left_copies)  # until they are measured again
+        if self.game_data.get("path"):
+            self._fill_left_copies(old.left_copies)  # until they are measured again
         if old.synopsis_open and self._btn_synopsis_more is not None:
             self._toggle_synopsis()
         if old.details_open:
             self._toggle_details()
         self.restore_focus(old.focus)
-        if old.pinned != self.pinned:
-            return  # the window has another size, and the page another layout
         now = {button._action_name: button for button in self._action_buttons}
-        if APPLY in now and (old.apply_waits or APPLY not in (old.focus[0] if self.pinned else old.places)):
+        resized = old.pinned != self.pinned  # the window has another size, and the page another layout
+        if APPLY in now and (old.apply_waits or APPLY not in (old.focus[0] if self.pinned or resized else old.places)):
             self._let_apply_wait(now[APPLY])
+        if resized:
+            return
         stay = [name for name in old.places if name in now and name != "synopsis"]
         if "synopsis" in old.places and "synopsis" in now:
             place_at(self._scroll, STORAGE_ROW, now["synopsis"], old.places["synopsis"])
@@ -1110,6 +1118,12 @@ class GamePage(ctk.CTkFrame):
             focused = self._action_buttons[self._focused_btn_idx]
             if not is_in_view(self._scroll, focused):
                 scroll_into_view(self._scroll, focused)
+
+    def opened_by_press(self) -> None:
+        """A press on a card opened this page. The second one of a double press must not start the patch."""
+        for button in self._action_buttons:
+            if button._action_name == APPLY:
+                self._let_apply_wait(button)
 
     def _let_apply_wait(self, button: Any) -> None:
         """The other actions ask first or change no game file, but this one starts at once.
@@ -1137,10 +1151,11 @@ class GamePage(ctk.CTkFrame):
         if not (0 <= index < len(self._action_buttons)):
             return
         button = self._action_buttons[index]
+        if button.cget("state") == "disabled":
+            return
         if button is getattr(self, "switch_luna_steam", None):
             # A press flips the switch and runs its command (which asks first).
-            if button.cget("state") != "disabled":
-                button.toggle()
+            button.toggle()
             return
         command = getattr(button, "_command", None)
         if command:

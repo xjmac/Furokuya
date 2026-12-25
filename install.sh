@@ -166,7 +166,8 @@ copy_source() {
 
 # --- install_7zip ---
 seven_zip_works() {
-    "$1" i >/dev/null 2>&1
+    # Bash runs an empty file without an error.
+    [ -s "$1" ] && "$1" i >/dev/null 2>&1
 }
 
 install_7zip() {

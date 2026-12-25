@@ -340,6 +340,12 @@ class GamesTabMixin(MixinHost):
         status_info = self._get_game_status_info(app_id, game_data)
         return self._open_game_page(app_id, game_data, status_info)
 
+    def press_card(self, app_id: str, game_data: LibraryGame) -> None:
+        """A tap on a library card, or a press on the focused one."""
+        page = self.open_game_detail(app_id, game_data)
+        if page is not None:
+            page.opened_by_press()
+
     def _on_search_changed(self, *args):
         """Debounces search input."""
         if self._search_debounce_job:
@@ -668,7 +674,7 @@ class GamesTabMixin(MixinHost):
                         game_data,
                         status_info,
                         self.cover_manager,
-                        on_select=self.open_game_detail,
+                        on_select=self.press_card,
                         row_idx=idx // col_count,
                         col_idx=idx % col_count,
                     ),

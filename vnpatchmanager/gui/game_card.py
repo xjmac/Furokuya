@@ -161,11 +161,11 @@ class GameCardMixin(MixinHost):
             ctk.CTkLabel(card, text="", width=8).grid(row=0, column=4, padx=(0, 8))
 
         def _open(event=None, aid=app_id, data=game_data):
-            self.open_game_detail(aid, data)
+            self.press_card(aid, data)
 
         bind_tap_recursive(
             card,
-            lambda aid=app_id, data=game_data: self.open_game_detail(aid, data),
+            lambda aid=app_id, data=game_data: self.press_card(aid, data),
             getattr(self.scrollable_games, "_parent_canvas", None),
         )
         return {

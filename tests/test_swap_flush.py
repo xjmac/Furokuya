@@ -167,13 +167,8 @@ def test_a_save_written_during_the_flush_is_kept(tmp_path, monkeypatch, action, 
         saved.append(snapshot(game))
 
     flushing(monkeypatch, save_the_game)
-    if action == "steam restore":
-        logs = []
-        assert _act(action, tmp_path, game, logs) is False
-        assert any("modified during staging" in line for line in logs)
-    else:
-        with pytest.raises((BackupError, PatchExtractionError), match="changed while the restore|modified during staging"):
-            _act(action, tmp_path, game, [])
+    with pytest.raises((BackupError, PatchExtractionError), match="The game folder changed while .*for example by a new save"):
+        _act(action, tmp_path, game, [])
     assert slot.read_bytes() == b"NEW PROGRESS"
     assert [snapshot(game)] == saved
     assert leftovers(tmp_path) == []

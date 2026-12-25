@@ -122,7 +122,8 @@
 - The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page and sends only the VNDB id. `developer` and `released` in the daemon's `scan_games` come from there, too.
 - The buttons of the game page stay where they are when the synopsis from VNDB or the note about files and copies VNPM left on the drive arrives. They used to move down under the finger, so a tap could hit "Apply patch" by mistake.
 - The open game page no longer jumps to the top when a scan ends. Buttons stay where they are, new ones appear above them, and an opened synopsis or "Details" stays open.
-- When a scan makes "Apply patch" appear on the open game page, it takes no press for the first 0.6 seconds. A tap meant for the button that was there would have started the patch.
+- When a scan makes "Apply patch" appear on the open game page, it takes no press for the first 0.6 seconds. A tap meant for the button that was there would have started the patch. The same holds right after a press on a card opened the page, so pressing twice no longer starts the patch.
+- When a new save stops a patch or a Restore via Steam, the message says that nothing was changed and what to do. The daemon's `restore_via_steam` gives it as `error`; it gave none.
 - The buttons of the question before Restore via Steam stay in place when the free space it needs is known.
 - "Open on VNDB" and "Get the patch" appear only when there is an address. On a desktop without a browser the link is shown instead of nothing.
 - Dialogs, the Add window and the artwork browser fit small windows: long texts scroll, with the wheel, a finger or the pad, and the buttons stay in sight.
@@ -177,6 +178,7 @@
 - The installer makes the new version complete beside the installed one and then swaps it in. A failed download, a full disk or an interruption leaves the old version, or is finished at the next start. It used to overwrite the files of the running version first.
 - The installer waits for an open VNPM window and stops the daemon after its running job, then starts it again. It does not download 7-Zip again when it is up to date, and lists what failed at the end with exit status 1.
 - The installer removes VNPM's own `7z` when that does not run, cannot be downloaded again and the system has a working one. It said that VNPM uses the working one, and VNPM went on with the broken one.
+- The installer downloads 7-Zip again when an interruption left an empty `7z`. It took that for a working one.
 - `curl … | bash` always installs from GitHub. Started in a folder that held a `vnpatchmanager` folder, it installed that one. Install folders with spaces, `%`, `$` or quotes in their path work.
 - An installed copy knows its version and commit (`0.2.0+g1234567`).
 - Several VNPMs that start at once with a damaged Python environment no longer break each other's repair. A daemon that cannot repair it offline tries again after 10 seconds, and later only every 10 minutes.

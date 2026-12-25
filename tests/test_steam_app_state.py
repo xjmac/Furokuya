@@ -144,6 +144,13 @@ def test_an_update_that_starts_during_the_flush_stops_the_change(tmp_path, monke
     _refused(action, tmp_path, game, SteamBusyError)
 
 
+def test_an_update_that_becomes_due_during_the_flush_is_mentioned(tmp_path, monkeypatch, steam, game):
+    flushing(monkeypatch, lambda: write_app_manifest(game, flags="6"))
+    logs = []
+    assert _act("patch", tmp_path, game, logs) is True
+    assert any("Steam has an update waiting for Sample VN" in line for line in logs)
+
+
 def test_a_linked_game_is_looked_up_where_steam_has_it(tmp_path, steam, game):
     real = tmp_path / "Other drive" / "SampleVN"
     real.parent.mkdir()

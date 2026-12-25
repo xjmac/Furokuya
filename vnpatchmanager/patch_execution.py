@@ -1702,12 +1702,8 @@ class PatchExecutionEngine:
                 BackupManager.require_game_closed(install_dir)
                 PatchExecutionEngine._require_steam_done(game_data, app_id, repairing=True)
 
-            try:
-                last_checks()
-                after += BackupManager.commit_directory_swap(stage, install_dir, last_checks) or []
-            except PatchExtractionError:
-                emit("Live install was modified during staging; aborting Steam restore.")
-                return False
+            last_checks()
+            after += BackupManager.commit_directory_swap(stage, install_dir, last_checks) or []
             swapped = True
         finally:
             if stage is not None and not swapped:
@@ -1786,7 +1782,10 @@ class PatchExecutionEngine:
     def _require_live_unchanged(install_dir: Path, baseline: Dict[str, tuple]) -> None:
         current = PatchExecutionEngine._fingerprint_install(install_dir)
         if current != baseline:
-            raise PatchExtractionError("Live install was modified during staging; aborting commit.")
+            raise PatchExtractionError(
+                "The game folder changed while VNPM was preparing its new copy, for example by a new save. "
+                "Nothing was changed by VNPM. Close the game and try again."
+            )
 
     @staticmethod
     def _stage_entry_differs(live_path: Path, stage_path: Path, base: tuple) -> bool:
@@ -2840,12 +2839,15 @@ class PatchExecutionEngine:
             with open(tracking_file, 'w') as f:
                 json.dump(metadata, f)
 
-            def last_checks() -> bool:
+            update_is_due = False
+
+            def last_checks() -> None:
+                nonlocal update_is_due
                 PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
                 BackupManager.require_game_closed(install_dir)
-                return PatchExecutionEngine._require_steam_done(game_data, app_id, ignore_update)
+                update_is_due = PatchExecutionEngine._require_steam_done(game_data, app_id, ignore_update)
 
-            update_is_due = last_checks()
+            last_checks()
             after += BackupManager.commit_directory_swap(stage_root, install_dir, last_checks) or []
             swapped = True
             held.release()

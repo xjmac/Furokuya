@@ -232,6 +232,6 @@ def test_a_save_written_right_before_the_swap_stops_the_apply(tmp_path, monkeypa
 
     monkeypatch.setattr(BackupManager, "replace_stage_backup", staticmethod(replace))
     monkeypatch.setattr(PatchExecutionEngine, "_require_live_unchanged", staticmethod(check_then_save))
-    with pytest.raises(PatchExtractionError, match="modified during staging"):
+    with pytest.raises(PatchExtractionError, match="The game folder changed while VNPM was preparing its new copy.*Nothing was changed by VNPM"):
         _apply(tmp_path, game)
     assert (game / "savedata" / "slot.dat").read_bytes() == b"progress"

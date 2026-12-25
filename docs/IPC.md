@@ -538,9 +538,9 @@ already held patched files when it was made. Do not say that the original game
 was restored; offer Restore via Steam for a Steam game.
 
 `restore_via_steam` results carry `validate_started` (bool): Steam validation
-was started. When Steam could not be opened it is false, the patch files are
-already gone, and the last line in `logs` tells the user to verify the files in
-Steam. When it was started but some patch files could not be removed,
+was started. With an `error` it is false and nothing was changed. When Steam
+could not be opened it is false without an `error`, the patch files are already
+gone, and the last line in `logs` tells the user to verify the files in Steam. When it was started but some patch files could not be removed,
 the result is `"success": false` with `"warning": true`,
 `"warning_code": "steam_restore_leftovers"` and a `warning_message`; the logs
 name the leftover files. Show that as a warning (Steam is repairing the game),

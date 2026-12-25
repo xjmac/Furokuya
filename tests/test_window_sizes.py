@@ -4,6 +4,7 @@ import customtkinter as ctk
 import pytest
 
 from tests._window import APP_ID, body, open_window, pump
+from vnpatchmanager import VNPatchManagerApp
 from vnpatchmanager.controller_manager import (
     ACTION_DOWN,
     ACTION_RIGHT,
@@ -23,7 +24,10 @@ LONG = "\n".join(f"{number}. A line about one file that was kept aside for you."
 
 
 @pytest.fixture
-def app(temp_config_dir):
+def app(temp_config_dir, monkeypatch):
+    # Only a screen as small as the Deck's lets the window get this small. The tests may run on a larger one.
+    monkeypatch.setattr(VNPatchManagerApp, "winfo_screenwidth", lambda _self: 1280)
+    monkeypatch.setattr(VNPatchManagerApp, "winfo_screenheight", lambda _self: 800)
     with open_window() as window:
         yield window
 

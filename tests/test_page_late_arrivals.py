@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 import customtkinter as ctk
 import pytest
 
-from tests._window import APP_ID, make_game, only_dialog, open_window, pump
-from vnpatchmanager.controller_manager import ACTION_DOWN
+from tests._window import APP_ID, make_game, only_dialog, open_window, pump, show_library
+from vnpatchmanager.controller_manager import ACTION_DOWN, ACTION_SELECT
 from vnpatchmanager.gui.app_window import SteamOSHelper
 from vnpatchmanager.gui.scroll_focus import is_in_view, scroll_into_view
 from vnpatchmanager.gui.theme import MIN_TOUCH_TARGET
@@ -198,6 +198,25 @@ def test_a_note_that_no_longer_holds_goes_without_moving_a_button(app, tmp_path,
     assert shown_texts(page._storage_notes) == [] and not page._storage_notes.winfo_ismapped()
 
 
+@pytest.mark.parametrize("app", ["deck-desktop"], indirect=True)
+@pytest.mark.parametrize("gone", ["the game", "the drive"])
+def test_a_note_goes_when_the_copies_can_no_longer_be_looked_up(app, tmp_path, late, monkeypatch, gone):
+    late.measured.set()
+    page = open_page(app, tmp_path, word="Ready")
+    pump(app, page.storage_looked_up.is_set)
+    settle(app)
+    assert NOTE in shown_texts(page._storage_notes)
+    if gone == "the game":
+        app._selected_game = {**app._selected_game, "path": "", "is_installed": False}
+    else:
+        monkeypatch.setattr(game_detail_view, "describe_left_copies", MagicMock(side_effect=OSError("read error")))
+    page = build_again(app, late)
+    if gone == "the drive":
+        pump(app, page.storage_looked_up.is_set)
+        settle(app)
+    assert shown_texts(page._storage_notes) == []
+
+
 @pytest.mark.parametrize("scrolled", [False, True], ids=["top", "scrolled"])
 def test_what_a_scan_brings_goes_above_the_buttons_that_stay(app, tmp_path, late, scrolled):
     page = open_page(app, tmp_path, scrolled, word="Missing")
@@ -307,6 +326,30 @@ def test_a_press_meant_for_another_button_does_not_apply_the_patch(app, tmp_path
 
 
 @BOTH_PLACES
+def test_a_press_on_the_pad_does_not_start_a_new_apply_either(app, tmp_path, late, monkeypatch):
+    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+    app.run_patch = MagicMock()
+    open_page(app, tmp_path, word="Patched")
+    page = build_again(app, late, {"status_word": "Ready", "has_local_patch": True, "is_patched": False})
+    page._focused_btn_idx = page._action_buttons.index(apply_button(page))
+    app._handle_controller_action(ACTION_SELECT)
+    app.run_patch.assert_not_called()
+
+
+@pytest.mark.parametrize("app", ["large"], indirect=True)
+def test_another_layout_does_not_end_the_wait(app, tmp_path, late, monkeypatch):
+    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+    app.run_patch = MagicMock()
+    open_page(app, tmp_path, word="Missing")
+    assert not build_again(app, late, READY).pinned
+    monkeypatch.setattr(app, "_use_full_page", lambda: True)
+    page = build_again(app, late)
+    assert page.pinned
+    tap(apply_button(page))
+    app.run_patch.assert_not_called()
+
+
+@BOTH_PLACES
 def test_the_new_apply_works_a_moment_later(app, tmp_path, late, monkeypatch):
     monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 1)
     app.run_patch = MagicMock()
@@ -339,6 +382,33 @@ def test_a_page_closed_during_the_wait_is_left_alone(app, tmp_path, late, monkey
     app._close_game_page()
     pump(app, lambda: not page._apply_waits)
     assert failed == []
+
+
+# ------------------------------------------------------------ two quick presses on a card
+
+
+@BOTH_PLACES
+@pytest.mark.parametrize("view", ["Grid View", "List View"])
+@pytest.mark.parametrize("by", ["pad", "finger"])
+def test_a_double_press_on_a_card_only_opens_the_page(app, tmp_path, late, monkeypatch, view, by):
+    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+    app.run_patch = MagicMock()
+    app.view_var.set(view)
+    show_library(app, {APP_ID: make_game(tmp_path)})
+    app._focused_zone = "LIBRARY"
+    settle(app)
+    if by == "pad":
+        app._handle_controller_action(ACTION_SELECT)
+    else:
+        tap(app._card_entries[0]["card"])
+    page = app._game_page
+    assert page is not None
+    page._focused_btn_idx = page._action_buttons.index(apply_button(page))
+    if by == "pad":
+        app._handle_controller_action(ACTION_SELECT)
+    else:
+        tap(apply_button(page))
+    app.run_patch.assert_not_called()
 
 
 # ------------------------------------------------------------ the question before a restore via Steam

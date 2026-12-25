@@ -313,6 +313,20 @@ def test_a_broken_7zip_stays_when_there_is_no_other(computer):
     assert computer.installed() == before
 
 
+def test_an_empty_7zip_does_not_count_as_a_working_one(computer):
+    """A power cut can leave one."""
+    source = computer.source()
+    computer.install(source)
+    own = computer.install_dir / "bin" / "7z"
+    own.write_bytes(b"")
+    computer.offline.touch()
+    write_script(computer.tools / "7z", "#!/bin/sh\nexit 1\n")
+    assert computer.install(source).returncode == 1
+    computer.offline.unlink()
+    assert computer.install(source).returncode == 0
+    assert "7-Zip from the test" in computer.run([str(own), "i"]).stdout
+
+
 @pytest.mark.parametrize("broken", ["7z", "version file only"])
 def test_a_7zip_that_does_not_run_is_fetched_again(computer, broken):
     source = computer.source()

@@ -1787,7 +1787,7 @@ def test_apply_patch_aborts_when_live_install_changes_during_staging(temp_config
         }],
     }
     with patch.object(BackupManager, "_place_file", side_effect=tamper):
-        with pytest.raises(PatchExtractionError, match="Live install was modified during staging"):
+        with pytest.raises(PatchExtractionError, match="The game folder changed while VNPM was preparing its new copy.*Nothing was changed by VNPM"):
             PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
 
     assert (game_dir / "keep.txt").read_text() == "tampered"
@@ -2281,6 +2281,8 @@ def test_restore_via_steam_keeps_the_game_directory(tmp_path):
 
 
 def test_restore_via_steam_aborts_when_the_live_tree_changes(tmp_path):
+    from vnpatchmanager.exceptions import PatchExtractionError
+
     game_dir = tmp_path / "SyntheticVN"
     game_dir.mkdir()
     (game_dir / "patch.rpa").write_bytes(b"patch")
@@ -2297,7 +2299,8 @@ def test_restore_via_steam_aborts_when_the_live_tree_changes(tmp_path):
 
     with patch.object(PatchExecutionEngine, "_fingerprint_install", side_effect=changing), \
          patch("subprocess.Popen") as popen:
-        assert PatchExecutionEngine.restore_via_steam(game_data, None, lambda m: None) is False
+        with pytest.raises(PatchExtractionError, match="Nothing was changed by VNPM"):
+            PatchExecutionEngine.restore_via_steam(game_data, None, lambda m: None)
         popen.assert_not_called()
 
     assert (game_dir / "patch.rpa").read_bytes() == b"patch"

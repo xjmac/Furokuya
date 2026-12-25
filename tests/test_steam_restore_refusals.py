@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests._games import APP_ID, apply, game_record, leftovers, make_game, make_patch, snapshot
+from tests._games import APP_ID, apply, flushing, game_record, leftovers, make_game, make_patch, snapshot
 from tests._window import body, open_window, pump
 from vnpatchmanager import install_folder
 from vnpatchmanager.config_manager import ConfigManager
@@ -46,6 +46,17 @@ def test_the_service_answers_with_its_own_code(own_game):
     assert result["success"] is False and result["error_code"] == NOT_A_STEAM_GAME_ERROR_CODE
     assert result["validate_started"] is False and "actions" not in result
     assert snapshot(game) == before
+
+
+def test_the_service_says_that_a_new_save_stopped_it(tmp_path, monkeypatch):
+    game = make_game(tmp_path)
+    patch_data = make_patch(tmp_path, {"game.exe": b"PATCH"})
+    assert apply(tmp_path, game, patch_data) is True
+    flushing(monkeypatch, lambda: (game / "new.sav").write_bytes(b"PROGRESS"))
+    result = VNPMService().restore_via_steam(APP_ID, game_data=game_record(game), patch_data=patch_data)
+    assert result["success"] is False and result["validate_started"] is False
+    assert "for example by a new save. Nothing was changed by VNPM. Close the game and try again." in result["error"]
+    assert (game / "new.sav").read_bytes() == b"PROGRESS" and (game / "game.exe").read_bytes() == b"PATCH"
 
 
 def test_a_game_in_a_shared_folder_stays_untouched(own_game, vnpm_isolation):

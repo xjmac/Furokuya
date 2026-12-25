@@ -405,7 +405,7 @@ def test_an_install_below_a_backup_folder_is_checked_for_changes(tmp_path, monke
         (game / "savedata" / "slot.dat").write_bytes(b"progress")
 
     monkeypatch.setattr(BackupManager, "replace_stage_backup", staticmethod(save_meanwhile))
-    with pytest.raises(PatchExtractionError, match="modified during staging"):
+    with pytest.raises(PatchExtractionError, match="The game folder changed while VNPM was preparing its new copy.*Nothing was changed by VNPM"):
         apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCHED"}))
     assert (game / "savedata" / "slot.dat").read_bytes() == b"progress"
     assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"
