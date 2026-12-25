@@ -30,6 +30,19 @@
 - Saves are safe from patches: a patch that ships save files never overwrites yours, and more save names are recognised (`Save Data`, `savegame`, `sav`, `UserData`, `*.sav`, LiveMaker, RPG Maker, NScripter). Art in folders such as `gui/save/` is no longer mistaken for saves.
 - A restore keeps your version of original files you changed, linked save folders, and saves written while it runs. Files it moves are named in a dialog and in the daemon's `notes`.
 - VNPM refuses to patch or restore while the game is running (`game_running` for daemon clients).
+- RAR5 patches install again. Every file in them was mistaken for a link and refused.
+- Patches replace the right files when their names differ from the game's only in case, instead of putting a second file next to the original that the game may never read. `\` in `patch.json` works as a folder separator.
+- A patch that installs nothing is no longer reported as applied: an empty folder, an empty archive, a patch without steps, or an archive from which `7z` left out a file. When a Windows installer changes no file, VNPM says so.
+- Files from one archive of a patch no longer end up in the step of the next one.
+- An archive or installer with a password gives a clear message at once, where `7z` used to wait for an answer nobody could give.
+- A link in a patch folder that leads out of it is refused. It could copy private files into the game.
+- Windows installers get the game folder without quotes around it (`{game_dir_win}` in `patch.json`). The quotes became part of the path, so the installer could not write to the game.
+- Windows installers: VNPM uses the Proton build Steam uses for the game, waits for a second program that does the real work, sets up a game that was never started, and does not run while other programs use the game's prefix. It never stops a program the installer did not start.
+- A second patch on top of the first: VNPM names the files of the first one that stay.
+- An SMB share that stops answering ends the job after 60 seconds, and the game stays as it was. The job used to hang.
+- Working copies that hold read-only folders are deleted afterwards. They used to fill the cache.
+- Ctrl-C or a closed terminal no longer ends `7z` or `innoextract` in the middle of a job. The daemon finishes the job on SIGHUP as it does on SIGTERM.
+- When a patch fails, the message names the file as it is in the patch folder and gives the reason `7z`, `innoextract` or Proton gave, instead of only an exit code or a temporary folder.
 - Non-Steam games: the window asks once whether the folder holds only that game. Shared folders such as `Downloads` are refused. The daemon reports `game_folder_unconfirmed` or `game_folder_refused`.
 - Backups now include the game's own links and empty folders, and files with unusual names can be restored. A folder that cannot be read, an empty game folder or a damaged backup list stops the action instead of losing files. Older backups still restore.
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.

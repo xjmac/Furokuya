@@ -6,9 +6,10 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Iterator, Optional, cast
+from typing import Any, Callable, Dict, Iterator, Optional, cast
 
 from .config_manager import config_snapshot
+from .exceptions import NetworkError
 from .types import PatchData
 from .utils import extract_part_numbers, find_database_file as _find_db
 
@@ -17,6 +18,10 @@ logger = logging.getLogger(__name__)
 # A scan waits only this long (seconds) to reach the NAS, instead of
 # smbprotocol's own default of about a minute.
 SMB_CONNECT_TIMEOUT = 4
+# A copy or other call for a patch may go this long (seconds) without any
+# progress. A NAS that wakes its disks up needs a while; one that fell asleep or
+# left the network never answers, and smbprotocol would wait for ever.
+SMB_STALL_TIMEOUT = 60.0
 # After a failed connect the next scans skip the NAS for this long.
 SMB_OFFLINE_RETRY_SECONDS = 120.0
 
@@ -532,6 +537,69 @@ def mark_smb_session_failed(server) -> None:
         _smb_failed.add(str(server))
 
 
+def _cut_smb_connections(server=None) -> None:
+    """Close the sockets to ``server`` (all when None). Calls that wait for an answer fail then.
+
+    The usual reset first says goodbye to the server, and would wait for ever for
+    the answer of one that fell asleep.
+    """
+    try:
+        from smbclient import _pool
+        pool = _pool._SMB_CONNECTIONS
+    except (ImportError, AttributeError) as exc:  # another version of smbclient
+        logger.warning("Could not cut the SMB connection: %s", exc)
+        return
+
+    def cut(connection) -> None:
+        try:
+            connection.disconnect(close=False)
+        except Exception as exc:
+            logger.warning("Could not cut the SMB connection: %s", exc)
+
+    for key, connection in list(pool.items()):
+        if server is None or key.rpartition(":")[0] == str(server).lower():
+            pool.pop(key, None)
+            thread = threading.Thread(target=cut, args=(connection,), name="VNPMSmbCut", daemon=True)
+            thread.start()
+            thread.join(5)
+
+
+def call_smb(server, func: Callable[..., Any], *args, progress: Callable[[], object] = lambda: None, **kwargs) -> Any:
+    """``func(...)``, given up after ``SMB_STALL_TIMEOUT`` seconds without a change of ``progress()``.
+
+    smbclient has no time limit once it is connected, so the call runs in a
+    thread of its own. When it is given up, the connection is cut, and the next
+    session starts on a fresh one.
+    """
+    done = threading.Event()
+    outcome: Dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            outcome["value"] = func(*args, **kwargs)
+        except BaseException as exc:
+            outcome["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="VNPMSmbCall", daemon=True).start()
+    seen, since = progress(), time.monotonic()
+    while not done.wait(min(0.5, SMB_STALL_TIMEOUT / 10)):
+        now = progress()
+        if now != seen:
+            seen, since = now, time.monotonic()
+        elif time.monotonic() - since > SMB_STALL_TIMEOUT:
+            mark_smb_session_failed(server)
+            _cut_smb_connections(server)
+            raise NetworkError(
+                f"The SMB share did not answer for {SMB_STALL_TIMEOUT:g} seconds. "
+                "Check that the server is awake and reachable, then try again."
+            )
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
+
+
 def _reset_smb_connections(reason: str) -> bool:
     """Close smbclient's pooled connections. False while another call still uses them."""
     global _smb_in_use
@@ -547,6 +615,7 @@ def _reset_smb_connections(reason: str) -> bool:
         if reset is None:
             return False
         logger.info("Resetting SMB connections (%s)", reason)
+        _cut_smb_connections()  # they may be dead, and then the reset would never end
         try:
             reset(fail_on_error=False)
         except TypeError:
@@ -582,9 +651,11 @@ def register_smb_session(config, connect_timeout: Optional[float] = None) -> Non
     if reason and _reset_smb_connections(reason):
         with _smb_state_lock:
             _smb_failed.discard(server)
-    extra = {} if connect_timeout is None else {"connection_timeout": connect_timeout}
+    extra: Dict[str, Any] = {} if connect_timeout is None else {"connection_timeout": connect_timeout}
     try:
-        smbclient.register_session(
+        call_smb(
+            server,
+            smbclient.register_session,
             config.get("smb_server"),
             username=config.get("smb_username"),
             password=config.get("smb_password"),

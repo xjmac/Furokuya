@@ -10,15 +10,20 @@ import stat
 import tempfile
 import time
 import subprocess
+from collections import Counter
 from pathlib import Path
 import logging
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple, Union
 
+from . import proton_builds, tool_output, wine_processes
 from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
 from .config_manager import config_snapshot
-from .exceptions import BackupError, PatchSecurityError, PatchExtractionError, ProtonExecutionError
-from .steam_paths import library_folders
+from .exceptions import (
+    BackupError, NetworkError, PatchCopyError, PatchExtractionError, PatchSecurityError, ProtonExecutionError,
+    VNPatchError,
+)
+from .installed_names import InstalledNames
 from .types import GameData, PatchData, UserNote
 from .utils import ensure_private_cache_dir
 
@@ -45,7 +50,12 @@ class _SteamPurge(NamedTuple):
 
 
 class _LocalPatchSource:
-    """A patch folder on this machine (or a local mount), read for staging."""
+    """A patch folder on this machine (or a local mount), read for staging.
+
+    A link inside the folder is followed when it leads to something else in the
+    folder. One that leads out of it is refused: it could copy private files
+    into the game.
+    """
 
     def __init__(self, root: str) -> None:
         self.root = Path(root)
@@ -54,6 +64,47 @@ class _LocalPatchSource:
         # Links that lead out of the patch folder are refused here too, before
         # anything is copied.
         PatchExecutionEngine._resolve_action_source(rel, self.root)
+
+    def check_tree(self, rel: str) -> None:
+        """Look at every link in the folder ``rel``, before anything is copied."""
+        for _entry, _path, _is_dir in self._tree(rel):
+            pass
+
+    def _real(self, entry: str) -> Path:
+        """Where ``entry`` really is. Raises when that is outside the patch folder."""
+        try:
+            real = (self.root / entry).resolve()
+        except (OSError, RuntimeError):  # links that go in a circle, before Python 3.13
+            real = None
+        if real is None or not real.is_relative_to(self.root.resolve()):
+            raise PatchSecurityError(f"The patch holds a link that leads outside the patch folder: {entry}")
+        return real
+
+    def _tree(self, rel: str) -> Iterator[Tuple[str, Path, bool]]:
+        """Everything below the folder ``rel``: its path in the patch folder, its real path, and if it is a folder."""
+        waiting: List[Tuple[str, Tuple[Path, ...]]] = [(rel, ())]
+        while waiting:
+            folder, above = waiting.pop()
+            real_folder = self._real(folder)
+            if real_folder in above:
+                raise PatchSecurityError(f"The patch holds a link that leads back to its own folder: {folder}")
+            try:
+                names = sorted(os.listdir(real_folder))
+            except OSError as exc:
+                raise PatchExtractionError(
+                    f"Cannot read the folder {folder or '.'} of the patch: {exc.strerror}"
+                ) from exc
+            for name in names:
+                entry = posixpath.join(folder, name)
+                path = real_folder / name
+                if path.is_symlink():
+                    path = self._real(entry)
+                    if not path.exists():
+                        raise PatchExtractionError(f"The patch holds a link to something that is not there: {entry}")
+                is_dir = path.is_dir()
+                yield entry, path, is_dir
+                if is_dir:
+                    waiting.append((entry, (*above, real_folder)))
 
     def kind(self, rel: str) -> Optional[str]:
         path = self.root / rel if rel else self.root
@@ -71,20 +122,64 @@ class _LocalPatchSource:
             return []
 
     def copy_file(self, rel: str, dest: Path) -> None:
-        shutil.copy2(self.root / rel, dest)
+        shutil.copy2(self._real(rel), dest)
 
     def copy_tree(self, rel: str, dest: Path) -> None:
-        shutil.copytree(self.root / rel if rel else self.root, dest, dirs_exist_ok=True)
+        dest.mkdir(parents=True, exist_ok=True)
+        for entry, path, is_dir in self._tree(rel):
+            target = dest / (posixpath.relpath(entry, rel) if rel else entry)
+            if is_dir:
+                target.mkdir(exist_ok=True)
+            else:
+                shutil.copy2(path, target)
+
+
+class _SmbStalled(Exception):
+    """Ends a copy that was given up while it still ran."""
 
 
 class _SmbPatchSource:
-    """A patch folder on an SMB share (UNC path), read through smbclient."""
+    """A patch folder on an SMB share (UNC path), read through smbclient.
+
+    A copy is given up when no more data arrives (``call_smb``). How long it takes
+    in all does not matter.
+    """
 
     def __init__(self, root: str) -> None:
         import smbclient
 
         self.root = root
         self._client = smbclient
+        self._server = root.replace("/", "\\").strip("\\").split("\\")[0]
+        self._gave_up = False
+        self._files = 0
+        self._copying: Optional[str] = None
+
+    def _progress(self) -> Tuple[int, int]:
+        """Changes as long as data arrives: files begun, and the size of the one being copied."""
+        try:
+            return self._files, os.lstat(self._copying).st_size if self._copying else 0
+        except OSError:
+            return self._files, 0
+
+    def _call(self, func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        from .patch_repository import call_smb
+
+        try:
+            return call_smb(self._server, func, *args, progress=self._progress, **kwargs)
+        except NetworkError:
+            self._gave_up = True
+            raise
+
+    def _copy_one(self, src: str, dst: str, **kwargs: Any) -> Any:
+        """Copy function for ``copytree`` that keeps track of the progress."""
+        import smbclient.shutil
+
+        if self._gave_up:
+            raise _SmbStalled()
+        self._copying = str(dst)
+        self._files += 1
+        return smbclient.shutil.copy2(src, dst, **kwargs)
 
     def _unc(self, rel: str) -> str:
         if not rel:
@@ -93,11 +188,15 @@ class _SmbPatchSource:
 
     def check(self, rel: str) -> None:
         # Paths are already checked lexically; SMB links cannot be resolved here.
+        # The server follows them, so they never lead to a file on this machine.
+        return None
+
+    def check_tree(self, rel: str) -> None:
         return None
 
     def kind(self, rel: str) -> Optional[str]:
         try:
-            st = self._client.stat(self._unc(rel))
+            st = self._call(self._client.stat, self._unc(rel))
         except OSError as exc:
             if isinstance(exc, (FileNotFoundError, NotADirectoryError)) or getattr(
                 exc, "errno", None
@@ -107,25 +206,27 @@ class _SmbPatchSource:
         return "dir" if stat.S_ISDIR(st.st_mode) else "file"
 
     def listdir(self, rel: str) -> List[str]:
-        return sorted(self._client.listdir(self._unc(rel)))
+        return sorted(self._call(self._client.listdir, self._unc(rel)))
 
     def copy_file(self, rel: str, dest: Path) -> None:
         import smbclient.shutil
 
-        smbclient.shutil.copyfile(self._unc(rel), str(dest))
+        self._copying = str(dest)
+        self._files += 1
+        self._call(smbclient.shutil.copyfile, self._unc(rel), str(dest))
 
     def copy_tree(self, rel: str, dest: Path) -> None:
         import smbclient.shutil
 
         if rel:
-            smbclient.shutil.copytree(self._unc(rel), str(dest))
+            self._call(smbclient.shutil.copytree, self._unc(rel), str(dest), copy_function=self._copy_one)
             return
         # The working folder already exists; copy the share folder item by item.
         for item in self.listdir(""):
             if self.kind(item) == "dir":
-                smbclient.shutil.copytree(self._unc(item), str(dest / item))
+                self.copy_tree(item, dest / item)
             else:
-                smbclient.shutil.copyfile(self._unc(item), str(dest / item))
+                self.copy_file(item, dest / item)
 
 
 def tool_bin_dir() -> Path:
@@ -164,6 +265,7 @@ class PatchExecutionEngine:
     _PROTON_TIMEOUT = 900
     _WINESERVER_KILL_TIMEOUT = 30
     _PROTON_REAP_TIMEOUT = 10
+    _PREFIX_IDLE_WAIT = 10
 
     @staticmethod
     def _reject_slip_name(name: str, extract_dir: Path, label: str) -> None:
@@ -192,7 +294,7 @@ class PatchExecutionEngine:
             current = current / part
             if current.is_symlink():
                 raise PatchSecurityError(
-                    f"Symlink traversal detected: {part} escapes {extract_dir}"
+                    f"Symlink traversal detected: {part} leads out of the folder it is unpacked to"
                 )
             if current.exists():
                 if not current.is_dir():
@@ -276,6 +378,8 @@ class PatchExecutionEngine:
             mode = info.external_attr >> 16
             if stat.S_ISLNK(mode):
                 raise PatchSecurityError(f"Archive member is a link: {name}")
+            if getattr(info, "flag_bits", 0) & 0x1:
+                raise PatchExecutionEngine._password_error(Path(getattr(zf, "filename", None) or "The zip file").name)
         file_count = 0
         total_bytes = 0
         for info, name in zip(infos, names):
@@ -340,37 +444,74 @@ class PatchExecutionEngine:
         for root, dirs, files in BackupManager.walk_tree(extract_dir):
             root_path = Path(root)
             if os.path.commonpath([base_str, str(root_path.resolve())]) != base_str:
-                raise PatchSecurityError(f"Directory traversal detected: {root_path} escapes {extract_dir}")
+                raise PatchSecurityError(f"Directory traversal detected: {root_path.name} leads out of the unpacked files")
             for item in dirs + files:
                 item_path = root_path / item
                 if item_path.is_symlink():
                     target_resolved = item_path.resolve()
                     if os.path.commonpath([base_str, str(target_resolved)]) != base_str:
                         raise PatchSecurityError(
-                            f"Symlink traversal detected: {item_path.name} -> {target_resolved} escapes {extract_dir}"
+                            f"Symlink traversal detected: the link {item_path.name} leads out of the unpacked files"
                         )
                 else:
                     item_resolved = item_path.resolve()
                     if os.path.commonpath([base_str, str(item_resolved)]) != base_str:
                         raise PatchSecurityError(
-                            f"Path traversal detected: {item_path.name} escapes {extract_dir}"
+                            f"Path traversal detected: {item_path.name} leads out of the unpacked files"
                         )
 
     @staticmethod
-    def _resolve_action_destination(destination: Optional[str], root: Path) -> Path:
+    def _forward_slashes(path: Any) -> str:
+        """``path`` from a patch.json with ``/`` between folders. Patches are often written on Windows."""
+        return path.replace("\\", "/") if isinstance(path, str) else ""
+
+    @staticmethod
+    def _inner_path(path: str) -> Optional[str]:
+        """``path`` without ``.`` and ``..`` (``""`` for the folder itself).
+
+        None for an absolute, drive or UNC path and for one that leaves its folder.
+        """
+        if path.startswith("/") or re.match(r"[A-Za-z]:", path):
+            return None
+        normal = posixpath.normpath(path)
+        if normal == ".." or normal.startswith("../"):
+            return None
+        return "" if normal == "." else normal
+
+    @staticmethod
+    def _destination_rel(destination: Optional[str]) -> str:
+        """``destination`` of an action as a path below the game folder (``""`` = that folder)."""
+        path = PatchExecutionEngine._forward_slashes(destination)
+        marker = "{game_dir}"
+        if path == marker or path.startswith(marker + "/"):
+            path = path[len(marker):].lstrip("/")
+        inner = PatchExecutionEngine._inner_path(path)
+        if inner is None or marker in inner:
+            raise PatchSecurityError(f"Destination escapes the install directory: {destination}")
+        return inner
+
+    @staticmethod
+    def _spelled(root: Path, rel: str, owner: str) -> Path:
+        """``root/rel`` with each name spelled as it is on disk (see ``InstalledNames``)."""
+        names = InstalledNames(owner)
+        path = root
+        for part in rel.split("/") if rel else []:
+            path = path / names.find(path, part)
+        return path
+
+    @staticmethod
+    def _resolve_action_destination(destination: Optional[str], root: Path, exact: bool = False) -> Path:
         """Resolve a patch destination and require it to stay inside ``root``.
 
-        ``{game_dir}`` is replaced with ``root``. A relative path is anchored at
-        ``root``. ``resolve()`` collapses ``..`` and follows existing symlinks.
-        Nothing is created.
+        ``{game_dir}`` stands for ``root``. A relative path is anchored at
+        ``root``. ``resolve()`` follows existing symlinks. Nothing is created.
+        A folder or file the game spells in another case is found, unless
+        ``exact`` asks for the name as the patch has it.
         """
         root_resolved = Path(root).resolve()
-        raw = destination if destination else "{game_dir}"
-        replaced = raw.replace("{game_dir}", str(root_resolved))
-        candidate = Path(replaced)
-        if not candidate.is_absolute():
-            candidate = root_resolved / candidate
-        resolved = candidate.resolve()
+        rel = PatchExecutionEngine._destination_rel(destination)
+        path = root_resolved / rel if exact else PatchExecutionEngine._spelled(root_resolved, rel, "The game folder")
+        resolved = path.resolve()
         if not resolved.is_relative_to(root_resolved):
             raise PatchSecurityError(
                 f"Destination escapes the install directory: {destination}"
@@ -384,14 +525,11 @@ class PatchExecutionEngine:
         A relative path is anchored at ``root``; an empty source or ``.`` is
         ``root`` itself. ``..``, absolute paths, and symlinks that lead out of
         ``root`` are refused, so a ``patch.json`` cannot copy or unpack a file
-        from elsewhere on the machine.
+        from elsewhere on the machine. A name in another case is found.
         """
         root_resolved = Path(root).resolve()
-        raw = source if isinstance(source, str) else ""
-        candidate = Path(raw)
-        if not candidate.is_absolute():
-            candidate = root_resolved / candidate
-        resolved = candidate.resolve()
+        rel = PatchExecutionEngine._source_rel(source)
+        resolved = PatchExecutionEngine._spelled(root_resolved, rel, "The patch folder").resolve()
         if not resolved.is_relative_to(root_resolved):
             raise PatchSecurityError(f"Patch source is outside the patch folder: {source}")
         return resolved
@@ -413,33 +551,77 @@ class PatchExecutionEngine:
             raise PatchSecurityError(f"Archive member escapes the extract directory: {name}")
 
     @staticmethod
+    def _run_tool(cmd: list, timeout: int) -> "subprocess.CompletedProcess[str]":
+        """Run 7z or innoextract. It gets no input, so it cannot wait for an answer.
+
+        It runs in its own session: Ctrl-C in a terminal, or closing that, reaches
+        VNPM only, which lets a running job finish.
+        """
+        with wine_processes.tracked_run() as marker:
+            try:
+                return subprocess.run(
+                    cmd,
+                    env={**os.environ, wine_processes.MARKER: marker},
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                    start_new_session=True,
+                )
+            except BaseException:
+                wine_processes.kill_marked(marker)  # subprocess.run ends the tool, but not what that started
+                raise
+
+    @staticmethod
+    def _with_reason(message: str, result: "subprocess.CompletedProcess[str]") -> str:
+        """``message`` with what the tool itself said, in one short line."""
+        said = tool_output.reason(result.stdout, result.stderr)
+        return f"{message}: {said}" if said else f"{message}."
+
+    @staticmethod
+    def _password_error(name: str) -> PatchExtractionError:
+        return PatchExtractionError(
+            f"{name} needs a password, and VNPM cannot enter one. "
+            "Unpack it yourself and put the unpacked files in the patch folder instead."
+        )
+
+    @staticmethod
+    def _wants_password(result: "subprocess.CompletedProcess[str]") -> bool:
+        """True when the output of 7z or innoextract says that a password is missing."""
+        output = f"{result.stdout}\n{result.stderr}".lower()
+        return any(
+            hint in output for hint in ("enter password", "wrong password", "use the --password option")
+        )
+
+    @staticmethod
     def _run_archive_listing(cmd: list, archive_name: str) -> str:
         try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=PatchExecutionEngine._SEVEN_ZIP_LIST_TIMEOUT,
-            )
+            result = PatchExecutionEngine._run_tool(cmd, PatchExecutionEngine._SEVEN_ZIP_LIST_TIMEOUT)
         except subprocess.TimeoutExpired as exc:
             raise PatchExtractionError("7z timed out after 5 minutes.") from exc
         except OSError as exc:
             raise PatchExtractionError(f"Failed to list archive {archive_name}: {exc}") from exc
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            raise PatchExtractionError(
-                f"Failed to list archive {archive_name} (code {result.returncode}). {detail}"
-            )
+            if PatchExecutionEngine._wants_password(result):
+                raise PatchExecutionEngine._password_error(archive_name)
+            logger.error("7z output:\n%s\n%s", result.stdout, result.stderr)
+            raise PatchExtractionError(PatchExecutionEngine._with_reason(
+                f"Failed to list archive {archive_name} (code {result.returncode})", result
+            ))
         return result.stdout or ""
 
     @staticmethod
     def _parse_7z_records(stdout: str) -> list:
-        """Split ``7z l -ba -slt`` output into ``Key = value`` records."""
+        """Split ``7z l -ba -slt`` output into ``Key = value`` records.
+
+        Only a line feed ends a line, and a ``Path`` keeps its outer spaces: a
+        file name can hold any other character.
+        """
         records = []
         current: Dict[str, str] = {}
-        for line in stdout.splitlines():
+        for line in stdout.split("\n"):
             if not line.strip():
                 if current:
                     records.append(current)
@@ -448,7 +630,8 @@ class PatchExecutionEngine:
             if " = " not in line:
                 continue
             key, value = line.split(" = ", 1)
-            current[key.strip()] = value.strip()
+            key = key.strip()
+            current[key] = value if key == "Path" else value.strip()
         if current:
             records.append(current)
         return records
@@ -458,11 +641,11 @@ class PatchExecutionEngine:
         """True when a 7z record is a symlink or a hard link.
 
         A Unix mode token such as ``lrwxrwxrwx`` counts. A Windows attribute
-        such as ``A`` does not.
+        such as ``A`` does not. For RAR5 archives 7z prints the link fields of
+        every file, empty for one that is no link, so only a value counts.
         """
-        for key in record:
-            lowered = key.lower()
-            if lowered in {"symbolic link", "hard link"}:
+        for key, value in record.items():
+            if key.lower() in {"symbolic link", "hard link"} and value:
                 return True
         for token in record.get("Attributes", "").split():
             if len(token) == 10 and token[0] == "l" and set(token[1:]) <= set("rwxstST-"):
@@ -527,7 +710,7 @@ class PatchExecutionEngine:
                     total_bytes += path.stat().st_size
                 except OSError as exc:
                     raise PatchExtractionError(f"Cannot measure unpacked file {name}: {exc}") from exc
-        PatchExecutionEngine._reject_declared_bounds(file_count, total_bytes, extract_dir.name)
+        PatchExecutionEngine._reject_declared_bounds(file_count, total_bytes, "The unpacked patch")
 
     @staticmethod
     def _reject_7z_records(records: list, archive: Path, extract_dir: Path) -> None:
@@ -563,6 +746,44 @@ class PatchExecutionEngine:
         if not names:
             raise PatchExtractionError(f"7z listing produced no members: {archive.name}")
         PatchExecutionEngine._reject_declared_bounds(file_count, total_bytes, archive.name)
+
+    @staticmethod
+    def _require_listed_files(records: list, archive: Path, extract_dir: Path) -> None:
+        """Fail when 7z left out a file it listed.
+
+        A few characters are listed differently than they are written (a line
+        feed as ``_``). A listed file that is not found under its name therefore
+        counts as unpacked when an unlisted file of the same size is there.
+        """
+        ignored = PatchExecutionEngine._ignored_7z_paths(archive)
+        listed: Dict[str, int] = {}
+        for record in records:
+            path = record.get("Path", "")
+            if not path or path in ignored or PatchExecutionEngine._record_is_directory(record):
+                continue
+            if record.get("Alternate Stream") == "+":
+                continue  # extra data of an NTFS file; Linux has no place for it
+            listed[posixpath.normpath(path)] = int(record["Size"])
+        unlisted: Counter[int] = Counter()
+        found: Set[str] = set()
+        for root, _dirs, files in BackupManager.walk_tree(extract_dir):
+            for name in files:
+                path_on_disk = Path(root) / name
+                rel = path_on_disk.relative_to(extract_dir).as_posix()
+                if rel in listed:
+                    found.add(rel)
+                else:
+                    unlisted[path_on_disk.lstat().st_size] += 1
+        missing: List[str] = []
+        for rel in sorted(set(listed) - found):
+            if unlisted[listed[rel]] > 0:
+                unlisted[listed[rel]] -= 1
+            else:
+                missing.append(rel)
+        if missing:
+            raise PatchExtractionError(
+                f"7z did not unpack every file of {archive.name}. Missing: {BackupManager.name_some(missing)}."
+            )
 
     @staticmethod
     def _snapshot_cache_files(cache_root: Path) -> set[str]:
@@ -623,11 +844,43 @@ class PatchExecutionEngine:
                     target.unlink()
         if escaped:
             raise PatchSecurityError(
-                f"Symlink traversal detected: extract link escapes {extract_dir}"
+                "Symlink traversal detected: a link leads out of the unpacked files"
             )
 
     @staticmethod
+    def _make_writable(folder: Path) -> None:
+        """Let the owner read, change and delete everything in ``folder``. Links are not followed.
+
+        A read-only folder of a patch would otherwise be left in the cache for
+        good, and its read-only files would stay so in the game.
+        """
+        def allow(path: str, needed: int) -> None:
+            with contextlib.suppress(OSError):
+                mode = os.lstat(path).st_mode
+                if not stat.S_ISLNK(mode) and mode & needed != needed:
+                    os.chmod(path, stat.S_IMODE(mode) | needed)
+
+        allow(str(folder), 0o700)
+        for root, dirs, files in os.walk(folder, followlinks=False):
+            for name in dirs:
+                allow(os.path.join(root, name), 0o700)  # before os.walk goes into it
+            for name in files:
+                allow(os.path.join(root, name), 0o600)
+
+    @staticmethod
+    def _remove_copy(folder: Union[str, Path]) -> None:
+        """Delete a working folder in the cache, and say so in the log when that fails."""
+        try:
+            PatchExecutionEngine._make_writable(Path(folder))
+            shutil.rmtree(folder)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning("Could not delete the working folder %s: %s", Path(folder).name, exc)
+
+    @staticmethod
     def _finish_extract(extract_dir: Path, before: set) -> None:
+        PatchExecutionEngine._make_writable(extract_dir)
         PatchExecutionEngine._reject_extract_escapes(extract_dir, PATCH_SOURCE_ROOT, before)
         PatchExecutionEngine._validate_extracted_tree(extract_dir)
 
@@ -674,16 +927,16 @@ class PatchExecutionEngine:
             actions = patch_data.get("actions", [])
             for action in actions:
                 atype = action.get("type")
-                source = action.get("source", "")
+                source = PatchExecutionEngine._forward_slashes(action.get("source", ""))
                 destination = action.get("destination", "{game_dir}/")
                 try:
-                    PatchExecutionEngine._resolve_action_destination(destination, game_path)
+                    PatchExecutionEngine._resolve_action_destination(destination, game_path, exact=True)
+                    dest_clean = PatchExecutionEngine._destination_rel(destination)
                 except PatchSecurityError as exc:
                     logger.warning("Skipping patch status check outside the install: %s", exc)
                     continue
 
-                dest_clean = destination.replace("{game_dir}", "").strip("/\\")
-                target_dir = (game_path / dest_clean) if dest_clean else game_path
+                target_dir = game_path / dest_clean
 
                 if atype not in ("copy_file", "copy_directory"):
                     continue
@@ -776,79 +1029,37 @@ class PatchExecutionEngine:
     @staticmethod
     def _find_proton_executable(library_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
         """
-        Attempts to find a Proton installation across:
+        The newest Proton installation across:
         1. The target game library path (if provided).
         2. The primary Steam root library (~/.local/share/Steam/steamapps/common).
         3. All library paths registered in libraryfolders.vdf (e.g. MicroSD cards on Steam Deck).
         4. Custom compatibility tools directories (compatibilitytools.d for GE-Proton).
         """
-        candidates = []
-        checked_common_dirs = set()
-        checked_compat_dirs = set()
+        build = proton_builds.newest(proton_builds.installed_builds(library_path, SteamScanner.get_steam_root()))
+        return build.script if build is not None else None
 
-        # 1. Target game library
-        if library_path:
-            p = Path(library_path) / "steamapps" / "common"
-            if p.exists():
-                checked_common_dirs.add(p.resolve())
-
-        # 2. and 3. Primary Steam root & registered libraries
-        steam_root = SteamScanner.get_steam_root()
-        if steam_root:
-            for library in library_folders(steam_root):
-                common = library / "steamapps" / "common"
-                if common.exists():
-                    checked_common_dirs.add(common.resolve())
-
-            # 4. Compatibility tools (GE-Proton, custom Proton)
-            for ct in [steam_root / "compatibilitytools.d", steam_root.parent / "compatibilitytools.d"]:
-                if ct.exists():
-                    checked_compat_dirs.add(ct.resolve())
-
-        # Search common dirs
-        for c_dir in checked_common_dirs:
-            try:
-                for item in c_dir.iterdir():
-                    if ("Proton" in item.name or "GE-Proton" in item.name) and item.is_dir():
-                        for bin_name in ["proton", "proton.sh", "files/bin/proton"]:
-                            p_bin = item / bin_name
-                            if p_bin.exists() and os.access(p_bin, os.X_OK):
-                                candidates.append((item.name, p_bin))
-                                break
-            except OSError as e:
-                logger.warning(f"Error accessing common dir: {e}")
-
-        # Search compatibility tools dirs
-        for ct_dir in checked_compat_dirs:
-            try:
-                for item in ct_dir.iterdir():
-                    if item.is_dir():
-                        for bin_name in ["proton", "proton.sh", "files/bin/proton"]:
-                            p_bin = item / bin_name
-                            if p_bin.exists() and os.access(p_bin, os.X_OK):
-                                candidates.append((item.name, p_bin))
-                                break
-            except OSError as e:
-                logger.warning(f"Error accessing compat dir: {e}")
-
-        if not candidates:
-            return None
-
-        # Sort so highest official/experimental/GE version is selected first
-        def _proton_sort_key(item):
-            name = item[0]
-            if "Experimental" in name:
-                return (100, 0, name)
-            import re
-            m = re.search(r'(\d+)(?:\.(\d+))?', name)
-            if m:
-                major = int(m.group(1))
-                minor = int(m.group(2)) if m.group(2) else 0
-                return (major, minor, name)
-            return (0, 0, name)
-
-        candidates.sort(key=_proton_sort_key, reverse=True)
-        return candidates[0][1]
+    @staticmethod
+    def _proton_for_game(
+        steam_root: Optional[Path],
+        library_path: Path,
+        app_id: str,
+        compatdata: Path,
+        log_callback: Callable[[str], None],
+    ) -> Path:
+        """The Proton script to run an installer with (see ``proton_builds``). Says which one and why."""
+        build, reason = None, ""
+        if steam_root is not None:
+            build, reason = proton_builds.choose(
+                steam_root, library_path, app_id, compatdata, lambda text: log_callback(UserNote(text))
+            )
+        script = build.script if build is not None else PatchExecutionEngine._find_proton_executable(library_path)
+        if script is None:
+            raise ProtonExecutionError("Could not find a Proton installation in your Steam library.")
+        if steam_root is None:
+            raise ProtonExecutionError(PatchExecutionEngine._NO_STEAM_FOR_PROTON)
+        name = build.name if build is not None else script.parent.name
+        log_callback(f"Running installer via {name} ({reason or 'the newest one installed'})...")
+        return script
 
     @staticmethod
     def rollback_patch(game_data: GameData, log_callback=None, allow_build_mismatch: bool = False):
@@ -965,15 +1176,17 @@ class PatchExecutionEngine:
             if not isinstance(action, dict):
                 continue
             atype = action.get("type")
-            source_name = str(action.get("source") or "")
+            source_name = PatchExecutionEngine._forward_slashes(action.get("source"))
             if atype in ("extract_inno_setup", "run_proton_executable"):
                 notes.append(f"files written by {source_name or atype}")
                 continue
             if atype not in ("copy_file", "copy_directory", "extract_archive"):
                 continue
             try:
+                # Such a patch never replaced a file spelled in another case: that
+                # one is the game's own.
                 dest_path = PatchExecutionEngine._resolve_action_destination(
-                    action.get("destination", ""), stage_resolved
+                    action.get("destination", ""), stage_resolved, exact=True
                 )
             except PatchSecurityError as exc:
                 logger.warning("Skipping patch cleanup outside the install: %s", exc)
@@ -1408,28 +1621,40 @@ class PatchExecutionEngine:
         return added, replaced
 
     @staticmethod
-    def _merge_tree(src_dir: Path, dest_dir: Path, confine_root: Optional[Path] = None) -> None:
+    def _merge_tree(src_dir: Path, dest_dir: Path, confine_root: Optional[Path] = None) -> List[Path]:
         """Copy ``src_dir`` into ``dest_dir`` without writing through hardlinked files.
+
+        Returns the files and links it put there.
 
         A directory in ``dest_dir`` that is a symlink (the game's own, cloned into
         the stage) is not written through when its target leaves ``confine_root``
         (or when no ``confine_root`` is given): the merge stops with
         ``PatchSecurityError`` before any file lands outside the stage.
+
+        A name goes to the entry that has it, else to the one that differs only in
+        case (``InstalledNames``). Folders of ``src_dir`` that differ only in case
+        become one, as on Windows. Files that do, in one folder, are all kept under
+        their own names; it is an error when two of them would replace the same file.
         """
         src_dir = Path(src_dir)
         dest_dir = Path(dest_dir)
+        names = InstalledNames("The game folder")
+        targets = {src_dir: dest_dir}
+        written: Dict[Path, Path] = {}
         if dest_dir.is_symlink() or (dest_dir.exists() and not dest_dir.is_dir()):
             dest_dir.unlink()
         dest_dir.mkdir(parents=True, exist_ok=True)
         confine = Path(confine_root).resolve() if confine_root is not None else None
         for root, dirs, files in BackupManager.walk_tree(src_dir):
             root_path = Path(root)
-            target_root = dest_dir / root_path.relative_to(src_dir)
+            target_root = targets[root_path]
             target_root.mkdir(parents=True, exist_ok=True)
             kept_dirs = []
-            for directory in dirs:
+            for directory in sorted(dirs):
                 dir_path = root_path / directory
-                target_dir = target_root / directory
+                installed = names.find(target_root, directory)
+                names.add(target_root, installed)
+                target_dir = targets[dir_path] = target_root / installed
                 if target_dir.is_symlink() and not dir_path.is_symlink():
                     try:
                         target_resolved = target_dir.resolve()
@@ -1447,18 +1672,33 @@ class PatchExecutionEngine:
                             f"that leads outside the install; the patch would write through it"
                         )
                 if dir_path.is_symlink():
-                    link_dest = target_root / directory
+                    link_dest = target_dir
                     if link_dest.is_dir() and not link_dest.is_symlink():
                         shutil.rmtree(link_dest)
                     elif link_dest.exists() or link_dest.is_symlink():
                         link_dest.unlink()
                     link_dest.symlink_to(os.readlink(dir_path))
+                    written[link_dest] = dir_path
                     continue
                 kept_dirs.append(directory)
             dirs[:] = kept_dirs
-            for name in files:
+            siblings = set(files)
+            for name in sorted(files):
                 src_file = root_path / name
-                dest_file = target_root / name
+                matches = names.matches(target_root, name)
+                if matches != [name]:
+                    # An entry another file of this folder has the exact name of is taken.
+                    matches = [match for match in matches if match not in siblings]
+                installed = names.choose(name, matches)
+                names.add(target_root, installed)
+                dest_file = target_root / installed
+                if dest_file in written:
+                    raise PatchExtractionError(
+                        f"The patch holds both {written[dest_file].relative_to(src_dir)} and "
+                        f"{src_file.relative_to(src_dir)}, which are the same file for a Windows game. "
+                        "It is not clear which one to install. Nothing was changed."
+                    )
+                written[dest_file] = src_file
                 if src_file.is_symlink():
                     if dest_file.is_dir() and not dest_file.is_symlink():
                         shutil.rmtree(dest_file)
@@ -1467,6 +1707,14 @@ class PatchExecutionEngine:
                     dest_file.symlink_to(os.readlink(src_file))
                     continue
                 BackupManager._place_file(src_file, dest_file)
+        return list(written)
+
+    @staticmethod
+    def _names_in_stage(stage_root: Path, paths: List[Path]) -> Set[str]:
+        """``paths`` relative to the stage, as a walk of it names them (not through a linked folder)."""
+        root = stage_root.resolve()
+        real_parents = {parent: parent.resolve() for parent in {path.parent for path in paths}}
+        return {(real_parents[path.parent] / path.name).relative_to(root).as_posix() for path in paths}
 
     @staticmethod
     def _hash_source_files(root: Path) -> Dict[str, str]:
@@ -1497,15 +1745,73 @@ class PatchExecutionEngine:
         """Return the ``wineserver`` shipped with this Proton build, if any.
 
         Only Proton's own copy is used: a system wineserver of another version
-        cannot talk to Proton's server.
+        cannot talk to Proton's server. Newer builds without ``files/bin/wine``
+        use the copy in ``files/bin-wow64``.
         """
-        for candidate in (
-            proton_bin.parent / "files" / "bin" / "wineserver",
-            proton_bin.parent / "dist" / "bin" / "wineserver",
-        ):
+        folders = ["files/bin", "dist/bin", "files/bin-wow64"]
+        if not (proton_bin.parent / "files" / "bin" / "wine").exists():
+            folders.sort(key="files/bin-wow64".__ne__)
+        for folder in folders:
+            candidate = proton_bin.parent / folder / "wineserver"
             if candidate.is_file() and os.access(candidate, os.X_OK):
                 return candidate
         return None
+
+    @staticmethod
+    def _require_idle_prefix(compatdata: Path) -> None:
+        """Raise when another program runs in the prefix an installer is about to use.
+
+        VNPM waits for the prefix after the installer and stops what is left in it,
+        so nothing of the player's may be there. Wine itself needs a few seconds to
+        end after a game was closed.
+        """
+        deadline = time.monotonic() + PatchExecutionEngine._PREFIX_IDLE_WAIT
+        while True:
+            others = wine_processes.others_in_prefix(compatdata)
+            if not others:
+                return
+            if time.monotonic() >= deadline:
+                raise ProtonExecutionError(
+                    "This patch runs an installer with Proton, and other programs are still running in the Proton "
+                    f"prefix of this game: {', '.join(wine_processes.names(others))}. Close them and try again."
+                )
+            time.sleep(0.2)
+
+    @staticmethod
+    def _wait_for_handed_over_work(
+        process: "subprocess.Popen[str]", env: Dict[str, str], proton_bin: Path, deadline: float
+    ) -> bool:
+        """Wait until all programs an installer started have ended. False when ``deadline`` comes first.
+
+        An installer often starts a second program that does the work, and ends at
+        once. ``wineserver -w`` waits for all of them. Without a wineserver VNPM
+        looks for programs of this run that left its process group.
+        """
+        wineserver = PatchExecutionEngine._proton_wineserver(proton_bin)
+        if wineserver is not None:
+            try:
+                waited = subprocess.run(
+                    [str(wineserver), "-w"],
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=max(0.1, deadline - time.monotonic()),
+                    start_new_session=True,
+                )
+                if waited.returncode == 0:
+                    return True
+                logger.warning("wineserver -w ended with code %s", waited.returncode)
+            except subprocess.TimeoutExpired:
+                return False
+            except OSError as exc:
+                logger.warning("wineserver -w failed: %s", exc)
+        else:
+            logger.warning("No wineserver found next to %s", proton_bin)
+        while any(item.group != process.pid for item in wine_processes.with_marker(env[wine_processes.MARKER])):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
+        return True
 
     @staticmethod
     def _stop_proton(
@@ -1513,29 +1819,36 @@ class PatchExecutionEngine:
         env: Dict[str, str],
         proton_bin: Path,
     ) -> None:
-        """Stop an installer run: its prefix's wine processes and its process group.
+        """Stop what is left of an installer run, and nothing else.
 
-        ``wineserver -k`` ends every wine process in the prefix, including ones
-        that left the process group. The group kill ends Proton's own scripts
-        and anything else the run started.
+        ``wineserver -k`` ends every program in the prefix. It is not used when one
+        is there that the installer did not start, such as the game. The programs of
+        the run are found by its marker and by its process group.
         """
+        marker = env[wine_processes.MARKER]
+        others = wine_processes.others_in_prefix(Path(env["STEAM_COMPAT_DATA_PATH"]), marker)
         wineserver = PatchExecutionEngine._proton_wineserver(proton_bin)
-        if wineserver is not None:
+        if others:
+            logger.warning("Not stopping the whole prefix, others use it: %s", wine_processes.names(others))
+        elif wineserver is not None:
             try:
                 subprocess.run(
                     [str(wineserver), "-k"],
                     env=env,
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
+                    start_new_session=True,
                     timeout=PatchExecutionEngine._WINESERVER_KILL_TIMEOUT,
                 )
             except (OSError, subprocess.SubprocessError) as exc:
                 logger.warning("wineserver -k failed: %s", exc)
         else:
-            logger.warning("No wineserver found next to %s; killing the process group only", proton_bin)
+            logger.warning("No wineserver found next to %s; killing the run's own processes only", proton_bin)
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
+        wine_processes.kill_marked(marker)
         try:
             process.wait(timeout=PatchExecutionEngine._PROTON_REAP_TIMEOUT)
         except subprocess.TimeoutExpired:
@@ -1548,13 +1861,17 @@ class PatchExecutionEngine:
         cwd: Path,
         proton_bin: Path,
     ) -> "subprocess.CompletedProcess[str]":
-        """Run a Proton command in its own session; stop the whole run on timeout.
+        """Run a Proton command in its own session, and wait for everything it starts.
 
-        Output goes to temp files, not pipes, so a leftover process that keeps a
-        pipe open cannot block the wait.
+        The time limit covers the whole run; when it is reached, the run is
+        stopped. Output goes to temp files, not pipes, so a leftover process that
+        keeps a pipe open cannot block the wait.
         """
         timeout = PatchExecutionEngine._PROTON_TIMEOUT
-        with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        deadline = time.monotonic() + timeout
+        with wine_processes.tracked_run() as marker, \
+                tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+            env = {**env, wine_processes.MARKER: marker}
             process = subprocess.Popen(
                 cmd,
                 env=env,
@@ -1565,31 +1882,102 @@ class PatchExecutionEngine:
                 start_new_session=True,
             )
             try:
-                returncode = process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                PatchExecutionEngine._stop_proton(process, env, proton_bin)
-                raise ProtonExecutionError(
-                    "Proton executable timed out after "
-                    f"{PatchExecutionEngine._format_timeout(timeout)}; the installer was stopped."
-                )
-            except BaseException:
-                PatchExecutionEngine._stop_proton(process, env, proton_bin)
-                raise
-            # A helper the installer left behind must not keep writing into the
-            # stage after it is swapped in.
-            try:
-                os.killpg(process.pid, 0)
-            except (ProcessLookupError, PermissionError):
-                pass
-            else:
-                logger.warning("Proton run left processes behind; stopping them")
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
+                    returncode = process.wait(timeout=timeout)
+                    finished = returncode != 0 or PatchExecutionEngine._wait_for_handed_over_work(
+                        process, env, proton_bin, deadline
+                    )
+                except subprocess.TimeoutExpired:
+                    finished = False
+                if not finished:
+                    running = wine_processes.names(wine_processes.with_marker(marker))
+                    raise ProtonExecutionError(
+                        "Proton executable timed out after "
+                        f"{PatchExecutionEngine._format_timeout(timeout)}; the installer was stopped."
+                        + (f" Still running: {', '.join(running)}." if running else "")
+                    )
+            finally:
+                # Nothing the installer left behind may go on writing into the
+                # stage after it is swapped in.
+                PatchExecutionEngine._stop_proton(process, env, proton_bin)
             out.seek(0)
             err.seek(0)
             return subprocess.CompletedProcess(cmd, returncode, out.read(), err.read())
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _unpack_folder(job_dir: Union[str, Path]) -> Iterator[Path]:
+        """A new, empty folder for one step's unpacked files. Deleted when the step ends."""
+        folder = Path(tempfile.mkdtemp(prefix="unpacked_", dir=job_dir))
+        try:
+            yield folder
+        finally:
+            PatchExecutionEngine._remove_copy(folder)
+
+    @staticmethod
+    def _unpack_inno(innoextract: str, exe_file: Path, extract_dir: Path) -> None:
+        """Unpack an Inno Setup installer into ``extract_dir`` and check what it wrote."""
+        cmd = [innoextract, "-s", "-d", str(extract_dir), str(exe_file)]
+        logger.debug(f"Running innoextract command: {cmd}")
+        before = PatchExecutionEngine._snapshot_cache_files(PATCH_SOURCE_ROOT)
+        try:
+            process = PatchExecutionEngine._run_tool(cmd, 300)
+        except subprocess.TimeoutExpired:
+            raise PatchExtractionError("innoextract timed out after 5 minutes.")
+        # innoextract only warns that it skipped encrypted files.
+        if PatchExecutionEngine._wants_password(process):
+            raise PatchExecutionEngine._password_error(exe_file.name)
+        if process.returncode != 0:
+            logger.error(f"innoextract Error Output:\n{process.stderr}\n{process.stdout}")
+            raise PatchExtractionError(
+                PatchExecutionEngine._with_reason(f"innoextract failed with code {process.returncode}", process)
+            )
+        # A link in the tool output must fail before app/ is followed or merged.
+        PatchExecutionEngine._finish_extract(extract_dir, before)
+
+    @staticmethod
+    def _unpack_archive(arc_file: Path, extract_dir: Path) -> None:
+        """Unpack a zip, tar, 7z or rar archive into ``extract_dir`` and check the result."""
+        import tarfile
+        import zipfile
+
+        arc_name = arc_file.name.lower()
+        before = PatchExecutionEngine._snapshot_cache_files(PATCH_SOURCE_ROOT)
+        records = None
+        if arc_name.endswith('.zip'):
+            with zipfile.ZipFile(arc_file, 'r') as zf:
+                PatchExecutionEngine._safe_extract_zip(zf, extract_dir)
+        elif arc_name.endswith(('.tar.gz', '.tar.bz2', '.tar.xz', '.tar', '.tgz', '.tbz2', '.txz')):
+            with tarfile.open(arc_file, 'r') as tar:
+                PatchExecutionEngine._safe_extract_tar(tar, extract_dir)
+        elif arc_file.suffix.lower() in {".7z", ".rar"}:
+            seven_zip = resolve_tool("7z")
+            if not seven_zip:
+                raise PatchExtractionError(missing_tool_message("7z"))
+            records = PatchExecutionEngine._list_7z_records(arc_file, seven_zip)
+            PatchExecutionEngine._reject_7z_records(records, arc_file, extract_dir)
+            if any(record.get("Encrypted") == "+" for record in records):
+                raise PatchExecutionEngine._password_error(arc_file.name)
+            try:
+                result = PatchExecutionEngine._run_tool(
+                    [seven_zip, "x", "-y", f"-o{extract_dir}", str(arc_file)],
+                    PatchExecutionEngine._SEVEN_ZIP_EXTRACT_TIMEOUT,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise PatchExtractionError("7z timed out after 15 minutes.") from exc
+            if result.returncode != 0:
+                logger.error("7z output:\n%s\n%s", result.stdout, result.stderr)
+                raise PatchExtractionError(PatchExecutionEngine._with_reason(
+                    f"7z could not unpack {arc_file.name} (code {result.returncode})", result
+                ))
+        else:
+            raise PatchExtractionError(
+                f"Unsupported archive type '{arc_file.name}'. "
+                f"Supported suffixes: {_SUPPORTED_ARCHIVE_SUFFIXES}."
+            )
+        PatchExecutionEngine._finish_extract(extract_dir, before)
+        if records is not None:
+            PatchExecutionEngine._require_listed_files(records, arc_file, extract_dir)
 
     # Actions that run a Windows installer. It may read any file beside it
     # (split .bin volumes, data folders), so its whole folder is staged.
@@ -1602,15 +1990,11 @@ class PatchExecutionEngine:
         Absolute paths and ``..`` that leave the folder are refused before
         anything is copied.
         """
-        raw = source if isinstance(source, str) else ""
-        if not raw.strip() or raw.strip() == ".":
-            return ""
-        if raw.startswith("/") or raw.startswith("\\\\") or (len(raw) >= 2 and raw[1] == ":"):
+        path = PatchExecutionEngine._forward_slashes(source)
+        rel = PatchExecutionEngine._inner_path("" if path.strip() in ("", ".") else path)
+        if rel is None:
             raise PatchSecurityError(f"Patch source is outside the patch folder: {source}")
-        rel = posixpath.normpath(raw)
-        if rel == ".." or rel.startswith("../"):
-            raise PatchSecurityError(f"Patch source is outside the patch folder: {source}")
-        return "" if rel == "." else rel
+        return rel
 
     @staticmethod
     def _archive_volume_prefix(name: str) -> Optional[str]:
@@ -1618,6 +2002,17 @@ class PatchExecutionEngine:
         lower = name.lower()
         match = re.match(r"^(.+?)(?:\.part\d+)?\.rar$", lower) or re.match(r"^(.+)\.7z$", lower)
         return f"{match.group(1)}." if match else None
+
+    @staticmethod
+    def _source_spelling(source: Any, rel: str) -> str:
+        """``rel`` as the patch folder spells it, when it differs only in case."""
+        if not rel or source.kind(rel) is not None:
+            return rel
+        names = InstalledNames("The patch folder", source.listdir)
+        found = ""
+        for part in rel.split("/"):
+            found = posixpath.join(found, names.find(found, part))
+        return found
 
     @staticmethod
     def _plan_source_copy(actions: Any, source: Any) -> List[Tuple[str, str]]:
@@ -1637,6 +2032,8 @@ class PatchExecutionEngine:
             ):
                 continue  # an unknown step fails when it runs; it needs no source
             rel = PatchExecutionEngine._source_rel(action.get("source", ""))
+            source.check(rel)
+            rel = PatchExecutionEngine._source_spelling(source, rel)
             source.check(rel)
             kind = source.kind(rel)
             if kind is None:
@@ -1658,10 +2055,14 @@ class PatchExecutionEngine:
                     if sibling in picked:
                         continue
                     if source.kind(sibling) == "file":
+                        source.check(sibling)
                         picked[sibling] = "file"
         if picked.get("") == "dir":
+            source.check_tree("")
             return [("", "dir")]
         folders = {rel for rel, kind in picked.items() if kind == "dir"}
+        for rel in folders:
+            source.check_tree(rel)
 
         def covered(rel: str) -> bool:
             parts = rel.split("/")
@@ -1672,16 +2073,29 @@ class PatchExecutionEngine:
     @staticmethod
     def _stage_patch_sources(actions: Any, source: Any, working: Path) -> List[Tuple[str, str]]:
         """Copy only what the actions need from ``source`` into ``working``."""
-        plan = PatchExecutionEngine._plan_source_copy(actions, source)
-        for rel, kind in plan:
-            dest = working / rel if rel else working
-            if rel:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-            if kind == "dir":
-                source.copy_tree(rel, dest)
-            else:
-                source.copy_file(rel, dest)
-        return plan
+        reading = "the patch folder"
+        try:
+            plan = PatchExecutionEngine._plan_source_copy(actions, source)
+            for rel, kind in plan:
+                reading = rel or reading
+                dest = working / rel if rel else working
+                if rel:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                if kind == "dir":
+                    source.copy_tree(rel, dest)
+                else:
+                    source.copy_file(rel, dest)
+            return plan
+        except VNPatchError:
+            raise
+        except Exception as exc:  # smbclient has errors of its own beside OSError
+            logger.error("Copying %s failed: %s", reading, exc)
+            why: object = getattr(exc, "strerror", None) or exc
+            if isinstance(exc, shutil.Error) and exc.args and isinstance(exc.args[0], list) and exc.args[0]:
+                why = exc.args[0][0][-1]  # copytree lists (from, to, reason) for each file
+            raise PatchCopyError(
+                f"Could not copy {reading} from the patch source: {tool_output.reason('', str(why))}"
+            ) from exc
 
     # A patch source copy older than this was left by a crashed or killed run.
     STALE_SOURCE_COPY_SECONDS = 6 * 60 * 60
@@ -1713,6 +2127,7 @@ class PatchExecutionEngine:
                 if entry.is_symlink() or not entry.is_dir():
                     entry.unlink()
                 else:
+                    PatchExecutionEngine._make_writable(entry)
                     shutil.rmtree(entry)
                 logger.info("Removed stale patch source copy %s", entry.name)
             except OSError as exc:
@@ -1749,6 +2164,8 @@ class PatchExecutionEngine:
 
         try:
             log_callback(f"Starting patch for {game_data['name']}...")
+            if not isinstance(actions, list) or not actions:
+                raise PatchExtractionError("This patch has no steps, so there is nothing to install.")
             BackupManager.require_game_closed(install_dir)
             BackupManager.recover_interrupted_swap(install_dir)
             if not install_dir.exists():
@@ -1785,7 +2202,10 @@ class PatchExecutionEngine:
             os.chmod(PATCH_SOURCE_ROOT, 0o700)
             PatchExecutionEngine.sweep_stale_source_copies(PATCH_SOURCE_ROOT)
             temp_dir = tempfile.mkdtemp(prefix=f"vnpatch_{app_id}_", dir=PATCH_SOURCE_ROOT)
-            working_source = Path(temp_dir)
+            # Archives are unpacked beside this copy, never in it: a later step
+            # may copy the whole patch folder into the game.
+            working_source = Path(temp_dir) / "source"
+            working_source.mkdir()
 
             # Only the files the actions use are copied (and hashed below), not
             # the whole folder: a flat folder of archives may hold many games.
@@ -1797,8 +2217,8 @@ class PatchExecutionEngine:
                 with contextlib.ExitStack() as session:
                     if smb_config.get('smb_server') and smb_config.get('smb_share'):
                         try:
-                            # Same short connect wait as the library scan; the
-                            # file transfers below have no such limit.
+                            # Same short connect wait as the library scan. The
+                            # transfers have a limit of their own.
                             session.enter_context(
                                 smb_session(smb_config, connect_timeout=SMB_CONNECT_TIMEOUT)
                             )
@@ -1818,34 +2238,40 @@ class PatchExecutionEngine:
                     actions, _LocalPatchSource(source_dir), working_source
                 )
 
+            PatchExecutionEngine._make_writable(working_source)
             source_files = PatchExecutionEngine._hash_source_files(working_source)
+
+            supplied: Set[str] = set()  # every file the steps brought, changed or not
 
             # 2. Execute Actions
             for i, action in enumerate(actions):
                 action_type = action.get('type')
                 log_callback(f"Executing step {i+1}/{len(actions)}: {action_type}...")
+                installed: List[Path] = []
+                # Messages name the path in the patch folder, not in the working copy.
+                shown_source = PatchExecutionEngine._source_rel(action.get('source', '')) or "."
 
                 if action_type == 'copy_file':
                     src_file = PatchExecutionEngine._resolve_action_source(
                         action.get('source', ''), working_source
                     )
-                    raw_dest = action.get('destination', '')
+                    raw_dest = PatchExecutionEngine._forward_slashes(action.get('destination', ''))
                     dest_path = PatchExecutionEngine._resolve_action_destination(raw_dest, stage_root)
 
                     logger.debug(f"Attempting to copy from '{src_file}' to '{dest_path}'")
 
                     if not src_file.exists():
-                        raise PatchExtractionError(f"Source file/folder does not exist: {src_file}")
+                        raise PatchExtractionError(f"Source file/folder does not exist: {shown_source}")
 
                     if src_file.is_dir():
-                        PatchExecutionEngine._merge_tree(src_file, dest_path, confine_root=stage_root)
+                        installed = PatchExecutionEngine._merge_tree(src_file, dest_path, confine_root=stage_root)
                     else:
                         # If destination ends in a slash, treat it as a directory to copy into
                         if raw_dest.endswith('/') or dest_path.is_dir():
                             dest_path.mkdir(parents=True, exist_ok=True)
-                            BackupManager._place_file(src_file, dest_path / src_file.name)
-                        else:
-                            BackupManager._place_file(src_file, dest_path)
+                            dest_path = PatchExecutionEngine._spelled(dest_path, src_file.name, "The game folder")
+                        BackupManager._place_file(src_file, dest_path)
+                        installed = [dest_path]
 
                 elif action_type == 'extract_inno_setup':
                     exe_file = PatchExecutionEngine._resolve_action_source(
@@ -1863,7 +2289,7 @@ class PatchExecutionEngine:
                     # 1. Check if the file actually exists
                     if not exe_file.exists():
                         files_present = [f.name for f in working_source.iterdir()]
-                        raise PatchExtractionError(f"File not found: '{exe_file.name}'\nCheck patch.json for typos (Linux is case-sensitive!)\nFiles actually in folder: {files_present}")
+                        raise PatchExtractionError(f"File not found: '{exe_file.name}'\nCheck patch.json for typos.\nFiles actually in folder: {files_present}")
 
                     # 2. Check if we have read permissions (NAS copies can sometimes be strict)
                     if not os.access(exe_file, os.R_OK):
@@ -1872,33 +2298,18 @@ class PatchExecutionEngine:
 
                     log_callback("Extracting natively using innoextract...")
 
-                    # Extract to a temporary sub-folder first because Inno Setup packages
-                    # usually hide the actual game files inside an internal 'app/' folder.
-                    extract_tmp = working_source / "inno_extracted"
-                    extract_tmp.mkdir(exist_ok=True)
+                    with PatchExecutionEngine._unpack_folder(temp_dir) as unpacked:
+                        PatchExecutionEngine._unpack_inno(innoextract, exe_file, unpacked)
+                        # Inno Setup packages usually hide the actual game files
+                        # inside an internal 'app/' folder. That is what we want then.
+                        app_dir = unpacked / "app"
+                        source_copy_dir = app_dir if app_dir.exists() else unpacked
 
-                    cmd = [innoextract, "-s", "-d", str(extract_tmp), str(exe_file)]
-                    logger.debug(f"Running innoextract command: {cmd}")
-
-                    before_extract = PatchExecutionEngine._snapshot_cache_files(PATCH_SOURCE_ROOT)
-                    try:
-                        process = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-                    except subprocess.TimeoutExpired:
-                        raise PatchExtractionError("innoextract timed out after 5 minutes.")
-                    if process.returncode != 0:
-                        logger.error(f"innoextract Error Output:\n{process.stderr}\n{process.stdout}")
-                        raise PatchExtractionError(f"innoextract failed with code {process.returncode}")
-
-                    # A link in the tool output must fail before app/ is followed or merged.
-                    PatchExecutionEngine._finish_extract(extract_tmp, before_extract)
-
-                    # Check if the "app" folder exists. If so, that's what we want to copy.
-                    app_dir = extract_tmp / "app"
-                    source_copy_dir = app_dir if app_dir.exists() else extract_tmp
-
-                    log_callback("Copying extracted files to game directory...")
-                    PatchExecutionEngine._reject_unpacked_tree(source_copy_dir)
-                    PatchExecutionEngine._merge_tree(source_copy_dir, dest_path, confine_root=stage_root)
+                        log_callback("Copying extracted files to game directory...")
+                        PatchExecutionEngine._reject_unpacked_tree(source_copy_dir)
+                        installed = PatchExecutionEngine._merge_tree(
+                            source_copy_dir, dest_path, confine_root=stage_root
+                        )
 
                 elif action_type == 'extract_archive':
                     arc_file = PatchExecutionEngine._resolve_action_source(
@@ -1908,54 +2319,13 @@ class PatchExecutionEngine:
                     dest_path = PatchExecutionEngine._resolve_action_destination(raw_dest, stage_root)
 
                     if not arc_file.exists():
-                        raise PatchExtractionError(f"Archive file not found: {arc_file}")
+                        raise PatchExtractionError(f"Archive file not found: {shown_source}")
 
                     log_callback(f"Extracting {arc_file.name} to game directory...")
-                    extract_tmp = working_source / f"extracted_{arc_file.stem}"
-                    arc_name = arc_file.name.lower()
-                    before_extract = PatchExecutionEngine._snapshot_cache_files(PATCH_SOURCE_ROOT)
-
-                    if arc_name.endswith('.zip'):
-                        import zipfile
-                        dest_path.mkdir(parents=True, exist_ok=True)
-                        extract_tmp.mkdir(exist_ok=True)
-                        with zipfile.ZipFile(arc_file, 'r') as zf:
-                            PatchExecutionEngine._safe_extract_zip(zf, extract_tmp)
-                    elif arc_name.endswith(('.tar.gz', '.tar.bz2', '.tar.xz', '.tar', '.tgz', '.tbz2', '.txz')):
-                        import tarfile
-                        dest_path.mkdir(parents=True, exist_ok=True)
-                        extract_tmp.mkdir(exist_ok=True)
-                        with tarfile.open(arc_file, 'r') as tar:
-                            PatchExecutionEngine._safe_extract_tar(tar, extract_tmp)
-                    elif arc_file.suffix.lower() in {".7z", ".rar"}:
-                        seven_zip = resolve_tool("7z")
-                        if not seven_zip:
-                            raise PatchExtractionError(missing_tool_message("7z"))
-                        PatchExecutionEngine._reject_7z_records(
-                            PatchExecutionEngine._list_7z_records(arc_file, seven_zip),
-                            arc_file,
-                            extract_tmp,
-                        )
-                        dest_path.mkdir(parents=True, exist_ok=True)
-                        extract_tmp.mkdir(exist_ok=True)
-                        try:
-                            subprocess.run(
-                                [seven_zip, "x", "-y", f"-o{extract_tmp}", str(arc_file)],
-                                check=True,
-                                timeout=PatchExecutionEngine._SEVEN_ZIP_EXTRACT_TIMEOUT,
-                            )
-                        except subprocess.TimeoutExpired as exc:
-                            raise PatchExtractionError("7z timed out after 15 minutes.") from exc
-                    else:
-                        raise PatchExtractionError(
-                            f"Unsupported archive type '{arc_file.name}'. "
-                            f"Supported suffixes: {_SUPPORTED_ARCHIVE_SUFFIXES}."
-                        )
-
-                    PatchExecutionEngine._finish_extract(extract_tmp, before_extract)
-                    PatchExecutionEngine._reject_unpacked_tree(extract_tmp)
-
-                    PatchExecutionEngine._merge_tree(extract_tmp, dest_path, confine_root=stage_root)
+                    with PatchExecutionEngine._unpack_folder(temp_dir) as unpacked:
+                        PatchExecutionEngine._unpack_archive(arc_file, unpacked)
+                        PatchExecutionEngine._reject_unpacked_tree(unpacked)
+                        installed = PatchExecutionEngine._merge_tree(unpacked, dest_path, confine_root=stage_root)
 
                 elif action_type == 'run_proton_executable':
                     steam_root = SteamScanner.get_steam_root()
@@ -1967,13 +2337,13 @@ class PatchExecutionEngine:
                     # 1. Safety Check: Verify the file actually exists before letting Wine crash
                     if not exe_file.exists():
                         files_present = [f.name for f in exe_file.parent.iterdir()] if exe_file.parent.exists() else []
-                        raise ProtonExecutionError(f"Proton Error: File not found at '{exe_file}'.\nFiles in that folder: {files_present}")
+                        raise ProtonExecutionError(f"Proton Error: File not found at '{shown_source}'.\nFiles in that folder: {files_present}")
 
                     # Proton/Wine maps the Linux root (/) to the Windows Z: drive.
                     # We must convert the path for Windows installers to understand it.
-                    raw_win_dir = "Z:" + str(stage_root).replace('/', '\\')
-                    # Wrap in literal quotes to protect spaces in Windows command line parsing
-                    win_install_dir = f'"{raw_win_dir}"'
+                    # Wine itself quotes an argument that has spaces. Quotes put in here
+                    # would become part of the path.
+                    win_install_dir = "Z:" + str(stage_root).replace('/', '\\')
 
                     args = []
                     for arg in action.get('args', []):
@@ -1981,15 +2351,11 @@ class PatchExecutionEngine:
                         arg_str = arg_str.replace("{game_dir_win}", win_install_dir)
                         args.append(arg_str)
 
-                    proton_bin = PatchExecutionEngine._find_proton_executable(library_path)
-                    if not proton_bin:
-                        raise ProtonExecutionError("Could not find a Proton installation in your Steam library.")
-                    if steam_root is None:
-                        raise ProtonExecutionError(PatchExecutionEngine._NO_STEAM_FOR_PROTON)
-
                     compatdata_path = library_path / "steamapps" / "compatdata" / prefix_id
-
-                    log_callback(f"Running installer via {proton_bin.parent.name}...")
+                    PatchExecutionEngine._require_idle_prefix(compatdata_path)
+                    proton_bin = PatchExecutionEngine._proton_for_game(
+                        steam_root, library_path, prefix_id, compatdata_path, log_callback
+                    )
 
                     # Set up environment variables required by Proton
                     env = os.environ.copy()
@@ -2003,12 +2369,36 @@ class PatchExecutionEngine:
                     logger.debug(f"Running command: {cmd}")
 
                     exe_cwd = exe_file.parent
+                    # Proton makes the prefix itself, but fails without the folder it goes into.
+                    if not compatdata_path.exists() and (library_path / "steamapps").is_dir():
+                        log_callback("This game has not been started yet; Proton sets up its prefix first...")
+                        compatdata_path.mkdir(parents=True, exist_ok=True)
+                    before_installer = PatchExecutionEngine._fingerprint_install(stage_root)
                     process = PatchExecutionEngine._run_proton(cmd, env, exe_cwd, proton_bin)
                     if process.returncode != 0:
                         logger.error(f"Proton Error Output:\n{process.stderr}")
-                        raise ProtonExecutionError(f"Proton executable failed with code {process.returncode}")
+                        raise ProtonExecutionError(PatchExecutionEngine._with_reason(
+                            f"Proton executable failed with code {process.returncode}", process
+                        ))
+                    after_installer = PatchExecutionEngine._fingerprint_install(stage_root)
+                    supplied |= {
+                        rel for rel, entry in after_installer.items() if before_installer.get(rel) != entry
+                    }
+                    if after_installer == before_installer:
+                        # Not an error: it may only have changed the registry.
+                        log_callback(UserNote(
+                            f"The installer {exe_file.name} finished without changing a file in the game folder. "
+                            "Check in the game whether the patch works."
+                        ))
                 else:
                     raise PatchExtractionError(f"Unknown patch action type: '{action_type}'. Check patch.json for errors.")
+
+                if not installed and action_type != 'run_proton_executable':
+                    raise PatchExtractionError(
+                        f"Step {i+1} of the patch has nothing to install: "
+                        f"{action.get('source') or 'the patch folder'} holds no files."
+                    )
+                supplied |= PatchExecutionEngine._names_in_stage(stage_root, installed)
 
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
 
@@ -2037,6 +2427,17 @@ class PatchExecutionEngine:
                     f"{aside_name} in the game folder."
                 ))
             if previous is not None:
+                # Patches go on top of each other, so nothing is removed here.
+                staying = sorted(
+                    rel for rel in (previous["added"] | previous["replaced"]) - supplied - added_files - replaced_files
+                    if not BackupManager.is_protected_save_path(rel) and os.path.lexists(stage_root / rel)
+                )
+                if staying:
+                    log_callback(UserNote(
+                        f"{len(staying)} file(s) of an earlier patch stay in the game, because this patch does not "
+                        f"bring them: {BackupManager.name_some(staying)}. If they do not go together, restore the "
+                        "original files first and then apply this patch again."
+                    ))
                 added_files |= previous["added"]
                 replaced_files |= previous["replaced"]
                 file_list_complete = bool(previous["complete"])
@@ -2097,8 +2498,8 @@ class PatchExecutionEngine:
             log_callback(f"Error applying patch: {str(e)}")
             raise e
         finally:
-            if temp_dir and Path(temp_dir).exists():
-                shutil.rmtree(temp_dir, ignore_errors=True)
+            if temp_dir:
+                PatchExecutionEngine._remove_copy(temp_dir)
             if game_staging is not None and Path(game_staging).exists() and not swapped:
                 shutil.rmtree(game_staging, ignore_errors=True)
             if install_dir.exists():

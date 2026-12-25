@@ -374,9 +374,9 @@ def test_apply_patch_run_proton_executable_success(temp_config_dir, mock_steam_s
     # Proton must be aimed at the sibling staging tree, not the live install.
     live_game = Path(mock_steam_structure["game1"]["path"])
     dir_arg = executed_cmd[4]
-    assert dir_arg.startswith('/DIR="Z:')
-    assert dir_arg.endswith('"')
-    staged_win = dir_arg[len('/DIR="'):-1]
+    assert dir_arg.startswith('/DIR=Z:')
+    assert '"' not in dir_arg
+    staged_win = dir_arg[len('/DIR='):]
     staged_linux = Path(staged_win[2:].replace("\\", "/"))
     assert staged_linux != live_game
     assert staged_linux.parent == live_game.parent
@@ -951,6 +951,12 @@ def test_apply_patch_subprocess_timeouts(temp_config_dir, mock_steam_structure, 
             PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
 
 
+def _write_listed_file(cmd):
+    """What the real ``7z x`` does with the listing these tests use: it writes patch.dat."""
+    target = next(Path(arg[2:]) for arg in cmd if arg.startswith("-o"))
+    (target / "patch.dat").write_bytes(b"9 bytes!!")
+
+
 def test_apply_patch_archive_tools_and_fallbacks(temp_config_dir, tmp_path):
     from vnpatchmanager.exceptions import PatchExtractionError, ProtonExecutionError
 
@@ -985,6 +991,7 @@ def test_apply_patch_archive_tools_and_fallbacks(temp_config_dir, tmp_path):
         def runner(cmd, *args, **kwargs):
             if len(cmd) > 1 and cmd[1] == list_token:
                 return MagicMock(returncode=0, stdout=list_stdout, stderr="")
+            _write_listed_file(cmd)
             return MagicMock(returncode=0, stdout="", stderr="")
         return runner
 
@@ -1105,6 +1112,7 @@ def test_archive_tools_prefer_vnpm_bin(temp_config_dir, tmp_path, monkeypatch):
             extract_tmp.mkdir(parents=True, exist_ok=True)
             (extract_tmp / "voice.pak").write_text("voice")
             return MagicMock(returncode=0, stdout="", stderr="")
+        _write_listed_file(cmd)
         return MagicMock(returncode=0, stdout="", stderr="")
 
     patch_7z = {
@@ -2911,6 +2919,9 @@ def test_apply_patch_sweeps_abandoned_stages(temp_config_dir, tmp_path):
     assert (outside / "marker.txt").read_text() == "safe"
     assert (other / "keep.txt").read_text() == "keep"
     assert not old.exists()
+    # Nothing proved that the swap had finished, so this can be the only good copy.
+    kept = BackupManager.kept_old_tree_paths(game_dir)
+    assert [(tree / "previous.txt").read_text() for tree in kept] == ["previous"]
     assert (game_dir / "payload.bin").read_bytes() == b"payload"
     assert (game_dir / "keep.txt").read_text() == "untouched"
 

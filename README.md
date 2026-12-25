@@ -26,18 +26,20 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - Scan local directories or SMB network storage for patches.
   - Recursive search automatically pairs patch files/archives with your installed games.
   - The first `patch.json` for a Steam app id is kept. A later `patch.json`, RPA folder, engine payload, or archive does not replace it. Auto-detected names must match the normalized title, including part numbers. A partial title does not match.
-  - Supports standard archive formats (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`, etc.). `7z` listings stop after 5 minutes and extracts after 15. An archive, or the tree it unpacks, is refused when it has more than 100,000 files or more than 32 GiB.
+  - Supports standard archive formats (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`, etc.). `7z` listings stop after 5 minutes and extracts after 15. An archive, or the tree it unpacks, is refused when it has more than 100,000 files or more than 32 GiB, when it holds links, or when it needs a password.
+  - Finds the files a patch replaces as Windows does, without regard to case: `Data.xp3` replaces `data.xp3`. In `patch.json`, `\` separates folders like `/`.
 
 - **⚙️ Multi-Mode Patch Installer**
   - Direct file extraction & replacement for data/archive patches.
   - Wine/Proton execution support for Windows `.exe` patch installers. Proton runs only when the game record has an absolute Steam library path, and the prefix is `<library>/steamapps/compatdata/<app id>`. For a non-Steam game it is `compatdata/<id of the shortcut>` in Steam's own folder. When the Steam folder is not found, the installer does not run.
+  - The installer runs with the Proton build Steam uses for the game: the one picked in the game's Properties, else the one that made its prefix, else Steam's default for all games, else the newest one installed. VNPM waits for every program the installer starts, 15 minutes in all.
 
 - **🛡️ Built-in Backup & Rollback System**
   - Applies a patch to a full clone of the install, writes the backup only after every action succeeds, then swaps that checked tree into place.
   - The first successful patch stores a full copy of the game in `.backup` inside the install, on the same disk. Rollback uses that copy and does not re-download the game. Uninstalling the game in Steam deletes the copy. A later Steam install is a clean game and can be patched again.
   - Restore builds a checked tree beside the install and swaps it in only after the staged hashes match.
   - Keeps your saves. A patch that ships save files never overwrites the ones you have, and a restore leaves them in place. See [Restore and backups](#restore-and-backups) for the names that count as saves.
-  - Refuses to patch or restore while the game, or another program with a file or its working folder in the install, is running.
+  - Refuses to patch or restore while the game, or another program with a file or its working folder in the install, is running. A patch with a Windows installer is also refused while other programs run in the game's Proton prefix.
   - A failed copy, archive, or Inno action leaves the live install unchanged. A Proton or Wine installer is not confined and can write anywhere the user can write. Those outside writes stay if the swap is aborted.
   - Stopping the app while it is still staging can leave a `.vnpm-stage-*` directory beside the install. The next apply removes a leftover stage for that install. A stage left by a stopped restore remains until then.
   - A successful apply records the patch source path, the action list, and a sha256 of each source file in `.patch_applied.json`. An older tracking file, with none of those fields, still marks the install patched. A matching file size does not, and neither does `ReadMe-Install Instruction.txt`. Engine signature files such as `patch.rpa`, `adult.xp3`, and `patch.noa` still do.
@@ -150,7 +152,8 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - After a Steam update, the fresh backup VNPM takes may include files from a patch that is still applied. VNPM warns; it does not block.
 - Daemon/IPC `restore_via_steam` and `fix_codecs` do not confirm. The Decky plugin must ask the user first. Fix video does not trigger a rescan because it does not change the game's library status.
 - Clearing launch options in an unparseable file is a no-op: nothing is written, so no backup is made.
-- If `wineserver` is not found when a Proton installer times out, only the installer's process group is killed, and this is logged.
+- After a Proton installer, or when it takes too long, VNPM stops what is left of it. It stops the whole prefix only when no other program uses it. Without a `wineserver` next to Proton, only the installer and the programs it started are stopped, and this is logged.
+- An installer that finishes without changing a file in the game folder counts as applied, because it may have changed only the registry. VNPM says so; check in the game whether the patch works.
 - Proton patch installers run against the game's real Proton prefix (no throwaway prefix). The game files are staged and protected, but an installer can still change the prefix (registry, fonts, runtimes). Back up `compatdata/<app id>` for that game first if that worries you.
 
 ### Steam changes
@@ -183,6 +186,12 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 
 ### Patch sources and VNDB
 
+- A second patch goes on top of the first. Files of the first one that the second does not bring stay in the game, and VNPM names them. If the two do not go together, restore the original files and apply the second one again.
+- When a game holds two files whose names differ only in case, and the patch spells neither of them exactly, VNPM cannot tell which one to replace and changes nothing. The same goes for a patch that holds two files for one file of the game.
+- Links inside a local patch folder are followed. One that leads out of the folder, back to its own folder or to nothing stops the action. On an SMB share the server follows links, and VNPM does not see them.
+- A patch or a step that brings no files is an error, and the game is not marked as patched.
+- When an SMB share sends nothing for 60 seconds while a patch is copied, the job fails and the game is left untouched. Wake the NAS and try again.
+- The bundled `innoextract` reads installers made with Inno Setup up to 6.0.5.
 - After a VNDB bulk snapshot merge, positive hits are stamped with `cached_at=now` and re-queried after the 7-day TTL. If VNDB is unreachable, the stale cached value is kept. Queries are batched 15 ids per call.
 - A failed partial SMB copy relies on the temp-folder cleanup; the game is left untouched.
 - "Keep the password out of logs" covers VNPM's own messages only. `smbprotocol` debug logging is not scrubbed.

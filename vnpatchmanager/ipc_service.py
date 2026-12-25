@@ -1439,7 +1439,7 @@ ROOT_REFUSAL_MESSAGE = (
 
 
 def run_ipc_server(server: Optional[IPCServer] = None, euid: Optional[int] = None) -> int:
-    """Run the IPC server in the foreground until ``stop``, SIGTERM or SIGINT.
+    """Run the IPC server in the foreground until ``stop``, SIGTERM, SIGINT or SIGHUP.
 
     A signal starts the same drain as the ``stop`` method: queued jobs are
     cancelled and the running job is allowed to finish before the socket goes
@@ -1465,7 +1465,9 @@ def run_ipc_server(server: Optional[IPCServer] = None, euid: Optional[int] = Non
 
     previous: Dict[int, Any] = {}
     if threading.current_thread() is threading.main_thread():
-        for signum in (signal.SIGTERM, signal.SIGINT):
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            if signum == signal.SIGHUP and signal.getsignal(signum) == signal.SIG_IGN:
+                continue  # started with nohup: it is meant to outlive the terminal
             previous[signum] = signal.signal(signum, _on_signal)
     code = 0
     try:

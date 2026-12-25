@@ -133,9 +133,10 @@ Params: `{ "job_id": "<id>" }`. Results:
 No params. Result: `{ "status": "stopping" }`. New jobs are refused at once
 (`server is stopping`) and queued jobs become `cancelled`. The socket stays up,
 so clients can still poll `get_job`, until the running job finishes or reaches
-its time limit; then the socket is removed and the daemon exits. SIGTERM and
-SIGINT do the same, so `systemctl stop` or a Decky plugin stop never cuts a
-running apply or restore short. A service manager that kills after a stop
+its time limit; then the socket is removed and the daemon exits. SIGTERM,
+SIGINT and SIGHUP do the same, so `systemctl stop`, a Decky plugin stop, Ctrl-C
+or a closed terminal never cuts a running apply or restore short. Under `nohup`
+SIGHUP stays ignored. A service manager that kills after a stop
 timeout must allow for the longest job plus the stop grace (see "Time
 limits"): at least 4 hours 30 seconds. The installed user unit uses
 `TimeoutStopSec=14490` (4 h 1.5 min). A plugin that stops the daemon must wait
@@ -230,11 +231,21 @@ opened in there counts too. The check runs before the work starts and again
 right before the changed folder is swapped in. Show `error` and let the user
 try again after closing the game.
 
-A result can hold `notes`, a list of sentences the user has to see because some
-of their files were moved, for example a file they had edited that a restore put
-back to the original. Each one names the files and the folder they are in now
-(`.vnpm-moved-aside/<time>` in the game folder). The key is missing when there
-is nothing to say. The same lines are in `logs`.
+`apply_patch` with a Windows installer also fails, without an `error_code`, when
+other programs still run in the game's Proton prefix; `error` names them.
+
+A result can hold `notes`, a list of sentences the user has to see. Show them
+also when the job succeeded. They say for example:
+
+- that files of the user were moved, such as a file they had edited that a
+  restore put back to the original. The note names the files and the folder they
+  are in now (`.vnpm-moved-aside/<time>` in the game folder).
+- that files of an earlier patch stay in the game, because the new one does not
+  bring them.
+- that an installer changed no file in the game folder.
+- that the Proton build picked in Steam is not installed, and which one was used.
+
+The key is missing when there is nothing to say. The same lines are in `logs`.
 
 For a non-Steam game Steam only knows the executable, so VNPM takes the folder
 around it for the game. The same three methods refuse such a folder and change

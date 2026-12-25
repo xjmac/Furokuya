@@ -10,6 +10,10 @@ class PatchExtractionError(VNPatchError):
     """Raised when extracting an archive or installer fails."""
     pass
 
+class PatchCopyError(PatchExtractionError, OSError):
+    """Raised when a file of a patch cannot be copied from the patch folder or the SMB share."""
+    pass
+
 class ProtonExecutionError(VNPatchError):
     """Raised when executing a Windows executable via Proton fails."""
     pass

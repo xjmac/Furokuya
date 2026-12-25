@@ -75,3 +75,24 @@ def test_without_a_steam_folder_the_installer_does_not_run(setup, monkeypatch, n
         setup.apply(is_non_steam=non_steam, shortcut_app_id="3000000001")
     assert not setup.seen.exists()
     assert sorted(path.name for path in setup.folder.iterdir()) == before
+
+
+@pytest.mark.parametrize("record, prefix_id", [
+    ({"is_non_steam": True, "shortcut_app_id": "3000000001"}, "3000000001"),
+    ({}, "900001"),
+])
+def test_a_game_that_was_never_started_gets_the_folder_proton_needs(setup, record, prefix_id):
+    # The real Proton opens this lock before it makes the prefix, and ends when the folder is missing.
+    script = setup.proton.read_text(encoding="utf-8") + ': > "$STEAM_COMPAT_DATA_PATH/pfx.lock" || exit 1\n'
+    setup.proton.write_text(script, encoding="utf-8")
+    ok, _env = setup.apply(**{"library_path": str(setup.root), **record})
+    assert ok is True
+    compatdata = setup.root / "steamapps" / "compatdata"
+    assert sorted(path.relative_to(compatdata).as_posix() for path in compatdata.rglob("*")) == [
+        prefix_id, f"{prefix_id}/pfx.lock",
+    ]
+
+
+def test_no_steam_folders_are_made_where_there_is_no_library(setup):
+    setup.apply()  # the library path of this record is the game folder itself
+    assert not (setup.folder / "steamapps").exists()
