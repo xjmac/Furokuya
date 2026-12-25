@@ -22,7 +22,7 @@ from .codec_fixer import CodecFixer
 from .exceptions import LunaError, PatchSecurityError
 from .patch_execution import PatchExecutionEngine
 from .safe_write import atomic_write_text
-from .version import APP_VERSION
+from .version import get_version
 
 logger = logging.getLogger(__name__)
 
@@ -610,7 +610,7 @@ def luna_is_running(share_dir: Optional[Path] = None) -> bool:
 def _github_headers() -> Dict[str, str]:
     return {
         "Accept": "application/vnd.github+json",
-        "User-Agent": f"VNPM/{APP_VERSION} (+https://github.com/xjmac/Visual-Novel-Patch-Manager)",
+        "User-Agent": f"VNPM/{get_version()} (+https://github.com/xjmac/Visual-Novel-Patch-Manager)",
         "X-GitHub-Api-Version": "2022-11-28",
     }
 

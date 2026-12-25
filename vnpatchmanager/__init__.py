@@ -15,7 +15,7 @@ from .steamos_helper import SteamOSHelper
 from .controller_manager import GamepadControllerManager
 from .non_steam_manager import NonSteamManager, calculate_shortcut_appid
 from .codec_fixer import CodecFixer
-from .version import get_version, APP_NAME, APP_VERSION, __version__
+from .version import get_version, APP_NAME
 from .cli import main
 from .exceptions import (
     VNPatchError,
@@ -70,7 +70,14 @@ __all__ = [
 ]
 
 
+# Looked up on first use: working out the version runs git.
+APP_VERSION: str
+__version__: str
+
+
 def __getattr__(name: str):
+    if name in ("APP_VERSION", "__version__"):
+        return get_version()
     if name == "VNPatchManagerApp":
         from .gui import VNPatchManagerApp
         return VNPatchManagerApp

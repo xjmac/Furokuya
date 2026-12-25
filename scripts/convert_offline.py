@@ -9,7 +9,6 @@ read it. Nothing from either file is printed.
 
 import argparse
 import os
-import re
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -26,34 +25,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     input_path = Path(args.input)
     output_path = Path(args.output) if args.output else input_path.resolve().parent / "my_steam_games.txt"
-    if not input_path.exists():
-        print(f"Error: {input_path} not found!")
-        return 1
 
-    raw_content = input_path.read_text(encoding="utf-8", errors="ignore")
-    # Any string of numbers from 3 to 7 digits is a candidate AppID.
-    found_ids = set(re.findall(r"\b\d{3,7}\b", raw_content))
-    if not found_ids:
-        print(f"Error: Could not extract any AppIDs from {input_path}.")
-        return 1
+    from vnpatchmanager.license_export import export_license_names
 
-    print(f"Extracted {len(found_ids)} AppIDs from the console dump. Translating offline...")
-
-    from vnpatchmanager.steam_scanner import SteamScanner
-
-    owned_games = SteamScanner.get_owned_games()
-    names = sorted({owned_games[app_id]["name"] for app_id in found_ids if app_id in owned_games})
-    if not names:
-        print("Could not resolve any game names from the local Steam cache. Start Steam once so it fills the cache.")
-        return 1
-
-    fd = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as out_f:
-        for name in names:
-            out_f.write(f"{name}\n")
-    os.chmod(output_path, 0o600)
-    print(f"Success! Translated and exported {len(names)} games to {output_path}")
-    return 0
+    return export_license_names(input_path, output_path)
 
 
 if __name__ == "__main__":

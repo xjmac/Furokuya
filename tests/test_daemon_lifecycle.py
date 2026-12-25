@@ -442,6 +442,7 @@ def test_idle_clients_are_dropped_and_connections_are_capped(tmp_path):
             idle.connect(str(server.socket_path))
             held.append(idle)
         time.sleep(0.05)
+        assert _wait_for(lambda: server._client_count == 2)  # both were taken, however slow this computer is
         with pytest.raises(RuntimeError, match="too many"):
             client.get_status()
 

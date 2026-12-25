@@ -252,7 +252,7 @@ def test_apply_locks_the_prefix(tmp_path):
     taken = []
 
     @contextmanager
-    def fake_lock(path):
+    def fake_lock(path, **_options):
         taken.append(path)
         yield
 

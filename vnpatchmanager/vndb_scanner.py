@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -126,6 +127,10 @@ class VNDBScanner:
         self._session = session or requests.Session()
         ensure_private_cache_dir(self.cache_file.parent)
         self.bundled_db = self._load_bundled_db()
+        # Calls that change ``cache`` in place now. It is not replaced under them.
+        self._updates = 0
+        self._updates_lock = threading.Lock()
+        self._cache_stamp = self._file_stamp()
         self.cache = self._load_cache()
 
     def _load_bundled_db(self) -> dict:
@@ -154,6 +159,42 @@ class VNDBScanner:
         if data.get("_schema_version") != self.SCHEMA_VERSION:
             return None
         return data
+
+    def _file_stamp(self) -> Optional[tuple[int, ...]]:
+        """Differs after every write to the cache file, also two within one second."""
+        try:
+            info = self.cache_file.stat()
+        except OSError:
+            return None
+        return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+
+    @contextmanager
+    def _updating(self) -> Iterator[None]:
+        with self._updates_lock:
+            self._updates += 1
+        try:
+            yield
+        finally:
+            with self._updates_lock:
+                self._updates -= 1
+
+    def reload_if_changed(self) -> bool:
+        """Read the cache again when another VNPM process wrote it. Never uses the network.
+
+        A new dict takes the place of the old one, so a reader that still goes
+        through the old one is not disturbed. A file that is damaged, or gone,
+        changes nothing.
+        """
+        with self._updates_lock:
+            stamp = self._file_stamp()
+            if self._updates or stamp is None or stamp == self._cache_stamp:
+                return False
+            self._cache_stamp = stamp  # first: a damaged file is reported once
+            data = self._read_cache_file()
+            if data is None:
+                return False
+            self.cache = data
+            return True
 
     def _load_cache(self) -> dict:
         data = self._read_cache_file()
@@ -194,6 +235,7 @@ class VNDBScanner:
                         self.cache.setdefault(key, value)
                 self.cache["_schema_version"] = self.SCHEMA_VERSION
                 atomic_write_text(self.cache_file, json.dumps(self.cache), mode=0o600)
+                self._cache_stamp = self._file_stamp()
         except Exception as e:
             logger.error(f"Failed to save cache: {e}")
 
@@ -215,6 +257,10 @@ class VNDBScanner:
         Takes a list of Steam AppIDs, resolves against bundled DB and local cache instantly (<0.01s).
         Returns a dict of {app_id: vn_info}.
         """
+        with self._updating():
+            return self._check_app_ids(app_ids, on_batch_complete)
+
+    def _check_app_ids(self, app_ids: list[str], on_batch_complete) -> dict[str, dict]:
         results = {}
         to_query = []
 
@@ -354,6 +400,10 @@ class VNDBScanner:
         and updates the local cache.
         Enforces a 24-hour cooldown unless force=True to respect VNDB server load.
         """
+        with self._updating():
+            return self._sync_vndb_snapshot(timeout_sec, force)
+
+    def _sync_vndb_snapshot(self, timeout_sec, force: bool) -> bool:
         now = int(time.time())
         last_sync = self.cache.get("_last_snapshot_sync", 0)
         if not force and (now - last_sync < 86400):

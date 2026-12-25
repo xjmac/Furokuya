@@ -4,6 +4,8 @@ Provides headless daemon operations for SteamOS Game Mode, Decky Loader plugins,
 and local automation without requiring a GUI.
 """
 
+import errno
+import fcntl
 import os
 import json
 import queue
@@ -14,10 +16,10 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
-from .version import APP_NAME, APP_VERSION
-from .config_manager import ConfigManager
+from .version import APP_NAME, get_version
+from .config_manager import ConfigManager, SettingsSnapshot, config_snapshot
 from .steam_scanner import SteamScanner
 from .patch_repository import PatchRepository
 from .backup_manager import BackupManager, BackupStatus
@@ -43,6 +45,10 @@ GAME_RUNNING_ERROR_CODE = "game_running"
 # things (never used), or not confirmed by the user in the window yet.
 FOLDER_REFUSED_ERROR_CODE = "game_folder_refused"
 FOLDER_UNCONFIRMED_ERROR_CODE = "game_folder_unconfirmed"
+# ``error_code`` values when a job's game cannot be used: Steam does not have it
+# installed, or the library list leaves it out.
+GAME_NOT_INSTALLED_ERROR_CODE = "game_not_installed"
+GAME_NOT_LISTED_ERROR_CODE = "game_not_listed"
 # ``error_code`` of an apply when the only patch may be for another game too.
 PATCH_AMBIGUOUS_ERROR_CODE = "patch_ambiguous"
 # ``error_code`` of an apply when the patch folder or share cannot be read now.
@@ -88,9 +94,12 @@ SOCKET_DIR_NAME = "vnpatchmanager"
 SOCKET_FILE_NAME = "vnpm.sock"
 RUN_USER_ROOT = Path("/run/user")
 
-# Exit codes of ``vnpm --daemon``.
-EXIT_ALREADY_RUNNING = 1
-EXIT_REFUSED_ROOT = 2
+# Exit codes of ``vnpm --daemon``. Python itself ends with 1 after a crash and with
+# 2 after a mistyped option, and systemd has names of its own for 3 to 7.
+EXIT_ALREADY_RUNNING = 10
+EXIT_REFUSED_ROOT = 11
+EXIT_NO_SOCKET = 12
+EXIT_STOPPED_LISTENING = 13
 
 
 def _private_runtime_dir(candidate: Optional[str], uid: int) -> Optional[Path]:
@@ -150,7 +159,17 @@ def default_socket_path(
     return _in(base_home / ".cache")
 
 
-DEFAULT_SOCKET_PATH = default_socket_path()
+_SOCKET_PATH_AT_IMPORT = default_socket_path()
+# For scripts that read it. A path put here is used by every new server and client.
+DEFAULT_SOCKET_PATH = _SOCKET_PATH_AT_IMPORT
+
+
+def _current_socket_path() -> Path:
+    """The path by the rule above as it is now, not as it was when this was imported."""
+    if DEFAULT_SOCKET_PATH is not _SOCKET_PATH_AT_IMPORT:
+        return DEFAULT_SOCKET_PATH
+    return default_socket_path()
+
 
 _JOB_METHODS = frozenset({
     "scan_games",
@@ -160,6 +179,7 @@ _JOB_METHODS = frozenset({
     "fix_codecs",
     "steam_changes_apply",
 })
+_GAME_JOB_METHODS = _JOB_METHODS - {"scan_games", "steam_changes_apply"}
 # Decky plugin side of the Steam change queue (docs/IPC.md, "Steam changes").
 _STEAM_CLIENT_METHODS = frozenset({
     "steam_client_hello",
@@ -185,6 +205,9 @@ CANCELLED_ERROR_CODE = "cancelled"
 INSTALL_BUSY_ERROR_CODE = "install_busy"
 # How long a mutation waits for another action on the same game.
 _LOCK_WAIT_SECONDS = 900.0
+# The same for fix_codecs. It then waits for the Proton prefix as well, and both waits
+# have to fit into its time limit below.
+_CODEC_LOCK_WAIT_SECONDS = 180.0
 _LOCK_WAIT_MESSAGE = "Waiting for another VNPM action on this game to finish..."
 
 # Per-method time limit of one job, in seconds. A job past its limit is marked
@@ -200,6 +223,11 @@ DEFAULT_JOB_TIMEOUTS: Dict[str, Optional[float]] = {
 }
 # How long stop() waits for jobs that ran past their time limit.
 DEFAULT_STOP_GRACE_SECONDS = 30.0
+# How long the socket stays after a job that stop() waited for, so a client that
+# polls can read its result.
+RESULT_LINGER_SECONDS = 3.0
+# Signals closer together than this are one request to stop.
+SECOND_SIGNAL_AFTER_S = 1.0
 # How often the daemon looks whether waiting Steam changes can be applied now.
 STEAM_CHECK_SECONDS = 30.0
 # The daemon starts with the session, just like Steam: its first look comes
@@ -208,6 +236,11 @@ FIRST_STEAM_CHECK_SECONDS = 60.0
 DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024
 DEFAULT_CLIENT_IDLE_TIMEOUT = 60.0
 DEFAULT_MAX_CLIENTS = 16
+# How long the daemon waits after it could not take a connection, for example
+# because too many files are open.
+ACCEPT_RETRY_SECONDS = 1.0
+# The listening socket itself is unusable: another try cannot work.
+_LISTENING_IS_OVER = frozenset({errno.EBADF, errno.EINVAL, errno.ENOTSOCK, errno.EOPNOTSUPP})
 
 # The job thread's cancel flag, read by VNPMService._run_mutation.
 _JOB_CONTEXT = threading.local()
@@ -220,6 +253,46 @@ def _job_cancel_requested() -> bool:
 
 class DaemonAlreadyRunningError(RuntimeError):
     """Another live daemon answers on the socket path."""
+
+
+class SocketUnavailableError(RuntimeError):
+    """The socket cannot be made in its folder."""
+
+
+class InvalidParamsError(ValueError):
+    """A request has a parameter that is missing or of the wrong type."""
+
+
+def _text_param(params: Dict[str, Any], name: str, *, empty: bool = False) -> str:
+    """The string ``name``; ``empty`` says whether it may be ""."""
+    value = params.get(name)
+    if not isinstance(value, str) or not (empty or value.strip()):
+        raise InvalidParamsError(f"{name} must be a string" + ("" if empty else " that is not empty"))
+    return value
+
+
+def _app_id_param(params: Dict[str, Any]) -> str:
+    """``app_id`` as a string. A whole number is accepted too."""
+    value = params.get("app_id")
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return _text_param(params, "app_id")
+
+
+def _optional_text_param(params: Dict[str, Any], name: str) -> Optional[str]:
+    return None if params.get(name) is None else _text_param(params, name, empty=True)
+
+
+def _text_list_param(params: Dict[str, Any], name: str) -> List[str]:
+    value = params.get(name)
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise InvalidParamsError(f"{name} must be a list of strings")
+    return value
+
+
+def _job_id_param(params: Dict[str, Any]) -> Optional[str]:
+    """None for a missing id, which is answered like an unknown one."""
+    return _optional_text_param(params, "job_id")
 
 
 class VNPMService:
@@ -235,7 +308,8 @@ class VNPMService:
         """Read config.json again. The daemon keeps one ConfigManager for its lifetime.
 
         A damaged file is moved aside by the ConfigManager; its message stays in
-        ``load_warning`` and is reported by ``get_status`` until dismissed.
+        ``load_warning`` and is reported by ``get_status`` until dismissed. A window
+        that starts later finds a note and says it, too.
         """
         self.config_manager.load_config()
 
@@ -247,6 +321,9 @@ class VNPMService:
     def dismiss_config_warning(self) -> Dict[str, Any]:
         """Forget the settings-file warning once a client has shown it."""
         had = self.config_warning() is not None
+        dismiss = getattr(self.config_manager, "dismiss_load_warning", None)
+        if callable(dismiss):
+            dismiss()
         self.config_manager.load_warning = None
         return {"dismissed": had}
 
@@ -256,7 +333,7 @@ class VNPMService:
         return {
             "status": "running",
             "app_name": APP_NAME,
-            "version": APP_VERSION,
+            "version": get_version(),
             "mode": self.config_manager.config.get("mode", "local"),
             "local_path": str(self.config_manager.config.get("local_path") or ""),
             "steam_root": str(self.steam_scanner.get_steam_root() or ""),
@@ -345,6 +422,7 @@ class VNPMService:
         ``Steam App #``. Those records are not the library.
         """
         self._reload_config()
+        self.vndb_scanner.reload_if_changed()
         # Joins a patch scan another caller already has running instead of
         # walking the patch folder a second time.
         self.repo.refresh_patches(join_running=True)
@@ -366,14 +444,16 @@ class VNPMService:
                 summary[entry["app_id"]] = entry
         return summary
 
-    def _game_summary(self, app_id: str, gdata: Dict[str, Any]) -> Optional[ScanGameSummary]:
+    def _game_summary(
+        self, app_id: str, gdata: Dict[str, Any], listed_only: bool = True
+    ) -> Optional[ScanGameSummary]:
         """The library entry of one game, or None when it is not listed."""
         if not app_id or app_id == "0":
             return None
         install_path = gdata.get("path")
         patch_data = self.repo.available_patches.get(app_id)
         vn_info = self._vn_info_for(app_id)
-        if not self._include_in_library(gdata, vn_info, patch_data):
+        if listed_only and not self._include_in_library(gdata, vn_info, patch_data):
             return None
         is_patched = bool(install_path and PatchExecutionEngine.get_patch_status(install_path, patch_data, vn_info))
         backup = BackupManager.backup_status(install_path) if install_path else BackupStatus(False, False, False)
@@ -435,22 +515,27 @@ class VNPMService:
             resolved["library_path"] = ""
         return cast(GameData, resolved)
 
-    def _scanned_game(self, app_id: str, refresh_patches: bool = True) -> Optional[GameData]:
-        """The installed library game ``app_id`` as the engines take it.
+    def _scanned_game(
+        self, app_id: str, refresh_patches: bool = False, listed_only: bool = True
+    ) -> Optional[GameData]:
+        """The installed library game ``app_id`` as the engines take it, or None (``_no_game`` says why).
 
         Looks at the installed games only and builds the entry of this one
         game, not the status of every game in the library. ``refresh_patches``
-        False reuses the patch map the caller has just refreshed.
+        reads the patch folder first, for callers that need the patch.
+        ``listed_only`` False also finds a game the library leaves out: what was
+        patched must stay restorable when VNDB no longer lists the game.
         """
         if refresh_patches:
             self._reload_config()
             self.repo.refresh_patches(join_running=True)
+        self.vndb_scanner.reload_if_changed()
         key = str(app_id)
         installed = {str(k): v for k, v in self.steam_scanner.get_installed_games().items()}
         gdata = installed.get(key)
-        if gdata is None:
+        if gdata is None or not gdata.get("is_installed", True):
             return None
-        entry = self._game_summary(key, gdata)
+        entry = self._game_summary(key, gdata, listed_only)
         if not entry or not entry.get("path"):
             return None
         game = self._engine_game(entry, key)
@@ -459,6 +544,21 @@ class VNPMService:
         if gdata.get("shortcut_app_id"):
             game["shortcut_app_id"] = str(gdata["shortcut_app_id"])
         return game
+
+    def _no_game(self, app_id: str) -> Dict[str, Any]:
+        """Result for a game that ``_scanned_game`` did not find."""
+        installed = {str(k): v for k, v in self.steam_scanner.get_installed_games().items()}
+        gdata = installed.get(str(app_id))
+        if gdata is None or not gdata.get("is_installed", True):
+            error, code = f"Game {app_id} is not installed", GAME_NOT_INSTALLED_ERROR_CODE
+        else:
+            name = gdata.get("name") or f"Game {app_id}"
+            error = (
+                f"{name} is installed, but VNPM does not list it: it is not known as a visual novel with an "
+                "English 18+ patch."
+            )
+            code = GAME_NOT_LISTED_ERROR_CODE
+        return {"success": False, "error": error, "error_code": code, "logs": []}
 
     def _folder_refusal(self, game_data: GameData) -> Optional[Dict[str, Any]]:
         """Result that refuses a non-Steam game's folder, or None when it may be used.
@@ -495,13 +595,14 @@ class VNPMService:
         install_path: str,
         log_callback: Optional[Callable[[str], None]],
         operation: Callable[[Callable[[str], None]], Any],
+        lock_wait: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Hold the per-install lock around one engine call and collect logs.
 
         A busy lock is polled: the wait is logged, ends with ``error_code``
-        ``install_busy`` after ``_LOCK_WAIT_SECONDS``, and a daemon job whose
-        cancel was requested gives up with ``error_code`` ``cancelled``. The
-        engine is not called in either case. Log lines the user has to see
+        ``install_busy`` after ``lock_wait`` seconds (``_LOCK_WAIT_SECONDS``). A daemon job whose cancel
+        was requested before the engine is called ends with ``error_code``
+        ``cancelled``. The engine is not called in either case. Log lines the user has to see
         (``UserNote``) are also returned in ``notes``, when there are any, also
         with a refusal or a failure.
         """
@@ -528,17 +629,23 @@ class VNPMService:
                 result["notes"] = notes
             return result
 
+        def _stop_if_cancelled() -> None:
+            if _job_cancel_requested():
+                raise InstallLockCancelled("cancelled before the action started")
+
         try:
+            _stop_if_cancelled()  # a free lock is taken without a look at the flag
             with install_lock(
                 Path(install_path),
-                timeout=_LOCK_WAIT_SECONDS,
+                timeout=_LOCK_WAIT_SECONDS if lock_wait is None else lock_wait,
                 on_wait=lambda: _log(_LOCK_WAIT_MESSAGE),
                 should_cancel=_job_cancel_requested,
             ):
+                _stop_if_cancelled()
                 success = operation(_log)
         except InstallLockCancelled:
             _log("Cancelled before the action started.")
-            return _refused("Cancelled while waiting for another action on this game", CANCELLED_ERROR_CODE)
+            return _refused("Cancelled before anything was changed", CANCELLED_ERROR_CODE)
         except InstallLockTimeout:
             _log("Gave up: another action on this game is still running.")
             return _refused(
@@ -608,9 +715,13 @@ class VNPMService:
         """
         confirmed = self._given(ignore_space=ignore_space, ignore_update=ignore_update)
         note = ""
+        # One set of settings for the whole job. The game can be busy for minutes, and
+        # another folder or login by then does not fit the patch that was chosen.
+        settings = config_snapshot(self.config_manager)
         if game_data is None:
             self._reload_config()
             self.repo.refresh_patches(join_running=True)
+            settings = self.repo.last_scan_config or config_snapshot(self.config_manager)
             if patch_data is None:
                 patch_data = self.repo.available_patches.get(str(app_id))
                 note = self.repo.unused_note(str(app_id))  # the window shows it before
@@ -626,9 +737,9 @@ class VNPMService:
             if not patch_data:
                 return self._no_patch(str(app_id))
             # The patch map was just refreshed: one patch-folder walk per job.
-            game_data = self._scanned_game(app_id, refresh_patches=False)
+            game_data = self._scanned_game(app_id)
             if game_data is None:
-                return {"success": False, "error": f"Game {app_id} is not installed"}
+                return self._no_game(app_id)
         else:
             if not patch_data:
                 return {"success": False, "error": f"No patch available for app {app_id}"}
@@ -641,7 +752,7 @@ class VNPMService:
 
         def _apply(_log: Callable[[str], None]) -> bool:
             done = PatchExecutionEngine.apply_patch(
-                game_data, patch_data, self.config_manager, log_callback=_log, **confirmed
+                game_data, patch_data, SettingsSnapshot(settings), log_callback=_log, **confirmed
             )
             if done and note:
                 _log(UserNote(note))
@@ -689,9 +800,9 @@ class VNPMService:
         """
         confirmed = self._given(ignore_space=ignore_space, ignore_update=ignore_update)
         if game_data is None:
-            game_data = self._scanned_game(app_id)
+            game_data = self._scanned_game(app_id, refresh_patches=True, listed_only=False)
             if game_data is None:
-                return {"success": False, "error": f"Game {app_id} not found"}
+                return self._no_game(app_id)
         else:
             game_data = self._use_provided_game(game_data)
 
@@ -715,7 +826,8 @@ class VNPMService:
                 result["warning_code"] = BACKUP_NOT_ORIGINAL_WARNING
                 result["warning_message"] = (
                     "The backup is back, but the game already held patched files when it was made. "
-                    "Use Restore via Steam to get the original files."
+                    + ("Install the game again" if game_data.get("is_non_steam") else "Use Restore via Steam")
+                    + " to get the original files."
                 )
         if allow_build_mismatch:
             confirmed["allow_build_mismatch"] = True
@@ -765,9 +877,18 @@ class VNPMService:
         """
         confirmed = self._given(ignore_space=ignore_space)
         if game_data is None:
-            game_data = self._scanned_game(app_id)
+            game_data = self._scanned_game(app_id, refresh_patches=True, listed_only=False)
             if game_data is None:
-                return {"success": False, "error": f"Game {app_id} not found"}
+                return {**self._no_game(app_id), "validate_started": False}
+            if game_data.get("is_non_steam"):
+                # Before the folder: confirming it, or moving the game, would not help.
+                return {
+                    "success": False,
+                    "error": str(PatchExecutionEngine.not_a_steam_game(game_data)),
+                    "error_code": NOT_A_STEAM_GAME_ERROR_CODE,
+                    "validate_started": False,
+                    "logs": [],
+                }
             if patch_data is None:
                 patch_data = self.repo.available_patches.get(str(app_id))
         else:
@@ -810,7 +931,7 @@ class VNPMService:
         """Applies Proton video codec fixes for a game prefix."""
         game_data = self._scanned_game(app_id)
         if game_data is None:
-            return {"success": False, "error": f"Game {app_id} not found"}
+            return self._no_game(app_id)
 
         steam_root = self.steam_scanner.get_steam_root()
         if not steam_root:
@@ -820,12 +941,18 @@ class VNPMService:
 
         def _apply(_log: Callable[[str], None]) -> bool:
             # A shortcut that shares its id is listed under another one, but Steam names its prefix after its own.
-            success, message = CodecFixer.apply_video_fixes(str(game_data.get("shortcut_app_id") or app_id))
+            cancel = getattr(_JOB_CONTEXT, "cancel_event", None)
+            in_a_job = {"should_cancel": cancel.is_set, "log_callback": _log} if cancel is not None else {}
+            success, message = CodecFixer.apply_video_fixes(
+                str(game_data.get("shortcut_app_id") or app_id), **in_a_job
+            )
             outcome["success"] = success
             outcome["message"] = message
             return success
 
-        result = self._run_mutation(str(game_data.get("path") or ""), log_callback, _apply)
+        result = self._run_mutation(
+            str(game_data.get("path") or ""), log_callback, _apply, lock_wait=_CODEC_LOCK_WAIT_SECONDS
+        )
         if "message" not in outcome:
             return result
         success = bool(outcome["success"])
@@ -841,6 +968,7 @@ class VNPMService:
         log_callback: Optional[Callable[[str], None]] = None,
     ) -> Dict[str, Any]:
         """Apply queued Steam changes. Does nothing while Steam runs."""
+        self.vndb_scanner.reload_if_changed()
         steam_root = self._steam_root_path()
 
         def _manager() -> Any:
@@ -867,19 +995,23 @@ class IPCServer:
 
     def __init__(self, service: Optional[VNPMService] = None, socket_path: Optional[Path] = None):
         self.service = service or VNPMService()
-        self.socket_path = socket_path or DEFAULT_SOCKET_PATH
+        self.socket_path = socket_path or _current_socket_path()
         self.running = False
         self._accepting = False
         self._server_sock: Optional[socket.socket] = None
         self._thread: Optional[threading.Thread] = None
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._job_order: list[str] = []
+        self._finish_count = 0
         self._jobs_lock = threading.Lock()
         self._work: queue.Queue = queue.Queue()
         self._worker: Optional[threading.Thread] = None
         self._cancel_events: Dict[str, threading.Event] = {}
         self._abandoned: List[threading.Thread] = []
-        self._owns_socket = False
+        self._abandoned_lock = threading.Lock()
+        self._lock_fd: Optional[int] = None
+        # Device and inode of the socket file this server made.
+        self._socket_id: Optional[Tuple[int, int]] = None
         self._stop_lock = threading.Lock()
         self._stop_started = False
         self._stopped = threading.Event()
@@ -887,6 +1019,7 @@ class IPCServer:
         self._client_count = 0
         self.job_timeouts: Dict[str, Optional[float]] = dict(DEFAULT_JOB_TIMEOUTS)
         self.stop_grace = DEFAULT_STOP_GRACE_SECONDS
+        self.result_linger = RESULT_LINGER_SECONDS
         self.first_steam_check_delay = 0.0
         self.steam_check_interval = STEAM_CHECK_SECONDS
         self._stopping = threading.Event()
@@ -896,6 +1029,7 @@ class IPCServer:
         self.max_request_bytes = DEFAULT_MAX_REQUEST_BYTES
         self.client_idle_timeout = DEFAULT_CLIENT_IDLE_TIMEOUT
         self.max_clients = DEFAULT_MAX_CLIENTS
+        self.accept_retry_delay = ACCEPT_RETRY_SECONDS
 
     def _socket_is_live(self) -> bool:
         """True when something accepts connections on ``socket_path``."""
@@ -903,8 +1037,8 @@ class IPCServer:
         probe.settimeout(1.0)
         try:
             probe.connect(str(self.socket_path))
-        except socket.timeout:
-            # Connected end is alive but its backlog is full.
+        except (socket.timeout, BlockingIOError):
+            # Alive, but its backlog is full.
             return True
         except OSError:
             return False
@@ -912,14 +1046,68 @@ class IPCServer:
             probe.close()
         return True
 
+    def _take_daemon_lock(self) -> None:
+        """Hold ``<socket>.lock`` until the socket is gone, so two daemons never share a path.
+
+        The socket alone cannot tell: it is missing while a daemon starts and
+        ends. The file itself stays, because another daemon may be waiting for it.
+        """
+        path = self.socket_path.with_name(self.socket_path.name + ".lock")
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise DaemonAlreadyRunningError(f"Another VNPM daemon is already running for {self.socket_path}") from None
+        except OSError as exc:
+            # A drive without file locks: only the socket can tell then.
+            logger.warning("Could not lock %s: %s", path, exc)
+        self._lock_fd = fd
+
     def start(self, background: bool = False):
         """Starts the socket server listening for connections.
 
-        Raises ``DaemonAlreadyRunningError`` when another daemon answers on
-        the socket; a stale socket file is replaced.
+        Raises ``DaemonAlreadyRunningError`` when another daemon holds the lock
+        or answers on the socket, and ``SocketUnavailableError`` when the socket
+        cannot be made. A stale socket file is replaced. Does nothing when ``stop``
+        was called before: a signal can come while the daemon still starts.
         """
+        with self._stop_lock:  # stop() waits for this, and then finds what it has to end
+            if self._stop_started:
+                logger.info("Not started: asked to stop already")
+                return
+            try:
+                self._listen()
+            except OSError as exc:
+                raise SocketUnavailableError(
+                    f"VNPM cannot use the folder {self.socket_path.parent} for its socket: {exc.strerror or exc}"
+                ) from exc
+        logger.info(f"VNPM IPC server listening on {self.socket_path}")
+        delay = self.first_steam_check_delay
+        if delay <= 0:
+            self._queue_pending_steam_changes()
+            delay = self.steam_check_interval
+        with self._stop_lock:
+            if not self._stop_started:
+                checker = threading.Thread(
+                    target=self._steam_check_loop, args=(delay,), name="VNPMSteamCheck", daemon=True
+                )
+                checker.start()
+                self._steam_checker = checker
+
+        if background:
+            thread = threading.Thread(target=self._accept_loop, daemon=True)
+            thread.start()
+            self._thread = thread
+        else:
+            self._accept_loop()
+
+    def _listen(self) -> None:
+        """Make the socket and the job queue."""
         ensure_private_cache_dir(self.socket_path.parent)
+        self._take_daemon_lock()
         if self.socket_path.exists() or self.socket_path.is_socket():
+            # A daemon of an older version holds no lock.
             if self._socket_is_live():
                 raise DaemonAlreadyRunningError(
                     f"Another VNPM daemon is already listening on {self.socket_path}"
@@ -931,7 +1119,7 @@ class IPCServer:
 
         server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server_sock.bind(str(self.socket_path))
-        self._owns_socket = True
+        self._socket_id = self._socket_file_id()
         server_sock.listen(16)
         # Short accept timeout so the loop notices stop() without a wake-up call.
         server_sock.settimeout(0.2)
@@ -942,34 +1130,21 @@ class IPCServer:
         except OSError as exc:
             logger.warning("Could not set %s to mode 0600: %s", self.socket_path, exc)
 
+        worker = threading.Thread(target=self._worker_loop, name="VNPMJobQueue", daemon=True)
+        worker.start()
+        self._worker = worker
         self._accepting = True
-        self._worker = threading.Thread(target=self._worker_loop, name="VNPMJobQueue", daemon=True)
-        self._worker.start()
         self.running = True
-        logger.info(f"VNPM IPC server listening on {self.socket_path}")
-        delay = self.first_steam_check_delay
-        if delay <= 0:
-            self._queue_pending_steam_changes()
-            delay = self.steam_check_interval
-        self._steam_checker = threading.Thread(
-            target=self._steam_check_loop, args=(delay,), name="VNPMSteamCheck", daemon=True
-        )
-        self._steam_checker.start()
-
-        if background:
-            thread = threading.Thread(target=self._accept_loop, daemon=True)
-            thread.start()
-            self._thread = thread
-        else:
-            self._accept_loop()
 
     def stop(self):
         """Stop the server after the running job is done.
 
-        New work is refused at once and queued jobs are cancelled. The socket
+        New work is refused at once and queued jobs are cancelled, also a running
+        one that has not begun to change its game. The socket
         stays up (so clients can read job results) until the running job
         returns or reaches its time limit; jobs already past their limit get
-        ``stop_grace`` more seconds. Then the socket is closed and removed.
+        ``stop_grace`` more seconds. After a job that finished meanwhile it stays
+        ``result_linger`` more seconds. Then the socket is closed and removed.
         A second call waits for the first to finish.
         """
         with self._stop_lock:
@@ -979,11 +1154,9 @@ class IPCServer:
             self._stopped.wait()
             return
         try:
-            self._stopping.set()
-            self._accepting = False
+            running = self._close_the_queue("Cancelled: the daemon is stopping")
             if self._steam_checker is not None:
                 self._steam_checker.join()
-            self._cancel_queued_jobs("Cancelled: the daemon is stopping")
             worker = self._worker
             if worker is not None:
                 self._work.put(None)
@@ -991,35 +1164,60 @@ class IPCServer:
                     worker.join()
                 self._worker = None
             self._wait_for_abandoned_jobs()
+            if any("timed_out" not in record for record in running):  # those have no result
+                self._linger()
         finally:
             self.running = False
             self._close_socket()
             self._stopped.set()
 
+    def wait_stopped(self) -> None:
+        """Return when ``stop``, which another thread runs, is done. Signals are handled meanwhile."""
+        self._stopped.wait()
+
     def _close_socket(self) -> None:
-        if self._owns_socket:
+        if self._socket_id is not None and self._socket_id == self._socket_file_id():
             try:
                 self.socket_path.unlink()
-            except OSError:
-                pass
-            self._owns_socket = False
+            except OSError as exc:
+                logger.warning("Could not delete the socket %s: %s", self.socket_path, exc)
+        self._socket_id = None
         if self._server_sock:
             try:
                 self._server_sock.close()
             except Exception:
                 pass
+        if self._lock_fd is not None:
+            os.close(self._lock_fd)  # and with it the lock
+            self._lock_fd = None
 
-    def _cancel_queued_jobs(self, reason: str) -> None:
+    def _socket_file_id(self) -> Optional[Tuple[int, int]]:
+        try:
+            info = os.lstat(self.socket_path)
+        except OSError:
+            return None
+        return info.st_dev, info.st_ino
+
+    def _linger(self) -> None:
+        """Let clients that poll read the result of the last job."""
+        time.sleep(max(0.0, float(self.result_linger)))
+
+    def _close_the_queue(self, reason: str) -> List[Dict[str, Any]]:
+        """Take no more jobs and cancel what has not begun its work. Returns the jobs that run."""
         with self._jobs_lock:
-            for record in self._jobs.values():
+            self._accepting = False
+            running = [record for record in self._jobs.values() if record["status"] == "running"]
+            for event in self._cancel_events.values():
+                event.set()  # a job that has not reached the engine yet does not begin now
+            for record in list(self._jobs.values()):
                 if record["status"] == "queued":
-                    record["status"] = "cancelled"
-                    record["error"] = reason
-            self._trim_finished_locked()
+                    self._end_locked(record, "cancelled", reason)
+            self._stopping.set()
+            return running
 
     def _wait_for_abandoned_jobs(self) -> None:
         deadline = time.monotonic() + max(0.0, float(self.stop_grace))
-        for thread in list(self._abandoned):
+        for thread in self._stuck_job_threads():
             thread.join(max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 logger.warning("Stopping with %s still running past its time limit", thread.name)
@@ -1056,21 +1254,54 @@ class IPCServer:
                 del self._jobs[record["job_id"]]
             return True
 
-    def _accept_loop(self):
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop_started
+
+    def _accept_loop(self) -> None:
+        """Take connections until the server has stopped, or until it cannot listen any more."""
         server_sock = self._server_sock
+        in_trouble = False  # not the same line every second
         while self.running and server_sock is not None:
             try:
                 conn, _ = server_sock.accept()
             except socket.timeout:
+                in_trouble = False
                 continue
-            except OSError:
-                break
-            with self._clients_lock:
-                full = self._client_count >= self.max_clients
-                if not full:
-                    self._client_count += 1
-            target = self._reject_client if full else self._handle_client
-            threading.Thread(target=target, args=(conn,), daemon=True).start()
+            except OSError as exc:
+                if not self.running:
+                    return
+                if exc.errno in _LISTENING_IS_OVER:
+                    logger.error("The daemon cannot take connections any more: %s", exc)
+                    return
+                problem: Exception = exc
+            else:
+                try:
+                    self._start_client(conn)
+                    in_trouble = False
+                    continue
+                except RuntimeError as exc:  # no thread for it
+                    conn.close()
+                    problem = exc
+            if not in_trouble:
+                logger.error("Could not take a connection, trying again: %s", problem)
+            in_trouble = True
+            self._stopped.wait(self.accept_retry_delay)
+
+    def _start_client(self, conn: socket.socket) -> None:
+        with self._clients_lock:
+            full = self._client_count >= self.max_clients
+            if not full:
+                self._client_count += 1
+        try:
+            threading.Thread(
+                target=self._reject_client if full else self._handle_client, args=(conn,), daemon=True
+            ).start()
+        except RuntimeError:
+            if not full:
+                with self._clients_lock:
+                    self._client_count -= 1
+            raise
 
     @staticmethod
     def _error_line(code: int, message: str) -> bytes:
@@ -1156,11 +1387,16 @@ class IPCServer:
 
         req_id = req.get("id")
         method = req.get("method")
-        params = req.get("params", {})
+        params = req.get("params")
+        if not isinstance(method, str):
+            message = "Invalid Request: method must be a string"
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": message}}
 
         try:
-            if not isinstance(params, dict):
+            if params is None:
                 params = {}
+            elif not isinstance(params, dict):
+                raise InvalidParamsError("params must be a JSON object")
             res: Any
             if method == "get_status":
                 res = self.service.get_status()
@@ -1170,20 +1406,21 @@ class IPCServer:
             elif method == "dismiss_config_warning":
                 res = self.service.dismiss_config_warning()
             elif method in _JOB_METHODS:
+                if method in _GAME_JOB_METHODS:
+                    params = {**params, "app_id": _app_id_param(params)}
                 res = self._enqueue(method, params)
             elif method == "get_job":
-                res = self._get_job(params.get("job_id"))
+                res = self._get_job(_job_id_param(params))
             elif method == "list_jobs":
                 res = self._list_jobs()
             elif method == "cancel_job":
-                res = self._cancel_job(params.get("job_id"))
+                res = self._cancel_job(_job_id_param(params))
             elif method == "choose_patch_game":
-                location, chosen = params.get("patch"), params.get("app_id")
-                if not isinstance(location, str) or not location:
-                    raise ValueError("patch is required")
-                if chosen is not None and not isinstance(chosen, (str, int)):
-                    raise ValueError("app_id must be an app id, or null for none of the games")
-                res = self.service.choose_patch_game(location, "" if chosen is None else str(chosen))
+                location = _text_param(params, "patch")
+                if "app_id" not in params:
+                    raise InvalidParamsError("app_id must be an app id, or null for none of the games")
+                chosen = "" if params["app_id"] in (None, "") else _app_id_param(params)
+                res = self.service.choose_patch_game(location, chosen)
             elif method == "stop":
                 threading.Thread(target=self.stop, daemon=True).start()
                 res = {"status": "stopping"}
@@ -1193,19 +1430,17 @@ class IPCServer:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method '{method}' not found"}}
 
             return {"jsonrpc": "2.0", "id": req_id, "result": res}
+        except InvalidParamsError as e:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Invalid params: {e}"}}
         except Exception as e:
             logger.error(f"Error handling RPC method {method}: {e}")
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(e)}}
 
     def _steam_client_rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         if method == "steam_client_hello":
-            capabilities = params.get("capabilities")
-            if not isinstance(capabilities, list):
-                raise ValueError("capabilities must be a list of change kinds")
-            version = params.get("plugin_version")
             return steam_guard.record_plugin_hello(
-                capabilities,
-                plugin_version=str(version) if version is not None else None,
+                _text_list_param(params, "capabilities"),
+                plugin_version=_optional_text_param(params, "plugin_version"),
             )
         if method == "steam_changes_list":
             return {
@@ -1213,33 +1448,24 @@ class IPCServer:
                 "label": steam_guard.PENDING_LABEL,
             }
         if method == "steam_launch_options_compute":
-            wrapper = params.get("wrapper_path")
-            if not isinstance(wrapper, str) or not wrapper:
-                raise ValueError("wrapper_path is required")
-            current = params.get("current")
-            enabled = bool(params.get("enabled"))
+            wrapper = _text_param(params, "wrapper_path")
+            # The plugin writes the answer to Steam, so nothing is guessed here:
+            # "" for a missing ``current`` would erase the user's options.
+            current = _text_param(params, "current", empty=True)
+            enabled = params.get("enabled")
+            if not isinstance(enabled, bool):
+                raise InvalidParamsError("enabled must be true or false")
             if enabled:
                 steam_guard.check_luna_enable(wrapper, self._steam_root())
-            return {
-                "launch_options": steam_guard.compute_launch_options(
-                    current if isinstance(current, str) else "",
-                    wrapper,
-                    enabled,
-                )
-            }
+            return {"launch_options": steam_guard.compute_launch_options(current, wrapper, enabled)}
         if method == "steam_change_done":
-            error = params.get("error")
-            change_id = params.get("change_id")
             return steam_guard.finish_plugin_change(
-                change_id if isinstance(change_id, str) else "",
+                _text_param(params, "change_id", empty=True),
                 params.get("ok") is True,
-                error=str(error) if error is not None else None,
+                error=_optional_text_param(params, "error"),
             )
         if method == "steam_failures_dismiss":
-            ids = params.get("ids")
-            if not isinstance(ids, list):
-                raise ValueError("ids must be a list of failure ids")
-            return {"dismissed": steam_guard.dismiss_failures([str(item) for item in ids])}
+            return {"dismissed": steam_guard.dismiss_failures(_text_list_param(params, "ids"))}
         return steam_guard.pending_status(steam_root=self._steam_root())
 
     def _steam_root(self) -> Optional[Path]:
@@ -1249,8 +1475,6 @@ class IPCServer:
 
     def _enqueue(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """Record a job and hand it to the single worker. The caller returns now."""
-        if not self._accepting:
-            raise RuntimeError("server is stopping")
         job_id = uuid.uuid4().hex
         record: Dict[str, Any] = {
             "job_id": job_id,
@@ -1260,14 +1484,20 @@ class IPCServer:
             "error": None,
             "logs": [],
             "params": dict(params),
+            "queued_at": time.time(),
+            "started_at": None,
+            "finished_at": None,
         }
         with self._jobs_lock:
+            # Under the lock: a job put behind the end of the queue would never end.
+            if not self._accepting:
+                raise RuntimeError("server is stopping")
             queued = sum(1 for item in self._jobs.values() if item["status"] == "queued")
             if queued >= _INCOMING_JOB_CAP:
                 raise RuntimeError("job queue is full")
             self._jobs[job_id] = record
             self._job_order.append(job_id)
-        self._work.put(job_id)
+            self._work.put(job_id)
         return {"job_id": job_id, "method": method, "status": "queued"}
 
     def _worker_loop(self) -> None:
@@ -1277,8 +1507,9 @@ class IPCServer:
                 return
             try:
                 self._execute_job(job_id)
-            except Exception as exc:
-                logger.error("Job %s crashed outside the service call: %s", job_id, exc, exc_info=True)
+            except Exception as exc:  # no thread for it, for example
+                logger.error("Job %s could not run: %s", job_id, exc, exc_info=True)
+                self._finish_job(job_id, "failed", error=str(exc))
 
     def _execute_job(self, job_id: str) -> None:
         """Run one job in its own thread and wait for it up to its time limit."""
@@ -1290,7 +1521,6 @@ class IPCServer:
             if stuck:
                 # A job that timed out cannot be killed. Nothing else may start,
                 # for any game, until its thread has really finished.
-                record["status"] = "succeeded"
                 record["result"] = {
                     "success": False,
                     "error": (
@@ -1303,9 +1533,10 @@ class IPCServer:
                 record["logs"].append(
                     f"Not started: {stuck[0].name} is still running past its time limit"
                 )
-                self._trim_finished_locked()
+                self._end_locked(record, "succeeded")
                 return
             record["status"] = "running"
+            record["started_at"] = time.time()
             method = record["method"]
             params = dict(record["params"])
             cancel_event = threading.Event()
@@ -1321,13 +1552,14 @@ class IPCServer:
             _JOB_CONTEXT.cancel_event = cancel_event
             try:
                 result = self._call_service(method, params, _log)
-            except Exception as exc:
-                logger.error("Job %s (%s) failed: %s", job_id, method, exc)
-                self._finish_job(job_id, "failed", error=str(exc))
+                # The result of a scan is a map of games, so this stands beside it.
+                source = self.service.patch_source() if method == "scan_games" else None
+            except BaseException as exc:  # also SystemExit: the job must not stay "running"
+                logger.error("Job %s (%s) failed: %r", job_id, method, exc)
+                known = isinstance(exc, Exception) and str(exc)
+                self._finish_job(job_id, "failed", error=str(exc) if known else repr(exc))
                 return
             cancelled = isinstance(result, dict) and result.get("error_code") == CANCELLED_ERROR_CODE
-            # The result of a scan is a map of games, so this stands beside it.
-            source = self.service.patch_source() if method == "scan_games" else None
             self._finish_job(job_id, "cancelled" if cancelled else "succeeded", result=result, patch_source=source)
 
         thread = threading.Thread(target=_run, name=f"VNPMJob-{method}-{job_id[:8]}", daemon=True)
@@ -1338,23 +1570,26 @@ class IPCServer:
             return
 
         message = f"Job ran past its time limit of {limit:g} seconds and timed out"
+        self._abandon(thread)  # first, so nobody sees the timeout without ``busy``
         with self._jobs_lock:
             current = self._jobs.get(job_id)
             if current is not None and current["status"] == "running":
-                current["status"] = "failed"
-                current["error"] = f"timed out after {limit:g} seconds"
+                current["timed_out"] = True
                 current["logs"].append(message)
                 self._cancel_events.pop(job_id, None)
-                self._trim_finished_locked()
+                self._end_locked(current, "failed", f"timed out after {limit:g} seconds")
         cancel_event.set()
         logger.error("Job %s (%s): %s", job_id, method, message)
-        self._abandoned = [t for t in self._abandoned if t.is_alive()]
-        self._abandoned.append(thread)
+
+    def _abandon(self, thread: threading.Thread) -> None:
+        with self._abandoned_lock:
+            self._abandoned.append(thread)
 
     def _stuck_job_threads(self) -> List[threading.Thread]:
         """Threads of jobs that timed out and are still running."""
-        self._abandoned = [t for t in self._abandoned if t.is_alive()]
-        return list(self._abandoned)
+        with self._abandoned_lock:  # get_status asks this from another thread
+            self._abandoned = [t for t in self._abandoned if t.is_alive()]
+            return list(self._abandoned)
 
     def _finish_job(
         self,
@@ -1373,16 +1608,27 @@ class IPCServer:
                 # Timed out earlier: keep the failure, note the late finish.
                 current["logs"].append(f"Finished after its time limit ({status}); the result was dropped")
                 return
-            current["status"] = status
             current["result"] = result
-            if error is not None:
-                current["error"] = error
             if isinstance(patch_source, dict):
                 current["patch_source"] = patch_source
-            self._trim_finished_locked()
+            self._end_locked(current, status, error)
+
+    def _end_locked(self, record: Dict[str, Any], status: str, error: Optional[str] = None) -> None:
+        """Give a job its last status. The jobs that ended first leave the list first."""
+        record["status"] = status
+        record["finished_at"] = time.time()
+        self._finish_count += 1  # the clock can be set back
+        record["finish_order"] = self._finish_count
+        if error is not None:
+            record["error"] = error
+        finished = [item for item in self._jobs.values() if item["status"] in _TERMINAL_JOB_STATUSES]
+        finished.sort(key=lambda item: item["finish_order"])
+        for item in finished[:-_FINISHED_JOB_CAP]:
+            self._job_order.remove(item["job_id"])
+            del self._jobs[item["job_id"]]
 
     def _cancel_job(self, job_id: Any) -> Dict[str, Any]:
-        """Cancel a queued job, or ask a running one to give up while it waits for its game."""
+        """Cancel a queued job, or ask a running one to give up before it changes its game."""
         if not isinstance(job_id, str) or not job_id:
             return {"job_id": job_id if isinstance(job_id, str) else None, "status": "missing"}
         with self._jobs_lock:
@@ -1390,9 +1636,7 @@ class IPCServer:
             if record is None:
                 return {"job_id": job_id, "status": "missing"}
             if record["status"] == "queued":
-                record["status"] = "cancelled"
-                record["error"] = "Cancelled before it started"
-                self._trim_finished_locked()
+                self._end_locked(record, "cancelled", "Cancelled before it started")
                 return {"job_id": job_id, "status": "cancelled"}
             if record["status"] == "running":
                 event = self._cancel_events.get(job_id)
@@ -1403,13 +1647,7 @@ class IPCServer:
             return {"job_id": job_id, "status": record["status"]}
 
     def _call_service(self, method: str, params: Dict[str, Any], log: Callable[[str], None]) -> Any:
-        raw_app_id = params.get("app_id")
-        if isinstance(raw_app_id, str):
-            app_id = raw_app_id
-        elif raw_app_id is None:
-            app_id = ""
-        else:
-            app_id = str(raw_app_id)
+        app_id = str(params.get("app_id") or "")
         if method == "scan_games":
             return self.service.scan_games()
         # What the user confirmed. Anything but a real ``true`` counts as no.
@@ -1430,10 +1668,14 @@ class IPCServer:
         return {
             "job_id": record["job_id"],
             "method": record["method"],
+            "app_id": record["params"].get("app_id") if record["method"] in _GAME_JOB_METHODS else None,
             "status": record["status"],
             "result": record["result"],
             "error": record["error"],
             "logs": list(record["logs"]),
+            "queued_at": record["queued_at"],
+            "started_at": record["started_at"],
+            "finished_at": record["finished_at"],
             **({"patch_source": record["patch_source"]} if "patch_source" in record else {}),
         }
 
@@ -1451,24 +1693,12 @@ class IPCServer:
         with self._jobs_lock:
             return [self._public_locked(self._jobs[job_id]) for job_id in reversed(self._job_order)]
 
-    def _trim_finished_locked(self) -> None:
-        finished = [
-            job_id for job_id in self._job_order
-            if self._jobs[job_id]["status"] in _TERMINAL_JOB_STATUSES
-        ]
-        extra = len(finished) - _FINISHED_JOB_CAP
-        if extra <= 0:
-            return
-        for job_id in finished[:extra]:
-            self._job_order.remove(job_id)
-            del self._jobs[job_id]
-
 
 class VNPMClient:
     """Python client for Decky plugins and external processes to communicate with VNPM."""
 
     def __init__(self, socket_path: Optional[Path] = None):
-        self.socket_path = socket_path or DEFAULT_SOCKET_PATH
+        self.socket_path = socket_path or _current_socket_path()
         self._msg_id = 0
 
     def call(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: float = 30.0) -> Any:
@@ -1614,9 +1844,13 @@ def run_ipc_server(server: Optional[IPCServer] = None, euid: Optional[int] = Non
 
     A signal starts the same drain as the ``stop`` method: queued jobs are
     cancelled and the running job is allowed to finish before the socket goes
-    away. Returns the process exit code: ``EXIT_ALREADY_RUNNING`` when another
+    away. A SIGINT at least ``SECOND_SIGNAL_AFTER_S`` after the first signal ends
+    the process at once. Unlike in the window, a second SIGTERM does not: scripts
+    send it (install.sh each time it runs), and none of them means to cut a patch off.
+    Returns the process exit code: ``EXIT_ALREADY_RUNNING`` when another
     daemon already runs, ``EXIT_REFUSED_ROOT`` when started as root (nothing
-    is read or created then).
+    is read or created then), ``EXIT_NO_SOCKET`` when the socket cannot be made,
+    ``EXIT_STOPPED_LISTENING`` when it stopped working.
     """
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     if (os.geteuid() if euid is None else euid) == 0:
@@ -1626,13 +1860,26 @@ def run_ipc_server(server: Optional[IPCServer] = None, euid: Optional[int] = Non
     server.first_steam_check_delay = FIRST_STEAM_CHECK_SECONDS
     stopper: List[threading.Thread] = []
 
+    def _begin_stop() -> None:
+        if not stopper:
+            thread = threading.Thread(target=server.stop, name="VNPMStop", daemon=True)
+            thread.start()
+            stopper.append(thread)
+
+    first_signal: List[float] = []
+
     def _on_signal(signum: int, _frame: Any) -> None:
-        if stopper:
-            return
-        logger.info("Signal %s: finishing the running job, then shutting down", signum)
-        thread = threading.Thread(target=server.stop, name="VNPMStop", daemon=True)
-        stopper.append(thread)
-        thread.start()
+        now = time.monotonic()
+        if not first_signal:
+            first_signal.append(now)
+            logger.info(
+                "Signal %s: finishing the running job, then shutting down. "
+                "A later Ctrl-C (SIGINT) ends VNPM at once and cuts the job off", signum
+            )
+            _begin_stop()
+        elif signum == signal.SIGINT and now - first_signal[0] >= SECOND_SIGNAL_AFTER_S:
+            signal.signal(signum, signal.SIG_DFL)
+            signal.raise_signal(signum)
 
     previous: Dict[int, Any] = {}
     if threading.current_thread() is threading.main_thread():
@@ -1643,11 +1890,21 @@ def run_ipc_server(server: Optional[IPCServer] = None, euid: Optional[int] = Non
     code = 0
     try:
         server.start(background=False)
+        if not server.stop_requested:
+            code = EXIT_STOPPED_LISTENING
     except DaemonAlreadyRunningError as exc:
         logger.error("%s", exc)
         code = EXIT_ALREADY_RUNNING
+    except SocketUnavailableError as exc:
+        logger.error("%s", exc)
+        code = EXIT_NO_SOCKET
     finally:
+        # The handlers stay until the last job is done, or a signal would end it.
+        try:
+            _begin_stop()
+        except RuntimeError:  # no thread for it
+            server.stop()
+        server.wait_stopped()
         for restored, handler in previous.items():
             signal.signal(restored, handler)
-        server.stop()
     return code

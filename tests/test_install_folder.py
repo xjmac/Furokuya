@@ -12,6 +12,7 @@ from vnpatchmanager.config_manager import ConfigManager
 from vnpatchmanager.ipc_service import (
     FOLDER_REFUSED_ERROR_CODE,
     FOLDER_UNCONFIRMED_ERROR_CODE,
+    NOT_A_STEAM_GAME_ERROR_CODE,
     VNPMService,
 )
 from vnpatchmanager.steam_scanner import SteamScanner
@@ -177,6 +178,14 @@ def daemon_calls(service, app_id, patch_data):
     ]
 
 
+def assert_not_a_steam_game(result):
+    """Restore via Steam never works for such a game, so it does not ask about the folder first."""
+    assert result["success"] is False
+    assert result["error_code"] == NOT_A_STEAM_GAME_ERROR_CODE
+    assert result["validate_started"] is False
+    assert "is not a Steam game" in result["error"] and "folder" not in result
+
+
 def test_the_daemon_refuses_a_game_in_downloads(library, vnpm_isolation, tmp_path):
     service, add_game = library
     downloads = vnpm_isolation.home / "Downloads"
@@ -184,7 +193,9 @@ def test_the_daemon_refuses_a_game_in_downloads(library, vnpm_isolation, tmp_pat
     (downloads / "taxes.pdf").write_bytes(b"not a game file")
     before = snapshot(downloads)
 
-    for result in daemon_calls(service, app_id, make_patch(tmp_path, {"game.exe": b"PATCHED"})):
+    *results, via_steam = daemon_calls(service, app_id, make_patch(tmp_path, {"game.exe": b"PATCHED"}))
+    assert_not_a_steam_game(via_steam)
+    for result in results:
         assert result["success"] is False
         assert result["error_code"] == FOLDER_REFUSED_ERROR_CODE
         assert result["folder"] == str(downloads)
@@ -203,7 +214,9 @@ def test_the_daemon_refuses_a_folder_until_the_window_confirmed_it(library, tmp_
     patch_data = make_patch(tmp_path, {"game.exe": b"PATCHED"})
     before = snapshot(folder)
 
-    for result in daemon_calls(service, app_id, patch_data):
+    *results, via_steam = daemon_calls(service, app_id, patch_data)
+    assert_not_a_steam_game(via_steam)
+    for result in results:
         assert result["success"] is False
         assert result["error_code"] == FOLDER_UNCONFIRMED_ERROR_CODE
         assert result["folder"] == str(folder)

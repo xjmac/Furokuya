@@ -92,6 +92,7 @@ files = [
     "vnpatchmanager/non_steam_manager.py",
     "vnpatchmanager/cover_art_manager.py",
     "vnpatchmanager/codec_fixer.py",
+    "vnpatchmanager/license_export.py",
     "vnpatchmanager/luna.py",
 ]
 follow_imports = "silent"

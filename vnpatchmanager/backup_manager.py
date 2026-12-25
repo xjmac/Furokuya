@@ -63,6 +63,12 @@ class BackupManager:
     RESTORED_OVER_KEY = "restored_over"
     LINKS_KEY = "links"
     EMPTY_DIRS_KEY = "empty_dirs"
+    # What to do without a good backup. Restore via Steam is refused for a game that
+    # is not from Steam, and the folder does not tell which kind it is.
+    ORIGINAL_FILES_ADVICE = (
+        "Use Restore via Steam to get the original files (install a game that is not from Steam again)."
+    )
+    INSTEAD_ADVICE = "Use Restore via Steam instead (install a game that is not from Steam again)."
     _BACKUP_PROGRESS_INTERVAL = 100
     # Archives and the trees they unpack. A restored game backup is not capped.
     MAX_BOUND_FILES = 100_000
@@ -1202,7 +1208,7 @@ class BackupManager:
                 log_callback(UserNote(
                     f"Warning: Pre-existing patch file(s) detected: {BackupManager.name_some(detected_collisions)}. "
                     "The game was already patched when this backup was made, so it does not hold the original "
-                    "game. Use Restore via Steam to get the original files."
+                    "game. " + BackupManager.ORIGINAL_FILES_ADVICE
                 ))
 
         # Last and in one piece: a folder with a manifest is a finished backup.
@@ -1299,8 +1305,7 @@ class BackupManager:
             if log_callback and not half_repaired:
                 log_callback(UserNote(
                     "Warning: an earlier patch is still in the game folder, so the fresh backup may include "
-                    "patched files and is not the original game. Use Restore via Steam to get the original "
-                    "files (install a game that is not from Steam again)."
+                    "patched files and is not the original game. " + BackupManager.ORIGINAL_FILES_ADVICE
                 ))
 
         moved_note = BackupManager._carry_foreign_backup_entries(install_dir, stage_root)
@@ -1355,13 +1360,12 @@ class BackupManager:
             or not isinstance(empty_dirs, list)
         ):
             raise BackupError(
-                "Corrupted backup: its file list is damaged. Nothing was changed. "
-                "Use Restore via Steam instead."
+                "Corrupted backup: its file list is damaged. Nothing was changed. " + BackupManager.INSTEAD_ADVICE
             )
         if not files and not links:
             raise BackupError(
                 "The backup holds no files, so restoring it would empty the game folder. "
-                "Nothing was changed. Use Restore via Steam instead."
+                "Nothing was changed. " + BackupManager.INSTEAD_ADVICE
             )
         return files
 
@@ -1606,7 +1610,7 @@ class BackupManager:
         """Why nothing can be restored, and what is left to do."""
         message = damaged[0].problem
         if "Nothing was changed" not in message:
-            message += " Nothing was changed. Use Restore via Steam instead."
+            message += " Nothing was changed. " + BackupManager.INSTEAD_ADVICE
         known = {backup.folder.name for backup in damaged}
         older = [backup for backup in BackupManager._backups(install_dir) if backup.folder.name not in known]
         if older:
@@ -1699,7 +1703,7 @@ class BackupManager:
             if current_hash != meta["sha256"]:
                 raise BackupDamagedError(
                     f"Corrupted backup: checksum mismatch for '{rel_path_str}'. "
-                    "Nothing was changed. Use Restore via Steam instead."
+                    "Nothing was changed. " + BackupManager.INSTEAD_ADVICE
                 )
 
         if log_callback:
@@ -1808,7 +1812,7 @@ class BackupManager:
             else:
                 log_callback(UserNote(
                     "The game is as it was when the backup was made, but it already held patched files then. "
-                    "Use Restore via Steam to get the original files."
+                    + BackupManager.ORIGINAL_FILES_ADVICE
                 ))
 
         return True

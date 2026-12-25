@@ -975,6 +975,26 @@ def test_ipc_server_stop_ignores_close_and_unlink_errors(tmp_path):
     assert server.running is False
     assert sock.exists()
 
+    # The same with a server that was started: it ends all the same, and says what it left behind.
+    started = IPCServer(service=MagicMock(), socket_path=tmp_path / "started.sock")
+    started.start(background=True)
+    real = started._server_sock
+    started._server_sock = MagicMock(wraps=real)
+    started._server_sock.close.side_effect = OSError("already closed")
+    with patch.object(Path, "unlink", side_effect=OSError("busy")) as unlink:
+        started.stop()
+    unlink.assert_called_once()
+    started._server_sock.close.assert_called_once()
+    assert started.running is False and started._stopped.is_set()
+    assert started.socket_path.exists()
+    started._thread.join(5)
+    real.close()
+    # What is left is no obstacle for the next one.
+    following = IPCServer(service=MagicMock(), socket_path=started.socket_path)
+    following.start(background=True)
+    following.stop()
+    assert not started.socket_path.exists()
+
 
 def test_fix_video_and_reapply_ask_before_running():
     from types import SimpleNamespace

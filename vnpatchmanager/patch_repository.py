@@ -111,6 +111,8 @@ class PatchRepository:
         self._titles: Optional[TitleIndex] = None
         self._blank_local_logged = False
         self._scan_config: Optional[Dict[str, object]] = None
+        # The settings the last scan read the patches with.
+        self.last_scan_config: Optional[Dict[str, Any]] = None
         # True when the last scan could not read the SMB share (``scan_status``
         # says why). ``_smb_offline_mark`` remembers (time, login) so scans in
         # the next SMB_OFFLINE_RETRY_SECONDS skip the connect wait.
@@ -209,6 +211,7 @@ class PatchRepository:
                 raise
             finally:
                 self._building_patches = None
+                self.last_scan_config = self._scan_config
                 self._scan_config = None
                 self._manual_scan = False
             outcome = self._outcome

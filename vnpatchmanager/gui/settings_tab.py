@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional
 import customtkinter as ctk
 
 from ..utils import user_folder
-from ..version import APP_NAME, APP_VERSION
+from ..version import APP_NAME, get_version
 from . import dialogs
 from .action_state import game_action_blocked
 from .constants import COLOR_STATUS_RED, MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
@@ -409,7 +409,7 @@ class SettingsTabMixin(MixinHost):
         foot.grid_columnconfigure(0, weight=1)
         self.lbl_version = ctk.CTkLabel(
             foot,
-            text=f"{APP_NAME} v{APP_VERSION}",
+            text=f"{APP_NAME} v{get_version()}",
             font=ctk.CTkFont(size=12),
             text_color=COLOR_TEXT_MUTED,
             anchor="w",

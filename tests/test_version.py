@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from unittest.mock import patch, MagicMock
 from pathlib import Path
 from vnpatchmanager.version import get_version, DEFAULT_VERSION
@@ -106,3 +108,40 @@ def test_version_module_getattr_and_caching():
         _ = vmod.NON_EXISTENT_ATTR
 
 
+
+
+NO_GIT = """
+import subprocess, sys
+
+real = subprocess.Popen
+
+class Popen(real):
+    def __init__(self, args, *rest, **kwargs):
+        if args[0] == "git":
+            raise SystemExit(f"git ran at import: {args}")
+        super().__init__(args, *rest, **kwargs)
+
+subprocess.Popen = Popen
+import vnpatchmanager, vnpatchmanager.__main__, vnpatchmanager.gui
+from vnpatchmanager import cli, codec_fixer, ipc_service, license_export, luna, version, vndb_scanner
+
+# Also true without a checkout, where there is no git to run.
+if version._get_default_version.cache_info().currsize:
+    raise SystemExit("the version was worked out at import")
+
+subprocess.Popen = real
+from vnpatchmanager import APP_VERSION, __version__, get_version
+from vnpatchmanager.gui import APP_VERSION as in_the_window
+from vnpatchmanager.version import APP_VERSION as in_the_module
+
+print(APP_VERSION == __version__ == in_the_window == in_the_module == get_version(), bool(APP_VERSION))
+"""
+
+
+def test_importing_the_package_starts_no_git():
+    """In a process of its own: here everything is imported already."""
+    done = subprocess.run(
+        [sys.executable, "-c", NO_GIT], cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert (done.stdout, done.returncode) == ("True True\n", 0), done.stderr

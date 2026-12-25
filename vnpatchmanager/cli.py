@@ -4,12 +4,21 @@ Command-line interface (CLI) and execution router for Visual Novel Patch Manager
 
 import argparse
 import logging
-import re
 import sys
 from pathlib import Path
 from typing import Optional, List
 
 from .version import get_version
+
+
+# Exit code of ``--list`` when the patch folder could not be read, at least not all of
+# it. The list was printed, but patches can be missing in it. 1 is any other failure
+# and 2 a mistyped command line; the daemon has codes of its own (``ipc_service``).
+EXIT_PATCH_FOLDER_UNREADABLE = 3
+
+
+def _error(message: str) -> None:
+    print(message, file=sys.stderr)
 
 
 def __getattr__(name: str):
@@ -29,17 +38,23 @@ def setup_logging(debug: bool = False):
     logging.basicConfig(level=level, format=log_format, datefmt="%Y-%m-%d %H:%M:%S")
 
 
-def cmd_list_games(args):
-    """Scans and prints detected visual novels in the terminal."""
+def cmd_list_games(args) -> int:
+    """Scans and prints detected visual novels in the terminal. Returns the exit code."""
     from .steam_scanner import SteamScanner
     from .vndb_scanner import VNDBScanner
     from .config_manager import ConfigManager
     from .patch_repository import PatchRepository
     from .patch_execution import PatchExecutionEngine
+    from .scan_status import FAILED, PARTIAL
 
     cm = ConfigManager()
+    if cm.load_warning:
+        _error(cm.load_warning)
     repo = PatchRepository(cm)
-    repo.refresh_patches()
+    try:
+        repo.refresh_patches()
+    except Exception as exc:  # the games are listed all the same, and ``scan_status`` says why
+        logging.getLogger(__name__).error("The patch scan failed: %s", exc)
 
     scanner = SteamScanner()
     owned_games = scanner.get_owned_games()
@@ -92,56 +107,31 @@ def cmd_list_games(args):
         if line:
             print(f"Patch folder: {line}")
     print()
+    if not owned_games and scanner.get_steam_root() is None:
+        _error("Error: Steam was not found, so there are no games to list.")
+        return 1
+    return EXIT_PATCH_FOLDER_UNREADABLE if status.state in (FAILED, PARTIAL) else 0
 
 
-def cmd_export_licenses(args):
+def cmd_export_licenses(args) -> int:
     """Extracts AppIDs from a console dump and exports translated game names."""
-    from .steam_scanner import SteamScanner
+    from .license_export import export_license_names
 
-    input_path = Path(args.input_file or "raw_licenses.txt")
-    output_path = Path(args.output_file or "my_steam_games.txt")
-
-    if not input_path.exists():
-        print(f"Error: '{input_path}' not found!")
-        sys.exit(1)
-
-    with open(input_path, "r", encoding="utf-8", errors="ignore") as f:
-        raw_content = f.read()
-
-    found_ids = set(re.findall(r"\b\d{3,7}\b", raw_content))
-    if not found_ids:
-        print(f"Error: Could not extract any AppIDs from '{input_path}'.")
-        sys.exit(1)
-
-    print(f"Extracted {len(found_ids)} AppIDs from '{input_path}'. Resolving via local Steam cache...")
-    owned_games = SteamScanner.get_owned_games()
-
-    resolved = []
-    for app_id in found_ids:
-        if app_id in owned_games:
-            resolved.append(owned_games[app_id]["name"])
-
-    if resolved:
-        resolved = sorted(list(set(resolved)))
-        with open(output_path, "w", encoding="utf-8") as out_f:
-            for game in resolved:
-                out_f.write(f"{game}\n")
-        print(f"Success! Exported {len(resolved)} games to '{output_path}'.")
-    else:
-        print("Could not resolve game names from local cache. Run Steam at least once to populate cache.")
+    return export_license_names(Path(args.export_licenses), Path(args.output_file or "my_steam_games.txt"))
 
 
-def cmd_sync_vndb(args):
-    """Force-refreshes the local VNDB database snapshot from query.vndb.org."""
+def cmd_sync_vndb(args) -> int:
+    """Force-refreshes the local VNDB database snapshot from query.vndb.org. Returns the exit code."""
     from .vndb_scanner import VNDBScanner
 
     print("Syncing latest VNDB visual novel index (this may take 2-4 seconds)...")
     vndb = VNDBScanner()
     success = vndb.sync_vndb_snapshot(force=True)
-    if success:
-        print("VNDB snapshot sync completed successfully!")
-    else:
-        print("VNDB sync failed or was unavailable. Bundled database remains active.")
+    if not success:
+        _error("Error: VNDB sync failed or was unavailable. What VNPM knew before stays in use.")
+        return 1
+    print("VNDB snapshot sync completed successfully!")
+    return 0
 
 
 def main(argv: Optional[List[str]] = None):
@@ -152,27 +142,34 @@ def main(argv: Optional[List[str]] = None):
     )
     parser.add_argument("--version", "-V", action="version", version=f"%(prog)s {VERSION}")
     parser.add_argument("--debug", "-d", action="store_true", help="Enable verbose debug logging")
-    parser.add_argument("--list", "-l", action="store_true", help="List detected visual novels and patch statuses (headless)")
-    parser.add_argument("--daemon", "--service", action="store_true", help="Run headless background JSON-RPC IPC daemon (for Decky Loader / SteamOS Game Mode)")
-    parser.add_argument("--sync-vndb", action="store_true", help="Force-sync the VNDB online database snapshot")
-    parser.add_argument("--export-licenses", nargs="?", const="raw_licenses.txt", metavar="FILE", help="Extract AppIDs from raw_licenses.txt and export names")
+    modes = parser.add_argument_group("without a window (one at a time)").add_mutually_exclusive_group()
+    modes.add_argument("--list", "-l", action="store_true", help="List detected visual novels and patch statuses; exit code 3 when the patch folder could not be read completely")
+    modes.add_argument("--daemon", "--service", action="store_true", help="Run headless background JSON-RPC IPC daemon (for Decky Loader / SteamOS Game Mode)")
+    modes.add_argument("--sync-vndb", action="store_true", help="Force-sync the VNDB online database snapshot")
+    modes.add_argument("--export-licenses", nargs="?", const="raw_licenses.txt", metavar="FILE", help="Extract AppIDs from raw_licenses.txt and export names")
     parser.add_argument("--output-file", "-o", metavar="FILE", help="Output file for --export-licenses (default: my_steam_games.txt)")
 
     args = parser.parse_args(argv)
+    # A mistake must never end in a window that a script waits for.
+    if args.export_licenses is not None and not args.export_licenses.strip():
+        parser.error("--export-licenses: the file name is empty")
+    if args.output_file is not None:
+        if args.export_licenses is None:
+            parser.error("--output-file only goes with --export-licenses")
+        if not args.output_file.strip():
+            parser.error("--output-file: the file name is empty")
     setup_logging(args.debug)
 
+    code = 0
     if args.daemon:
         from .ipc_service import run_ipc_server
         code = run_ipc_server()
-        if code:
-            sys.exit(code)
     elif args.list:
-        cmd_list_games(args)
+        code = cmd_list_games(args)
     elif args.sync_vndb:
-        cmd_sync_vndb(args)
-    elif args.export_licenses:
-        args.input_file = args.export_licenses
-        cmd_export_licenses(args)
+        code = cmd_sync_vndb(args)
+    elif args.export_licenses is not None:
+        code = cmd_export_licenses(args)
     else:
         # Default mode: launch GUI
         try:
@@ -180,11 +177,11 @@ def main(argv: Optional[List[str]] = None):
             ctk.set_appearance_mode("Dark")
             ctk.set_default_color_theme("blue")
         except ImportError as e:
-            print(f"Error: Could not launch GUI ({e}).")
+            _error(f"Error: Could not launch GUI ({e}).")
             if "_tkinter" in str(e) or "tkinter" in str(e):
-                print("Notice: System Tkinter support is missing. Make sure python-tk / tk is installed.")
+                _error("Notice: System Tkinter support is missing. Make sure python-tk / tk is installed.")
             else:
-                print("Make sure dependencies are installed: pip install -r requirements.txt")
+                _error("Make sure dependencies are installed: pip install -r requirements.txt")
             sys.exit(1)
 
         logging.getLogger(__name__).info("VNPM %s starting the GUI", VERSION)
@@ -196,6 +193,8 @@ def main(argv: Optional[List[str]] = None):
             app.mainloop()
         finally:
             restore_signals()
+    if code:
+        sys.exit(code)
 
 
 if __name__ == "__main__":

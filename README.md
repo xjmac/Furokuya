@@ -65,8 +65,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
 - **🔌 Game Mode Daemon**
-  - `vnpm --daemon` (also `--service`) serves JSON-RPC on `~/.cache/vnpatchmanager/vnpm.sock`. That directory is mode `0700`. Long calls return a job id, and the client polls for the result. The daemon keeps at most 64 waiting jobs.
-  - The Quick Access plugin lives in the standalone local project `decky-vnpm` (it is not published as a GitHub repository). The socket contract is in [docs/IPC.md](docs/IPC.md).
+  - `vnpm --daemon` lets a plugin for the Quick Access menu scan, patch and restore without the window. See [IPC](#ipc).
 
 - **🎬 Codec Fixes**
   - Applies Proton video codec fixes for a game from the desktop window or from the daemon. The prefix in the Steam library that holds the game is used first; the message says so when only another library has one. The first run keeps a copy of the registry as `user.reg.vnpm_bak` in the prefix.
@@ -189,12 +188,12 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 
 ### Jobs and the daemon
 
-- Cancel works only while a job waits for the install lock. A job already applying or restoring cannot be cancelled.
+- Cancel works until a job begins to change its game. After that it runs to the end.
 - Time limits are fixed defaults in code: 4 hours for apply and restore, 15 minutes for a scan, 5 minutes for Fix video, 10 minutes for applying Steam changes. They are not settings.
 - After a timeout no new job starts until the timed-out thread has finished.
 - The user unit's `TimeoutStopSec` is a fixed number kept in step with the job limits by a test. Raise it if a job limit is raised.
 - A joined IPC caller may receive a scan that began just before it arrived. The offline window is a fixed 120 s (a manual Scan bypasses it). Luna, non-Steam add/remove and Fix video still use the full scan afterwards. `restore_backup` and `restore_via_steam` refresh patches once per job.
-- The Decky plugin is a separate project and still has to consume the daemon fields `config_warning`, `dismiss_config_warning`, the restore warnings, `backup_build_mismatch`, `game_running`, `game_folder_unconfirmed`, `game_folder_refused`, `backup_damaged`, `backup_unreadable`, `not_enough_space`, `not_a_steam_game`, `steam_updating`, `steam_update_unfinished` (with `ignore_space` and `ignore_update`), `patch_ambiguous`, `patch_questions`, `choose_patch_game`, `patch_source`, `patch_source_unavailable` and `notes`. The daemon's `dismiss_config_warning` sets `load_warning` directly.
+- The Decky plugin is a separate project and still has to use the newer parts of the contract. [docs/IPC.md](docs/IPC.md) lists them under "Job methods".
 
 ### Patch sources and VNDB
 
@@ -263,28 +262,21 @@ With the package installed, `vnpm` opens the CustomTkinter window. `python vnpat
 |---|---|
 | `--version`, `-V` | Print the version and exit |
 | `--debug`, `-d` | Enable verbose debug logging |
-| `--list`, `-l` | List detected visual novels and patch statuses without opening the window |
+| `--list`, `-l` | List detected visual novels and patch statuses without opening the window. Exit code 3: the patch folder could not be read, or not all of it, so patches can be missing in the list |
 | `--daemon`, `--service` | Run the headless JSON-RPC daemon for the Quick Access plugin |
 | `--sync-vndb` | Force-refresh the local VNDB database snapshot |
-| `--export-licenses [FILE]` | Read Steam AppIDs from `FILE` (default `raw_licenses.txt`) and export names |
-| `--output-file`, `-o FILE` | Output path for `--export-licenses` (default `my_steam_games.txt`) |
+| `--export-licenses [FILE]` | Read Steam AppIDs from `FILE` (default `raw_licenses.txt`) and export the names Steam's local cache has for them |
+| `--output-file`, `-o FILE` | Output path for `--export-licenses` (default `my_steam_games.txt` in the current folder). Only you can read the file |
+
+`--list`, `--daemon`, `--sync-vndb` and `--export-licenses` go one at a time. Exit codes: `0` it worked, `1` it failed, `2` the command line has a mistake (the window never opens then). Errors go to stderr. The codes of the daemon are in [docs/IPC.md](docs/IPC.md#start).
 
 ---
 
 ## IPC
 
-`vnpm --daemon` (also `--service`) serves JSON-RPC 2.0 on
-`~/.cache/vnpatchmanager/vnpm.sock`. The directory is mode `0700`. The socket is
-mode `0600`; if chmod fails, the server logs the failure and keeps listening.
-One request line, one response line.
+`vnpm --daemon` (also `--service`) serves JSON-RPC 2.0 on a UNIX socket that only you can use: `$XDG_RUNTIME_DIR/vnpatchmanager/vnpm.sock`, or `~/.cache/vnpatchmanager/vnpm.sock` without a runtime folder. `install.sh` sets it up as a user service. [docs/IPC.md](docs/IPC.md) is the whole contract: the socket, every method, result and error.
 
-- Immediate: `get_status` returns `{status, app_name, version, mode, local_path, steam_root}`.
-- Job methods return `{job_id, method, status: "queued"}` and do not wait: `scan_games` (no params); `apply_patch`, `restore_backup`, `restore_via_steam`, and `fix_codecs` with `{app_id}` as a string. Socket callers pass only `app_id`.
-- `get_job` with `{job_id}` returns `{job_id, method, status, result, error, logs}`. `list_jobs` returns those records. Status values include `queued`, `succeeded`, `failed`, and `missing`.
-- Waiting jobs are capped at 64. A running job does not take a slot. The next long call raises `job queue is full` and stores nothing. Finished jobs are capped at 64.
-- `stop` shuts the server down.
-
-The full contract is in [docs/IPC.md](docs/IPC.md). The Quick Access plugin that uses it lives in the standalone local project `decky-vnpm`.
+The Quick Access plugin that uses it lives in the standalone local project `decky-vnpm`, which is not published as a GitHub repository.
 
 ---
 
@@ -310,6 +302,7 @@ Visual-Novel-Patch-Manager/
 │   ├── install_folder.py     # Shared or confirmed folders of non-Steam games
 │   ├── non_steam_manager.py  # shortcuts.vdf registration
 │   ├── codec_fixer.py        # Proton video codec fixes
+│   ├── license_export.py     # --export-licenses and scripts/convert_offline.py
 │   ├── luna.py               # Optional LunaTranslator download, wrapper, and launch
 │   ├── steam_launch_options.py  # Confirm-gated Steam LaunchOptions edits
 │   ├── launch_option_words.py   # Finds the wrapper in launch-option text

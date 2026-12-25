@@ -18,7 +18,7 @@ from ..controller_manager import (
     ACTION_SCROLL_UP,
     ACTION_SCROLL_DOWN,
 )
-from ..version import APP_NAME, APP_VERSION
+from ..version import APP_NAME, get_version
 from .app_window import VNPatchManagerApp
 from .constants import MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
 
@@ -42,6 +42,14 @@ __all__ = [
     "ACTION_SCROLL_DOWN",
     "threading",
 ]
+
+APP_VERSION: str
+
+
+def __getattr__(name: str):
+    if name == "APP_VERSION":  # runs git, so only when it is asked for
+        return get_version()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 if __name__ == "__main__":

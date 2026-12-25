@@ -2,14 +2,18 @@ import logging
 import re
 import stat
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
-from .install_lock import install_lock
+from .install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
 from .safe_write import atomic_write_bytes, atomic_write_text
 from .steam_paths import library_folders
 from .steam_scanner import SteamScanner
 
 logger = logging.getLogger(__name__)
+
+# How long to wait for another VNPM that changes the same prefix. That takes seconds.
+PREFIX_LOCK_WAIT_SECONDS = 60.0
+WAITING_FOR_PREFIX_MESSAGE = "Waiting for another VNPM that changes this Proton prefix to finish..."
 
 
 class CodecFixer:
@@ -158,10 +162,17 @@ class CodecFixer:
         return "".join(lines[:end] + missing + lines[end:])
 
     @staticmethod
-    def apply_video_fixes(app_id: str) -> tuple[bool, str]:
+    def apply_video_fixes(
+        app_id: str,
+        should_cancel: Optional[Callable[[], bool]] = None,
+        log_callback: Optional[Callable[[str], None]] = None,
+    ) -> tuple[bool, str]:
         """
         Configures Media Foundation and DirectShow DLL overrides inside the game's Proton user.reg.
         Returns: (success: bool, message: str)
+
+        Raises ``InstallLockTimeout`` when another VNPM keeps the prefix busy, and
+        ``InstallLockCancelled`` when ``should_cancel()`` turns true meanwhile.
         """
         prefix = CodecFixer.find_game_prefix(app_id)
         if not prefix:
@@ -173,7 +184,12 @@ class CodecFixer:
 
         try:
             # Lock the prefix itself, not just the game install.
-            with install_lock(prefix):
+            with install_lock(
+                prefix,
+                timeout=PREFIX_LOCK_WAIT_SECONDS,
+                on_wait=lambda: log_callback(WAITING_FOR_PREFIX_MESSAGE) if log_callback else None,
+                should_cancel=should_cancel,
+            ):
                 if CodecFixer.prefix_in_use(prefix):
                     return False, (
                         f"The game's Wine server is still running (App #{app_id}). "
@@ -202,6 +218,8 @@ class CodecFixer:
                 + CodecFixer._other_library_note(app_id, prefix)
             )
 
+        except (InstallLockCancelled, InstallLockTimeout):
+            raise
         except Exception as e:
             logger.error(f"Failed to apply video fixes to prefix {prefix}: {e}")
             return False, f"Failed to apply fixes: {e}"

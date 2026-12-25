@@ -80,6 +80,17 @@
 - The game page lists files VNPM moved aside and earlier copies of the game, with their size.
 - Two VNPM actions on one game no longer run at the same time after a cache cleaner deleted the lock file they waited for.
 - For the Decky plugin: the error codes `backup_damaged`, `backup_unreadable`, `not_a_steam_game`, `not_enough_space`, `steam_updating` and `steam_update_unfinished`, the warning `backup_not_original`, the field `backup_unreadable`, and the parameters `ignore_space` and `ignore_update`. See `docs/IPC.md`.
+- A damaged settings file is known to the window and the daemon, whichever finds it first. The window could start with default settings without a word and save them. If the daemon still has your settings, it puts them back.
+- The daemon stops reliably. A stop during its start is not lost, a stop no longer lets a waiting patch begin, it stays up for three seconds after the last job so its result can be read, and a second Ctrl-C ends one that is stuck. It keeps running when files or threads are short, and two daemons can no longer delete each other's socket.
+- Every job of the daemon ends, a cancelled one never starts to change the game, and "Fix video" gives up after four minutes when the game or its Proton prefix is busy. It used to run into its time limit and block the next job.
+- The daemon notices what the window learned from VNDB, and a job keeps the settings it began with.
+- A patched game that is no longer in the VNDB data can still be restored through the daemon.
+- For a non-Steam game without a good backup the messages say to install it again. They named Restore via Steam, which is refused for it.
+- Command line: exit codes are usable in scripts (1 failed, 2 mistyped, and 3 when `--list` could not read the patch folder), errors go to stderr, and a mistake never opens the window. `--export-licenses` leaves out games without a name and says how many, and only you can read the file.
+- Importing the `vnpatchmanager` package no longer runs git.
+- The exit codes of `vnpm --daemon` changed: 10 another daemon runs, 11 started as root, 12 no socket, 13 the socket stopped working. 1 and 2 were also a crash and a mistyped option.
+- The daemon's Restore via Steam says at once that a game is not from Steam. It used to ask for the folder to be confirmed first, and refused after that.
+- For the Decky plugin: requests with missing or wrong parameters get the error `-32602`, where many were accepted before; the error codes `game_not_installed` and `game_not_listed`; `app_id`, `queued_at`, `started_at` and `finished_at` in job records. `docs/IPC.md` now also has the result of `scan_games`, all errors and all codes.
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own VNPM shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.
 - Steam grid art is replaced in place with no backup. A manual pick overwrites the grid file atomically (temporary file in the same folder, then rename). VNPM no longer creates `grid-backups`; folders left by earlier versions are not deleted.

@@ -1632,6 +1632,13 @@ class PatchExecutionEngine:
         )
 
     @staticmethod
+    def not_a_steam_game(game_data: GameData) -> NotASteamGameError:
+        return NotASteamGameError(
+            f"{game_data.get('name') or 'This game'} is not a Steam game, so Steam cannot restore its files. "
+            "Nothing was changed. Restore the backup, or install the game again."
+        )
+
+    @staticmethod
     def restore_via_steam(
         game_data: GameData,
         patch_data: Optional[PatchData] = None,
@@ -1651,10 +1658,7 @@ class PatchExecutionEngine:
         would bring back what this takes away.
         """
         if game_data.get("is_non_steam"):
-            raise NotASteamGameError(
-                f"{game_data.get('name') or 'This game'} is not a Steam game, so Steam cannot restore its files. "
-                "Nothing was changed. Restore the backup, or install the game again."
-            )
+            raise PatchExecutionEngine.not_a_steam_game(game_data)
         install_dir = BackupManager.real_install_dir(game_data["path"])
         app_id = str(game_data.get("steam_app_id") or "")
         if not app_id and patch_data:

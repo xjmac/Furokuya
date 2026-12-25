@@ -47,13 +47,50 @@ Limits (the server closes the connection after the error line):
 - A request line longer than 1 MiB gets error `-32600` ("request too large").
 - A line that is not JSON gets `-32700`; valid JSON that is not an object gets
   `-32600` and the connection stays open.
+- `params` may be left out or `null`; anything else but an object gets `-32602`.
 - A connection with no request for 60 seconds is closed.
 - At most 16 connections at a time; the next one gets error `-32000`
   "too many clients connected; try again later". Retry later.
 
-Only one daemon runs per socket. A second `vnpm --daemon` finds the live
-socket, logs "Another VNPM daemon is already listening" and exits with code 1.
-A socket file left by a crashed daemon is replaced.
+### Errors
+
+An error answers the request in place of a result:
+`{ "jsonrpc": "2.0", "id": 1, "error": { "code": -32602, "message": "..." } }`. The
+`id` is `null` when the request could not be read. Nothing was started or stored.
+
+| `code` | Meaning |
+|---|---|
+| `-32700` | The line is not JSON. |
+| `-32600` | Not a request: no object, `method` is missing or not a string, or the line is too long. |
+| `-32601` | There is no such method. An older daemon answers this to a method it does not know. |
+| `-32602` | A parameter is missing or has the wrong type. |
+| `-32000` | Everything else; `message` says what. For example `server is stopping`, `job queue is full`, "too many clients connected; try again later", or a patch that is not in the list any more. |
+
+`-32602` is newer than the rest. What it covers used to be accepted:
+
+- `params` that are neither an object nor `null` counted as empty.
+- `app_id` must be a string that is not empty. A whole number is still taken; objects,
+  lists, `true` and fractions are not, and neither is a missing one.
+- `job_id` must be a string. A missing, `null` or empty one still gives `missing`.
+- `choose_patch_game` needs `patch`, and `app_id` has to be there, also when it is `null`.
+- `steam_launch_options_compute` needs `wrapper_path`, `current` as a string (`""` when
+  the game has no options) and `enabled` as `true` or `false`. A missing `current`
+  counted as `""`, and the answer would have erased the user's options.
+- `steam_client_hello`: `capabilities` must be a list of strings, and `plugin_version` a
+  string, `null` or left out.
+- `steam_change_done`: `change_id` must be a string, and `error` a string, `null` or left
+  out. Any `ok` but `true` still counts as `false`.
+- `steam_failures_dismiss`: `ids` must be a list of strings.
+
+Parameters a method does not know are ignored.
+
+### One daemon
+
+Only one daemon runs per socket. It holds a lock on `vnpm.sock.lock` beside the
+socket from its start until the socket is gone. A second `vnpm --daemon` finds the
+lock taken, or an older version answering on the socket, says so and exits with
+code 10. A socket file left by a crashed daemon is replaced. The lock file stays;
+do not delete it. A daemon deletes only the socket it made itself.
 
 ## Immediate methods
 
@@ -107,15 +144,20 @@ working; new jobs end as `install_busy` until it finishes.
 
 `config_warning` is `null`, or a message to show the user when the settings
 file was damaged or unreadable. A damaged `config.json` is moved aside to
-`config.json.corrupt-<time>`; the message says whether the last good backup
-was loaded or default settings are in use (background saves are then refused
-until the user saves Settings in the window). The message stays in every
-`get_status` until a client calls `dismiss_config_warning`.
+`config.json.corrupt-<time>`, and the last good backup, or else the settings the
+daemon had read before, are put in its place. The message says which. When there is
+neither, default settings are in use, and background saves are refused until the
+user saves Settings in the window. The message stays in every `get_status` until a
+client calls `dismiss_config_warning`; its text changes when settings can be read
+again. The window and the daemon each show it: a small file beside the settings,
+`config.json.recovery`, tells the one that starts later.
 
 ### `dismiss_config_warning`
 
 No params. Clears `config_warning` after the client has shown it. Result:
-`{ "dismissed": true }` (`false` when there was nothing to clear).
+`{ "dismissed": true }` (`false` when there was nothing to clear). When settings were
+put back, no other VNPM process shows the message after that. While there are only
+default settings, the window still shows it.
 
 ### `choose_patch_game`
 
@@ -135,12 +177,22 @@ Params: `{ "job_id": "<id>" }`. Result:
 {
   "job_id": "<id>",
   "method": "apply_patch",
-  "status": "queued",
+  "app_id": "900001",
+  "status": "running",
   "result": null,
   "error": null,
-  "logs": []
+  "logs": [],
+  "queued_at": 1700000000.25,
+  "started_at": 1700000003.5,
+  "finished_at": null
 }
 ```
+
+`app_id` is `null` for a job that is not about one game. The three times are Unix
+times: seconds since 1970 in UTC, with fractions, by the clock of the computer. That
+clock can be set while a job runs, so do not take a difference for exact. A time is
+`null` until it happened; a job that was cancelled in the queue has no `started_at`.
+A job that ran past its time limit has the time of the timeout as `finished_at`.
 
 `status` is one of `queued`, `running`, `succeeded`, `failed`, `cancelled`, or
 `missing`. Unknown or empty ids return `{ "job_id": ..., "status": "missing" }`.
@@ -163,21 +215,31 @@ Params: `{ "job_id": "<id>" }`. Results:
 
 - queued job: `{ "job_id", "status": "cancelled" }`; it never runs.
 - running job: `{ "job_id", "status": "running", "cancel_requested": true }`.
-  The job gives up only while it is still waiting for another action on the
-  same game; it then ends as `cancelled` with result `error_code`
-  `"cancelled"`. Once the engine has started, the job runs to the end.
+  A job that has not begun to change its game ends as `cancelled` with result
+  `error_code` `"cancelled"`: while it reads the patch folder (it notices when that
+  is done), while it waits for another action on the same game, and right before it
+  starts. Once the change has begun, the job runs to the end. `scan_games` and
+  `steam_changes_apply` change no game and always run to the end.
 - finished job: `{ "job_id", "status": <its status> }`; unknown id: `missing`.
 
 ### `stop`
 
 No params. Result: `{ "status": "stopping" }`. New jobs are refused at once
-(`server is stopping`) and queued jobs become `cancelled`. The socket stays up,
+(`server is stopping`), and queued jobs and a running one that has not begun to
+change its game become `cancelled`. The socket stays up,
 so clients can still poll `get_job`, until the running job finishes or reaches
-its time limit; then the socket is removed and the daemon exits. SIGTERM,
-SIGINT and SIGHUP do the same, so `systemctl stop`, a Decky plugin stop, Ctrl-C
-or a closed terminal never cuts a running apply or restore short. Under `nohup`
-SIGHUP stays ignored. A service manager that kills after a stop
-timeout must allow for the longest job plus the stop grace (see "Time
+its time limit, and 3 seconds more after a job that finished, so its result can be
+read. Then the socket is removed and the daemon exits. With no running job it goes
+at once.
+
+SIGTERM, SIGINT and SIGHUP do the same, so `systemctl stop`, a Decky plugin stop,
+Ctrl-C or a closed terminal never cuts a running apply or restore short. Under
+`nohup` SIGHUP stays ignored. For a daemon that is stuck, a SIGINT (Ctrl-C) at least a
+second after the first signal ends it at once and cuts the job off; the game is put
+right at the next scan or action. SIGTERM and SIGHUP never do that, however often
+they come. With the user unit: `systemctl --user kill -s INT vnpm.service`.
+
+A service manager that kills after a stop timeout must allow for the longest job plus the stop grace (see "Time
 limits"): at least 4 hours 30 seconds. The installed user unit uses
 `TimeoutStopSec=14490` (4 h 1.5 min). A plugin that stops the daemon must wait
 for the socket to disappear for at least as long before it gives up.
@@ -195,6 +257,74 @@ without waiting:
 | `restore_via_steam` | `{ "app_id": "<steam app id>" }`, optional `"ignore_space": true` |
 | `fix_codecs` | `{ "app_id": "<steam app id>" }` |
 | `steam_changes_apply` | none (see "Steam changes") |
+
+### Results
+
+The `result` of the four jobs that work on one game has:
+
+| Field | Meaning |
+|---|---|
+| `success` | `true` or `false`. |
+| `logs` | The lines of the job, also in the job record while it runs. |
+| `error` | Why it failed, for the user. With `success: true` it is missing or `null`. |
+| `error_code` | For programs, see the table. It is missing when there is no code for the reason. |
+| `notes` | Sentences the user has to see, also after a success (see below). Only when there are any. |
+| `warning`, `warning_code`, `warning_message` | Something the user has to know about a restore. Only then. |
+| `actions` | Calls to offer to the user. Only then. |
+| `message` | Only `fix_codecs`: what was done, or why it did not work (`error` is the same text then). Missing when it was refused before it began. |
+| `validate_started` | Only `restore_via_steam`. |
+
+| `error_code` | Jobs | Extra fields |
+|---|---|---|
+| `game_not_installed` | all four | |
+| `game_not_listed` | `apply_patch`, `fix_codecs` | |
+| `patch_ambiguous` | `apply_patch` | `patch_questions` |
+| `patch_source_unavailable` | `apply_patch` | |
+| `game_folder_unconfirmed`, `game_folder_refused` | `apply_patch`, `restore_backup` | `folder` |
+| `game_running` | all but `fix_codecs` | `programs` |
+| `steam_updating` | all but `fix_codecs` | |
+| `steam_update_unfinished` | `apply_patch`, `restore_backup` | `actions` |
+| `not_enough_space` | all but `fix_codecs` | `drives`, `actions` |
+| `backup_damaged`, `backup_unreadable` | `apply_patch`, `restore_backup` | |
+| `backup_build_mismatch` | `restore_backup` | `backup_build`, `installed_build`, `actions` |
+| `not_a_steam_game` | `restore_via_steam` | |
+| `install_busy` | every job | |
+| `cancelled` | all four; the job status is `cancelled`, too | |
+
+`warning_code` is `backup_not_original` (`restore_backup`) or
+`steam_restore_leftovers` (`restore_via_steam`). Show `error` for a code you do not
+know.
+
+The result of `scan_games` is a map from `app_id` to the game:
+
+```json
+{
+  "900001": {
+    "app_id": "900001",
+    "name": "Sample VN",
+    "is_non_steam": false,
+    "is_installed": true,
+    "path": "/home/deck/.local/share/Steam/steamapps/common/SampleVN",
+    "library_path": "/home/deck/.local/share/Steam",
+    "has_local_patch": true,
+    "has_vndb_18_patch": true,
+    "is_patched": false,
+    "has_backup": false,
+    "has_clean_backup": false,
+    "vndb_rating": 8.5,
+    "developer": "Sample Studio",
+    "released": "2020-01-31"
+  }
+}
+```
+
+It holds the visual novels that have an English 18+ patch on VNDB, installed or not.
+`has_local_patch` says that the patch folder has a patch for the game. `path` and
+`library_path` can be `""` for a game that is not installed. `vndb_rating` (0 to 10),
+`developer` and `released` can be `null`. `has_clean_backup` is a backup of the
+original game; `has_backup` alone may hold patched files. `backup_unreadable` and
+`patch_questions` are there only when they apply. A scan sees what the window learned
+from VNDB since; the daemon itself never asks VNDB.
 
 The daemon asks no questions: `restore_via_steam` starts at once (it purges
 the patch files and starts a Steam validate), and `fix_codecs` has no confirm
@@ -215,11 +345,12 @@ warnings (`warning_code`), the `backup_build_mismatch` result with its
 `actions`, the error codes `game_running`, `game_folder_unconfirmed`,
 `game_folder_refused`, `backup_damaged`, `backup_unreadable`,
 `not_a_steam_game`, `not_enough_space`, `steam_updating`,
-`steam_update_unfinished`, `patch_ambiguous` and `patch_source_unavailable`, the
-fields `patch_source`, `patch_questions`, `backup_unreadable` and `notes`, and
-`choose_patch_game`.
+`steam_update_unfinished`, `patch_ambiguous`, `patch_source_unavailable`,
+`game_not_installed` and `game_not_listed`, the request error `-32602`, the fields
+`patch_source`, `patch_questions`, `backup_unreadable`, `notes`, `app_id`, `queued_at`,
+`started_at` and `finished_at`, and `choose_patch_game`.
 
-IPC callers pass `app_id` as a string. The desktop window may pass a
+Send `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
 
 `app_id` is the key `scan_games` returns for the game. For a non-Steam game that
@@ -234,6 +365,13 @@ one that is.
 A game whose manifest is there but whose folder is gone has `is_installed: false`.
 When the folder is gone because a patch or restore was cut off, `scan_games` puts
 it back and the game counts as installed. A scan never waits for another action.
+
+A job for a game that Steam does not have installed answers `"error_code":
+"game_not_installed"`. `apply_patch` and `fix_codecs` answer `"game_not_listed"` when
+the game is installed but `scan_games` leaves it out, because VNDB does not know it
+as a visual novel with an English 18+ patch. `restore_backup` and
+`restore_via_steam` work for such a game, too: a game that was patched can drop out
+of the VNDB data. It is then missing in `scan_games`, so keep the `app_id`.
 
 `backup_unreadable: true` is added to the entry of a game whose backup cannot be
 read right now. `has_backup` and `has_clean_backup` are then false, but that does
@@ -312,7 +450,8 @@ waits, or a manifest that is missing or cannot be read, stops nothing.
 
 `restore_via_steam` for a game that is not from Steam answers `"error_code":
 "not_a_steam_game"` and changes nothing, because Steam could not bring the files
-back. A folder that is refused or not confirmed (below) is reported first.
+back. That comes before any question about its folder (below), because confirming the
+folder would not help.
 
 `apply_patch` answers `"success": false`, `"error_code":
 "patch_source_unavailable"` when the patch folder or share cannot be read, or the
@@ -371,7 +510,7 @@ They say for example:
 The key is missing when there is nothing to say. The same lines are in `logs`.
 
 For a non-Steam game Steam only knows the executable, so VNPM takes the folder
-around it for the game. The same three methods refuse such a folder and change
+around it for the game. `apply_patch` and `restore_backup` refuse such a folder and change
 nothing in two cases; both results have `"success": false` and `folder`:
 
 - `"error_code": "game_folder_unconfirmed"`: the user has not confirmed yet that
@@ -388,7 +527,7 @@ nothing in two cases; both results have `"success": false` and `folder`:
 `restore_backup` can succeed with `"warning": true`, `"warning_code":
 "backup_not_original"` and a `warning_message`: the backup is back, but the game
 already held patched files when it was made. Do not say that the original game
-was restored; offer Restore via Steam.
+was restored; offer Restore via Steam for a Steam game.
 
 `restore_via_steam` results carry `validate_started` (bool): Steam validation
 was started. When Steam could not be opened it is false, the patch files are
@@ -416,11 +555,14 @@ A game is changed by one action at a time (the desktop window and the daemon
 share the lock). A job that finds its game busy logs
 "Waiting for another VNPM action on this game to finish...", can be cancelled
 while it waits, and gives up after 15 minutes with result
-`"success": false, "error_code": "install_busy"`.
+`"success": false, "error_code": "install_busy"`. `fix_codecs` waits 3 minutes for
+the game and then at most 1 minute for its Proton prefix, so it gives up before its
+time limit.
 
 Waiting jobs are capped at 64. A running job does not take a slot. The next
 long call raises `job queue is full` and stores nothing. That message does not
-contain `socket` or `connection`. Finished jobs are capped at 64.
+contain `socket` or `connection`. Finished jobs are capped at 64;
+the one that ended first leaves first.
 
 ## Steam changes (Decky plugin)
 
@@ -621,13 +763,26 @@ vnpm --daemon
 ```
 
 `--service` is the same flag. The installed launcher is
-`~/.local/share/vnpm/bin/vnpm`. Exit codes: `0` after a stop, `1` when another
-daemon already answers on the socket, `2` when started as root.
+`~/.local/share/vnpm/bin/vnpm`.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Stopped by `stop` or a signal. |
+| `1` | A crash. The traceback is in the log. |
+| `2` | A mistyped option. |
+| `10` | Another daemon is already running, or still finishing its last job. |
+| `11` | Started as root. |
+| `12` | The socket cannot be made, for example because its folder is not writable. |
+| `13` | The socket stopped working. The running job was finished first. |
+
+Before, `1` also meant "already running" and `2` also "started as root". The user
+unit starts the daemon again 10 seconds after every code but `0`, so one that found
+another still finishing takes over once that has ended.
 
 The daemon refuses to run as root (effective uid 0): it would read root's
 settings, put its socket under root's directories where the plugin does not
 look, and leave root-owned files in game folders that Steam cannot update.
-It logs why and exits with code `2` before reading any settings or creating
+It logs why and exits with code `11` before reading any settings or creating
 the socket. A Decky backend running as root must not spawn it; the user unit
 starts it as the desktop user.
 
