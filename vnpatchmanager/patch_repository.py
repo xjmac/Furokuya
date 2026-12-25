@@ -78,8 +78,6 @@ class FoundPatch:
 class PatchRepository:
     """Handles communicating with the NAS either via standard OS mounts or raw SMB."""
 
-    BUNDLED_DB_PATH = Path(__file__).parent.parent / "vndb_steam_database.json"
-
     @classmethod
     def find_database_file(cls, explicit_path: Optional[Path] = None) -> Path:
         return _find_db(explicit_path)
@@ -407,11 +405,6 @@ class PatchRepository:
             except Exception as e:
                 logger.debug(f"Error reading readme {rf}: {e}")
         return candidates
-
-    def _store_first(self, app_id, record: dict) -> None:
-        """Keep the first record for an app id. A later folder does not replace it."""
-        source = str(record.get("patch_source_dir") or "")
-        self._found(FoundPatch(source, source, record, Match(str(app_id), None)))
 
     def _warn(self, message: str) -> None:
         """Log something the user can put right, and keep it for ``scan_warnings``."""

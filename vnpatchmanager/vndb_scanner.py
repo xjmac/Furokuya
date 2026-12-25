@@ -141,7 +141,6 @@ class VNDBScanner:
     NOVEL_URL = "https://api.vndb.org/kana/vn"
     SNAPSHOT_URL = "https://query.vndb.org/"
     CACHE_FILE = Path.home() / ".cache" / "vnpatchmanager" / "vndb_cache.json"
-    BUNDLED_DB_PATH = Path(__file__).parent.parent / "vndb_steam_database.json"
     CACHE_TTL_SECONDS = 86400 * 7 # 7 days (bundled DB provides instant offline baseline)
 
     NEGATIVE_TTL_SECONDS = 86400  # "not a VN" answers are rechecked daily

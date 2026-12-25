@@ -2,7 +2,7 @@
 
 This module never registers a Steam game or creates a shortcut. Every change
 goes through ``steam_files.edit_steam_file``: one at a time, never while Steam
-runs, with a timestamped backup of which only the newest ``BACKUP_KEEP`` stay.
+runs, with a timestamped backup of which only the newest ``steam_files.BACKUP_KEEP`` stay.
 A file that will not parse is left unchanged and gets no backup. Edits go to
 the profiles of the one Steam root ``steam_paths`` resolves; clearing the
 wrapper covers every Steam tree.
@@ -25,9 +25,9 @@ except ImportError:
 from . import steam_guard, steam_paths
 from .exceptions import LunaError, ShortcutsVdfError, SteamFileError, SteamRunningError
 from .launch_option_words import COMMAND_TOKEN, names_wrapper, strip_wrapper
-from .safe_write import atomic_write_text, bounded_backup
+from .safe_write import atomic_write_text
 from .shortcuts_vdf import edit_shortcuts, find_entries_by_appid, load_shortcuts_vdf
-from .steam_files import BACKUP_KEEP, SteamEdit, edit_steam_file, lossy_file_error
+from .steam_files import SteamEdit, edit_steam_file, lossy_file_error
 
 logger = logging.getLogger(__name__)
 
@@ -88,14 +88,6 @@ def insert_wrapper(text: str, wrapper_path: Path) -> str:
     # Options without %command% are arguments for the game. Steam only runs the
     # wrapper when %command% is present, so keep the arguments after it.
     return f"{token} {COMMAND_TOKEN} {raw}"
-
-
-def backup_steam_file(path: Path, *, keep: int = BACKUP_KEEP) -> Path:
-    """Copy ``path`` to a timestamped sibling ``*.vnpm-<stamp>.bak``; only the newest ``keep`` stay."""
-    backup = bounded_backup(Path(path), keep=keep)
-    if backup is None:
-        raise FileNotFoundError(f"{path} is not a file")
-    return backup
 
 
 def _atomic_write_text(path: Path, text: str, *, before_replace: Optional[Callable[[], None]] = None) -> None:

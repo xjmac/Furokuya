@@ -6,6 +6,7 @@ import io
 import json
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -119,7 +120,9 @@ def test_apply_installs_and_records_a_shift_jis_member_under_its_real_name(tmp_p
     tracking = json.loads((game / ".patch_applied.json").read_text())
     assert "台詞.txt" in tracking["added_files"]
     # A restore of an older patch guesses the same name from the archive.
-    assert PatchExecutionEngine._archive_member_paths(src / "patch.zip") == ["台詞.txt"]
+    assert PatchExecutionEngine._archive_members(src / "patch.zip") == [
+        ("台詞.txt", len(b"translated"), zlib.crc32(b"translated"))
+    ]
 
 
 # ---------------------------------------------------------------- streamed members
@@ -370,25 +373,25 @@ _LISTING = (
 
 
 @pytest.mark.parametrize("suffix", [".7z", ".rar"])
-def test_archive_member_paths_lists_7z_and_rar_with_7z(tmp_path, monkeypatch, suffix):
+def test_archive_members_lists_7z_and_rar_with_7z(tmp_path, monkeypatch, suffix):
     _fake_7z(tmp_path / "toolbin", _LISTING)
     monkeypatch.setenv("VNPM_TOOL_BIN", str(tmp_path / "toolbin"))
     archive = tmp_path / f"patch{suffix}"
     archive.write_bytes(b"placeholder")
-    assert PatchExecutionEngine._archive_member_paths(archive) == ["sub/from7z.bin", "top.bin"]
+    assert PatchExecutionEngine._archive_members(archive) == [("sub/from7z.bin", 7, None), ("top.bin", 3, None)]
 
 
-def test_archive_member_paths_without_7z_reports_uncheckable(tmp_path, monkeypatch):
+def test_archive_members_without_7z_reports_uncheckable(tmp_path, monkeypatch):
     empty = tmp_path / "no-tools"
     empty.mkdir()
     monkeypatch.setenv("VNPM_TOOL_BIN", str(empty))
     monkeypatch.setenv("PATH", str(empty))
     archive = tmp_path / "patch.7z"
     archive.write_bytes(b"placeholder")
-    assert PatchExecutionEngine._archive_member_paths(archive) is None
+    assert PatchExecutionEngine._archive_members(archive) is None
 
 
-def test_archive_member_paths_with_a_failing_7z_reports_uncheckable(tmp_path, monkeypatch):
+def test_archive_members_with_a_failing_7z_reports_uncheckable(tmp_path, monkeypatch):
     tool_bin = tmp_path / "toolbin"
     tool_bin.mkdir()
     script = tool_bin / "7z"
@@ -397,7 +400,7 @@ def test_archive_member_paths_with_a_failing_7z_reports_uncheckable(tmp_path, mo
     monkeypatch.setenv("VNPM_TOOL_BIN", str(tool_bin))
     archive = tmp_path / "patch.7z"
     archive.write_bytes(b"placeholder")
-    assert PatchExecutionEngine._archive_member_paths(archive) is None
+    assert PatchExecutionEngine._archive_members(archive) is None
 
 
 def test_steam_restore_of_an_older_7z_patch_moves_its_members_aside(tmp_path, monkeypatch):

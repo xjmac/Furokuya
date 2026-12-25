@@ -6,6 +6,7 @@ import subprocess
 import tarfile
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -81,7 +82,10 @@ def test_a_rar5_patch_is_installed(tmp_path):
 
     assert (game / "data" / "script.dat").read_bytes() == b"TRANSLATED"
     assert (game / "音声.txt").read_bytes() == b"voice"
-    assert PatchExecutionEngine._archive_member_paths(in_patch(data, "patch.rar")) == ["data/script.dat", "音声.txt"]
+    assert PatchExecutionEngine._archive_members(in_patch(data, "patch.rar")) == [
+        ("data/script.dat", len(b"TRANSLATED"), zlib.crc32(b"TRANSLATED")),
+        ("音声.txt", len(b"voice"), zlib.crc32(b"voice")),
+    ]
 
 
 @needs_7z

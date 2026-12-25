@@ -152,7 +152,7 @@ def test_no_pid_file_means_steam_is_not_running(fake_proc):
 def test_live_steam_pid_file_means_running(fake_proc):
     _start_steam(fake_proc)
     assert steam_guard.is_steam_running() is True
-    assert steam_guard.running_steam_pid() == STEAM_PID
+    assert steam_guard.running_steam_clients() == [steam_guard.SteamClient(STEAM_PID, False)]
 
 
 def test_stale_pid_file_after_steam_exit_is_ignored(fake_proc):

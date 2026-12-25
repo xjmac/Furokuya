@@ -1241,12 +1241,6 @@ class PatchExecutionEngine:
         return paths
 
     @staticmethod
-    def _archive_member_paths(arc_path: Path) -> Optional[List[str]]:
-        """Relative paths of the regular files in an archive (``_archive_members``)."""
-        members = PatchExecutionEngine._archive_members(arc_path)
-        return None if members is None else [path for path, _size, _crc in members]
-
-    @staticmethod
     def _archive_members(arc_path: Path) -> Optional[List[Tuple[str, int, Optional[int]]]]:
         """Path, size and CRC-32 of the regular files in a zip, tar, 7z or rar archive.
 

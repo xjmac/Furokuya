@@ -25,7 +25,6 @@ __all__ = [
     "DEFAULT_FILE_MODE",
     "atomic_write_bytes",
     "atomic_write_text",
-    "bounded_backup",
     "fsync_dir",
     "list_backups",
     "make_backup",
@@ -193,12 +192,4 @@ def make_backup(path: Path) -> Optional[Path]:
         except OSError:
             pass
         raise
-    return backup
-
-
-def bounded_backup(path: Path, *, keep: int) -> Optional[Path]:
-    """``make_backup``, then keep only the newest ``keep`` backups (the new one always stays)."""
-    backup = make_backup(path)
-    if backup is not None:
-        prune_backups(path, keep, newest=backup)
     return backup

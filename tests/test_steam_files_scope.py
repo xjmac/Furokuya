@@ -12,15 +12,13 @@ import pytest
 import vdf
 from PIL import Image
 
-from vnpatchmanager import steam_launch_options as slo
-from vnpatchmanager import steam_paths
+from vnpatchmanager import steam_files, steam_paths
 from vnpatchmanager.cover_art_manager import CoverArtManager
 from vnpatchmanager.safe_write import atomic_write_bytes
 from vnpatchmanager.shortcuts_vdf import write_shortcuts_vdf
 from vnpatchmanager.steam_launch_options import (
     _atomic_write_text,
     apply_luna_launch_option,
-    backup_steam_file,
     clear_luna_launch_options,
     find_steam_userdata_dirs,
 )
@@ -275,21 +273,23 @@ def test_installer_script_uses_the_same_resolver(vnpm_isolation):
 # ------------------------------------------------------------------ bounded backups
 
 
-def test_steam_file_backups_are_bounded(tmp_path):
+def test_steam_file_backups_are_bounded(tmp_path, monkeypatch):
     profile = tmp_path / "userdata" / USER_A
     cfg = profile / "config" / "localconfig.vdf"
     cfg.parent.mkdir(parents=True)
     cfg.write_text(_localconfig(), encoding="utf-8")
     wrapper = tmp_path / "luna-launch"
-    keep = 5  # slo.BACKUP_KEEP
+    keep = 5  # steam_files.BACKUP_KEEP
     for index in range(keep + 3):
         result = apply_luna_launch_option(APP_ID, index % 2 == 0, wrapper_path=wrapper, userdata_dirs=[profile])
         assert result["success"] is True
-    assert slo.BACKUP_KEEP == keep
+    assert steam_files.BACKUP_KEEP == keep
     assert len(list(cfg.parent.glob("localconfig.vdf.vnpm-*.bak"))) == keep
 
-    for _ in range(3):
-        backup_steam_file(cfg, keep=2)
+    monkeypatch.setattr(steam_files, "BACKUP_KEEP", 2)
+    for index in range(3):
+        result = apply_luna_launch_option(APP_ID, index % 2 == 0, wrapper_path=wrapper, userdata_dirs=[profile])
+        assert result["success"] is True
     assert len(list(cfg.parent.glob("localconfig.vdf.vnpm-*.bak"))) == 2
 
 

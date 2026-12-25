@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from vnpatchmanager import ConfigManager, PatchRepository, VNPatchManagerApp
+from vnpatchmanager.patch_repository import FoundPatch
+from vnpatchmanager.patch_titles import Match
 
 OLD = {"900001": {"steam_app_id": "900001", "actions": []}}
 
@@ -23,14 +25,14 @@ def test_patch_map_is_never_empty_while_a_scan_runs(temp_config_dir):
     def fake_scan():
         # A reader on another code path sees the previous map mid-scan.
         seen["during"] = dict(repo.available_patches)
-        repo._store_first("900002", {"steam_app_id": "900002"})
-        seen["during_after_store"] = dict(repo.available_patches)
+        repo._found(FoundPatch("sample", "sample", {"steam_app_id": "900002"}, Match("900002", None)))
+        seen["during_after_find"] = dict(repo.available_patches)
 
     with patch.object(repo, "_scan_local", side_effect=fake_scan):
         repo.refresh_patches()
 
     assert seen["during"] == OLD
-    assert seen["during_after_store"] == OLD
+    assert seen["during_after_find"] == OLD
     assert set(repo.available_patches) == {"900002"}
 
 

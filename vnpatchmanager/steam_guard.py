@@ -235,16 +235,6 @@ def running_steam_clients(
     return clients
 
 
-def running_steam_pid(
-    *,
-    home: Optional[Path] = None,
-    steam_root: Optional[Path] = None,
-    proc_root: Optional[Path] = None,
-) -> Optional[int]:
-    clients = running_steam_clients(home=home, steam_root=steam_root, proc_root=proc_root)
-    return clients[0].pid if clients else None
-
-
 def is_steam_running(
     *,
     home: Optional[Path] = None,
