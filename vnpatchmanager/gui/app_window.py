@@ -617,10 +617,10 @@ class VNPatchManagerApp(
         if page is not None and page.confirming:
             page.refresh_due = True
         elif self._selected_app_id and self._selected_game is not None:
-            place = page.focus_place() if page is not None else ([], 0)
+            view = page.view() if page is not None else None
             self._mount_game_page()
-            if self._game_page is not None:
-                self._game_page.restore_focus(place)
+            if self._game_page is not None and view is not None:
+                self._game_page.take_over(view)
 
     def _game_page_answered(self, page: GamePage) -> None:
         """The question of ``page`` was answered: now do what had to wait for it."""

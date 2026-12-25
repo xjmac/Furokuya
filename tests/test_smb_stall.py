@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests._clock import Clock
 from tests._games import make_game, snapshot
 from tests.test_apply_source_staging import _FakeShare, _smb_apply
 from vnpatchmanager import patch_repository
@@ -19,7 +20,12 @@ LIMIT = 0.3
 
 
 class SleepyShare(_FakeShare):
-    """Hands out every file in pieces and falls asleep in the middle of ``asleep_at``."""
+    """Hands out every file in pieces and falls asleep in the middle of ``asleep_at``.
+
+    ``pause`` is the time on ``clock`` after each piece.
+    """
+
+    clock: Clock
 
     def __init__(self, root: Path, asleep_at: str = "", pause: float = 0.0) -> None:
         super().__init__(root)
@@ -29,6 +35,7 @@ class SleepyShare(_FakeShare):
 
     def answer(self, name: str) -> None:
         if name == self.asleep_at:
+            self.clock.pass_limit(LIMIT)
             self.cut.wait(20)
             raise OSError("the connection was cut")
 
@@ -42,7 +49,8 @@ class SleepyShare(_FakeShare):
             while piece := source.read(4):
                 target.write(piece)
                 self.answer(self.local(src).name)
-                time.sleep(self.pause)
+                if self.pause:
+                    self.clock.advance(self.pause)
 
     def copytree(self, src, dst, *args, copy_function=None, **kwargs):
         assert copy_function is not None
@@ -54,7 +62,16 @@ class SleepyShare(_FakeShare):
 
 
 @pytest.fixture
-def pool(monkeypatch):
+def clock(monkeypatch):
+    """The time limits of a share count on this clock."""
+    clock = Clock()
+    monkeypatch.setattr(patch_repository, "time", clock)
+    monkeypatch.setattr(SleepyShare, "clock", clock, raising=False)
+    return clock
+
+
+@pytest.fixture
+def pool(monkeypatch, clock):
     """The connections smbclient keeps, and what VNPM remembers about the server."""
     connections: dict = {}
     monkeypatch.setattr("smbclient._pool._SMB_CONNECTIONS", connections)
@@ -92,14 +109,15 @@ def copy(tmp_path: Path, share: SleepyShare, game: Path, source: str) -> bool:
 @pytest.mark.parametrize("source, asleep_at", [
     ("data/b.bin", "b.bin"), ("data", "b.bin"), ("data", "listing"), (".", "b.bin"), ("data", "stat"),
 ])
-def test_a_share_that_falls_asleep_ends_the_job(tmp_path, pool, source, asleep_at):
+def test_a_share_that_falls_asleep_ends_the_job(tmp_path, pool, clock, source, asleep_at):
     game = make_game(tmp_path)
     before = snapshot(game)
     share = share_with(tmp_path, asleep_at=asleep_at)
     closed = connect(pool, share)
-    started = time.monotonic()
+    started, asleep = time.monotonic(), clock.now
     with pytest.raises(NetworkError, match="The SMB share did not answer for 0.3 seconds"):
         copy(tmp_path, share, game, source)
+    assert clock.now - asleep > LIMIT
     assert time.monotonic() - started < 5
     assert closed == [False]  # cut, without waiting for a goodbye
     assert pool == {}
@@ -108,24 +126,31 @@ def test_a_share_that_falls_asleep_ends_the_job(tmp_path, pool, source, asleep_a
     assert not any(name.endswith("c.bin") for name in share.copied)
 
 
-def test_a_slow_copy_may_take_longer_than_the_limit(tmp_path, pool):
+def test_a_slow_copy_may_take_longer_than_the_limit(tmp_path, pool, clock):
     game = make_game(tmp_path)
     share = share_with(tmp_path, pause=0.06)
     connect(pool, share)
-    started = time.monotonic()
+    started = clock.now
     assert copy(tmp_path, share, game, "data") is True
-    assert time.monotonic() - started > LIMIT * 2
+    assert clock.now - started > LIMIT * 2
     assert {p.name: p.read_bytes() for p in (game / "new").iterdir()} == {
         p.name: p.read_bytes() for p in (share.local_root / "data").iterdir()
     }
 
 
-def test_a_login_that_is_not_answered_ends(pool):
+def test_a_login_that_is_not_answered_ends(pool, clock):
     share = SimpleNamespace(cut=threading.Event())
     connect(pool, share)
-    with patch("smbclient.register_session", side_effect=lambda *_a, **_k: share.cut.wait(20)):
+    started = clock.now
+
+    def no_answer(*_args, **_options):
+        clock.pass_limit(LIMIT)
+        share.cut.wait(20)
+
+    with patch("smbclient.register_session", side_effect=no_answer):
         with pytest.raises(NetworkError):
             patch_repository.register_smb_session({"smb_server": SERVER})
+    assert clock.now - started > LIMIT
 
 
 def test_the_reset_of_a_dead_connection_does_not_wait_for_the_server(pool):

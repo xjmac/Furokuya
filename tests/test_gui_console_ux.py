@@ -443,7 +443,7 @@ def test_install_lock_blocks_second_caller(tmp_path, vnpm_isolation):
     def _engine(*_args, **_kwargs):
         if not first_inside.is_set():
             first_inside.set()
-            release_first.wait(timeout=3)
+            release_first.wait()
             return True
         if not release_first.is_set():
             entered_early.set()
@@ -460,13 +460,15 @@ def test_install_lock_blocks_second_caller(tmp_path, vnpm_isolation):
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=_engine):
         holder = threading.Thread(target=_run, args=(first,))
         waiter = threading.Thread(target=_run, args=(second, _log))
-        holder.start()
-        assert first_inside.wait(timeout=3)
-        waiter.start()
-        assert second_waits.wait(timeout=3)
-        assert not second_inside.is_set()
-        assert not entered_early.is_set()
-        release_first.set()
+        try:
+            holder.start()
+            assert first_inside.wait(timeout=3)
+            waiter.start()
+            assert second_waits.wait(timeout=3)
+            assert not second_inside.is_set()
+            assert not entered_early.is_set()
+        finally:
+            release_first.set()
         assert second_inside.wait(timeout=3)
         holder.join(timeout=3)
         waiter.join(timeout=3)
@@ -517,7 +519,7 @@ def test_install_lock_released_when_engine_raises(tmp_path):
     def _engine(*_args, **_kwargs):
         if not first_inside.is_set():
             first_inside.set()
-            release_first.wait(timeout=3)
+            release_first.wait()
             raise RuntimeError("engine blew up")
         return True
 
@@ -533,12 +535,14 @@ def test_install_lock_released_when_engine_raises(tmp_path):
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=_engine):
         holder = threading.Thread(target=_run, args=("first", first))
         waiter = threading.Thread(target=_run, args=("second", second, _log))
-        holder.start()
-        assert first_inside.wait(timeout=3)
-        waiter.start()
-        assert second_waits.wait(timeout=3)
-        assert not second_finished.is_set()
-        release_first.set()
+        try:
+            holder.start()
+            assert first_inside.wait(timeout=3)
+            waiter.start()
+            assert second_waits.wait(timeout=3)
+            assert not second_finished.is_set()
+        finally:
+            release_first.set()
         holder.join(timeout=3)
         assert second_finished.wait(timeout=3)
         waiter.join(timeout=3)
@@ -683,7 +687,7 @@ def test_ipc_job_returns_before_the_service_call(tmp_path):
 
     def block(app_id, log_callback=None):
         started.set()
-        assert release.wait(timeout=3)
+        release.wait()  # set at the end of the test in any case
         if log_callback is not None:
             log_callback("copied files")
         return {"success": True, "logs": ["copied files"]}
@@ -727,7 +731,7 @@ def test_ipc_jobs_run_one_at_a_time(tmp_path):
         calls.append(str(app_id))
         if len(calls) == 1:
             entered.set()
-            assert release.wait(timeout=3)
+            release.wait()  # set at the end of the test in any case
         return {"success": True}
 
     service = MagicMock()
@@ -803,7 +807,7 @@ def test_ipc_incoming_queue_stops_at_64(tmp_path):
 
     def block(app_id, log_callback=None):
         started.set()
-        assert release.wait(timeout=5)
+        release.wait()  # however long the calls below take; the end of the test sets it in any case
         return {"success": True}
 
     service = MagicMock()

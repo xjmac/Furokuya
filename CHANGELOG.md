@@ -120,7 +120,10 @@
 - Layout: the game page and Settings keep their width beside the library, also with a larger display scale. The footer stays in sight in full-window Settings. List rows fill the window after a change from posters.
 - The library stays where you scrolled it when a page closes or the list is rebuilt, and the game you opened has the focus.
 - The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page and sends only the VNDB id. `developer` and `released` in the daemon's `scan_games` come from there, too.
-- The buttons of the game page stay where they are when the synopsis from VNDB arrives. They used to move down under the finger.
+- The buttons of the game page stay where they are when the synopsis from VNDB or the note about files and copies VNPM left on the drive arrives. They used to move down under the finger, so a tap could hit "Apply patch" by mistake.
+- The open game page no longer jumps to the top when a scan ends. Buttons stay where they are, new ones appear above them, and an opened synopsis or "Details" stays open.
+- When a scan makes "Apply patch" appear on the open game page, it takes no press for the first 0.6 seconds. A tap meant for the button that was there would have started the patch.
+- The buttons of the question before Restore via Steam stay in place when the free space it needs is known.
 - "Open on VNDB" and "Get the patch" appear only when there is an address. On a desktop without a browser the link is shown instead of nothing.
 - Dialogs, the Add window and the artwork browser fit small windows: long texts scroll, with the wheel, a finger or the pad, and the buttons stay in sight.
 - The Add window and the artwork browser can be closed at any time. What was started goes on, and the result is said in the footer, or in a dialog when it failed. Closing one used to leave the pad without effect in some cases.

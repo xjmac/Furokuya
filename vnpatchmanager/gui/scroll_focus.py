@@ -26,6 +26,16 @@ def _offset_in(frame: Any, widget: Any) -> Optional[int]:
     return y
 
 
+def place_in_view(frame: Any, widget: Any) -> Optional[int]:
+    """Y position of widget below the top of the visible part of frame. None when nothing of it is in sight."""
+    canvas = frame._parent_canvas
+    y = _offset_in(frame, widget)
+    if y is None or not widget.winfo_ismapped():
+        return None
+    place = y - int(canvas.canvasy(0))
+    return place if -widget.winfo_height() < place < canvas.winfo_height() else None
+
+
 def is_in_view(frame: Any, widget: Any) -> bool:
     """True when all of widget is in the visible part of frame. False for one that is not in frame."""
     canvas = getattr(frame, "_parent_canvas", None)
@@ -77,34 +87,48 @@ def scroll_into_view(frame: Any, widget: Any, padding: int = _PADDING) -> bool:
         return False
 
 
+def place_at(frame: Any, row: int, widget: Any, place: int) -> None:
+    """Scrolls frame until widget is where ``place_in_view`` gave ``place``.
+
+    ``frame`` is a CTkScrollableFrame laid out with ``grid``, and widget is below that row. The row
+    gets empty room where the content above widget is too low, and for the rest of a step: the view
+    moves in steps.
+    """
+    canvas = frame._parent_canvas
+    frame.grid_rowconfigure(row, minsize=0)
+    canvas.update_idletasks()
+    offset = _offset_in(frame, widget)
+    if offset is None:
+        return
+    step = max(int(float(canvas.cget("yscrollincrement") or 1)), 1)
+    top = max(0, math.ceil((offset - place) / step)) * step
+    frame.grid_rowconfigure(row, minsize=frame.grid_bbox(0, row)[3] + top - (offset - place))
+    canvas.update_idletasks()
+    # A page that is too short for this needs an empty part below everything to be able to scroll.
+    content = frame.winfo_reqheight() - int(frame.grid_rowconfigure(_ROOM_ROW)["minsize"])
+    frame.grid_rowconfigure(_ROOM_ROW, minsize=max(0, top + canvas.winfo_height() - content))
+    canvas.update_idletasks()
+    left, first, right, last = canvas.bbox("all")
+    canvas.configure(scrollregion=(left, first, right, last))
+    canvas.yview_moveto(top / max(last - first, 1))
+    canvas.update_idletasks()
+
+
 @contextmanager
 def held_in_place(frame: Any, row: int, widgets: Iterable[Any]) -> Iterator[None]:
     """New content in ``row`` moves none of ``widgets`` under a finger or pointer while one is in sight.
 
     ``frame`` is a CTkScrollableFrame laid out with ``grid``, and the widgets are below that row.
-    What is above them goes up instead. The view moves in steps, so the row grows in such steps too.
+    What is above them goes up instead.
     """
-    canvas = frame._parent_canvas
-    canvas.update_idletasks()
-    top, height = canvas.canvasy(0), canvas.winfo_height()
-    before = frame.grid_bbox(0, row)[3]
-    places = [(_offset_in(frame, widget), widget) for widget in widgets if widget.winfo_ismapped()]
-    in_sight = any(y is not None and top < y + widget.winfo_height() and y < top + height for y, widget in places)
+    frame._parent_canvas.update_idletasks()
+    places = [(widget, place_in_view(frame, widget)) for widget in widgets]
     yield
+    for widget, place in places:
+        if place is not None:
+            place_at(frame, row, widget, place)
+            return
     frame.grid_rowconfigure(row, minsize=0)
-    if not in_sight:
-        return
-    canvas.update_idletasks()
-    step = max(int(float(canvas.cget("yscrollincrement") or 1)), 1)
-    grown = max(0, math.ceil((frame.grid_bbox(0, row)[3] - before) / step)) * step
-    frame.grid_rowconfigure(row, minsize=before + grown)
-    canvas.update_idletasks()
-    # A page that was shorter than the window needs its empty part to be able to scroll.
-    frame.grid_rowconfigure(_ROOM_ROW, minsize=max(0, round(top + grown + height - frame.winfo_reqheight())))
-    canvas.update_idletasks()
-    left, first, right, last = canvas.bbox("all")
-    canvas.configure(scrollregion=(left, first, right, last))
-    canvas.yview_moveto((top + grown) / max(last - first, 1))
 
 
 class FittedScrollFrame(ctk.CTkScrollableFrame):

@@ -6,7 +6,7 @@ Game Mode and narrow windows replace the library and pin the primary action.
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple
 import customtkinter as ctk
 
 from ...disk_space import format_bytes
@@ -25,7 +25,7 @@ from ...controller_manager import (
 from ..dialogs import wrap_to_parent
 from .. import dialogs, patch_question
 from ..links import open_link
-from ..scroll_focus import held_in_place, is_in_view, scroll_into_view
+from ..scroll_focus import held_in_place, is_in_view, place_at, place_in_view, scroll_into_view
 from ..status import show_backup_mark, status_color, status_word
 from ..theme import (
     COLOR_BORDER_2,
@@ -64,6 +64,9 @@ def screen_is_short(widget: Any) -> bool:
 
 
 APPLY = "Apply patch"
+# So long "Apply patch" takes no press where it came up under a finger.
+NEW_APPLY_PAUSE_MS = 600
+STORAGE_ROW = 3
 SYNOPSIS_ROW = 4
 PANEL_HERO_WIDTH = 400
 STEAM_RESTORE_MEASURING = "\n\nMeasuring the install to show the free space it needs…"
@@ -71,6 +74,7 @@ BACKUP_UNREADABLE_NOTE = (
     "VNPM cannot read the backup of this game right now. Check that its drive works, then scan again. "
     "Until then VNPM does not patch or restore it."
 )
+EXTRA_LINES = 4  # the free space the restore needs, on a drive where it may not be enough
 LUNA_SWITCH_CHECKING = "Use LunaTranslator in Steam (checking…)"
 # How often the page looks for a finished background check (Tk thread).
 _WORKER_POLL_MS = 30
@@ -125,6 +129,20 @@ def _vndb_url(status_info: LibraryStatusInfo) -> Optional[str]:
     return None
 
 
+class PageView(NamedTuple):
+    """What the user sees of a page, for the one that takes its place (``GamePage.take_over``)."""
+
+    focus: Tuple[List[str], int]
+    focus_in_sight: bool
+    pinned: bool
+    scrolled: float
+    places: Dict[str, int]  # of the buttons in sight, from top to bottom
+    left_copies: List[str]
+    synopsis_open: bool
+    details_open: bool
+    apply_waits: bool
+
+
 class GamePage(ctk.CTkFrame):
     """Game page embedded in the library window."""
 
@@ -158,6 +176,7 @@ class GamePage(ctk.CTkFrame):
         self._details_open = False
         self._details_body = None
         self._destroyed = False
+        self._apply_waits = False
         # Luna state read off the Tk thread; None until the check has finished.
         self._luna_state: Optional[Dict[str, Any]] = None
         self._confirm_body_label: Any = None
@@ -397,6 +416,8 @@ class GamePage(ctk.CTkFrame):
     def _build_storage_notes(self, parent):
         """What the user should know about the backup and the copies VNPM left on the drive."""
         self._storage_notes = ctk.CTkFrame(parent, fg_color="transparent", height=0)
+        self._left_copies: List[str] = []
+        self._left_copy_labels: List[Any] = []
         if self.status_info.get("backup_unreadable"):
             self._add_storage_note(BACKUP_UNREADABLE_NOTE)
         path = self.game_data.get("path")
@@ -406,17 +427,28 @@ class GamePage(ctk.CTkFrame):
             )
 
     def _show_left_copies(self, texts: List[str]) -> None:
-        for text in texts:
-            self._add_storage_note(text)
+        """Measuring them can take long, so a finger may be on its way to a button by now."""
+        if texts != self._left_copies:
+            with held_in_place(self._scroll, STORAGE_ROW, self._action_buttons):
+                self._fill_left_copies(texts)
 
-    def _add_storage_note(self, text: str) -> None:
+    def _fill_left_copies(self, texts: List[str]) -> None:
+        for label in self._left_copy_labels:
+            label.destroy()
+        self._left_copies = texts
+        self._left_copy_labels = [self._add_storage_note(text) for text in texts]
+        if not self._storage_notes.winfo_children():
+            self._storage_notes.grid_remove()
+
+    def _add_storage_note(self, text: str) -> Any:
         label = ctk.CTkLabel(
             self._storage_notes, text=text, font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_SECONDARY,
             wraplength=380, justify="left", anchor="w",
         )
         label.pack(fill="x", pady=(8, 0))
         wrap_to_parent(label)
-        self._storage_notes.grid(row=3, column=0, sticky="ew", padx=16)
+        self._storage_notes.grid(row=STORAGE_ROW, column=0, sticky="new", padx=16)
+        return label
 
     def _build_patch_questions(self, parent):
         """A line and a button for each patch that may be for this game."""
@@ -898,11 +930,9 @@ class GamePage(ctk.CTkFrame):
         if label is None:
             return
         try:
-            if text:
-                label.configure(text=text)
-            else:
-                label.destroy()
-                self._confirm_body_label = None
+            label.configure(text=text)
+            if not text:
+                self._confirm_body_label = None  # it stays as an empty part: the buttons are below it
         except Exception:
             logger.debug("Confirm line could not be updated", exc_info=True)
 
@@ -961,13 +991,18 @@ class GamePage(ctk.CTkFrame):
         )
         self._confirm = dialog
         if extra:
+            font: Any = ctk.CTkFont(size=14)  # a tkinter font with metrics(), which its type does not say
             self._confirm_body_label = ctk.CTkLabel(
                 dialog.content,
                 text=extra,
+                # Room for the longest text from the start, so the buttons do not move when it comes.
+                width=440,
+                height=EXTRA_LINES * font.metrics("linespace"),
                 wraplength=440,
                 justify="left",
+                anchor="nw",
                 text_color=COLOR_TEXT_MUTED,
-                font=ctk.CTkFont(size=14),
+                font=font,
             )
             self._confirm_body_label.pack(padx=4, pady=(0, 8), anchor="w")
         host = self.parent
@@ -1026,6 +1061,70 @@ class GamePage(ctk.CTkFrame):
             wanted = next((name for name in near if name in now and name != APPLY), None)
         self._focused_btn_idx = -1 if wanted is None else now.index(wanted)
         self._paint_button_focus()
+
+    def view(self) -> PageView:
+        places = {button._action_name: place_in_view(self._scroll, button) for button in self._action_buttons}
+        focused = 0 <= self._focused_btn_idx < len(self._action_buttons)
+        return PageView(
+            focus=self.focus_place(),
+            focus_in_sight=focused and is_in_view(self._scroll, self._action_buttons[self._focused_btn_idx]),
+            pinned=self.pinned,
+            scrolled=self._scroll._parent_canvas.canvasy(0),
+            places={name: place for name, place in places.items() if place is not None},
+            left_copies=self._left_copies,
+            synopsis_open=self._btn_synopsis_more is not None and self._synopsis_expanded,
+            details_open=self._details_open,
+            apply_waits=self._apply_waits,
+        )
+
+    def take_over(self, old: PageView) -> None:
+        """Show what the page this one replaces showed, with the buttons where they were.
+
+        A scan that ends can bring another status, a note or a question about a patch, and a finger
+        may be on its way to a button then. What is new goes above the buttons that stay.
+        """
+        self._fill_left_copies(old.left_copies)  # until they are measured again
+        if old.synopsis_open and self._btn_synopsis_more is not None:
+            self._toggle_synopsis()
+        if old.details_open:
+            self._toggle_details()
+        self.restore_focus(old.focus)
+        if old.pinned != self.pinned:
+            return  # the window has another size, and the page another layout
+        now = {button._action_name: button for button in self._action_buttons}
+        if APPLY in now and (old.apply_waits or APPLY not in (old.focus[0] if self.pinned else old.places)):
+            self._let_apply_wait(now[APPLY])
+        stay = [name for name in old.places if name in now and name != "synopsis"]
+        if "synopsis" in old.places and "synopsis" in now:
+            place_at(self._scroll, STORAGE_ROW, now["synopsis"], old.places["synopsis"])
+        if stay:
+            # Nothing may come to where "Apply patch" was, or it to where something else was.
+            name = APPLY if APPLY in stay else stay[-1]
+            place_at(self._scroll, SYNOPSIS_ROW, now[name], old.places[name])
+        elif not old.places:
+            canvas = self._scroll._parent_canvas
+            canvas.update_idletasks()
+            canvas.yview_moveto(old.scrolled / max(self._scroll.winfo_reqheight(), 1))
+        if old.focus_in_sight and self.parent._should_show_hints() and self._focused_btn_idx >= 0:
+            # With a pad the next press goes to this button, so it has to be seen.
+            focused = self._action_buttons[self._focused_btn_idx]
+            if not is_in_view(self._scroll, focused):
+                scroll_into_view(self._scroll, focused)
+
+    def _let_apply_wait(self, button: Any) -> None:
+        """The other actions ask first or change no game file, but this one starts at once.
+
+        It came up where something else was, so a press right now was meant for that.
+        """
+        self._apply_waits = True
+        button.configure(state="disabled")
+
+        def ready() -> None:
+            self._apply_waits = False
+            if not self._destroyed:
+                button.configure(state="normal")
+
+        self.winfo_toplevel().after(NEW_APPLY_PAUSE_MS, ready)
 
     def _go_back(self):
         callback = self.on_back
