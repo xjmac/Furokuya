@@ -15,6 +15,8 @@ from ...controller_manager import (
     ACTION_SELECT,
     ACTION_BACK,
     ACTION_QUICK_ACTION,
+    ACTION_SCROLL_UP,
+    ACTION_SCROLL_DOWN,
 )
 from ...shortcuts_vdf import ShortcutRef
 from ...steamos_helper import SteamOSHelper
@@ -27,8 +29,11 @@ from ..constants import (
     COLOR_TEXT_MUTED,
 )
 from .. import closing, dialogs, jobs
+from ..outcomes import tell
+from ..scroll_focus import FittedScrollFrame, scroll_into_view
 from ..steam_gate import finish_steam_change, gate_steam_write, queued_message, write_in_order
 from ..theme import COLOR_STATUS_PATCHED, MIN_TOUCH_TARGET
+from ..touch import open_keyboard_on_tap
 
 logger = logging.getLogger(__name__)
 
@@ -53,23 +58,31 @@ def show_add_non_steam_modal(app: Any):
         text_color=COLOR_TEXT_WHITE,
     ).pack(pady=(16, 6), padx=20, anchor="w")
 
-    ctk.CTkLabel(
-        body,
+    # The buttons are packed first: they stay in sight, and the rest scrolls when the window is low.
+    btn_actions_frame = ctk.CTkFrame(body, fg_color="transparent")
+    btn_actions_frame.pack(side="bottom", fill="x", padx=20, pady=(0, 16))
+    fields = FittedScrollFrame(body)
+    fields.pack(fill="both", expand=True, padx=2)
+
+    intro = ctk.CTkLabel(
+        fields,
         text="Select a game folder or executable from DLsite, JAST, MangaGamer, or your SD card.\nVNPM will match it with VNDB, create a Steam shortcut, and deploy 5-slot grid artwork.",
         font=ctk.CTkFont(size=MODAL_FONT),
         text_color=COLOR_TEXT_MUTED,
         justify="left",
         wraplength=580,
-    ).pack(pady=(0, 10), padx=20, anchor="w")
+    )
+    intro.pack(pady=(0, 10), padx=20, anchor="w")
+    dialogs.wrap_to_parent(intro, padding=40)
 
     # 1. Path Entry & Browse
     path_label = ctk.CTkLabel(
-        body, text="Game Path (Folder or Executable):", font=ctk.CTkFont(size=MODAL_FONT, weight="bold"), text_color=COLOR_TEXT_WHITE
+        fields, text="Game Path (Folder or Executable):", font=ctk.CTkFont(size=MODAL_FONT, weight="bold"), text_color=COLOR_TEXT_WHITE
     )
     path_label.pack(anchor="w", padx=20, pady=(0, 2))
 
     path_frame = ctk.CTkFrame(
-        body, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        fields, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     path_frame.pack(fill="x", padx=20, pady=(0, 10))
     path_frame.grid_columnconfigure(0, weight=1)
@@ -87,12 +100,12 @@ def show_add_non_steam_modal(app: Any):
 
     # 2. Editable Title Entry
     title_label = ctk.CTkLabel(
-        body, text="Game Title (Editable / Live Match):", font=ctk.CTkFont(size=MODAL_FONT, weight="bold"), text_color=COLOR_TEXT_WHITE
+        fields, text="Game Title (Editable / Live Match):", font=ctk.CTkFont(size=MODAL_FONT, weight="bold"), text_color=COLOR_TEXT_WHITE
     )
     title_label.pack(anchor="w", padx=20, pady=(0, 2))
 
     title_frame = ctk.CTkFrame(
-        body, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        fields, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     title_frame.pack(fill="x", padx=20, pady=(0, 10))
     title_frame.grid_columnconfigure(0, weight=1)
@@ -110,7 +123,7 @@ def show_add_non_steam_modal(app: Any):
 
     # 3. Match Info Card
     preview_card = ctk.CTkFrame(
-        body, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        fields, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     preview_card.pack(fill="both", expand=True, padx=20, pady=(0, 12))
     preview_card.grid_columnconfigure(0, weight=1)
@@ -124,6 +137,8 @@ def show_add_non_steam_modal(app: Any):
         wraplength=560,
     )
     lbl_matched_meta.pack(anchor="w", padx=12, pady=12)
+    dialogs.wrap_to_parent(lbl_matched_meta, padding=24)
+    lbl_matched_meta.bind("<Configure>", fields.stretch, add="+")
 
     matched_state = {"vndb_id": None}
 
@@ -200,6 +215,14 @@ def show_add_non_steam_modal(app: Any):
         _on_register()
 
     def _on_register():
+        _try_to_register()
+        if modal.winfo_exists():
+            # What it says is at the end, which is out of sight in a low window.
+            modal.update_idletasks()
+            fields.stretch()
+            scroll_into_view(fields, lbl_matched_meta)
+
+    def _try_to_register():
         path_str = entry_path.get().strip()
         title_str = entry_title.get().strip()
         if not path_str or not title_str:
@@ -209,6 +232,20 @@ def show_add_non_steam_modal(app: Any):
         game_path = Path(path_str)
         if not game_path.exists():
             lbl_matched_meta.configure(text=f"❌ Error: Path does not exist:\n{path_str}", text_color="#f87171")
+            return
+
+        # Said now: in the queue the game would only be dropped later.
+        try:
+            executable = app.non_steam_manager.find_game_executable(game_path)
+        except OSError as exc:
+            lbl_matched_meta.configure(text=f"❌ Error: VNPM cannot read {path_str}: {exc.strerror}", text_color="#f87171")
+            return
+        if executable is None:
+            lbl_matched_meta.configure(
+                text=f"❌ Error: VNPM found nothing that starts a game in:\n{path_str}\n"
+                "Choose the game's own folder or its executable (.exe or .sh).",
+                text_color="#f87171",
+            )
             return
 
         if jobs.busy(app) or jobs.closing(app) or getattr(app, "_rescan_pending", False):
@@ -296,26 +333,25 @@ def show_add_non_steam_modal(app: Any):
 
             try:
                 write_in_order(app, change, _add)
-
-                def _done():
-                    if success:
-                        _close_add_modal()
-                        # Game actions wait for the rescan that shows the new shortcut.
-                        jobs.expect_rescan(app, (f"✅ {msg}", COLOR_STATUS_PATCHED))
-                        app.refresh_data()
-                    else:
-                        closing.keep_open(app)
-                        lbl_matched_meta.configure(text=f"❌ Registration Failed: {msg}", text_color="#f87171")
-                    finish_steam_change(app)
-                app.run_on_main_thread(_done)
             except Exception as e:
                 logger.error(f"Error registering non-steam game: {e}", exc_info=True)
+                success, msg = False, str(e)
+            app.run_on_main_thread(lambda: _show_added(success, msg))
 
-                def _failed(err=e):
+        def _show_added(success: bool, msg: str) -> None:
+            """The user may have closed this window meanwhile."""
+            try:
+                if success:
+                    tell(app, lbl_matched_meta, "Add to Steam", msg, worked=True)
+                    _close_add_modal()
+                    # Game actions wait for the rescan that shows the new shortcut.
+                    jobs.expect_rescan(app, (f"✅ {msg}", COLOR_STATUS_PATCHED))
+                    app.refresh_data()
+                else:
                     closing.keep_open(app)
-                    lbl_matched_meta.configure(text=f"❌ Registration Failed: {err}", text_color="#f87171")
-                    finish_steam_change(app)
-                app.run_on_main_thread(_failed)
+                    tell(app, lbl_matched_meta, "Add to Steam", f"Registration Failed: {msg}", worked=False)
+            finally:
+                finish_steam_change(app)
 
         def _start():
             if not modal.winfo_exists():
@@ -351,9 +387,7 @@ def show_add_non_steam_modal(app: Any):
         if modal.winfo_exists():
             lbl_matched_meta.configure(text="Steam is running, so the shortcut was not added.", text_color="#f87171")
 
-    # 4. Action Buttons Frame
-    btn_actions_frame = ctk.CTkFrame(body, fg_color="transparent")
-    btn_actions_frame.pack(fill="x", padx=20, pady=(0, 16))
+    # 4. Action Buttons (their frame is made above)
 
     btn_create = ctk.CTkButton(
         btn_actions_frame,
@@ -408,6 +442,9 @@ def show_add_non_steam_modal(app: Any):
             border_width=2 if idx == FOCUS_CANCEL else 0,
         )
 
+        # The two buttons are always in sight; with them comes the message about the last press.
+        scroll_into_view(fields, {FOCUS_PATH: path_frame, FOCUS_BROWSE: path_frame, FOCUS_TITLE: title_frame}.get(idx, preview_card))
+
         if idx == FOCUS_PATH:
             entry_path.focus_set()
         elif idx == FOCUS_TITLE:
@@ -423,6 +460,10 @@ def show_add_non_steam_modal(app: Any):
             SteamOSHelper.hide_onscreen_keyboard()
         add_focus_state["index"] = index
         _apply_add_modal_focus()
+
+    # Enter on the keyboard acts on the pad focus, so that goes along with the tap.
+    open_keyboard_on_tap(entry_path, lambda: _move_add_focus(FOCUS_PATH))
+    open_keyboard_on_tap(entry_title, lambda: _move_add_focus(FOCUS_TITLE))
 
     def _handle_add_modal_controller(action: str):
         curr_i = add_focus_state["index"]
@@ -444,6 +485,8 @@ def show_add_non_steam_modal(app: Any):
                 _move_add_focus(FOCUS_BROWSE)
             elif curr_i == FOCUS_CREATE:
                 _move_add_focus(FOCUS_CANCEL)
+        elif action in (ACTION_SCROLL_UP, ACTION_SCROLL_DOWN):
+            fields.scroll(-3 if action == ACTION_SCROLL_UP else 3)
         elif action in (ACTION_SELECT, ACTION_QUICK_ACTION):
             if curr_i == FOCUS_PATH:
                 entry_path.focus_set()
@@ -465,6 +508,9 @@ def show_add_non_steam_modal(app: Any):
     # them first. No separate window means no separate bindings are needed.
 
     def _close_add_modal():
+        """Safe to call again: a job that ends later also closes the window."""
+        if not modal.winfo_exists():
+            return
         app.pop_modal_controller_handler(_handle_add_modal_controller)
         SteamOSHelper.hide_onscreen_keyboard()
         dialogs.close_panel(app, modal)

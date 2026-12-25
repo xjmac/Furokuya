@@ -22,6 +22,7 @@ def open_window(geometry="1280x800"):
     app.steam_scanner.get_owned_games = MagicMock(return_value={})
     app.vndb_scanner.sync_vndb_snapshot = MagicMock(return_value=False)
     app.vndb_scanner.check_app_ids = MagicMock(return_value={})
+    app.steamgriddb_client.get_fallback_assets = MagicMock(return_value=[])  # the artwork browser asks when it opens
     app.cover_manager.download_cover = MagicMock(return_value=False)
     app.cover_manager.download_hero = MagicMock(return_value=False)
     app.repo.refresh_patches = MagicMock()

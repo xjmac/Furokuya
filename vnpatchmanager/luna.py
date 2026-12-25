@@ -900,6 +900,16 @@ def _found_dirs(install_dir: Path) -> List[Path]:
     return sorted(install_dir.parent.glob(f"{install_dir.name}-settings.vnpm-found*"))
 
 
+def has_kept_settings(share_dir: Optional[Path] = None) -> bool:
+    """True when LunaTranslator is gone, but settings of it are left that ``remove_luna`` can still delete."""
+    install_dir = luna_install_dir(share_dir)
+    if luna_is_installed(share_dir):
+        return False
+    places = [install_dir / LUNA_APP_NAME / part for part in LUNA_KEPT_PARTS]
+    places += [_old_dir(install_dir) / LUNA_APP_NAME / part for part in LUNA_KEPT_PARTS]
+    return any(map(os.path.lexists, [*places, _removal_copy(install_dir), *_found_dirs(install_dir)]))
+
+
 def _delete(path: Path) -> None:
     """Delete a file, a link or a folder. Nothing behind a link is touched."""
     if path.is_dir() and not path.is_symlink():

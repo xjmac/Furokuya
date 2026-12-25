@@ -99,11 +99,12 @@ class VNInfo(TypedDict, total=False):
     patch_releases: List[PatchRelease]
     cached_at: float
     unlisted_at: float  # VNDB did not list the app when it was last asked
-    # The game page and the daemon show these when they are there. ``VNDBScanner`` does not store them.
+    # Asked for when the page of the game is opened (``vndb_details``). Only what VNDB knows is there.
     developer: str
-    released: Optional[str]
+    released: str
     length_str: str
-    description: str
+    description: str  # plain text, without spoilers
+    details_at: float
 
 
 class GameData(TypedDict, total=False):

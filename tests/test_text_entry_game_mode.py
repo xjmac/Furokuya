@@ -472,3 +472,74 @@ def test_edit_back_to_the_stored_value_is_not_unsaved(app):
     assert app._settings_has_unsaved_edits() is False
     app._handle_pad_action(ACTION_BACK)
     assert app._settings_open is False
+
+
+# -------------------------------------------------- a tap opens the keyboard
+
+
+def _tap(app, entry):
+    entry._entry.event_generate("<Button-1>")
+    app.update()
+
+
+def test_a_tap_in_a_settings_field_opens_the_keyboard(app):
+    app._open_settings()
+    app._set_connection("smb")
+    app.update()
+    for entry in (*app.smb_entries.values(), app.entry_sgdb_key, app.entry_local_path):
+        with patch.object(SteamOSHelper, "show_onscreen_keyboard") as show:
+            entry.focus_set()  # the focus alone does not
+            app.update()
+            show.assert_not_called()
+            _tap(app, entry)
+            _tap(app, entry)  # it may have been closed since
+            assert show.call_args_list == [(), ()]
+
+
+def test_the_pad_passes_the_settings_fields_without_the_keyboard(app):
+    app._open_settings()
+    app._set_connection("smb")
+    with patch.object(SteamOSHelper, "show_onscreen_keyboard") as show:
+        for _target in app._settings_targets():
+            app._handle_pad_action(ACTION_DOWN)
+            app.update()
+    show.assert_not_called()
+
+
+def test_a_tap_in_the_add_window_opens_the_keyboard_and_takes_the_focus_along(app, modal):
+    for entry, name in ((modal._entry_title, "title"), (modal._entry_path, "path")):
+        with patch.object(SteamOSHelper, "show_onscreen_keyboard") as show:
+            _tap(app, entry)
+        show.assert_called_once_with()
+        assert modal._focus_state["index"] == modal._focus_names[name]
+        assert app.focus_get() in (None, entry._entry)
+
+
+def test_a_tap_outside_a_deck_opens_nothing(app):
+    app._open_settings()
+    with patch.object(SteamOSHelper, "is_steam_deck", return_value=False), \
+         patch.object(SteamOSHelper, "is_game_mode", return_value=False), patch("subprocess.Popen") as popen:
+        _tap(app, app.entry_local_path)
+    popen.assert_not_called()
+
+
+# -------------------------------------------------- links that cannot be opened
+
+
+@pytest.mark.parametrize("browser", [{"return_value": False}, {"side_effect": OSError("no browser")}], ids=["none", "error"])
+def test_a_desktop_without_a_browser_shows_the_address(app, browser):
+    with patch.object(SteamOSHelper, "is_game_mode", return_value=False), \
+         patch("vnpatchmanager.gui.links.webbrowser.open", **browser):
+        assert links.open_link(app, URL) is False
+    dialog = _only_dialog(app)
+    assert URL in _texts(dialog.card) and dialog.qr_label is not None
+
+
+@pytest.mark.parametrize("vn_info, shown", [
+    ({}, False), ({"vn_id": "v900001"}, True), ({"vndb_url": "https://vndb.org/v900001"}, True),
+])
+def test_the_game_page_links_to_vndb_only_with_an_address(app, vn_info, shown):
+    status = {"has_vndb_18_patch": True, "is_installed": True, "vn_info": vn_info}
+    page = app._open_game_page("900001", {"name": "Sample VN"}, status)
+    texts = [button.cget("text") for button in page._action_buttons]
+    assert ("Open on VNDB" in texts) is shown and ("Get the patch" in texts) is shown

@@ -77,7 +77,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - Settings can download the official x64 [LunaTranslator](https://github.com/HIllya51/LunaTranslator) release (GPLv3) on request, verify its size and sha256 digest, and store it under `~/.local/share/vnpm/lunatranslator/`. It is not bundled, not a VNPM dependency, and is not downloaded until you ask.
   - A game page button starts the game and schedules LunaTranslator in that Proton prefix through `~/.local/share/vnpm/bin/luna-launch`. The button stays disabled until LunaTranslator is installed, protontricks is found, and a Proton prefix exists. VNPM looks for `protontricks-launch` on `PATH` and in `~/.local/bin`, and for the protontricks Flatpak. It does not install protontricks. If the game then runs without LunaTranslator, the window says why.
   - A separate per-game toggle can write a Steam launch option after a confirm dialog. VNPM copies the Steam config it is about to edit, keeps other launch-option text, and never adds a game to the library. The option is added only in the active Steam account's profile. It is refused on the Flatpak version of Steam, which cannot see VNPM's folder; switching it off still works there.
-  - An update keeps LunaTranslator's settings and history: its `userconfig` and `cache` folders, with the translation history, downloaded models and dictionaries, and logins (`cache/temp` and `cache/update*` are cleared). Removing it asks whether to keep or delete them; "Delete settings" deletes the history too. Removal always clears VNPM's wrapper from the launch options of every Steam profile. The wrapper file itself stays as a small stub that only starts the game, for a launch option that still names it.
+  - An update keeps LunaTranslator's settings and history: its `userconfig` and `cache` folders, with the translation history, downloaded models and dictionaries, and logins (`cache/temp` and `cache/update*` are cleared). Removing it asks whether to keep or delete them; "Delete settings" deletes the history too. Settings you kept can be deleted later with the same button in Settings. Removal always clears VNPM's wrapper from the launch options of every Steam profile. The wrapper file itself stays as a small stub that only starts the game, for a launch option that still names it.
   - An update or removal that was interrupted loses nothing: the next one brings the settings back first. When there are two versions of a file, the one in use stays and the other is kept in `~/.local/share/vnpm/lunatranslator-settings.vnpm-found`, and VNPM says so. VNPM does not update or remove a `lunatranslator` folder that you replaced with a link.
 
 ---
@@ -239,20 +239,24 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 
 - The GUI queue polls every 50 ms. A 500 ms poll broke GUI tests timed at 100 ms.
 - Closing the window while a job runs asks first: "Keep open" or "Close when finished". The window then closes by itself, unless the job failed or VNPM has a question or a note for you. There is no button that cuts a job off. SIGTERM, SIGINT (Ctrl-C) and SIGHUP also wait for the job. While VNPM waits, a second SIGTERM or SIGINT ends it at once, if it comes at least a second after the first: a logout sends several signals together. SIGHUP never ends it at once.
+- Closing the window, or opening a game beside Settings, with unsaved settings asks about those first: save, discard or stay. When they cannot be saved, the window stays open. A signal such as SIGTERM does not ask, and unsaved settings are lost then.
 - "Launch with LunaTranslator" does not count as a job: the window can be closed while the game runs.
 - Closing the window while a change waits for Steam to exit names that change. Closing then drops it.
 - A question on the game page ("Apply patch", "Restore backup" and so on) covers the whole window until you answer it.
 - The folder picker shows at most 400 entries, has no type-to-filter and offers no other mounts such as `/mnt` as roots (see Roadmap below).
 - The Luna launch is blocked while VNPM waits for Steam. With a link overlay open, the Luna project link and Get key are not reachable from the pad; B or A closes the overlay first.
 - The Game Mode link QR uses a fixed mask (valid, no penalty scoring) and holds links up to about 270 bytes. The overlay still shows the address if a link is too long.
+- The artwork browser gives Steam one picture at a time. Of several picks for the same slot the last one counts. Picks that wait are still applied after the browser is closed, but not after VNPM is closed.
+- The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page, sends only the VNDB id, and keeps the answer for 7 days. Spoilers in the synopsis are left out, and so is a line VNDB knows nothing about.
+- On a desktop where no browser can be opened, a link is shown in a dialog so that you can copy it.
+- A share setting that is incomplete is saved, and Settings says above the share fields what is missing.
 - A picture may have up to 50 million pixels, and a download 25 MiB and one minute. Larger ones are refused.
 - Animated SteamGridDB art has a video as its preview, which VNPM cannot show. Its card has a placeholder until it has the focus.
 - Two windows, or a window and the daemon, can save settings side by side: each save changes only what was changed in that process. When both change the same setting, the last one counts. A process that hangs with the settings locked is waited for three seconds.
-- The artwork browser starts its fetch from the tab or toggle, not on open.
 - With the game page open beside the library, Right at the end of a row or B moves the pad back to the page. Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
 - The button hints show in Game Mode, and otherwise while a pad is connected.
 - The meaning of a pad's buttons is read from the kernel. X and Y go by the letter on the pad, but by the place of the button on Sony and Nintendo pads: the left one is X. A pad that the kernel does not describe as a gamepad gets the numbers of an Xbox pad.
-- Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists only, and the icon grid stays at 4 columns at any width.
+- Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists and long dialog texts only, and the icon grid stays at 4 columns at any width.
 - Still on the Tk thread: image decode and resize, `get_steam_root` and `is_steam_running` in the Luna switch and the Steam-write gate, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
 - When every source says that it has no hero or no portrait cover for a game, VNPM does not look again for 7 days. A new SteamGridDB key, a changed art setting or new Steam art is picked up only then, or when the marker (`*.hero-miss`, `*.header-only` in `~/.cache/vnpatchmanager/covers`) is deleted. A source that could not be reached or refused the key leaves no marker. A server that fails twice in a row is left alone for two minutes or until the next scan. The game page's own Steam hero search still runs.
 - The Luna result file is plain on disk by design, readable only by its owner.
@@ -267,7 +271,8 @@ Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, susp
 - In Game Mode, X opens the game page with its confirm.
 - What "Exit game" in the Steam menu sends to VNPM while a job runs, and how long Steam waits before it ends the program.
 - X, Y, the triggers and the D-pad on PlayStation, Nintendo and Bluetooth pads, and on the Deck's own controls without Steam Input.
-- The on-screen keyboard: it closes when the pad leaves the search box, and stays closed after the Steam menu was open.
+- The on-screen keyboard: it opens when you tap a field in Settings or in the Add window and does not cover that field, it closes when the pad leaves the search box, and stays closed after the Steam menu was open.
+- Dialogs, the Add window and the artwork browser at the Deck's size: every button in sight, and long texts scroll with a finger and with the pad.
 - The button hints when a pad is plugged in or its Bluetooth connection drops.
 
 ---
@@ -286,7 +291,7 @@ With the package installed, `vnpm` opens the CustomTkinter window. `python vnpat
 | `--export-licenses [FILE]` | Read Steam AppIDs from `FILE` (default `raw_licenses.txt`) and export the names Steam's local cache has for them |
 | `--output-file`, `-o FILE` | Output path for `--export-licenses` (default `my_steam_games.txt` in the current folder). Only you can read the file |
 
-`--list`, `--daemon`, `--sync-vndb` and `--export-licenses` go one at a time. Exit codes: `0` it worked, `1` it failed, `2` the command line has a mistake (the window never opens then). Errors go to stderr. The codes of the daemon are in [docs/IPC.md](docs/IPC.md#start).
+`--list`, `--daemon`, `--sync-vndb` and `--export-licenses` go one at a time. Exit codes: `0` it worked, `1` it failed, `2` the command line has a mistake (the window never opens then). Errors go to stderr. Without a display the window cannot open: `vnpm` says so in one line and exits with `1`; `--list`, `--daemon` and the other commands work. The codes of the daemon are in [docs/IPC.md](docs/IPC.md#start).
 
 ---
 
@@ -326,6 +331,7 @@ Visual-Novel-Patch-Manager/
 │   ├── launch_option_words.py   # Finds the wrapper in launch-option text
 │   ├── steam_scanner.py      # Steam library and game manifest detection
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
+│   ├── vndb_details.py       # Developer, release, length and synopsis for the game page
 │   ├── patch_repository.py   # Local and SMB patch discovery
 │   ├── patch_titles.py       # Which game the name of a patch means
 │   ├── patch_manifest.py     # Reads and checks patch.json

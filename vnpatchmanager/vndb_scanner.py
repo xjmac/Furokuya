@@ -12,6 +12,7 @@ from .file_lock import file_lock
 from .safe_write import atomic_write_text
 from .types import PatchRelease, VNInfo
 from .utils import ensure_private_cache_dir, extract_part_numbers, find_database_file as _find_db
+from .vndb_details import DETAIL_KEYS, QUERY_FIELDS, read_details
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,11 @@ _RECORD_TYPES: dict[str, tuple[type, ...]] = {
     "rating": (int, float),
     "votecount": (int,),
     "patch_releases": (list,),
+    "developer": (str,),
+    "released": (str,),
+    "length_str": (str,),
+    "description": (str,),
+    "details_at": (int, float),
 }
 
 
@@ -132,6 +138,7 @@ class VNDBScanner:
     """Scans Steam AppIDs against VNDB (Visual Novel Database) to identify Visual Novels and 18+ English patches."""
 
     API_URL = "https://api.vndb.org/kana/release"
+    NOVEL_URL = "https://api.vndb.org/kana/vn"
     SNAPSHOT_URL = "https://query.vndb.org/"
     CACHE_FILE = Path.home() / ".cache" / "vnpatchmanager" / "vndb_cache.json"
     BUNDLED_DB_PATH = Path(__file__).parent.parent / "vndb_steam_database.json"
@@ -213,6 +220,8 @@ class VNDBScanner:
         # App -> when it was last asked about. One that VNDB does not answer must not keep others waiting.
         self._asked: dict[str, float] = {}
         self._updates_lock = threading.Lock()
+        # One question about details at a time: the page of a game may be built again while it waits.
+        self._details_lock = threading.Lock()
         self._cache_stamp = self._file_stamp()
         self.cache = self._load_cache()
 
@@ -299,8 +308,29 @@ class VNDBScanner:
             if key == "_last_snapshot_sync":
                 if self._age(value) is not None and (self._age(self.cache.get(key)) is None or value > self.cache[key]):
                     self.cache[key] = value
-            elif key not in self.cache or not key.startswith("_") and self._stamp(value) > self._stamp(self.cache[key]):
+            elif key not in self.cache:
                 self.cache[key] = value
+            elif not key.startswith("_"):
+                mine = self.cache[key]
+                newer, older = (value, mine) if self._stamp(value) > self._stamp(mine) else (mine, value)
+                self.cache[key] = self._with_details(newer, older)
+
+    @classmethod
+    def _with_details(cls, record: Any, other: Any) -> Any:
+        """``record`` with the details of ``other``, when those are of the same novel and newer than its own."""
+        if not isinstance(record, dict) or not isinstance(other, dict):
+            return record
+        theirs, mine = cls._age(other.get("details_at")), cls._age(record.get("details_at"))
+        if not record.get("vn_id") or record["vn_id"] != other.get("vn_id") or theirs is None:
+            return record
+        if mine is not None and mine <= theirs:
+            return record
+        return cls._replace_details(record, other)
+
+    @staticmethod
+    def _replace_details(record: dict, details: dict) -> dict:
+        kept = {key: value for key, value in record.items() if key not in DETAIL_KEYS}
+        return {**kept, **{key: details[key] for key in DETAIL_KEYS if key in details}}
 
     def _save_cache(self) -> bool:
         """Write the cache through a unique temp file under a cross-process lock.
@@ -333,10 +363,57 @@ class VNDBScanner:
             if isinstance(entry, dict) and entry.get("is_vn"):
                 cached_vns[aid_str] = entry
         # 2. User cache overrides and updates
-        for aid_str, entry in self.cache.items():
+        # A copy: the page of a game may store details meanwhile, on another thread.
+        for aid_str, entry in list(self.cache.items()):
             if isinstance(entry, dict) and entry.get("is_vn"):
                 cached_vns[aid_str] = entry
         return cached_vns
+
+    def stored_details(self, vn_id: str) -> dict[str, Any]:
+        """What is known about one novel (``DETAIL_KEYS``). Empty when VNDB was never asked."""
+        for source in (self.cache, self.bundled_db):
+            for entry in list(source.values()):
+                if isinstance(entry, dict) and entry.get("vn_id") == vn_id and self._age(entry.get("details_at")) is not None:
+                    return {key: entry[key] for key in DETAIL_KEYS if key in entry}
+        return {}
+
+    def details_outdated(self, vn_id: str) -> bool:
+        """True when VNDB should be asked about this novel."""
+        age = self._age(self.stored_details(vn_id).get("details_at"))
+        return age is None or age > self.CACHE_TTL_SECONDS
+
+    def load_details(self, vn_id: str) -> Optional[dict[str, Any]]:
+        """Ask VNDB about one novel, unless the answer is stored, and store it. None when there is no answer.
+
+        Uses the network, so not for the Tk thread. VNDB learns nothing but the id.
+        """
+        if not re.fullmatch(r"v\d+", vn_id):
+            return None
+        with self._details_lock:
+            if not self.details_outdated(vn_id):
+                return self.stored_details(vn_id)
+            answer = self._post_query(
+                {"filters": ["id", "=", vn_id], "fields": QUERY_FIELDS, "results": 1}, url=self.NOVEL_URL
+            )
+            found = answer.get("results") if isinstance(answer, dict) else None
+            if not isinstance(found, list):
+                return None
+            novel = found[0] if found and isinstance(found[0], dict) else {}
+            details = {**read_details(novel), "details_at": time.time()}
+            self._store_details(vn_id, details)
+            return details
+
+    def _store_details(self, vn_id: str, details: dict[str, Any]) -> None:
+        with self._updating():
+            changed = False
+            for app_id, entry in self.get_cached_vns().items():
+                known = self.cache.get(app_id, entry)
+                # A game VNDB does not list any more is not brought back by this.
+                if entry.get("vn_id") == vn_id and isinstance(known, dict) and known.get("is_vn"):
+                    self.cache[app_id] = self._replace_details(entry, details)
+                    changed = True
+            if changed:
+                self._save_cache()
 
     def outdated_ids(self, app_ids: Iterable[str]) -> list[str]:
         """The apps VNPM does not know as visual novels, or knows from too long ago."""
@@ -539,7 +616,7 @@ class VNDBScanner:
                     "minage": row.get("minage"),
                 }
         rating = novel.get("c_rating")
-        return {
+        record: VNInfo = {
             "vn_id": novel["vn_id"],
             "vn_title": novel["vn_title"],
             "steam_title": steam_title,
@@ -552,6 +629,7 @@ class VNDBScanner:
             "patch_releases": list(patches.values()),
             "cached_at": now,
         }
+        return self._with_details(record, known)
 
     @staticmethod
     def _natively_18(row: dict) -> bool:
@@ -640,7 +718,7 @@ class VNDBScanner:
             complete = False
         return {"results": merged, "complete": complete}
 
-    def _post_query(self, payload: dict, max_retries: int = 3) -> Optional[dict]:
+    def _post_query(self, payload: dict, max_retries: int = 3, url: Optional[str] = None) -> Optional[dict]:
         """Sends a JSON POST query to the VNDB Kana API with rate-limiting backoff."""
         if self.is_offline():
             return None
@@ -651,7 +729,7 @@ class VNDBScanner:
                     "Content-Type": "application/json",
                     "User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"
                 }
-                response = self._session.post(self.API_URL, json=payload, headers=headers, timeout=(self.CONNECT_TIMEOUT, 8))
+                response = self._session.post(url or self.API_URL, json=payload, headers=headers, timeout=(self.CONNECT_TIMEOUT, 8))
                 if response.status_code == 429:
                     wait_seconds = 2 ** (attempt + 1)
                     time.sleep(wait_seconds)

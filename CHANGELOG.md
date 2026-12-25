@@ -122,6 +122,17 @@
 - With many unknown games, each scan asks about others instead of the same 15.
 - `scripts/convert_steam.py` is gone: Steam removed the list of apps it needs, so it always failed. Use `vnpm --export-licenses` or `scripts/convert_offline.py`.
 - Two windows, or the window and the daemon, no longer write their old settings or VNDB data over each other's changes. A settings file that others could read is made private.
+- Dialogs, the Add window and the artwork browser fit small windows: long texts scroll, with the wheel, a finger or the pad, and the buttons stay in sight.
+- The Add window and the artwork browser can be closed at any time. What was started goes on, and the result is said in the footer, or in a dialog when it failed. Closing one used to leave the pad without effect in some cases.
+- The artwork browser has a Close button, looks for art when it opens, and applies one picture at a time. The last pick for a slot counts, and picks for other slots are no longer lost.
+- The Add window says at once when a folder has no program that starts the game, before it asks to close Steam.
+- In Game Mode, a tap on a field in Settings or in the Add window opens the on-screen keyboard.
+- Settings says above the share fields what is missing or wrong. It stays open when saving fails, and Browse no longer fails on a `~name` that does not exist.
+- Closing VNPM, or opening a game beside Settings, with unsaved settings asks whether to save them.
+- LunaTranslator settings that you kept when you removed it can be deleted in Settings.
+- The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page and sends only the VNDB id. `developer` and `released` in the daemon's `scan_games` come from there, too.
+- "Open on VNDB" and "Get the patch" appear only when there is an address. On a desktop without a browser the link is shown instead of nothing.
+- `vnpm` without a display says so in one line. It used to end in a traceback.
 
 - `start.sh` installs the pinned `requirements-lock.txt` like the installed launcher. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack no longer leaves a broken runtime.
 - CI runs Ruff on `scripts/` too. The coverage floors for the Steam, config and Luna writers were raised to just under what the suite reaches (measured with pytest-cov in a local sandbox; CI may differ slightly).

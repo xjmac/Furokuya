@@ -328,7 +328,9 @@ the list when VNDB no longer has its patch, so that it can be restored;
 `has_vndb_18_patch` is then `false`.
 `has_local_patch` says that the patch folder has a patch for the game. `path` and
 `library_path` can be `""` for a game that is not installed. `vndb_rating` (0 to 10),
-`developer` and `released` can be `null`. `has_clean_backup` is a backup of the
+`developer` and `released` can be `null`. The last two are known only once the game's
+page was opened in the window, which asks VNDB for them; a scan does not. `released`
+is `YYYY-MM-DD`, or only `YYYY-MM` or `YYYY`. `has_clean_backup` is a backup of the
 original game; `has_backup` alone may hold patched files. `backup_unreadable` and
 `patch_questions` are there only when they apply. A scan sees what the window learned
 from VNDB since; the daemon itself never asks VNDB.

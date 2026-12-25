@@ -7,6 +7,8 @@ finger landed on.
 
 from typing import Any, Callable, Optional
 
+from ..steamos_helper import SteamOSHelper
+
 TAP_SLOP = 10  # pixels the pointer may move and still count as a tap
 
 
@@ -75,3 +77,17 @@ def bind_tap_recursive(widget: Any, on_tap: Callable[[], None], canvas: Any = No
 
     _bind(widget)
     return handler
+
+
+def open_keyboard_on_tap(entry: Any, on_tap: Optional[Callable[[], None]] = None) -> None:
+    """A tap in a text field opens Steam's keyboard, also when the field has the focus already.
+
+    Only a tap: the pad moves the focus through the fields without wanting to type in each.
+    """
+
+    def _tapped(_event: Any = None) -> None:
+        if on_tap is not None:
+            on_tap()
+        SteamOSHelper.show_onscreen_keyboard()
+
+    entry.bind("<Button-1>", _tapped, add="+")

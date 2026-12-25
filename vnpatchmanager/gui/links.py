@@ -5,6 +5,7 @@ the default browser may not open, may open behind VNPM, or may not exist, and
 there is no terminal to show an error. So VNPM asks Steam to open the address
 in its overlay browser (``steam://openurl/<url>``) and also shows the address
 and a QR code in the window, so it can be read or scanned on another device.
+On a desktop without a browser VNPM shows the same.
 """
 
 from __future__ import annotations
@@ -69,6 +70,7 @@ def show_link_dialog(app: Any, url: str, *, host: Any = None) -> dialogs.ButtonD
 def open_link(app: Any, url: str, *, host: Any = None) -> bool:
     """Open ``url``. In Game Mode: Steam's overlay browser plus the address and QR code.
 
+    On a desktop where no browser could be opened, the address is shown as well.
     Returns True when a browser (or Steam) was asked to open it.
     """
     if SteamOSHelper.is_game_mode():
@@ -76,7 +78,10 @@ def open_link(app: Any, url: str, *, host: Any = None) -> bool:
         show_link_dialog(app, url, host=host)
         return opened
     try:
-        return bool(webbrowser.open(url))
+        opened = bool(webbrowser.open(url))
     except Exception as ex:
         logger.warning("Could not open %s: %s", url, ex)
-        return False
+        opened = False
+    if not opened:
+        show_link_dialog(app, url, host=host)
+    return opened

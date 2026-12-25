@@ -381,7 +381,7 @@ class VNPMService:
         for source in (self.vndb_scanner.bundled_db, self.vndb_scanner.cache):
             if not isinstance(source, dict):
                 continue
-            for entry in source.values():
+            for entry in list(source.values()):  # another thread may add one
                 if not isinstance(entry, dict):
                     continue
                 if not (entry.get("is_vn") and entry.get("has_18plus_en_patch")):

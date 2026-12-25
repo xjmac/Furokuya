@@ -31,12 +31,27 @@ def request_close(app: Any) -> None:
     if dialog is not None and dialog.alive():
         dialog.lift()
         return
-    if steam_wait_active(app):
+    if _unsaved_settings(app):
+        # First: "Keep editing" must not come after a Steam change was given up or a close was planned.
+        app._ask_about_unsaved_settings(lambda: request_close(app))
+        app._close_dialog = app._settings_close_dialog
+    elif steam_wait_active(app):
         _ask_about_steam(app)
     elif jobs.running(app):
         _ask_about_job(app)
     else:
         app.destroy()
+
+
+def _unsaved_settings(app: Any) -> bool:
+    return bool(getattr(app, "_settings_open", False)) and app._settings_has_unsaved_edits()
+
+
+def _drop_settings_question(app: Any) -> None:
+    """A logout or shutdown does not wait for an answer about unsaved settings."""
+    dialog = getattr(app, "_settings_close_dialog", None)
+    if dialog is not None:
+        dialog.close()
 
 
 def _ask_about_job(app: Any) -> None:
@@ -98,8 +113,14 @@ def close_if_done(app: Any) -> None:
     """Main thread, after a job: carry out a planned close. An open dialog is read first."""
     if not jobs.closing(app) or jobs.running(app):
         return
+    by_signal = getattr(app, "_close_signal_at", None) is not None
+    if by_signal:
+        _drop_settings_question(app)
     if dialogs.open_dialogs(app):
         app.after(_DIALOG_POLL_MS, lambda: close_if_done(app))
+        return
+    if not by_signal and _unsaved_settings(app):  # typed while VNPM waited for the job
+        app._ask_about_unsaved_settings(lambda: close_if_done(app), lambda: keep_open(app))
         return
     app.destroy()
 

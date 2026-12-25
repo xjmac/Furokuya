@@ -21,7 +21,9 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
-from .. import steam_guard
+# steam_guard imports steam_launch_options at its first use, which is on a worker thread. That
+# can start the garbage collector there, and it must not free Tk fonts off the main thread.
+from .. import steam_guard, steam_launch_options  # noqa: F401
 from . import dialogs, jobs
 from .action_state import WAITING_FOR_STEAM_MESSAGE
 from .constants import COLOR_STATUS_RED

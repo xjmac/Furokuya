@@ -4,9 +4,10 @@ Settings sheet: patch folder, network share, and artwork.
 
 import logging
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 import customtkinter as ctk
 
+from ..patch_repository import share_settings
 from ..steamgriddb_client import api_key_problem
 from ..utils import user_folder
 from ..version import APP_NAME, get_version
@@ -15,6 +16,7 @@ from .action_state import game_action_blocked
 from .constants import COLOR_STATUS_RED, MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
 from .links import open_link
 from .mixin_host import MixinHost
+from .scroll_focus import scroll_into_view
 from .theme import (
     COLOR_BORDER_2,
     COLOR_ELEVATION_1,
@@ -26,6 +28,7 @@ from .theme import (
     COLOR_TEXT_SECONDARY,
     MIN_TOUCH_TARGET,
 )
+from .touch import open_keyboard_on_tap
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +38,43 @@ LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
 def show_folder_error(app: Any, text: str) -> None:
     """What is wrong with the patch folder, right below its field."""
-    label = getattr(app, "lbl_folder_error", None)
+    _show_error(getattr(app, "lbl_folder_error", None), text)
+
+
+def show_share_error(app: Any, text: str) -> None:
+    """What is missing for the network share, right above its fields."""
+    _show_error(getattr(app, "lbl_share_error", None), text)
+
+
+def share_error(config: Mapping[str, Any]) -> str:
+    """The fields a network share still needs, read the way the scan reads them. "" when none is missing."""
+    share = share_settings(config)
+    missing = [name for key, name in (("smb_server", "Server"), ("smb_share", "Share")) if not share[key]]
+    text = f"Fill in {' and '.join(missing)}. " if missing else ""
+    if not share["smb_username"] and not share.get("smb_guest"):
+        text += "Fill in Username, or turn on Guest login."
+    return text.strip()
+
+
+def _fill(entry: Any, text: str) -> None:
+    """Replace the text of a field. An empty one that stays empty keeps its placeholder."""
+    if entry.get() != text:
+        entry.delete(0, "end")
+        if text:
+            entry.insert(0, text)
+
+
+def _trim(app: Any) -> None:
+    """Take the spaces around every field away, except the password: there they may belong to it."""
+    entries = [app.entry_local_path, app.entry_sgdb_key]
+    entries.extend(entry for key, entry in app.smb_entries.items() if key != "smb_password")
+    for entry in entries:
+        text = entry.get()
+        if text != text.strip():
+            _fill(entry, text.strip())
+
+
+def _show_error(label: Any, text: str) -> None:
     if label is None:
         return
     label.configure(text=text)
@@ -194,6 +233,13 @@ class SettingsTabMixin(MixinHost):
             text_color=COLOR_TEXT_MUTED,
             anchor="w",
         ).grid(row=1, column=0, sticky="w", pady=(2, 8))
+        self.lbl_share_error = ctk.CTkLabel(
+            self.frame_smb, text="", font=ctk.CTkFont(size=13), text_color=COLOR_STATUS_RED,
+            anchor="w", justify="left", wraplength=420,
+        )
+        self.lbl_share_error.grid(row=2, column=0, sticky="ew")
+        self.lbl_share_error.grid_remove()
+        dialogs.wrap_to_parent(self.lbl_share_error)
         smb_fields = [
             ("Server", "smb_server", "192.168.1.20"),
             ("Share", "smb_share", "Patches"),
@@ -204,7 +250,7 @@ class SettingsTabMixin(MixinHost):
         self.smb_entries = {}
         for idx, (label, key, placeholder) in enumerate(smb_fields):
             ctk.CTkLabel(self.frame_smb, text=label, font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_SECONDARY, anchor="w").grid(
-                row=2 + idx * 2, column=0, sticky="w", pady=(6, 0)
+                row=3 + idx * 2, column=0, sticky="w", pady=(6, 0)
             )
             entry = ctk.CTkEntry(
                 self.frame_smb,
@@ -218,7 +264,7 @@ class SettingsTabMixin(MixinHost):
             stored = self.config_manager.config.get(key, "")
             if stored:  # inserting nothing would take the placeholder away
                 entry.insert(0, stored)
-            entry.grid(row=3 + idx * 2, column=0, sticky="ew", pady=(4, 0))
+            entry.grid(row=4 + idx * 2, column=0, sticky="ew", pady=(4, 0))
             self.smb_entries[key] = entry
         self.switch_smb_guest = ctk.CTkSwitch(
             self.frame_smb,
@@ -229,7 +275,7 @@ class SettingsTabMixin(MixinHost):
         )
         if self.config_manager.config.get("smb_guest"):
             self.switch_smb_guest.select()
-        self.switch_smb_guest.grid(row=12, column=0, sticky="w", pady=(12, 0))
+        self.switch_smb_guest.grid(row=13, column=0, sticky="w", pady=(12, 0))
         guest_note = ctk.CTkLabel(
             self.frame_smb,
             text=(
@@ -242,7 +288,7 @@ class SettingsTabMixin(MixinHost):
             wraplength=420,
             justify="left",
         )
-        guest_note.grid(row=13, column=0, sticky="ew")
+        guest_note.grid(row=14, column=0, sticky="ew")
         dialogs.wrap_to_parent(guest_note)
 
         art = ctk.CTkFrame(body, fg_color="transparent")
@@ -404,6 +450,8 @@ class SettingsTabMixin(MixinHost):
             justify="left",
         ).grid(row=5, column=0, sticky="w", pady=(4, 0))
         self._refresh_luna_settings()
+        for entry in (self.entry_local_path, *self.smb_entries.values(), self.entry_sgdb_key):
+            open_keyboard_on_tap(entry)
 
         foot = ctk.CTkFrame(host, fg_color=COLOR_ELEVATION_1, corner_radius=0)
         foot.grid(row=2, column=0, sticky="ew")
@@ -478,7 +526,7 @@ class SettingsTabMixin(MixinHost):
 
     def _refresh_luna_settings(self):
         """Update the optional LunaTranslator status and button states."""
-        from ..luna import luna_is_installed, remember_protontricks_command
+        from ..luna import has_kept_settings, luna_is_installed, remember_protontricks_command
 
         installed = luna_is_installed()
         record = self.config_manager.config.get("luna") if hasattr(self, "config_manager") else None
@@ -499,13 +547,18 @@ class SettingsTabMixin(MixinHost):
             self.lbl_luna_status.configure(text=label)
             self._btn_luna_install.configure(state="disabled")
             self._btn_luna_update.configure(state="normal")
-            self._btn_luna_remove.configure(state="normal")
+            self._btn_luna_remove.configure(text="Remove", state="normal")
         else:
             extra = " Game launch stays disabled until you install it."
+            kept = has_kept_settings()
+            if kept:
+                extra += " Its settings and the translation history from before are still kept."
             self.lbl_luna_status.configure(text="Not installed." + extra)
             self._btn_luna_install.configure(state="normal")
             self._btn_luna_update.configure(state="disabled")
-            self._btn_luna_remove.configure(state="disabled")
+            self._btn_luna_remove.configure(
+                text="Delete settings" if kept else "Remove", state="normal" if kept else "disabled"
+            )
 
     def _luna_busy(self) -> bool:
         return game_action_blocked(self)
@@ -524,9 +577,24 @@ class SettingsTabMixin(MixinHost):
         """Ask (in-window, pad-driven) before removing LunaTranslator.
 
         Two questions: remove at all, then keep or delete its settings. B or
-        Cancel on either one stops the removal.
+        Cancel on either one stops the removal. When only its settings are left,
+        there is one question, about those.
         """
+        from ..luna import has_kept_settings
+
         if self._luna_busy():
+            return
+        if has_kept_settings():
+            dialogs.confirm(
+                self,
+                "Delete LunaTranslator settings?",
+                "LunaTranslator was removed, but its settings were kept: its userconfig and cache folders, with "
+                "the translation history, downloaded models and dictionaries, and logins.\n\n"
+                "Delete all of that, the translation history too? This cannot be undone.",
+                lambda confirmed: self.run_luna_delete_settings() if confirmed else None,
+                yes_text="Delete settings",
+                danger=True,
+            )
             return
 
         def _settings_answer(choice: Any) -> None:
@@ -595,21 +663,22 @@ class SettingsTabMixin(MixinHost):
         return state
 
     def _settings_has_unsaved_edits(self) -> bool:
+        """Also after a save that failed: the values are in use, but not on the disk."""
         try:
-            return self._settings_form_state() != self._settings_stored_state()
+            return getattr(self, "_settings_not_on_disk", False) or self._settings_form_state() != self._settings_stored_state()
         except Exception:
             logger.debug("Could not compare the settings form with the config", exc_info=True)
             return False
 
     def _reset_settings_form(self) -> None:
         """Put the stored values back in every field (Discard)."""
+        self._settings_not_on_disk = False
         stored = self._settings_stored_state()
         self._set_connection(stored["mode"])
         fields = [(self.entry_local_path, "local_path"), (self.entry_sgdb_key, "steamgriddb_api_key")]
         fields.extend((entry, key) for key, entry in self.smb_entries.items())
         for entry, key in fields:
-            entry.delete(0, "end")
-            entry.insert(0, stored[key])
+            _fill(entry, stored[key])
         for switch, key in (
             (self.switch_smb_guest, "smb_guest"),
             (self.switch_sgdb_nsfw, "steamgriddb_nsfw"),
@@ -625,19 +694,30 @@ class SettingsTabMixin(MixinHost):
         existing = getattr(self, "_settings_close_dialog", None)
         if existing is not None and existing.alive():
             return
-        if not self._settings_has_unsaved_edits():
+        if self._settings_has_unsaved_edits():
+            self._ask_about_unsaved_settings()
+        else:
             self._close_settings()
-            return
+
+    def _ask_about_unsaved_settings(
+        self, then: Optional[Callable[[], Any]] = None, on_stay: Optional[Callable[[], None]] = None
+    ) -> None:
+        """Save, discard or keep editing. ``then`` runs when Settings was closed, ``on_stay`` when it stays open."""
+        existing = getattr(self, "_settings_close_dialog", None)
+        if existing is not None:
+            existing.close()  # the same question, asked for another reason
 
         def _answer(choice: Any) -> None:
             self._settings_close_dialog = None
-            if choice == "save":
-                self.save_settings()
-                self._close_settings()
-            elif choice == "discard":
+            if choice == "discard":
                 self._reset_settings_form()
+            # "keep" (or B): stay in Settings with the edits. The same after a save that did not save everything.
+            if choice == "discard" or choice == "save" and self.save_settings():
                 self._close_settings()
-            # "keep" (or B): stay in Settings with the edits.
+                if then is not None:
+                    then()
+            elif on_stay is not None:
+                on_stay()
 
         self._settings_close_dialog = dialogs.choose(
             self,
@@ -649,17 +729,18 @@ class SettingsTabMixin(MixinHost):
             focus_index=2,
         )
 
-    def save_settings(self):
-        """Commits GUI inputs to the config manager and refreshes the library."""
+    def save_settings(self) -> bool:
+        """Commits GUI inputs to the config manager and refreshes the library.
+
+        False when something in the form was not saved. A dialog says what then.
+        """
+        _trim(self)
         mode_val = self.var_mode.get()
         mode = "smb" if mode_val in ("smb", MODE_SMB_DISPLAY, "Network") else "local"
-        local_path = self.entry_local_path.get().strip()
+        local_path = self.entry_local_path.get()
         folder = user_folder(local_path)
         folder_problem = mode == "local" and folder is not None and not folder.is_dir()
-        if local_path != self.entry_local_path.get():
-            self.entry_local_path.delete(0, "end")
-            self.entry_local_path.insert(0, local_path)
-        sgdb_key = self.entry_sgdb_key.get().strip()
+        sgdb_key = self.entry_sgdb_key.get()
         changes: dict = {
             "mode": mode,
             "local_path": local_path,
@@ -670,6 +751,7 @@ class SettingsTabMixin(MixinHost):
         }
         for key, entry in self.smb_entries.items():
             changes[key] = entry.get()
+        share_problem = share_error(changes) if mode == "smb" else ""
         key_problem = api_key_problem(sgdb_key)
         if key_problem:
             del changes["steamgriddb_api_key"]  # the one that is stored stays
@@ -682,6 +764,7 @@ class SettingsTabMixin(MixinHost):
         # never sees half of them. An explicit Settings save may also replace a
         # settings file that failed to load.
         if self.config_manager.update_and_save(changes, user_confirmed=True):
+            self._settings_not_on_disk = False
             self._settings_save_error = None
             if key_problem:
                 # Kept so the rescan below does not overwrite it.
@@ -689,6 +772,7 @@ class SettingsTabMixin(MixinHost):
                 self.lbl_status.configure(text=self._settings_save_error, text_color=COLOR_STATUS_RED)
                 dialogs.notify(self, "Settings", self._settings_save_error, level="error")
         else:
+            self._settings_not_on_disk = True
             message = (
                 "Settings could not be saved. They are used until VNPM closes. "
                 "See ~/.local/share/vnpm/vnpm.log for the reason."
@@ -700,6 +784,11 @@ class SettingsTabMixin(MixinHost):
         self.refresh_data()
         problem = f"The patch folder does not exist: {local_path}" if folder_problem else ""
         show_folder_error(self, problem)
+        show_share_error(self, share_problem)
+        if share_problem:
+            scroll_into_view(self._settings_body, self.lbl_share_error)
+            problem = f"The network share is not complete. {share_problem}"
         if problem and not self._settings_save_error:
             # Saved as typed, but say why the scan will find nothing.
             self.lbl_status.configure(text=problem, text_color=COLOR_STATUS_RED)
+        return not self._settings_not_on_disk and not key_problem

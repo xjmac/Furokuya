@@ -6,12 +6,13 @@ Game Mode and narrow windows replace the library and pin the primary action.
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import customtkinter as ctk
 
 from ...disk_space import format_bytes
 from ...left_copies import describe_left_copies
 from ...types import LibraryGame, LibraryStatusInfo, PatchData, VNInfo
+from ...vndb_scanner import VNDBScanner
 
 from ...controller_manager import (
     ACTION_BACK,
@@ -24,7 +25,7 @@ from ...controller_manager import (
 from ..dialogs import wrap_to_parent
 from .. import dialogs, patch_question
 from ..links import open_link
-from ..scroll_focus import scroll_into_view
+from ..scroll_focus import is_in_view, scroll_into_view
 from ..status import show_backup_mark, status_color, status_word
 from ..theme import (
     COLOR_BORDER_2,
@@ -160,7 +161,16 @@ class GamePage(ctk.CTkFrame):
         self._luna_state: Optional[Dict[str, Any]] = None
         self._confirm_body_label: Any = None
         self._confirm_token = 0
+        # What VNDB says about this novel. The page never waits for it.
+        self._vndb = getattr(self.parent, "vndb_scanner", None)
+        self._vn_id = str((status_info.get("vn_info") or {}).get("vn_id") or "")
+        self._vn_details: Dict[str, Any] = {}
+        if self._vn_id and isinstance(self._vndb, VNDBScanner):
+            self._vn_details = self._vndb.stored_details(self._vn_id)
+        self._synopsis_box: Any = None
+        self._btn_synopsis_more: Any = None
         self._build()
+        self._ask_vndb()
 
     def destroy(self):
         self._destroyed = True
@@ -423,8 +433,50 @@ class GamePage(ctk.CTkFrame):
                 parent, text, lambda q=question: patch_question.ask(self.parent, q), name=f"question {question['patch']}"
             )
 
+    def _novel(self) -> Mapping[str, Any]:
+        """Developer, release, length and synopsis: the latest VNPM has."""
+        return self._vn_details or self.status_info.get("vn_info") or {}
+
+    def _ask_vndb(self) -> None:
+        """Get the details of this novel when they are missing or old, on a worker."""
+        scanner, vn_id = self._vndb, self._vn_id
+        if vn_id and isinstance(scanner, VNDBScanner) and scanner.details_outdated(vn_id):
+            self.details_asked = self._run_off_tk(lambda: scanner.load_details(vn_id), self._show_vn_details, "details")
+
+    def _show_vn_details(self, details: Optional[Dict[str, Any]]) -> None:
+        """The answer of VNDB, for the page that asked. Neither the focus nor an open question changes."""
+        if not details:
+            return
+        before = self._novel().get("description")
+        self._vn_details = details
+        if self._details_open:
+            self._fill_details()
+        if details.get("description") == before:
+            return
+        buttons, index = self._action_buttons, self._focused_btn_idx
+        focused = buttons[index] if 0 <= index < len(buttons) else None
+        in_sight = focused is not None and is_in_view(self._scroll, focused)
+        if self._synopsis_box is not None:
+            if self._btn_synopsis_more in buttons:
+                buttons.remove(self._btn_synopsis_more)
+            self._synopsis_box.destroy()
+            self._synopsis_box = self._btn_synopsis_more = None
+        self._build_synopsis(self._scroll)
+        more = self._btn_synopsis_more
+        if more is not None:
+            # Where a page that had the text from the start has it.
+            after_primary = self.pinned and self._primary_spec(status_word(self.status_info)) is not None
+            buttons.insert(1 if after_primary else 0, buttons.pop())
+        if focused in buttons:
+            self._focused_btn_idx = buttons.index(focused)
+        elif focused is not None:
+            self._focused_btn_idx = buttons.index(more) if more is not None else 0
+            self._paint_button_focus()
+        if in_sight:
+            scroll_into_view(self._scroll, buttons[self._focused_btn_idx])
+
     def _build_synopsis(self, parent):
-        text = ((self.status_info.get("vn_info") or {}).get("description") or "").strip()
+        text = (self._novel().get("description") or "").strip()
         if not text:
             return
         self._synopsis_full = text
@@ -432,7 +484,7 @@ class GamePage(ctk.CTkFrame):
         # screen: show a few lines with a pad-reachable More toggle.
         self._synopsis_collapsible = screen_is_short(self) and len(text) > SYNOPSIS_COLLAPSED_CHARS
         self._synopsis_expanded = not self._synopsis_collapsible
-        box = ctk.CTkFrame(parent, fg_color="transparent")
+        box = self._synopsis_box = ctk.CTkFrame(parent, fg_color="transparent")
         box.grid(row=4, column=0, sticky="ew", padx=16, pady=(8, 8))
         self._lbl_synopsis = ctk.CTkLabel(
             box,
@@ -467,7 +519,7 @@ class GamePage(ctk.CTkFrame):
             return (APPLY, self._apply)
         if word == "Patched":
             return ("Re-apply", self._reapply)
-        if word == "Missing":
+        if word == "Missing" and _vndb_url(self.status_info):
             return ("Get the patch", self._open_vndb)
         return None
 
@@ -520,7 +572,8 @@ class GamePage(ctk.CTkFrame):
         self._build_luna_actions(box)
         self._row_button(box, "Fix video", self._fix_video)
         self._row_button(box, "Artwork", self._artwork)
-        self._row_button(box, "Open on VNDB", self._open_vndb)
+        if _vndb_url(self.status_info):
+            self._row_button(box, "Open on VNDB", self._open_vndb)
         installed = self.status_info.get("is_installed", True)
         if installed and not self.game_data.get("is_non_steam"):
             self._row_button(box, "Restore via Steam", self._steam_restore)
@@ -724,27 +777,37 @@ class GamePage(ctk.CTkFrame):
         self._details_open = not self._details_open
         if not self._details_body:
             return
-        if not self._details_open:
-            self._details_body.pack_forget()
-            for child in self._details_body.winfo_children():
-                child.destroy()
+        if self._details_open:
+            self._fill_details()
             return
-        vn_info = self.status_info.get("vn_info") or {}
+        self._details_body.pack_forget()
+        for child in self._details_body.winfo_children():
+            child.destroy()
+
+    def _fill_details(self) -> None:
+        body = self._details_body
+        if body is None:
+            return
+        for child in body.winfo_children():
+            child.destroy()
+        novel = self._novel()
         app_line = "Non-Steam" if self.game_data.get("is_non_steam") else self.app_id
         path = self.game_data.get("path") or "Not installed"
         rows = [
-            ("Developer", vn_info.get("developer") or "Unknown"),
-            ("Release", vn_info.get("released") or "Unknown"),
-            ("Length", vn_info.get("length_str") or "Standard VN"),
+            ("Developer", novel.get("developer")),
+            ("Release", novel.get("released")),
+            ("Length", novel.get("length_str")),
             ("App ID", app_line),
             ("Install path", str(path)),
         ]
         for label, value in rows:
-            line = ctk.CTkFrame(self._details_body, fg_color="transparent")
+            if not value:  # VNDB does not know it, or was not asked yet
+                continue
+            line = ctk.CTkFrame(body, fg_color="transparent")
             line.pack(fill="x", pady=2)
             ctk.CTkLabel(line, text=label, width=110, anchor="w", text_color=COLOR_TEXT_MUTED, font=ctk.CTkFont(size=12)).pack(side="left")
             ctk.CTkLabel(line, text=value, anchor="w", text_color=COLOR_TEXT_PRIMARY, font=ctk.CTkFont(size=13), wraplength=260, justify="left").pack(side="left", fill="x", expand=True)
-        self._details_body.pack(fill="x", pady=(4, 0))
+        body.pack(fill="x", pady=(4, 0))
 
     def _patch_data(self) -> Optional[PatchData]:
         repo = getattr(self.parent, "repo", None)
@@ -848,8 +911,6 @@ class GamePage(ctk.CTkFrame):
         url = _vndb_url(self.status_info)
         if url:
             open_link(self.parent, url)
-            return
-        logger.info("No VNDB page for %s", self.app_id)
 
     def _ask_restore(self):
         name = self.game_data.get("name", "this game")

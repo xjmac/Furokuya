@@ -6,7 +6,7 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Dict, List, Tuple
 from PIL import Image, ImageSequence
 import customtkinter as ctk
 
@@ -41,6 +41,7 @@ from ..constants import (
 )
 
 from .. import closing, dialogs, jobs
+from ..outcomes import tell
 from ..theme import MIN_TOUCH_TARGET
 from .non_steam_modal import MODAL_FONT
 
@@ -71,6 +72,88 @@ def _grid_columns(asset_type: str) -> int:
     return 4 if asset_type == "icon" else 3
 
 
+class _Picks:
+    """Pictures the user chose, applied one after the other.
+
+    A new choice for a slot (one game's capsule, hero, …) replaces the one that still
+    waits for the same slot, so the last choice is the one that stays. The queue
+    belongs to the main window: a pick made in a browser that was closed since counts too.
+    """
+
+    def __init__(self) -> None:
+        self._running = False
+        self._waiting: Dict[Tuple[str, str], Tuple[Callable[[], None], Callable[[], None]]] = {}
+
+    @staticmethod
+    def of(app: Any) -> "_Picks":
+        picks = getattr(app, "_picture_picks", None)
+        if picks is None:
+            picks = app._picture_picks = _Picks()
+        return picks
+
+    def add(self, slot: Tuple[str, str], start: Callable[[], None], replaced: Callable[[], None]) -> bool:
+        """Run ``start`` now, or when the others are done. Returns whether it runs now. Main thread, like all of this.
+
+        ``start`` ends in a call of ``finished``. ``replaced`` is called instead when a later pick took its place.
+        """
+        if self._running:
+            older = self._waiting.pop(slot, None)
+            self._waiting[slot] = (start, replaced)
+            if older is not None:
+                older[1]()
+            return False
+        self._running = True
+        start()
+        return True
+
+    def finished(self) -> None:
+        if not self._waiting:
+            self._running = False
+            return
+        start, _replaced = self._waiting.pop(next(iter(self._waiting)))
+        start()
+
+
+def _wrap_row(frame: Any, widgets: List[Any], *, last: Any) -> None:
+    """Lay out children of ``frame`` from left to right, and on further lines when it is too narrow.
+
+    ``last`` is at the right end of its line. The order stays the same, so the pad order does too.
+    """
+    gap = 10
+    lines: List[Any] = []
+    shown: List[List[Any]] = []
+
+    def _layout(event: Any = None) -> None:
+        width = event.width if event is not None else frame.winfo_width()
+        wanted: List[List[Any]] = [[]]
+        used = 0
+        for widget in (*widgets, last):
+            needs = widget.winfo_reqwidth() + round(gap * widget._get_widget_scaling())
+            if wanted[-1] and used + needs > width:
+                wanted.append([])
+                used = 0
+            wanted[-1].append(widget)
+            used += needs
+        if wanted == shown:
+            return
+        shown[:] = wanted
+        while len(lines) < len(wanted):
+            line = ctk.CTkFrame(frame, fg_color="transparent", height=0)
+            line.lower()  # the widgets are its siblings and must stay above it
+            lines.append(line)
+        for line in lines:
+            line.pack_forget()
+        for line, members in zip(lines, wanted):
+            line.pack(fill="x", pady=(0, 4))
+            for widget in members:
+                widget.pack_forget()
+                widget.pack(in_=line, side="right" if widget is last else "left", padx=(0, 0 if widget is last else gap))
+
+    frame.update_idletasks()
+    _layout()
+    frame.bind("<Configure>", _layout, add="+")
+
+
 def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     """Opens an interactive artwork browser modal to choose Capsule, Wide Header, Hero, Logo, or Icon."""
     game_name = game_data.get("name", "")
@@ -84,12 +167,26 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     header_frame.pack(fill="x", padx=0, pady=(0, 10))
     header_frame.pack_propagate(False)
 
+    # Packed before the title, so a long one never pushes it out.
+    btn_close = ctk.CTkButton(
+        header_frame,
+        text="Close",
+        width=90,
+        height=MIN_TOUCH_TARGET,
+        font=ctk.CTkFont(size=MODAL_FONT),
+        fg_color=COLOR_SURFACE_BORDER,
+        hover_color="#3f3f46",
+        command=lambda: _close_modal(),
+    )
+    btn_close.pack(side="right", padx=16, pady=8)
+
     ctk.CTkLabel(
         header_frame,
         text=f"🎨 Artwork Browser: {game_name}",
         font=ctk.CTkFont(size=18, weight="bold"),
         text_color=COLOR_TEXT_WHITE,
-    ).pack(side="left", padx=16, pady=12)
+        anchor="w",
+    ).pack(side="left", fill="x", expand=True, padx=(16, 0), pady=12)
 
     # Asset Type Selector & Search Bar Frame
     control_frame = ctk.CTkFrame(body, fg_color="transparent")
@@ -110,7 +207,6 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         border_width=2,
         corner_radius=8,
     )
-    seg_frame.pack(side="left", padx=(0, 10))
 
     seg_type = ctk.CTkSegmentedButton(
         seg_frame,
@@ -140,7 +236,6 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         switch_modal_nsfw.select()
     else:
         switch_modal_nsfw.deselect()
-    switch_modal_nsfw.pack(side="left", padx=(0, 10))
 
     # Animated Art Toggle in Modal
     switch_modal_animated = ctk.CTkSwitch(
@@ -155,7 +250,6 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         switch_modal_animated.select()
     else:
         switch_modal_animated.deselect()
-    switch_modal_animated.pack(side="left", padx=(0, 10))
 
     # Local File Upload Button
     btn_local_file = ctk.CTkButton(
@@ -168,7 +262,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         hover_color="#3f3f46",
         command=lambda: _on_local_file_upload(),
     )
-    btn_local_file.pack(side="right")
+    _wrap_row(control_frame, [seg_frame, switch_modal_nsfw, switch_modal_animated], last=btn_local_file)
 
     # Scrollable Thumbnail Grid
     scroll_grid = ctk.CTkScrollableFrame(
@@ -196,7 +290,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     # One pending timer per animated card (replaced on every frame), so the
     # table never grows while the browser stays open.
     active_animation_timers: dict = {}
-    # Bumped on every tab or toggle change; a slower earlier fetch sees a
+    # Bumped on every tab or toggle change, and on closing; a slower earlier fetch sees a
     # different number and drops its result instead of filling the new grid.
     fetch_generation = {"n": 0}
     # Static previews per (tab, nsfw, animated): going back to a tab already
@@ -332,6 +426,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         c_idx = modal_focus_state["card_idx"]
         ctrl_idx = modal_focus_state["control_idx"]
 
+        btn_close.configure(border_width=3 if zone == "CLOSE" else 0, border_color=COLOR_BORDER_FOCUSED)
         if seg_frame.winfo_exists():
             if zone == "TABS":
                 seg_frame.configure(border_color=COLOR_BORDER_FOCUSED, border_width=2)
@@ -423,12 +518,19 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             return
 
         if action == ACTION_QUICK_ACTION:
-            switch_modal_animated.toggle()
-            _fetch_and_render_assets()
+            switch_modal_animated.toggle()  # its command fetches
             return
 
         if action == ACTION_SEARCH:
             _on_local_file_upload()
+            return
+
+        if curr_zone == "CLOSE":
+            if action == ACTION_DOWN:
+                modal_focus_state["zone"] = "TABS"
+                _apply_modal_focus_visuals()
+            elif action == ACTION_SELECT:
+                _close_modal()
             return
 
         if curr_zone == "TABS":
@@ -453,6 +555,9 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     modal_focus_state["tab_idx"] = next_i
                     _apply_modal_focus_visuals()
                     _fetch_and_render_assets()
+            elif action == ACTION_UP:
+                modal_focus_state["zone"] = "CLOSE"
+                _apply_modal_focus_visuals()
             elif action == ACTION_DOWN:
                 if num_cards > 0:
                     modal_focus_state["zone"] = "GRID"
@@ -497,10 +602,8 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             elif action == ACTION_SELECT:
                 if c_i == 0:
                     switch_modal_nsfw.toggle()
-                    _fetch_and_render_assets()
                 elif c_i == 1:
                     switch_modal_animated.toggle()
-                    _fetch_and_render_assets()
                 elif c_i == 2:
                     _on_local_file_upload()
             return
@@ -520,6 +623,12 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         if curr_zone == "GRID":
             cols = max(1, grid_state["cols"])
             curr_card = modal_focus_state["card_idx"]
+            if not num_cards and action != ACTION_UP:
+                # Still loading, or nothing was found: no card to move to.
+                if action == ACTION_DOWN and _empty_button_alive():
+                    modal_focus_state["zone"] = "EMPTY"
+                    _apply_modal_focus_visuals()
+                return
 
             if action == ACTION_UP:
                 if curr_card < cols:
@@ -555,7 +664,12 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     body.focus_set()
 
     def _close_modal():
+        """Safe to call again."""
+        if not modal.winfo_exists():
+            return
         app.pop_modal_controller_handler(_handle_modal_controller)
+        modal.after_cancel(first_fetch)
+        fetch_generation["n"] += 1  # a running fetch stops, and draws nothing any more
         anim_state["token"] += 1
         _cancel_animations()
         dialogs.close_panel(app, modal)
@@ -574,54 +688,69 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             except Exception as ex:
                 logger.warning(f"Error updating widget image: {ex}")
 
+    # Results: this browser may be closed by the time they arrive (``tell``).
+
+    def _show_applied(text: str):
+        _refresh_banners()
+        tell(app, lbl_modal_status, "", text, worked=True)
+
+    def _show_failed(text: str):
+        closing.keep_open(app)
+        tell(app, lbl_modal_status, f"Artwork for {game_name}", text, worked=False)
+
     def _show_not_applied(asset_type: str, otherwise: str):
         """Say why a picture did not reach Steam. VNPM may still have saved it for its own pages."""
-        closing.keep_open(app)
         problem = app.cover_manager.asset_problem(str(app_id), asset_type)
         if problem:
             _refresh_banners()
-        lbl_modal_status.configure(text=f"❌ {problem or otherwise}", text_color="#ff4444")
+        _show_failed(problem or otherwise)
 
-    def _apply_selected_asset(asset_url: str, asset_type: str):
+    def _pick(asset_type: str, start: Callable[[Callable[[], None]], None]):
+        """Apply a picture when its turn comes. ``start`` calls what it is given, on the main thread, when it is over."""
         if jobs.closing(app):
             lbl_modal_status.configure(text=jobs.CLOSING_MESSAGE, text_color="#fbbf24")
             return
+        picks = _Picks.of(app)
         done = closing.start_side_job(app, f"Applying {asset_type} artwork for {game_name}…")
-        lbl_modal_status.configure(text=f"Downloading and applying {asset_type}...", text_color="#fbbf24")
 
-        def _apply_thread():
-            try:
-                success = app.cover_manager.download_and_set_specific_asset(
-                    app_id=str(app_id),
-                    asset_type=asset_type,
-                    url=asset_url,
-                    steamgriddb_client=app.steamgriddb_client,
-                )
-                if success:
-                    def _refresh_app_ui():
-                        _refresh_banners()
-                        lbl_modal_status.configure(
-                            text=f"✅ Successfully applied {asset_type} artwork!", text_color=COLOR_STATUS_GREEN
-                        )
-                        app.lbl_status.configure(
-                            text=f"✅ Updated {asset_type} artwork for {game_name}.", text_color=COLOR_STATUS_GREEN
-                        )
-                    app.run_on_main_thread(_refresh_app_ui)
-                else:
-                    app.run_on_main_thread(
-                        lambda: _show_not_applied(asset_type, f"Failed to decode or save {asset_type}.")
+        def _over():
+            picks.finished()  # first: closing waits for the next one too
+            done()
+
+        if not picks.add((str(app_id), asset_type), lambda: start(_over), done):
+            lbl_modal_status.configure(
+                text=f"Another picture is still being applied. This {asset_type} is next.", text_color="#fbbf24"
+            )
+
+    def _apply_selected_asset(asset_url: str, asset_type: str):
+        def _start(over: Callable[[], None]):
+            if lbl_modal_status.winfo_exists():
+                lbl_modal_status.configure(text=f"Downloading and applying {asset_type}...", text_color="#fbbf24")
+
+            def _apply_thread():
+                try:
+                    success = app.cover_manager.download_and_set_specific_asset(
+                        app_id=str(app_id),
+                        asset_type=asset_type,
+                        url=asset_url,
+                        steamgriddb_client=app.steamgriddb_client,
                     )
-            except Exception as e:
-                err_msg = str(e)
-                logger.error(f"Error applying asset: {err_msg}", exc_info=True)
-                app.run_on_main_thread(lambda: closing.keep_open(app))
-                app.run_on_main_thread(
-                    lambda err=err_msg: lbl_modal_status.configure(text=f"Error: {err}", text_color="#ff4444")
-                )
-            finally:
-                done()
+                    if success:
+                        app.run_on_main_thread(lambda: _show_applied(f"Applied {asset_type} artwork to {game_name}."))
+                    else:
+                        app.run_on_main_thread(
+                            lambda: _show_not_applied(asset_type, f"Failed to decode or save {asset_type}.")
+                        )
+                except Exception as e:
+                    err_msg = str(e)
+                    logger.error(f"Error applying asset: {err_msg}", exc_info=True)
+                    app.run_on_main_thread(lambda: _show_failed(f"Error: {err_msg}"))
+                finally:
+                    app.run_on_main_thread(over)
 
-        threading.Thread(target=_apply_thread, daemon=True).start()
+            threading.Thread(target=_apply_thread, daemon=True).start()
+
+        _pick(asset_type, _start)
 
     def _on_local_file_upload():
         # Pad-driven picker over this browser (Y or "Local File..."); B in it
@@ -639,22 +768,26 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         if not chosen or not modal.winfo_exists():
             return
         chosen_p = Path(chosen)
-        try:
-            raw_bytes = chosen_p.read_bytes()
-            curr_type = _get_type_key(seg_type.get())
-            success = app.cover_manager.set_specific_grid_asset(str(app_id), curr_type, raw_bytes)
-            if success:
-                _refresh_banners()
-                lbl_modal_status.configure(text=f"✅ Applied local image as {curr_type}!", text_color=COLOR_STATUS_GREEN)
-                app.lbl_status.configure(text="✅ Updated artwork from local file.", text_color=COLOR_STATUS_GREEN)
-            else:
-                _show_not_applied(
-                    curr_type,
-                    f"Could not use {chosen_p.name} as {curr_type} artwork. Pick a PNG, JPEG, WebP or BMP image.",
-                )
-        except Exception as e:
-            logger.error("Local artwork upload failed: %s", e, exc_info=True)
-            lbl_modal_status.configure(text=f"❌ Error loading local file: {e}", text_color="#ff4444")
+        curr_type = _get_type_key(seg_type.get())
+
+        def _start(over: Callable[[], None]):
+            try:
+                raw_bytes = chosen_p.read_bytes()
+                success = app.cover_manager.set_specific_grid_asset(str(app_id), curr_type, raw_bytes)
+                if success:
+                    _show_applied(f"Applied local image as {curr_type} artwork to {game_name}.")
+                else:
+                    _show_not_applied(
+                        curr_type,
+                        f"Could not use {chosen_p.name} as {curr_type} artwork. Pick a PNG, JPEG, WebP or BMP image.",
+                    )
+            except Exception as e:
+                logger.error("Local artwork upload failed: %s", e, exc_info=True)
+                _show_failed(f"Error loading local file: {e}")
+            finally:
+                over()
+
+        _pick(curr_type, _start)
 
     def _fetch_and_render_assets():
         _stop_card_animation()
@@ -676,6 +809,10 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
         cache_key = (curr_type, is_nsfw, is_animated)
 
+        def _replaced() -> bool:
+            """True when another tab or toggle was chosen since, or the browser was closed."""
+            return generation != fetch_generation["n"]
+
         def _collect():
             found_assets = []
             problem = None
@@ -687,11 +824,14 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     # The user sees what it is before choosing it.
                     sgdb_game_id = others[0].get("id")
 
-                if sgdb_game_id:
+                if sgdb_game_id and not _replaced():
                     found_assets = app.steamgriddb_client.get_assets(
                         sgdb_game_id, curr_type, nsfw=is_nsfw, animated=is_animated
                     )
                 problem = app.steamgriddb_client.last_problem
+
+            if _replaced():
+                return [], problem
 
             # 2. Add fallback assets from VNDB and Steam CDN
             fallbacks = app.steamgriddb_client.get_fallback_assets(
@@ -708,7 +848,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
             def _load_preview(item):
                 """Static preview from the small thumbnail only (never the full animated asset)."""
-                if generation != fetch_generation["n"]:
+                if _replaced():
                     return None
                 is_item_anim = bool(item.get("is_animated") or item.get("types") == "animated")
                 t_url = item.get("thumb") or item.get("url")
@@ -734,7 +874,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             with ThreadPoolExecutor(max_workers=DOWNLOAD_POOL_SIZE) as pool:
                 loaded = list(pool.map(_load_preview, found_assets[:36]))
             rendered_cards = [entry for entry in loaded if entry is not None]
-            if generation == fetch_generation["n"] and rendered_cards and not problem:
+            if not _replaced() and rendered_cards and not problem:
                 tab_cache[cache_key] = rendered_cards
             return rendered_cards, problem
 
@@ -744,8 +884,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 rendered_cards, problem = _collect()
 
             def _populate():
-                if generation != fetch_generation["n"]:
-                    # A newer tab or toggle change replaced this fetch.
+                if _replaced():
                     return
                 if not rendered_cards:
                     if not app.steamgriddb_client.has_api_key():
@@ -834,6 +973,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                         }
                     )
 
+                modal_focus_state["card_idx"] = max(0, min(modal_focus_state["card_idx"], len(modal_card_widgets) - 1))
                 if problem:
                     lbl_modal_status.configure(
                         text=f"{problem.text} These are from Steam and VNDB.", text_color="#fbbf24"
@@ -857,6 +997,13 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         seg_type.set(val)
         _fetch_and_render_assets()
 
+    def _first_fetch():
+        if fetch_generation["n"] == 0:  # else a tab or a toggle was quicker
+            _fetch_and_render_assets()
+
+    # Once the window is drawn.
+    first_fetch = modal.after(10, _first_fetch)
+
     modal._controller_handler = _handle_modal_controller
     modal._close_modal = _close_modal
     modal._set_tab = _set_tab
@@ -872,5 +1019,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     modal._empty_state = empty_state
     modal._body = body
     modal._btn_local_file = btn_local_file
+    modal._btn_close = btn_close
+    modal._lbl_status = lbl_modal_status
 
     return modal

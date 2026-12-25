@@ -36,8 +36,9 @@ from ..controller_manager import (
 )
 from ..steam_paths import library_folders
 from ..steamos_helper import SteamOSHelper
+from ..utils import user_folder
 from .constants import COLOR_BG_BLACK
-from .scroll_focus import scroll_into_view
+from .scroll_focus import FittedScrollFrame, scroll_into_view
 from .theme import (
     COLOR_BORDER_1,
     COLOR_BORDER_2,
@@ -55,6 +56,7 @@ from .theme import (
     COLOR_TEXT_SECONDARY,
     MIN_TOUCH_TARGET,
 )
+from .touch import bind_tap_recursive
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +70,18 @@ PICK_FOLDER_OR_FILE = "folder_or_file"
 
 MEDIA_ROOT = Path("/run/media")
 MAX_LISTED = 400
-# More stacked buttons than this scroll.
+# More stacked buttons than this scroll, also in a high window.
 MAX_STACKED = 7
+_STACKED_HEIGHT = MIN_TOUCH_TARGET + 8
 _PAGE_STEP = 8
+# Free space between a card and the edge of the window.
+WINDOW_MARGIN = 12
+# Of a long text and a list that do not both fit, each keeps at least this much.
+_MIN_TEXT_HEIGHT = 80
+_MIN_LIST_HEIGHT = 2 * _STACKED_HEIGHT
+# Steps of the pad through a long text, in tenths of what is in sight.
+_TEXT_STEP = 2
+_TEXT_PAGE = 8
 
 _TITLE_COLORS = {
     "info": COLOR_TEXT_PRIMARY,
@@ -88,8 +99,49 @@ _BUTTON_COLORS = {
 # ---------------------------------------------------------------- shared look
 
 
+class DialogText(ctk.CTkFrame):
+    """The text of a dialog. It scrolls when ``limit`` leaves it less height than it needs."""
+
+    def __init__(self, parent: Any, text: str, wraplength: int):
+        super().__init__(parent, fg_color="transparent")
+        self._view = FittedScrollFrame(self, width=wraplength, height=0)
+        self._view.pack(fill="both", expand=True)
+        self._label = ctk.CTkLabel(
+            self._view,
+            text=text,
+            wraplength=wraplength,
+            justify="left",
+            text_color=COLOR_TEXT_SECONDARY,
+            font=ctk.CTkFont(size=14),
+        )
+        self._label.pack(anchor="w")
+        bind_tap_recursive(self._label, lambda: None, self._view._parent_canvas)  # a finger drags it
+
+    def cget(self, attribute_name: str) -> Any:
+        return self._label.cget("text") if attribute_name == "text" else super().cget(attribute_name)
+
+    def height(self) -> int:
+        """Pixels it has now."""
+        return int(self._view._parent_canvas.cget("height"))
+
+    def needed(self) -> int:
+        return int(self._label.winfo_reqheight())
+
+    def limit(self, pixels: int) -> None:
+        canvas = self._view._parent_canvas
+        size = {"width": self._label.winfo_reqwidth(), "height": max(1, min(pixels, self.needed()))}
+        if any(int(canvas.cget(key)) != value for key, value in size.items()):
+            canvas.configure(**size)
+
+    def scroll(self, steps: int) -> bool:
+        return self._view.scroll(steps)
+
+
 def dialog_card(parent: Any, title: str, body: str, *, level: str = "info", wraplength: int = 440) -> Tuple[Any, Any, Any]:
-    """Card frame with a title and body. Returns (card, content frame, button row)."""
+    """Card frame with a title and body. Returns (card, content frame, button row).
+
+    The content frame takes no height until something is put in it.
+    """
     card = ctk.CTkFrame(parent, fg_color=COLOR_ELEVATION_1, border_color=COLOR_BORDER_1, border_width=1, corner_radius=12)
     ctk.CTkLabel(
         card,
@@ -100,15 +152,8 @@ def dialog_card(parent: Any, title: str, body: str, *, level: str = "info", wrap
         justify="left",
     ).pack(padx=20, pady=(16, 4), anchor="w")
     if body:
-        ctk.CTkLabel(
-            card,
-            text=body,
-            wraplength=wraplength,
-            justify="left",
-            text_color=COLOR_TEXT_SECONDARY,
-            font=ctk.CTkFont(size=14),
-        ).pack(padx=20, pady=(0, 12), anchor="w")
-    content = ctk.CTkFrame(card, fg_color="transparent")
+        DialogText(card, body, wraplength).pack(padx=20, pady=(0, 12), anchor="w")
+    content = ctk.CTkFrame(card, fg_color="transparent", width=0, height=0)
     content.pack(fill="both", expand=True, padx=16)
     buttons = ctk.CTkFrame(card, fg_color="transparent")
     buttons.pack(padx=16, pady=(8, 16))
@@ -177,8 +222,9 @@ def open_panel(
     """In-window replacement for a separate Toplevel. Returns (scrim, card).
 
     The scrim covers the whole window, so mouse and touch cannot reach what is
-    behind it; the card holds the content. Fixed ``width``/``height`` centre a
-    card of that size; without them it fills most of the window.
+    behind it; the card holds the content. ``width`` and ``height`` centre a card
+    of that size, or a smaller one when the window is smaller; without them it
+    fills most of the window.
     """
     scrim = ctk.CTkFrame(app, fg_color=COLOR_BG_BLACK, corner_radius=0)
     scrim.place(relx=0, rely=0, relwidth=1, relheight=1)
@@ -189,6 +235,15 @@ def open_panel(
     if size:
         card.place(relx=0.5, rely=0.5, anchor="center")
         card.pack_propagate(False)
+
+        def _fit(event: Any) -> None:
+            scaling = card._get_widget_scaling()
+            card.configure(
+                width=min(size["width"], int(event.width / scaling) - 2 * WINDOW_MARGIN),
+                height=min(size["height"], int(event.height / scaling) - 2 * WINDOW_MARGIN),
+            )
+
+        scrim.bind("<Configure>", _fit, add="+")
     else:
         card.place(relx=0.5, rely=0.5, anchor="center", relwidth=0.97, relheight=0.96)
         card.pack_propagate(False)
@@ -246,6 +301,15 @@ class OverlayDialog:
             self.scrim, title, body, level=level, wraplength=wraplength
         )
         self.card.place(relx=0.5, rely=0.5, anchor="center")
+        self.text: Optional[DialogText] = next(
+            (child for child in self.card.winfo_children() if isinstance(child, DialogText)), None
+        )
+        # The one part besides the text that may get lower: a list, and the height it would like.
+        self._list: Any = None
+        self._list_height = 0
+        self._fit_job: Any = None
+        for part in (self.scrim, self.content, self.button_row):
+            part.bind("<Configure>", self._fit_soon, add="+")
         registry = getattr(app, "_open_dialogs", None)
         if registry is None:
             registry = []
@@ -260,6 +324,38 @@ class OverlayDialog:
             self.host.focus_set()
         except Exception:
             pass
+
+    # -- size
+
+    def _fit_soon(self, _event: Any = None) -> None:
+        if self._fit_job is None and not self.closed:
+            self._fit_job = self.app.after_idle(self.fit)
+
+    def fit(self) -> None:
+        """Keep the card inside the window: a long text and the list scroll, the rest stays in sight."""
+        self._fit_job = None
+        if not self.alive():
+            return
+        self.card.update_idletasks()
+        scaling = self.card._get_widget_scaling()
+        window = max(self.scrim.winfo_height(), self.host.winfo_height())
+        text = self.text.needed() if self.text is not None else 0
+        listed = round(self._list_height * scaling)
+        used = self.text.height() if self.text is not None else 0
+        canvas = self._list._parent_canvas if self._list is not None else None
+        if canvas is not None:
+            used += int(canvas.cget("height"))
+        if window > 1:  # else it is not drawn yet, and a <Configure> follows
+            room = window - round(2 * WINDOW_MARGIN * scaling) - (self.card.winfo_reqheight() - used)
+            if text + listed > room:
+                text_least = min(text, round(_MIN_TEXT_HEIGHT * scaling))
+                list_least = min(listed, round(_MIN_LIST_HEIGHT * scaling))
+                listed = max(list_least, min(listed, room - text_least))
+                text = max(text_least, room - listed)
+        if self.text is not None:
+            self.text.limit(text)
+        if canvas is not None and int(canvas.cget("height")) != listed:
+            canvas.configure(height=listed)
 
     # -- state
 
@@ -283,6 +379,9 @@ class OverlayDialog:
         if self.closed:
             return
         self.closed = True
+        if self._fit_job is not None:
+            self.app.after_cancel(self._fit_job)
+            self._fit_job = None
         stack = getattr(self.app, "_modal_controller_stack", None)
         if stack is not None and self.handle_action in stack:
             stack.remove(self.handle_action)
@@ -347,13 +446,11 @@ class ButtonDialog(OverlayDialog):
     ):
         super().__init__(app, host, title, body, level=level)
         self.button_list: Any = None
-        if stacked and len(options) > MAX_STACKED:
-            self.button_list = self.button_row = ctk.CTkScrollableFrame(
-                self.content, fg_color="transparent", width=440, height=MAX_STACKED * (MIN_TOUCH_TARGET + 8)
-            )
-            self.button_list.pack(fill="both", expand=True)
-        elif stacked:
-            self.button_row.pack(padx=16, pady=(8, 16), fill="x")
+        if stacked:
+            self.button_row.destroy()
+            self.button_list = self.button_row = self._list = FittedScrollFrame(self.content, width=440, height=0)
+            self._list_height = min(len(options), MAX_STACKED) * _STACKED_HEIGHT
+            self.button_list.pack(fill="both", expand=True, pady=(0, 16))
         self.on_result = on_result
         self.cancel_value = cancel_value
         self.values = [value for _text, value, _style in options]
@@ -362,6 +459,7 @@ class ButtonDialog(OverlayDialog):
             if stacked:
                 button.pack(side="top", fill="x", padx=4, pady=4)
         self.focus_index = max(0, min(focus_index, len(self.buttons) - 1))
+        self.fit()
         self.paint()
 
     def choose(self, value: Any) -> None:
@@ -387,7 +485,20 @@ class ButtonDialog(OverlayDialog):
         if self.button_list is not None and self.buttons:
             scroll_into_view(self.button_list, self.buttons[self.focus_index])
 
+    def _scroll_text(self, action: str) -> bool:
+        """Move a text that is too long for the window. False when the press is for the buttons."""
+        steps = {
+            ACTION_UP: -_TEXT_STEP, ACTION_DOWN: _TEXT_STEP, ACTION_SCROLL_UP: -_TEXT_PAGE, ACTION_SCROLL_DOWN: _TEXT_PAGE,
+        }.get(action)
+        if steps is None or self.text is None:
+            return False
+        if action == ACTION_UP and self.button_list is not None and self.focus_index > 0:
+            return False  # back up through the stacked buttons first
+        return self.text.scroll(steps)
+
     def on_action(self, action: str) -> None:
+        if self._scroll_text(action):
+            return
         if action in (ACTION_LEFT, ACTION_UP):
             self.focus_index = max(0, self.focus_index - 1)
         elif action in (ACTION_RIGHT, ACTION_DOWN):
@@ -620,16 +731,18 @@ class PathPicker(OverlayDialog):
             text_color=COLOR_TEXT_SECONDARY, font=ctk.CTkFont(size=13),
         )
         self.path_label.pack(fill="x", pady=(0, 6))
-        self.list_frame = ctk.CTkScrollableFrame(
+        self.list_frame = self._list = ctk.CTkScrollableFrame(
             self.content, width=560, height=300, fg_color=COLOR_ELEVATION_2,
             border_width=1, border_color=COLOR_BORDER_2,
         )
+        self.list_frame._scrollbar.configure(height=0)  # it asks for 200 otherwise
         self.list_frame.pack(fill="both", expand=True)
+        self._list_height = 300
         self.note_label = ctk.CTkLabel(
             self.content, text="", anchor="w", text_color=COLOR_TEXT_MUTED, font=ctk.CTkFont(size=12)
         )
         self.note_label.pack(fill="x", pady=(4, 0))
-        start = Path(initial).expanduser() if initial else None
+        start = user_folder(initial)
         self.show(start if start is not None and start.is_dir() else None)
 
     # -- listing
@@ -683,6 +796,7 @@ class PathPicker(OverlayDialog):
             row.pack(fill="x", pady=1, padx=2)
             self.rows.append(row)
         self._build_buttons()
+        self.fit()
         self.focus_index = 0
         self.paint()
 

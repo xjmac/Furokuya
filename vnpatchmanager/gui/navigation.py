@@ -51,11 +51,16 @@ class NavigationMixin(MixinHost):
         self._modal_controller_stack.append(handler)
 
     def pop_modal_controller_handler(self, handler=None):
-        """Pops a modal controller callback from the stack."""
-        if handler and handler in self._modal_controller_stack:
+        """Takes ``handler`` off the stack, or the top one when none is named.
+
+        One that is not there any more changes nothing: the window it belonged to
+        was closed before, and the top one belongs to another window.
+        """
+        if handler is None:
+            if self._modal_controller_stack:
+                self._modal_controller_stack.pop()
+        elif handler in self._modal_controller_stack:
             self._modal_controller_stack.remove(handler)
-        elif self._modal_controller_stack:
-            self._modal_controller_stack.pop()
 
     def _ensure_game_mode_focus(self):
         """Forces window focus for the SteamOS Game Mode compositor."""

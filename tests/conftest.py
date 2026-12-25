@@ -40,6 +40,17 @@ def collect_garbage_after_tk_destroy(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def vndb_details(monkeypatch):
+    """The page of a game asks VNDB about it when it is opened. Here it gets no answer.
+
+    ``test_vndb_details.py``, which tests that, has a fixture of its own with this name.
+    """
+    from vnpatchmanager.vndb_scanner import VNDBScanner
+
+    monkeypatch.setattr(VNDBScanner, "load_details", lambda self, vn_id: None)
+
+
+@pytest.fixture(autouse=True)
 def smb_scandir_of_the_fake_share(monkeypatch):
     """``smbclient.scandir`` made of ``listdir`` and ``stat``, which the tests replace.
 

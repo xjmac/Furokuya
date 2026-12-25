@@ -1,5 +1,10 @@
 """A script can rely on the exit code, and a typing mistake never opens the window."""
 
+import os
+import subprocess
+import sys
+import tkinter
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -119,3 +124,26 @@ def test_errors_go_to_the_error_stream(capsys):
     assert ended.value.code == 1
     captured = capsys.readouterr()
     assert "Could not launch GUI" in captured.err and captured.out == ""
+
+
+# ------------------------------------------------------------ no display
+
+
+@pytest.mark.parametrize("display", [None, ":987"])
+def test_the_window_without_a_display_says_so_in_one_line(tmp_path, display):
+    env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    if display:
+        env["DISPLAY"] = display  # there is none with that number
+    done = subprocess.run(
+        [sys.executable, "-m", "vnpatchmanager"], env=env, cwd=Path(__file__).parents[1],
+        capture_output=True, text=True, timeout=60,
+    )
+    said = [line for line in done.stderr.splitlines() if " [INFO] " not in line]
+    assert done.returncode == 1 and done.stdout == ""
+    assert len(said) == 1 and "no display" in said[0] and "--daemon" in said[0] and "--list" in said[0]
+
+
+def test_another_fault_of_the_window_is_not_blamed_on_the_display():
+    with patch("vnpatchmanager.gui.VNPatchManagerApp", side_effect=tkinter.TclError("bad option")):
+        with pytest.raises(tkinter.TclError, match="bad option"):
+            cli.main([])

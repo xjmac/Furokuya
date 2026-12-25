@@ -83,7 +83,7 @@ from .games_tab import GamesTabMixin
 from .modals.artwork_browser import show_artwork_browser_modal
 from .modals.non_steam_modal import show_add_non_steam_modal
 from .navigation import NavigationMixin
-from .settings_tab import SettingsTabMixin, show_folder_error
+from .settings_tab import SettingsTabMixin, share_error, show_folder_error, show_share_error
 from .status import status_color, status_word
 from .steam_gate import (
     finish_steam_change,
@@ -191,6 +191,7 @@ class VNPatchManagerApp(
         self._scan_requested = False
         self._scan_requested_manual = False
         self._settings_save_error: Optional[str] = None
+        self._settings_not_on_disk = False
         self._pending_success_message: Optional[Tuple[str, str]] = None
         self.steam_scanner = self.service.steam_scanner
         self.repo = self.service.repo
@@ -570,6 +571,10 @@ class VNPatchManagerApp(
         return not str(config.get("local_path", "")).strip()
 
     def _open_game_page(self, app_id: str, game_data: LibraryGame, status_info: LibraryStatusInfo):
+        """Show the page of a game. None when unsaved settings are asked about first; the page follows the answer."""
+        if self._settings_open and self._settings_has_unsaved_edits():
+            self._ask_about_unsaved_settings(lambda: self._open_game_page(app_id, game_data, status_info))
+            return None
         # Only a page that replaces the library must bring its place in the list back.
         canvas = getattr(self.scrollable_games, "_parent_canvas", None)
         self._library_scroll = canvas.yview() if canvas and self._use_full_page() else None
@@ -654,6 +659,7 @@ class VNPatchManagerApp(
         local = self.config_manager.config.get("mode", "local") != "smb"
         failed = status.message if local and isinstance(status, ScanStatus) and status.failed else ""
         show_folder_error(self, failed)
+        show_share_error(self, "" if local else share_error(self.config_manager.config))
         if hasattr(self, "_refresh_luna_settings"):
             self._refresh_luna_settings()
         self._sync_layout()
@@ -1899,6 +1905,43 @@ class VNPatchManagerApp(
             action="Removing LunaTranslator",
             on_queued=_queue,
         )
+
+    def run_luna_delete_settings(self) -> None:
+        """Delete what an earlier removal kept. Steam's files have nothing to do with it any more."""
+        from ..exceptions import LunaError
+        from ..luna import luna_is_installed, remove_luna
+
+        if game_action_blocked(self):
+            return
+        scratch = _luna_scratch(self.config_manager.config)
+
+        def _task() -> None:
+            problem = ""
+            try:
+                if luna_is_installed():
+                    raise LunaError("LunaTranslator is installed again, so its settings were not deleted.")
+                remove_luna(config=scratch, wipe_userconfig=True)
+            except Exception as exc:
+                logger.error("Deleting the LunaTranslator settings failed: %s", exc, exc_info=True)
+                problem = str(exc)
+
+            def _done() -> None:
+                saved = bool(problem) or _commit_luna_record(self.config_manager, scratch)
+                self._stop_progress()
+                self._refresh_luna_settings()
+                if problem or not saved:
+                    closing.keep_open(self)
+                text = problem or "LunaTranslator settings deleted." + ("" if saved else CONFIG_NOT_SAVED_NOTE)
+                self.lbl_status.configure(
+                    text=text, text_color=COLOR_STATUS_PATCHED if saved and not problem else COLOR_STATUS_RED
+                )
+                if problem:
+                    dialogs.notify(self, "LunaTranslator", problem, level="error")
+
+            self.run_on_main_thread(_done)
+
+        jobs.announce(self, "Deleting LunaTranslator settings…")
+        self._start_mutation(_task)
 
     def _apply_pending_steam_changes(self) -> None:
         """Apply Steam changes queued in Game Mode, once VNPM runs with Steam closed.

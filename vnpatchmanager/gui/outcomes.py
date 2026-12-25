@@ -18,7 +18,7 @@ from ..ipc_service import (
     STEAM_UPDATING_ERROR_CODE,
 )
 from . import closing, dialogs, jobs
-from .theme import COLOR_STATUS_READY
+from .theme import COLOR_DANGER_RED, COLOR_STATUS_PATCHED, COLOR_STATUS_READY
 
 logger = logging.getLogger(__name__)
 
@@ -105,3 +105,18 @@ def show_notes(app: Any, result: Dict[str, Any]) -> None:
     text = "\n\n".join(_notes(result))
     if text:
         app.run_on_main_thread(lambda: dialogs.notify(app, "Please note", text))
+
+
+def tell(app: Any, label: Any, title: str, text: str, *, worked: bool) -> None:
+    """Main thread: the result of something started in a window the user may have closed since.
+
+    ``label`` is the message line of that window. The footer always says it too.
+    When the window is gone, a failure also gets a dialog, called ``title``.
+    """
+    color = COLOR_STATUS_PATCHED if worked else COLOR_DANGER_RED
+    text = f"{'✅' if worked else '❌'} {text}"
+    app.lbl_status.configure(text=text, text_color=color)
+    if label.winfo_exists():
+        label.configure(text=text, text_color=color)
+    elif not worked:
+        dialogs.notify(app, title, text, level="error")

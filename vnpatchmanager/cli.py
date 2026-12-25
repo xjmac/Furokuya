@@ -30,6 +30,15 @@ def __getattr__(name: str):
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 
+def _no_display(error: Exception) -> bool:
+    """True when Tk could not open the window at all, and not for a fault of the window itself."""
+    import tkinter
+
+    return isinstance(error, tkinter.TclError) and any(
+        reason in str(error) for reason in ("no display name", "couldn't connect to display")
+    )
+
+
 def setup_logging(debug: bool = False):
     """Configures root logger with appropriate formatting and log level."""
     level = logging.DEBUG if debug else logging.INFO
@@ -196,7 +205,16 @@ def main(argv: Optional[List[str]] = None):
         from .gui import VNPatchManagerApp
         from .gui.closing import close_on_signals
         _refresh_luna_wrapper()
-        app = VNPatchManagerApp()
+        try:
+            app = VNPatchManagerApp()
+        except Exception as exc:
+            if not _no_display(exc):
+                raise
+            _error(
+                f"Error: VNPM cannot open its window because there is no display ({exc}). "
+                "\"vnpm --list\" and \"vnpm --daemon\" work without one."
+            )
+            sys.exit(1)
         restore_signals = close_on_signals(app)
         try:
             app.mainloop()
