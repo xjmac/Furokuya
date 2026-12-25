@@ -182,7 +182,7 @@
 - Several VNPMs that start at once with a damaged Python environment no longer break each other's repair. A daemon that cannot repair it offline tries again after 10 seconds, and later only every 10 minutes.
 - `start.sh` keeps a working `.venv`, also with packages you added, and repairs one whose Python or pip is gone. A failed update leaves the old one. Stopping the script stops VNPM.
 - `start.sh` installs the same pinned packages as the installed launcher. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack no longer leaves a broken runtime.
-- The checksum of the bundled `innoextract` is recorded and tested. Where the file came from is not known.
+- The bundled `innoextract` was compared with the official 1.9 release and is identical. Its checksum is recorded and tested.
 - VNPM installed with `pip` has the offline VNDB list, the window icon and the list of pinned packages. They were missing.
 - Uninstalling no longer leaves a dead VNPM shortcut or launch option in Steam. The script now really cleans Steam (its helper used to fail unnoticed), covers every Steam profile, and deletes nothing while Steam runs or while VNPM's shortcut cannot be removed. When something cannot be deleted it finishes the rest, exits with status 1 and lists what is left.
 - Uninstalling keeps the art of VNPM's shortcut when another shortcut in that Steam profile has the same app id.

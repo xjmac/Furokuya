@@ -1,4 +1,4 @@
-"""The innoextract that ships with VNPM is the one whose checksum is written down beside it."""
+"""The innoextract that ships with VNPM is still the one that was compared with the official release."""
 
 import hashlib
 import re
