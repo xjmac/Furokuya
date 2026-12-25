@@ -7,6 +7,7 @@
 #
 # Order: nothing is deleted before VNPM's own Steam shortcut is gone and the
 # file LunaTranslator launch options may name is one that still starts the game.
+# The daemon is stopped before that, and started again if nothing was deleted.
 # A delete that fails does not stop the later steps; the script then ends with
 # status 1 and says what is left.
 
@@ -39,7 +40,7 @@ run_helper() {
 
 # STEAM_STATE is "running", "stopped" or "unknown". Only a clear answer counts.
 read_steam_state() {
-    local pid_file pid arg
+    local pid_file pid entry
     STEAM_STATE="unknown"
     if [ -n "${HELPER_PYTHON}" ]; then
         run_helper "${STEAM_HELPER}" --steam-running
@@ -49,16 +50,54 @@ read_steam_state() {
         esac
     fi
     # Without the helper, look at the process Steam's own pid file names.
-    for pid_file in "${HOME}/.steam/steam.pid" "${HOME}/.var/app/com.valvesoftware.Steam/.steam/steam.pid"; do
-        [ -r "${pid_file}" ] || continue
+    pid_file="${HOME}/.steam/steam.pid"
+    if [ -r "${pid_file}" ]; then
         pid="$(tr -cd '0-9' < "${pid_file}")"
-        [ -n "${pid}" ] && [ -r "/proc/${pid}/cmdline" ] || continue
-        while IFS= read -r arg; do
-            case "${arg##*/}" in
-                steam|steam.sh) STEAM_STATE="running"; return 0 ;;
-            esac
-        done < <(cat "/proc/${pid}/comm"; tr '\0' '\n' < "/proc/${pid}/cmdline" | head -n 2)
+        if [ -n "${pid}" ] && is_steam_process "${pid}"; then
+            STEAM_STATE="running"
+            return 0
+        fi
+    fi
+    # The Flatpak numbers its own processes, so the number in its file means
+    # nothing here: look for a Steam process that belongs to the Flatpak.
+    pid_file="${HOME}/.var/app/com.valvesoftware.Steam/.steam/steam.pid"
+    [ -e "${pid_file}" ] || return 0
+    pid="$(tr -cd '0-9' < "${pid_file}" 2>/dev/null)"
+    for entry in /proc/[0-9]*; do
+        is_steam_process "${entry##*/}" || continue
+        if [ "${entry##*/}" = "${pid}" ] || is_flatpak_steam "${entry}" "${pid}"; then
+            STEAM_STATE="running"
+            return 0
+        fi
     done
+}
+
+is_steam_process() {
+    local arg comm=""
+    local -a argv=()
+    { read -r comm < "/proc/$1/comm"; mapfile -d '' -n 2 -t argv < "/proc/$1/cmdline"; } 2>/dev/null
+    for arg in "${comm}" "${argv[@]}"; do
+        case "${arg##*/}" in
+            steam|steam.sh) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# True when the process folder $1 is inside the Steam Flatpak, or when that
+# cannot be read and its number in there is $2, the one in Steam's pid file.
+is_flatpak_steam() {
+    local cgroup info
+    cgroup="$(cat "$1/cgroup" 2>/dev/null)"
+    case "${cgroup}" in
+        *flatpak-com.valvesoftware.Steam-*) return 0 ;;
+    esac
+    if info="$(cat "$1/root/.flatpak-info" 2>/dev/null)"; then
+        printf '%s\n' "${info}" | grep -qxF 'name=com.valvesoftware.Steam'
+        return
+    fi
+    [ -n "${cgroup}" ] && [ -x "$1/root" ] && return 1
+    [ -n "$2" ] && [ "$(awk '$1 == "NSpid:" { print $NF }' "$1/status" 2>/dev/null)" = "$2" ]
 }
 
 # Returns 1 when the uninstall must stop: Steam runs, or its files cannot be
@@ -86,6 +125,34 @@ wait_for_steam_to_close() {
             [qQ]*) return 1 ;;
         esac
     done
+}
+
+# ------------------------------------------------------------------ daemon
+
+vnpm_unit() {
+    printf '%s/systemd/user/vnpm.service\n' "${XDG_CONFIG_HOME:-${HOME}/.config}"
+}
+
+# While the daemon runs it can apply a waiting Steam change, which would put a
+# shortcut or LunaTranslator's wrapper back right after they were removed.
+# Stopping waits for a running patch or restore job of the daemon to finish.
+pause_vnpm_daemon() {
+    [ -f "$(vnpm_unit)" ] && command -v systemctl >/dev/null 2>&1 || return 0
+    if systemctl --user is-active --quiet vnpm.service >/dev/null 2>&1; then
+        DAEMON_PAUSED=true
+        trap resume_vnpm_daemon EXIT  # also when the uninstall is interrupted
+        echo "Stopping the VNPM daemon (waits for a running patch job to finish)..."
+    fi
+    systemctl --user stop vnpm.service >/dev/null 2>&1 || true
+}
+
+# The uninstall stopped before it deleted anything: VNPM stays usable.
+resume_vnpm_daemon() {
+    [ "${DAEMON_PAUSED}" = true ] || return 0
+    DAEMON_PAUSED=false
+    echo "Starting the VNPM daemon again."
+    systemctl --user start vnpm.service >/dev/null 2>&1 \
+        || echo "⚠️  That did not work. Start it with: systemctl --user start vnpm.service"
 }
 
 # Run "$1 <file>" for the given Steam files of every profile until it succeeds.
@@ -159,6 +226,7 @@ CACHE_DIR="${HOME}/.cache/vnpatchmanager"
 LAUNCHER="${INSTALL_DIR}/bin/vnpm"
 PROBLEMS=()  # what failed
 KEPT=()      # what was left on purpose
+DAEMON_PAUSED=false
 
 # 0. Parse arguments
 PURGE_DATA=false
@@ -205,6 +273,13 @@ fi
 # Steam rewrites shortcuts.vdf and localconfig.vdf when it exits, so nothing is
 # written or deleted while it runs: VNPM's own shortcut would be left dead.
 if ! wait_for_steam_to_close; then
+    echo ""
+    echo "Nothing was deleted."
+    return 1
+fi
+pause_vnpm_daemon
+# That can take long enough for Steam to be opened again.
+if [ "${DAEMON_PAUSED}" = true ] && ! wait_for_steam_to_close; then
     echo ""
     echo "Nothing was deleted."
     return 1
@@ -258,15 +333,13 @@ if [ "$PURGE_DATA" = false ] && [ -t 0 ]; then
     fi
 fi
 
-# 1e. Stop and remove the daemon's systemd user unit before its files go away.
+# 1e. Remove the daemon's systemd user unit before its files go away. It is
+#     stopped already; from here on it is not started again.
+DAEMON_PAUSED=false
 # --- vnpm_user_service_remove ---
-# Stopping waits for a running patch or restore job of the daemon to finish.
 remove_vnpm_service() {
     local unit="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/vnpm.service"
     if command -v systemctl >/dev/null 2>&1; then
-        if [ -f "${unit}" ]; then
-            echo "Stopping the VNPM daemon (waits for a running patch job to finish)..."
-        fi
         systemctl --user disable --now vnpm.service >/dev/null 2>&1 || true
     fi
     if [ -f "${unit}" ] || [ -L "${unit}" ]; then

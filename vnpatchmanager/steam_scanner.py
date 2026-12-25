@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 import vdf
 
+from .shortcuts_vdf import field
+
 logger = logging.getLogger(__name__)
 
 class SteamScanner:
@@ -122,12 +124,12 @@ class SteamScanner:
                     try:
                         with open(shortcuts_file, "rb") as f:
                             s_data = vdf.binary_loads(f.read())
-                            shortcuts = s_data.get("shortcuts", {})
+                            shortcuts = field(s_data, "shortcuts", {})
                             for s_entry in shortcuts.values():
                                 if not isinstance(s_entry, dict):
                                     continue
-                                app_name = s_entry.get("AppName")
-                                exe = s_entry.get("Exe", "").strip('"')
+                                app_name = field(s_entry, "AppName")
+                                exe = field(s_entry, "Exe", "").strip('"')
                                 if app_name and exe:
                                     from .non_steam_manager import calculate_shortcut_appid
                                     _, appid_32 = calculate_shortcut_appid(exe, app_name)

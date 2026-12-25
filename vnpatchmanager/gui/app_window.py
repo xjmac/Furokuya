@@ -8,7 +8,7 @@ import queue
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, TYPE_CHECKING, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Tuple, cast
 from PIL import Image, ImageTk
 
 from ..types import GameData, LibraryGame, LibraryStatusInfo, PatchData, VNInfo
@@ -82,7 +82,16 @@ from .modals.non_steam_modal import show_add_non_steam_modal
 from .navigation import NavigationMixin
 from .settings_tab import SettingsTabMixin
 from .status import status_color, status_word
-from .steam_gate import gate_steam_write, queued_message, steam_wait_active
+from .steam_gate import (
+    finish_steam_change,
+    gate_steam_write,
+    pending_handlers,
+    queued_message,
+    rescan_if_applied,
+    show_steam_failures,
+    steam_wait_active,
+    write_in_order,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -749,9 +758,7 @@ class VNPatchManagerApp(
 
                 # Show the final library now; cover downloads below fill in
                 # the art card by card instead of delaying the list.
-                self.run_on_main_thread(lambda: self._populate_game_list(supported))
-                if self._is_offline():
-                    self.run_on_main_thread(self._show_offline_note)
+                self.run_on_main_thread(lambda: self._show_scan_result(supported))
 
                 # Pre-fetch cover arts (skipped while the network is known to be down)
                 self._prefetch_covers(supported)
@@ -899,6 +906,13 @@ class VNPatchManagerApp(
     def _is_offline(self) -> bool:
         return getattr(self.repo, "smb_offline", False) is True or self.vndb_scanner.is_offline() is True
 
+    def _show_scan_result(self, supported: Dict[str, LibraryGame]) -> None:
+        """Main thread: show a finished scan. The result of an action matters more than the offline note."""
+        has_message = self._pending_success_message is not None
+        self._populate_game_list(supported)
+        if not has_message:
+            self._show_offline_note()
+
     def _show_offline_note(self) -> None:
         """Main thread: say that the library comes from saved data."""
         if self._is_offline():
@@ -1024,7 +1038,15 @@ class VNPatchManagerApp(
         self._populate_game_list(games)
 
     def _rescan_finished(self, refreshed: bool = True, show_message: bool = True) -> None:
-        """A library scan ended: unblock game actions and refresh the open page."""
+        """A library scan ended: unblock game actions and refresh the open page.
+
+        With another scan already asked for, that one unblocks them and shows
+        the message: this one may have read the library before the change.
+        """
+        if self._scan_requested:
+            if refreshed:
+                self._refresh_open_game_page()
+            return
         self._rescan_pending = False
         pending = getattr(self, "_pending_success_message", None)
         self._pending_success_message = None
@@ -1423,6 +1445,13 @@ class VNPatchManagerApp(
                 self.lbl_status.configure(text=str(exc), text_color=COLOR_STATUS_RED)
                 return
         is_non_steam = bool(game_data.get("is_non_steam"))
+        change = {
+            "kind": "luna_option",
+            "app_id": str(app_id),
+            "enabled": enabled,
+            "is_non_steam": is_non_steam,
+            "wrapper_path": str(wrapper),
+        }
 
         def _report(result: Dict[str, Any]) -> None:
             if result.get("success"):
@@ -1442,19 +1471,30 @@ class VNPatchManagerApp(
             # localconfig.vdf is re-read, parsed and written in full: a worker
             # does it so the window stays responsive (and a hung mount cannot
             # freeze it). The result is shown on the Tk thread.
-            try:
-                result = apply_luna_launch_option(
+            result: Dict[str, Any] = {}
+
+            def _change_option() -> bool:
+                result.update(apply_luna_launch_option(
                     str(app_id),
                     enabled,
                     wrapper_path=wrapper,
                     is_non_steam=is_non_steam,
                     steam_root=steam_root,
                     prepare=lambda: ensure_wrapper_for_option(wrapper),
-                )
+                ))
+                return bool(result.get("success"))
+
+            try:
+                write_in_order(self, change, _change_option)
             except Exception as exc:
                 logger.error("Changing the Steam launch option failed: %s", exc, exc_info=True)
                 result = {"success": False, "message": f"Launch option was not changed: {exc}"}
-            self.run_on_main_thread(lambda: _report(result))
+
+            def _show() -> None:
+                _report(result)
+                finish_steam_change(self)
+
+            self.run_on_main_thread(_show)
 
         def _apply() -> None:
             self._start_mutation(_write)
@@ -1466,13 +1506,7 @@ class VNPatchManagerApp(
 
         gate_steam_write(
             self,
-            {
-                "kind": "luna_option",
-                "app_id": str(app_id),
-                "enabled": enabled,
-                "is_non_steam": is_non_steam,
-                "wrapper_path": str(wrapper),
-            },
+            change,
             _apply,
             action="Changing this game's launch option",
             on_queued=_queued,
@@ -1556,6 +1590,7 @@ class VNPatchManagerApp(
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
         wrapper = luna_wrapper_path()
         queued: Dict[str, Any] = {}
+        change = {"kind": "clear_luna", "wrapper_path": str(wrapper)}
         scratch = _luna_scratch(self.config_manager.config)
 
         def _task(clear_now: bool):
@@ -1567,8 +1602,14 @@ class VNPatchManagerApp(
                     # passthrough stub keeps every game launching meanwhile.
                     cleared: Dict[str, Any] = {"success": True, "changed": 0, "errors": [], "queued": True}
                 else:
+                    cleared = {}
+
+                    def _clear() -> bool:
+                        cleared.update(clear_luna_launch_options(wrapper_path=wrapper, steam_root=steam_root))
+                        return bool(cleared.get("success"))
+
                     try:
-                        cleared = clear_luna_launch_options(wrapper_path=wrapper, steam_root=steam_root)
+                        write_in_order(self, change, _clear)
                     except Exception as exc:
                         logger.error("Clearing LunaTranslator launch options failed: %s", exc, exc_info=True)
                         cleared = {"success": False, "changed": 0, "errors": [str(exc)]}
@@ -1613,6 +1654,7 @@ class VNPatchManagerApp(
                         )
                     if hasattr(self, "_remount_game_page"):
                         self._remount_game_page()
+                    finish_steam_change(self)
 
                 self.run_on_main_thread(_done)
             except Exception as exc:
@@ -1643,22 +1685,27 @@ class VNPatchManagerApp(
 
         gate_steam_write(
             self,
-            {"kind": "clear_luna", "wrapper_path": str(wrapper)},
+            change,
             lambda: _start(True),
             action="Removing LunaTranslator",
             on_queued=_queue,
         )
 
     def _apply_pending_steam_changes(self) -> None:
-        """Apply Steam changes queued in Game Mode, once VNPM runs with Steam closed."""
+        """Apply Steam changes queued in Game Mode, once VNPM runs with Steam closed.
+
+        Also shows what failed since the window was last open, for example in the daemon.
+        """
         from .. import steam_guard
 
         try:
             pending = steam_guard.load_pending()
-        except Exception as exc:
-            logger.error("Could not read pending Steam changes: %s", exc, exc_info=True)
+        except OSError as exc:
+            logger.error("Could not read pending Steam changes: %s", exc)
+            show_steam_failures(self)
             return
         if not pending:
+            show_steam_failures(self)
             return
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
         if steam_guard.is_steam_running(steam_root=steam_root):
@@ -1666,35 +1713,35 @@ class VNPatchManagerApp(
                 text=f"{len(pending)} Steam change(s) {steam_guard.PENDING_LABEL}.",
                 text_color="gray",
             )
+            show_steam_failures(self)
             return
-        manager = getattr(self, "non_steam_manager", None)
-        handlers = steam_guard.default_handlers(
-            steam_root,
-            (lambda: manager) if manager is not None else None,
-        )
+        handlers = pending_handlers(self, steam_root)
 
         def _task() -> None:
+            error = ""
+            applied: List[Dict[str, Any]] = []
+            waiting: List[Dict[str, Any]] = []
             try:
                 summary = steam_guard.apply_pending_changes(steam_root=steam_root, handlers=handlers)
+                applied, waiting = summary["applied"], summary["waiting"]
             except Exception as exc:
                 logger.error("Applying pending Steam changes failed: %s", exc, exc_info=True)
-                summary = {"applied": [], "failed": [{"change": "pending Steam changes", "error": str(exc)}], "pending": 0}
+                error = f"The pending Steam changes could not be applied: {exc}"
 
             def _done() -> None:
-                applied = summary.get("applied") or []
-                failed = summary.get("failed") or []
-                if failed:
-                    lines = [f"{item.get('change')}: {item.get('error')}" for item in failed]
-                    text = f"Applied {len(applied)} pending Steam change(s); {len(failed)} failed."
-                    self.lbl_status.configure(text=text, text_color=COLOR_STATUS_RED)
-                    dialogs.notify(self, "Pending Steam changes", text + "\n\n" + "\n".join(lines), level="error")
-                elif applied:
+                lines = [f"Applied {len(applied)} pending Steam change(s)."] if applied else []
+                if waiting:
+                    lines.append(f"{len(waiting)} Steam change(s) still wait. {waiting[0]['reason']}")
+                if lines:
                     self.lbl_status.configure(
-                        text=f"Applied {len(applied)} pending Steam change(s).",
-                        text_color=COLOR_STATUS_PATCHED,
+                        text=" ".join(lines), text_color=COLOR_STATUS_PATCHED if applied else "gray"
                     )
+                if not show_steam_failures(self) and error:
+                    self.lbl_status.configure(text=error, text_color=COLOR_STATUS_RED)
+                    dialogs.notify(self, "Pending Steam changes", error, level="error")
                 if applied and hasattr(self, "_remount_game_page"):
                     self._remount_game_page()
+                rescan_if_applied(self)
 
             self.run_on_main_thread(_done)
 
@@ -1711,13 +1758,19 @@ class VNPatchManagerApp(
             return
         name = game_data.get("name", "")
         aid_32 = int(app_id) if str(app_id).isdigit() else None
+        change = {"kind": "remove_shortcut", "app_name": str(name), "appid_32": aid_32}
 
         def _worker():
+            success, msg = False, ""
+
+            def _remove() -> bool:
+                nonlocal success, msg
+                success, msg = self.non_steam_manager.remove_non_steam_game(app_name=name, appid_32=aid_32)
+                return success
+
             try:
-                success, msg = self.non_steam_manager.remove_non_steam_game(
-                    app_name=name,
-                    appid_32=aid_32,
-                )
+                write_in_order(self, change, _remove)
+
                 def _done():
                     self._stop_progress()
                     if success:
@@ -1728,12 +1781,14 @@ class VNPatchManagerApp(
                     else:
                         self.lbl_status.configure(text=f"❌ {msg}", text_color=COLOR_STATUS_RED)
                         dialogs.notify(self, "Could not remove the shortcut", msg, level="error")
+                    finish_steam_change(self)
                 self.run_on_main_thread(_done)
             except Exception as e:
                 logger.error(f"Error removing non-steam game: {e}", exc_info=True)
                 def _fail(err=e):
                     self._stop_progress()
                     self.lbl_status.configure(text=f"❌ Failed to remove game: {err}", text_color=COLOR_STATUS_RED)
+                    finish_steam_change(self)
                 self.run_on_main_thread(_fail)
 
         def _start() -> None:
@@ -1746,7 +1801,7 @@ class VNPatchManagerApp(
 
         gate_steam_write(
             self,
-            {"kind": "remove_shortcut", "app_name": str(name), "appid_32": aid_32},
+            change,
             _start,
             action="Removing this shortcut",
         )

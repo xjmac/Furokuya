@@ -19,7 +19,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 - **📖 VNDB Integration & Cover Art**
   - Matches Steam App IDs against VNDB (Visual Novel Database) metadata.
   - Automatically downloads and caches high-quality cover art and game information locally.
-  - Steam grid art is written only to the active Steam account (the most recently logged-in one). Automatic art fills empty slots only. Art you pick yourself replaces the existing grid file in place, with no backup: the new file is written to a temporary file in the same folder and renamed over the old one. Old `grid-backups` folders from earlier versions are left on disk for you to delete.
+  - Steam grid art is written only to the active Steam account (the most recently logged-in one). When Steam does not say which one that is, nothing is written and the artwork browser says so. Automatic art fills empty slots only. Art you pick yourself replaces the existing grid file in place, with no backup: the new file is written to a temporary file in the same folder and renamed over the old one. Old `grid-backups` folders from earlier versions are left on disk for you to delete.
 
 - **📁 Flexible Patch Sources (Local & SMB / Network Shares)**
   - Scan local directories or SMB network storage for patches.
@@ -44,7 +44,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 
 - **🎯 Non-Steam Shortcuts**
   - The installer adds VN Patch Manager itself as a non-Steam game, with portrait, wide capsule, hero, and icon art.
-  - The app can also register a visual novel in Steam's `shortcuts.vdf`. The update is written to a temporary file and moved into place with `os.replace`. Steam rewrites `shortcuts.vdf` when it exits.
+  - The app can also register a visual novel in Steam's `shortcuts.vdf`. The update is written to a temporary file and moved into place with `os.replace`. Steam rewrites `shortcuts.vdf` when it exits, so VNPM writes it only while Steam is closed.
   - Shortcuts and their art (VNPM's own and the ones added from the app) go only to the active Steam account's profile, never to every profile under the Steam folder. Removing a shortcut also changes only that profile. If several profiles exist and Steam has not recorded which one logged in last, nothing is written and VNPM asks you to log in to Steam with the account you play on and try again.
 
 - **📱 Steam Deck & Touch-Friendly UI**
@@ -116,7 +116,7 @@ curl -sSL https://raw.githubusercontent.com/xjmac/Visual-Novel-Patch-Manager/mai
 
 Exit Steam first (from Game Mode, switch to Desktop Mode). While Steam runs the uninstaller deletes nothing: run in a terminal it asks you to close Steam and checks again, and piped as above it stops and says so.
 
-It removes VNPM's own shortcut from every Steam profile, clears LunaTranslator launch options, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
+It stops the daemon (and starts it again if it has to give up before deleting anything), removes VNPM's own shortcut from every Steam profile, clears LunaTranslator launch options, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
 
 Left in place on purpose, and listed at the end:
 
@@ -150,11 +150,15 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 
 ### Steam changes
 
-- A change queued while Steam runs (Game Mode) that fails when it is later applied with Steam closed is reported once and dropped. There is no retry queue; do the action again from VNPM.
-- A queued `add_shortcut` that meets a same-name shortcut is reported once and dropped. Add it again from the desktop window and confirm the replace.
+- A change queued while Steam runs (Game Mode) is applied once Steam is closed: by the daemon, which looks every 30 seconds, or by the window when it starts. It waits for the Steam account that was in use when you made it, except for switching LunaTranslator off or removing it, which covers every account.
+- It stays queued until it worked. If it fails for good, it is dropped and the window says why the next time it is open; do the action again from VNPM.
+- VNPM checks that Steam is closed and that the file has not changed right before it replaces a Steam file. If Steam starts in the instant after that check, a change can still be lost.
+- A Steam file that VNPM could not write back without losing something (text that is not UTF-8, the same entry twice) is left alone, and the message says so.
+- "Stop waiting" while VNPM waits for Steam to exit changes nothing, but Steam has already been asked to exit and may still close.
+- A queued `add_shortcut` that meets a same-name shortcut is dropped and reported in the same way. Add it again from the desktop window and confirm the replace.
 - VNPM removes its LunaTranslator wrapper from a launch option only where the rest still works without it (`"…/luna-launch" %command%`, also after variables or a program such as `gamemoderun`). Anything else that names it, such as `bash "…/luna-launch" %command%`, is left as it is and named in the message. It keeps starting the game; edit it in the game's Properties in Steam.
 - Removing LunaTranslator drops queued changes that would switch its launch option on.
-- Shortcut `.bak` files are kept next to `shortcuts.vdf` in Steam's `userdata/<id>/config` folder.
+- Backups of `shortcuts.vdf` and `localconfig.vdf` are kept beside them in Steam's `userdata/<id>/config` folder, the newest five of each. Their names end in the UTC time and `Z.bak`.
 - Luna in `--steam-appid` mode keeps the prefix running, so VNPM closes Luna only after you close it.
 - The running-Luna check uses `pgrep -f` on the managed exe path; it has not been tried against a real process.
 

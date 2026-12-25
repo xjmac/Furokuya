@@ -126,6 +126,7 @@ _STEAM_CLIENT_METHODS = frozenset({
     "steam_launch_options_compute",
     "steam_change_done",
     "steam_changes_status",
+    "steam_failures_dismiss",
 })
 _FINISHED_JOB_CAP = 64
 _INCOMING_JOB_CAP = 64
@@ -151,6 +152,11 @@ DEFAULT_JOB_TIMEOUTS: Dict[str, Optional[float]] = {
 }
 # How long stop() waits for jobs that ran past their time limit.
 DEFAULT_STOP_GRACE_SECONDS = 30.0
+# How often the daemon looks whether waiting Steam changes can be applied now.
+STEAM_CHECK_SECONDS = 30.0
+# The daemon starts with the session, just like Steam: its first look comes
+# when a Steam that starts at login is up and can be seen.
+FIRST_STEAM_CHECK_SECONDS = 60.0
 DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024
 DEFAULT_CLIENT_IDLE_TIMEOUT = 60.0
 DEFAULT_MAX_CLIENTS = 16
@@ -706,6 +712,8 @@ class VNPMService:
                 log_callback(f"Applied: {item.get('change')}")
             for item in summary.get("failed") or []:
                 log_callback(f"Failed: {item.get('change')}: {item.get('error')}")
+            for item in summary.get("waiting") or []:
+                log_callback(f"Still waiting: {item.get('change')}: {item.get('reason')}")
         return summary
 
 
@@ -734,6 +742,12 @@ class IPCServer:
         self._client_count = 0
         self.job_timeouts: Dict[str, Optional[float]] = dict(DEFAULT_JOB_TIMEOUTS)
         self.stop_grace = DEFAULT_STOP_GRACE_SECONDS
+        self.first_steam_check_delay = 0.0
+        self.steam_check_interval = STEAM_CHECK_SECONDS
+        self._stopping = threading.Event()
+        self._steam_checker: Optional[threading.Thread] = None
+        self._steam_check_job: Optional[str] = None
+        self._steam_check_error = ""
         self.max_request_bytes = DEFAULT_MAX_REQUEST_BYTES
         self.client_idle_timeout = DEFAULT_CLIENT_IDLE_TIMEOUT
         self.max_clients = DEFAULT_MAX_CLIENTS
@@ -788,7 +802,14 @@ class IPCServer:
         self._worker.start()
         self.running = True
         logger.info(f"VNPM IPC server listening on {self.socket_path}")
-        self._queue_pending_steam_changes()
+        delay = self.first_steam_check_delay
+        if delay <= 0:
+            self._queue_pending_steam_changes()
+            delay = self.steam_check_interval
+        self._steam_checker = threading.Thread(
+            target=self._steam_check_loop, args=(delay,), name="VNPMSteamCheck", daemon=True
+        )
+        self._steam_checker.start()
 
         if background:
             thread = threading.Thread(target=self._accept_loop, daemon=True)
@@ -813,7 +834,10 @@ class IPCServer:
             self._stopped.wait()
             return
         try:
+            self._stopping.set()
             self._accepting = False
+            if self._steam_checker is not None:
+                self._steam_checker.join()
             self._cancel_queued_jobs("Cancelled: the daemon is stopping")
             worker = self._worker
             if worker is not None:
@@ -855,13 +879,37 @@ class IPCServer:
             if thread.is_alive():
                 logger.warning("Stopping with %s still running past its time limit", thread.name)
 
+    def _steam_check_loop(self, delay: float) -> None:
+        while not self._stopping.wait(delay):
+            self._queue_pending_steam_changes()
+            delay = self.steam_check_interval
+
     def _queue_pending_steam_changes(self) -> None:
-        """On start, apply Steam changes left pending (they wait while Steam runs)."""
+        """Queue a job for the waiting Steam changes when they can be applied now, one at a time."""
         try:
-            if steam_guard.load_pending():
-                self._enqueue("steam_changes_apply", {})
+            if steam_guard.changes_ready(self._steam_root()) and self._forget_steam_check_job():
+                self._steam_check_job = self._enqueue("steam_changes_apply", {})["job_id"]
+            self._steam_check_error = ""
         except Exception as exc:
-            logger.error("Could not queue pending Steam changes: %s", exc)
+            if self._stopping.is_set():
+                return
+            if str(exc) != self._steam_check_error:  # not the same line every time
+                logger.error("Could not apply the waiting Steam changes: %s", exc)
+            self._steam_check_error = str(exc)
+
+    def _forget_steam_check_job(self) -> bool:
+        """False while the last automatic job is not done. One that changed nothing leaves the job list."""
+        with self._jobs_lock:
+            record = self._jobs.get(self._steam_check_job or "")
+            if record is None:
+                return True
+            if record["status"] not in _TERMINAL_JOB_STATUSES:
+                return False
+            result = record["result"]
+            if not (isinstance(result, dict) and (result.get("applied") or result.get("failed"))):
+                self._job_order.remove(record["job_id"])
+                del self._jobs[record["job_id"]]
+            return True
 
     def _accept_loop(self):
         server_sock = self._server_sock
@@ -1008,7 +1056,10 @@ class IPCServer:
                 plugin_version=str(version) if version is not None else None,
             )
         if method == "steam_changes_list":
-            return {"changes": steam_guard.changes_for_plugin(), "label": steam_guard.PENDING_LABEL}
+            return {
+                "changes": steam_guard.changes_for_plugin(steam_root=self._steam_root()),
+                "label": steam_guard.PENDING_LABEL,
+            }
         if method == "steam_launch_options_compute":
             wrapper = params.get("wrapper_path")
             if not isinstance(wrapper, str) or not wrapper:
@@ -1032,6 +1083,11 @@ class IPCServer:
                 params.get("ok") is True,
                 error=str(error) if error is not None else None,
             )
+        if method == "steam_failures_dismiss":
+            ids = params.get("ids")
+            if not isinstance(ids, list):
+                raise ValueError("ids must be a list of failure ids")
+            return {"dismissed": steam_guard.dismiss_failures([str(item) for item in ids])}
         return steam_guard.pending_status(steam_root=self._steam_root())
 
     def _steam_root(self) -> Optional[Path]:
@@ -1363,6 +1419,10 @@ class VNPMClient:
     def steam_changes_status(self) -> Dict[str, Any]:
         return self.call("steam_changes_status")
 
+    def steam_failures_dismiss(self, ids: list) -> Dict[str, Any]:
+        """Forget failed Steam changes the user has seen."""
+        return self.call("steam_failures_dismiss", {"ids": ids})
+
     def steam_changes_apply(self) -> Dict[str, Any]:
         return self.submit("steam_changes_apply")
 
@@ -1389,6 +1449,7 @@ def run_ipc_server(server: Optional[IPCServer] = None, euid: Optional[int] = Non
         logger.error("%s", ROOT_REFUSAL_MESSAGE)
         return EXIT_REFUSED_ROOT
     server = server if server is not None else IPCServer()
+    server.first_steam_check_delay = FIRST_STEAM_CHECK_SECONDS
     stopper: List[threading.Thread] = []
 
     def _on_signal(signum: int, _frame: Any) -> None:

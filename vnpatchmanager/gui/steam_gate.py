@@ -1,6 +1,7 @@
 """Decide how a Steam config change goes ahead from the GUI.
 
-- Steam closed: the change is written now.
+- Steam closed: the change is written now, after the ones that still wait in
+  the queue (``write_in_order``).
 - Desktop Mode, Steam running: nothing is written. An in-window dialog (pad,
   keyboard or mouse) offers "Exit Steam and apply". That runs
   ``steam -shutdown``, shows "Waiting for Steam to exit" with a Stop waiting
@@ -18,7 +19,7 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from .. import steam_guard
 from . import dialogs
@@ -85,7 +86,7 @@ def show_waiting(app: Any, on_stop: Callable[[], None], *, host: Any = None) -> 
         app,
         "Waiting for Steam to exit",
         "VNPM asked Steam to exit and applies the change once Steam has closed.\n"
-        f"{STOP_WAITING_BUTTON}: nothing is changed.",
+        f"{STOP_WAITING_BUTTON}: nothing is changed, but Steam may still close.",
         [(STOP_WAITING_BUTTON, "stop")],
         lambda _value: on_stop(),
         cancel_value="stop",
@@ -98,6 +99,81 @@ def queued_message(change: Mapping[str, Any]) -> str:
     if steam_guard.plugin_can_apply(str(change.get("kind"))):
         return f"{what}: sent to Steam through the Decky plugin (until it confirms, it is {steam_guard.PENDING_LABEL})."
     return f"{what}: {steam_guard.PENDING_LABEL}."
+
+
+def pending_handlers(app: Any, steam_root: Optional[Path]) -> Dict[str, steam_guard.Handler]:
+    """Writers for the queue that use the window's own shortcut manager (its loaded title database).
+
+    One that worked is noted on ``app`` for ``finish_steam_change``.
+    """
+    manager = getattr(app, "non_steam_manager", None)
+    writers = steam_guard.default_handlers(steam_root, (lambda: manager) if manager is not None else None)
+
+    def _noting(write: steam_guard.Handler) -> steam_guard.Handler:
+        def _write(change: steam_guard.Change) -> Tuple[bool, str]:
+            ok, message = write(change)
+            if ok:
+                app._waiting_change_applied = True
+            return ok, message
+        return _write
+
+    return {kind: _noting(write) for kind, write in writers.items()}
+
+
+def write_in_order(app: Any, change: Mapping[str, Any], write: Callable[[], bool]) -> None:
+    """On a worker thread: apply what waits in the queue, then run ``write`` for the newer ``change``.
+
+    ``write`` says whether it worked. Raises when the older changes cannot be
+    applied now; ``write`` has not run then. Either way
+    ``finish_steam_change`` belongs after it, on the main thread.
+    """
+    steam_root = _steam_root(app)
+    steam_guard.write_in_order(change, write, steam_root=steam_root, handlers=pending_handlers(app, steam_root))
+
+
+def show_steam_failures(app: Any) -> bool:
+    """Show the waiting Steam changes that failed, here or in the daemon. True when there were any.
+
+    Each one is shown once: the notice is forgotten when the dialog is up.
+    """
+    try:
+        failures = steam_guard.load_failures()
+    except OSError as exc:
+        _status(app, str(exc), COLOR_STATUS_RED)
+        dialogs.notify(app, "Pending Steam changes", str(exc), level="error")
+        return True
+    if not failures:
+        return False
+    text = f"{len(failures)} pending Steam change(s) failed."
+    _status(app, text, COLOR_STATUS_RED)
+    lines = [f"{item['change']}: {item['error']}" for item in failures]
+    dialogs.notify(app, "Pending Steam changes", text + "\n\n" + "\n".join(lines), level="error")
+    try:
+        steam_guard.dismiss_failures([item["id"] for item in failures])
+    except OSError as exc:
+        logger.error("Could not forget the shown Steam failures: %s", exc)
+    return True
+
+
+def rescan_if_applied(app: Any) -> None:
+    """Read the library again when waiting changes were applied: they add, remove or change games.
+
+    The footer line that is there now comes back when the scan is done.
+    """
+    if not getattr(app, "_waiting_change_applied", False):
+        return
+    app._waiting_change_applied = False
+    if getattr(app, "_rescan_pending", False) or not hasattr(app, "refresh_data"):
+        return  # a scan for the newer change has just been started
+    app._pending_success_message = (app.lbl_status.cget("text"), app.lbl_status.cget("text_color"))
+    app._rescan_pending = True
+    app.refresh_data()
+
+
+def finish_steam_change(app: Any) -> None:
+    """On the main thread, after ``write_in_order``: what the older waiting changes leave to do."""
+    show_steam_failures(app)
+    rescan_if_applied(app)
 
 
 def gate_steam_write(
@@ -134,7 +210,7 @@ def gate_steam_write(
 
     if steam_guard.is_game_mode():
         try:
-            entry = steam_guard.queue_change(change)
+            entry = steam_guard.queue_change(change, steam_root=steam_root)
         except (OSError, ValueError) as exc:
             logger.error("Could not queue the Steam change: %s", exc, exc_info=True)
             _status(app, f"Steam is running and the change could not be queued: {exc}", COLOR_STATUS_RED)
@@ -150,26 +226,26 @@ def gate_steam_write(
         app._steam_gate_busy = False
 
     def _wait_for_steam() -> None:
-        state = {"stopped": False}
+        stop = threading.Event()
         _status(app, "Waiting for Steam to exit…", "gray")
 
         def _stop() -> None:
-            state["stopped"] = True
+            stop.set()
             _release()
-            _status(app, "Stopped waiting for Steam, so nothing was changed.", COLOR_STATUS_RED)
+            _status(app, steam_guard.STOPPED_WAITING_MESSAGE, COLOR_STATUS_RED)
             _cancelled()
 
         waiting = show_waiting(app, _stop, host=host)
 
         def _wait() -> None:
             try:
-                stopped, message = steam_guard.shutdown_steam(steam_root=steam_root)
+                stopped, message = steam_guard.shutdown_steam(steam_root=steam_root, stop=stop)
             except Exception as exc:
                 logger.error("Stopping Steam failed: %s", exc, exc_info=True)
                 stopped, message = False, str(exc)
 
             def _after() -> None:
-                if state["stopped"]:
+                if stop.is_set():
                     logger.info("Steam shutdown ended after the user stopped waiting; the change was not applied")
                     return
                 _release()

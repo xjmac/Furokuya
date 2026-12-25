@@ -568,6 +568,20 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 return key
         return "capsule"
 
+    def _refresh_banners():
+        for widget, name, size in app._banner_widgets.get(str(app_id), []):
+            try:
+                widget.configure(image=app.cover_manager.get_cover_image(str(app_id), title=name, size=size))
+            except Exception as ex:
+                logger.warning(f"Error updating widget image: {ex}")
+
+    def _show_not_applied(asset_type: str, otherwise: str):
+        """Say why a picture did not reach Steam. VNPM may still have saved it for its own pages."""
+        problem = app.cover_manager.asset_problem(str(app_id), asset_type)
+        if problem:
+            _refresh_banners()
+        lbl_modal_status.configure(text=f"❌ {problem or otherwise}", text_color="#ff4444")
+
     def _apply_selected_asset(asset_url: str, asset_type: str):
         lbl_modal_status.configure(text=f"Downloading and applying {asset_type}...", text_color="#fbbf24")
 
@@ -581,12 +595,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 )
                 if success:
                     def _refresh_app_ui():
-                        for widget, name, size in app._banner_widgets.get(str(app_id), []):
-                            try:
-                                new_img = app.cover_manager.get_cover_image(str(app_id), title=name, size=size)
-                                widget.configure(image=new_img)
-                            except Exception as ex:
-                                logger.warning(f"Error updating widget image: {ex}")
+                        _refresh_banners()
                         lbl_modal_status.configure(
                             text=f"✅ Successfully applied {asset_type} artwork!", text_color=COLOR_STATUS_GREEN
                         )
@@ -596,9 +605,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     app.run_on_main_thread(_refresh_app_ui)
                 else:
                     app.run_on_main_thread(
-                        lambda: lbl_modal_status.configure(
-                            text=f"❌ Failed to decode or save {asset_type}.", text_color="#ff4444"
-                        )
+                        lambda: _show_not_applied(asset_type, f"Failed to decode or save {asset_type}.")
                     )
             except Exception as e:
                 err_msg = str(e)
@@ -630,18 +637,13 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             curr_type = _get_type_key(seg_type.get())
             success = app.cover_manager.set_specific_grid_asset(str(app_id), curr_type, raw_bytes)
             if success:
-                for widget, name, size in app._banner_widgets.get(str(app_id), []):
-                    try:
-                        new_img = app.cover_manager.get_cover_image(str(app_id), title=name, size=size)
-                        widget.configure(image=new_img)
-                    except Exception:
-                        pass
+                _refresh_banners()
                 lbl_modal_status.configure(text=f"✅ Applied local image as {curr_type}!", text_color=COLOR_STATUS_GREEN)
                 app.lbl_status.configure(text="✅ Updated artwork from local file.", text_color=COLOR_STATUS_GREEN)
             else:
-                lbl_modal_status.configure(
-                    text=f"❌ Could not use {chosen_p.name} as {curr_type} artwork. Pick a PNG, JPEG, WebP or BMP image.",
-                    text_color="#ff4444",
+                _show_not_applied(
+                    curr_type,
+                    f"Could not use {chosen_p.name} as {curr_type} artwork. Pick a PNG, JPEG, WebP or BMP image.",
                 )
         except Exception as e:
             logger.error("Local artwork upload failed: %s", e, exc_info=True)

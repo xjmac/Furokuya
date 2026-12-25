@@ -3,11 +3,12 @@ import json
 import os
 import sys
 import logging
-import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+from .safe_write import atomic_write_text, write_target
 
 logger = logging.getLogger(__name__)
 
@@ -46,19 +47,7 @@ def _read_config_object(path: Path) -> Dict[str, Any]:
 
 def _atomic_write_text(path: Path, text: str) -> None:
     """Replace ``path`` through a unique same-directory temp file (mode ``0600``)."""
-    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".vnpm-partial", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    finally:
-        if os.path.exists(tmp_name):
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
+    atomic_write_text(path, text, mode=0o600)
 
 
 class ConfigManager:
@@ -123,19 +112,22 @@ class ConfigManager:
     def _recover_damaged_config(self, cfg_file: Path, error: Exception) -> None:
         """Move a damaged ``config.json`` aside, then load the last good backup if any."""
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        quarantine = cfg_file.with_name(f"{cfg_file.name}.corrupt-{stamp}")
+        # A linked settings file stays linked: the damaged file itself is moved.
+        damaged = write_target(cfg_file)
+        quarantine = damaged.with_name(f"{damaged.name}.corrupt-{stamp}")
         n = 1
         while quarantine.exists():
-            quarantine = cfg_file.with_name(f"{cfg_file.name}.corrupt-{stamp}-{n}")
+            quarantine = damaged.with_name(f"{damaged.name}.corrupt-{stamp}-{n}")
             n += 1
         moved = False
         try:
-            os.replace(cfg_file, quarantine)
+            os.replace(damaged, quarantine)
             moved = True
             logger.warning("Moved the damaged config to %s", quarantine)
         except OSError as exc:
             logger.error("Could not move the damaged config aside: %s", exc)
-        kept = f"It was moved to {quarantine.name}." if moved else "It was left in place."
+        place = quarantine.name if quarantine.parent == cfg_file.parent else str(quarantine)
+        kept = f"It was moved to {place}." if moved else "It was left in place."
 
         backup: Optional[Dict[str, Any]] = None
         bak = _backup_path(cfg_file)

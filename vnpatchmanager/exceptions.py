@@ -51,7 +51,15 @@ class NetworkError(VNPatchError):
 class SteamScanError(VNPatchError):
     """Raised when discovering or parsing Steam libraries and shortcuts fails."""
 
-class ShortcutsVdfError(VNPatchError):
+class SteamFileError(VNPatchError):
+    """A Steam config file could not be changed safely; it was left as it was."""
+    pass
+
+class SteamRunningError(SteamFileError):
+    """Steam was started before the changed file was in place, so nothing was written."""
+    pass
+
+class ShortcutsVdfError(SteamFileError):
     """Existing shortcuts.vdf could not be parsed; the file was not modified."""
     pass
 

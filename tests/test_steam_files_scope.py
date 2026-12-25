@@ -135,8 +135,8 @@ def test_no_grid_write_when_the_active_account_is_unknown(tmp_path):
     mgr = CoverArtManager(cache_dir=tmp_path / "covers")
     image = tmp_path / "art.jpg"
     image.write_bytes(_jpeg())
-    assert mgr.set_custom_artwork(APP_ID, image, steam_root=root) is True
-    assert mgr.set_specific_grid_asset(APP_ID, "capsule", _jpeg(), steam_root=root) is True
+    assert mgr.set_custom_artwork(APP_ID, image, steam_root=root) is False
+    assert mgr.set_specific_grid_asset(APP_ID, "capsule", _jpeg(), steam_root=root) is False
     assert not _grid(root, USER_A).exists()
     assert not _grid(root, USER_B).exists()
     assert (tmp_path / "covers" / f"{APP_ID}.jpg").is_file()

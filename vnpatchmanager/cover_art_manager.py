@@ -90,6 +90,8 @@ class CoverArtManager:
         self._fallback_cache = _PerSizeLRU(lambda: self.MAX_CACHE_SIZE)
         # App ids whose Steam library cache search found no hero this session.
         self._hero_steam_misses: set[str] = set()
+        # (app id, asset type) -> why the last picture chosen for it did not reach Steam.
+        self._asset_problems: dict[tuple[str, str], str] = {}
         self._session = session or requests.Session()
         self.steamgriddb_client = steamgriddb_client
 
@@ -654,6 +656,10 @@ class CoverArtManager:
             return None
         return user_dir / "config" / "grid"
 
+    def asset_problem(self, app_id: str, asset_type: str) -> str:
+        """Why the last ``set_specific_grid_asset`` for this slot did not reach Steam, when that is known."""
+        return self._asset_problems.get((str(app_id), asset_type), "")
+
     def _slot_files(self, grid_dir: Path, app_id: str, slot: str) -> list[Path]:
         found: list[Path] = []
         for pattern in self.GRID_SLOT_PATTERNS[slot]:
@@ -674,7 +680,7 @@ class CoverArtManager:
         if existing and not replace:
             logger.info("Kept existing Steam %s art for app %s", slot, app_id)
             return False
-        atomic_write_bytes(target, data)
+        atomic_write_bytes(target, data, follow_symlinks=False)
         for old in existing:
             if old != target:
                 try:
@@ -704,7 +710,9 @@ class CoverArtManager:
         Sets a cover artwork for an app: the local cache plus the active
         account's empty Steam grid slots (landscape, portrait, hero, icon).
         Occupied slots are kept unless ``replace`` (an explicit user choice),
-        which overwrites them in place without a backup.
+        which overwrites them in place without a backup. Returns False when
+        Steam is there but it is not known which account is in use: the
+        picture is then only in the local cache.
         """
         if not image_path or not image_path.exists():
             return False
@@ -735,7 +743,7 @@ class CoverArtManager:
                     self._replace_slot(grid_dir, aid, slot, grid_dir / name, self._encode(fitted, "JPEG"), replace)
 
             self.invalidate_memory_cache(aid)
-            return True
+            return grid_dir is not None or self._resolve_steam_root(steam_root) is None
         except Exception as e:
             logger.error(f"Failed to apply custom artwork for app {app_id}: {e}")
             return False
@@ -754,8 +762,11 @@ class CoverArtManager:
 
         This is the artwork browser's explicit choice, so by default it
         replaces the slot in the active account's grid (no backup is kept).
-        ``replace=False`` only fills an empty slot.
+        ``replace=False`` only fills an empty slot. Returns False when Steam is
+        there but it is not known which account is in use; ``asset_problem``
+        then says so, and whether VNPM kept the picture for itself.
         """
+        self._asset_problems.pop((str(app_id), asset_type), None)
         if not image_bytes:
             return False
         aid = self._valid_app_id(app_id)
@@ -787,7 +798,14 @@ class CoverArtManager:
             # 2. Save into the active account's Steam grid folder only
             grid_dir = self.active_grid_dir(steam_root)
             if grid_dir is None:
-                return True
+                if self._resolve_steam_root(steam_root) is None:
+                    return True  # no Steam here that could show it
+                kept = "Not applied" if asset_type in ("logo", "icon") else "Saved only in VNPM"
+                self._asset_problems[(app_id, asset_type)] = (
+                    f"{kept}: Steam does not say which account is in use. "
+                    "Log in to Steam, then choose the picture again."
+                )
+                return False
             grid_dir.mkdir(parents=True, exist_ok=True)
 
             if asset_type == "capsule":

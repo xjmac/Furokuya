@@ -1,0 +1,92 @@
+"""Backups of Steam files: no partial copy stays, the new one always stays, and the order is right in any time zone."""
+
+import shutil
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from vnpatchmanager import safe_write
+from vnpatchmanager.safe_write import bounded_backup
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    path = tmp_path / "localconfig.vdf"
+    path.write_text("now", encoding="utf-8")
+    return path
+
+
+def _old(cfg, when: datetime, suffix: str = ""):
+    path = cfg.with_name(f"{cfg.name}.vnpm-{when:%Y%m%d-%H%M%S-%f}{suffix}.bak")
+    path.write_text("old", encoding="utf-8")
+    return path
+
+
+def _in_zone(monkeypatch, zone: str) -> None:
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+
+
+@pytest.fixture(autouse=True)
+def restore_zone(monkeypatch):
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_failed_copy_leaves_no_partial_backup_and_deletes_no_old_one(cfg, monkeypatch):
+    old = _old(cfg, datetime(2025, 1, 1))
+
+    def disk_full(src, dst):
+        with open(dst, "wb") as handle:
+            handle.write(b"no")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(shutil, "copy2", disk_full)
+    with pytest.raises(OSError, match="disk full"):
+        bounded_backup(cfg, keep=1)
+    assert sorted(cfg.parent.iterdir()) == sorted([cfg, old])
+
+
+def test_the_new_backup_stays_when_older_ones_carry_a_later_time(cfg):
+    ahead = datetime.now(timezone.utc) + timedelta(days=400)
+    olds = [_old(cfg, ahead + timedelta(hours=hour), "Z") for hour in range(3)]
+    new = bounded_backup(cfg, keep=2)
+    assert new.read_text(encoding="utf-8") == "now"
+    assert set(safe_write.list_backups(cfg)) == {new, olds[-1]}
+
+
+# UTC+9 and UTC-8 (POSIX zones count the other way round)
+@pytest.mark.parametrize("zone", ["XXX-9", "XXX8"])
+def test_local_time_names_of_older_versions_keep_their_place(cfg, monkeypatch, zone):
+    _in_zone(monkeypatch, zone)
+    now = datetime.now()
+    olds = [_old(cfg, now - timedelta(hours=hours)) for hours in (30, 20, 1)]
+    new = bounded_backup(cfg, keep=5)
+    assert new.name.endswith("Z.bak")
+    assert safe_write.list_backups(cfg) == [*olds, new]
+    newer = bounded_backup(cfg, keep=3)
+    assert safe_write.list_backups(cfg) == [olds[-1], new, newer]
+
+
+def test_a_backup_the_user_named_is_neither_counted_nor_deleted(cfg):
+    mine = cfg.with_name(f"{cfg.name}.vnpm-before-update.bak")
+    mine.write_text("mine", encoding="utf-8")
+    not_a_date = cfg.with_name(f"{cfg.name}.vnpm-20259999-000000-000000.bak")
+    not_a_date.write_text("?", encoding="utf-8")
+    for _ in range(3):
+        bounded_backup(cfg, keep=1)
+    assert mine.exists() and not_a_date.exists()
+    assert len(safe_write.list_backups(cfg)) == 1
+
+
+def test_two_backups_in_the_same_instant_sort_by_their_number(cfg, monkeypatch):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2025, 1, 1, tzinfo=tz)
+
+    monkeypatch.setattr(safe_write, "datetime", Frozen)
+    made = [bounded_backup(cfg, keep=20) for _ in range(12)]
+    assert safe_write.list_backups(cfg) == made

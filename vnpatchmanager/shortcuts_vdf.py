@@ -11,16 +11,16 @@ window, the daemon and ``scripts/add_to_steam.py``):
 - a new entry gets index ``max + 1`` so gaps in the numbering never overwrite
   another entry;
 - entries that are not dictionaries are kept as they are and never matched;
-- the file is copied to a ``.bak`` before every write, and writes run one at a
-  time (``shortcuts_write_lock``).
+- Steam ignores the case of key names, and files with ``appname`` or ``exe``
+  exist. The file's own spelling is read and kept (``own_key``, ``field``),
+  never joined by a second spelling;
+- ``edit_shortcuts`` makes every change: one at a time, with a backup, and
+  never while Steam runs (``steam_files.edit_steam_file``).
 """
 
-import fcntl
 import os
-import threading
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 try:
     import vdf
@@ -28,21 +28,25 @@ except ImportError:
     vdf = None
 
 from .exceptions import ShortcutsVdfError
-from .safe_write import atomic_write_bytes, bounded_backup
+from .safe_write import atomic_write_bytes
+from .steam_files import SteamEdit, edit_steam_file, lossy_file_error, steam_write_lock
 
 __all__ = [
     "OWNED_FIELDS",
     "ShortcutsVdfError",
-    "backup_shortcuts_vdf",
+    "edit_shortcuts",
     "entry_appid32",
+    "field",
     "find_entry_by_exe",
     "find_same_name_entries",
     "load_shortcuts_vdf",
     "merge_vnpm_entry",
     "next_shortcut_index",
     "normalize_exe",
+    "own_key",
     "quote_path",
     "renumber_shortcuts",
+    "shortcuts_key",
     "shortcuts_write_lock",
     "write_shortcuts_vdf",
 ]
@@ -51,10 +55,27 @@ __all__ = [
 # LastPlayTime, tags, IsHidden, overlay settings, ...) belongs to the user.
 OWNED_FIELDS = ("appid", "AppName", "Exe", "StartDir")
 
-BACKUP_KEEP = 5
-LOCK_FILE_NAME = "shortcuts-vdf.lock"
+# The lock covers localconfig.vdf too; this name is what the shortcut writers use.
+shortcuts_write_lock = steam_write_lock
 
-_thread_lock = threading.RLock()
+
+def own_key(mapping: Mapping[str, Any], name: str) -> Optional[str]:
+    """How ``mapping`` itself spells the key ``name``, or None when it does not have it.
+
+    With two spellings (older versions could add one) it is the first, as in Steam.
+    """
+    return next((key for key in mapping if str(key).lower() == name.lower()), None)
+
+
+def field(entry: Mapping[str, Any], name: str, default: Any = None) -> Any:
+    """The value of a shortcut's field, whatever the case of its name."""
+    key = own_key(entry, name)
+    return default if key is None else entry[key]
+
+
+def shortcuts_key(data: Mapping[str, Any]) -> str:
+    """The name of the section with the shortcuts in a parsed file."""
+    return own_key(data, "shortcuts") or "shortcuts"
 
 
 def quote_path(value: str) -> str:
@@ -89,7 +110,7 @@ def same_exe(a: Any, b: Any) -> bool:
 
 def entry_appid32(entry: Mapping[str, Any]) -> Optional[int]:
     """The stored ``appid`` as an unsigned 32-bit number, or None."""
-    raw = entry.get("appid")
+    raw = field(entry, "appid")
     if isinstance(raw, bool):
         return None
     if isinstance(raw, int):
@@ -115,7 +136,7 @@ def find_entry_by_exe(
         entry = shortcuts[idx]
         if not isinstance(entry, dict):
             continue
-        if wanted and same_exe(entry.get("Exe"), wanted):
+        if wanted and same_exe(field(entry, "Exe"), wanted):
             return str(idx)
         if appid_32 is not None and entry_appid32(entry) == appid_32:
             return str(idx)
@@ -134,7 +155,7 @@ def find_same_name_entries(
         entry = shortcuts[idx]
         if not isinstance(entry, dict):
             continue
-        if entry.get("AppName") == app_name and not same_exe(entry.get("Exe"), wanted):
+        if field(entry, "AppName") == app_name and not same_exe(field(entry, "Exe"), wanted):
             found.append(str(idx))
     return found
 
@@ -152,13 +173,15 @@ def merge_vnpm_entry(
     """A shortcut entry with VNPM's fields set.
 
     ``existing`` keeps every field VNPM does not own. A new entry starts from
-    ``defaults``. Keys in ``owned`` are always written.
+    ``defaults``. Keys in ``owned`` are always written, under the name the
+    entry already uses for them.
     """
     if existing is None:
         merged: Dict[str, Any] = dict(defaults)
     else:
         merged = dict(existing)
-    merged.update(owned)
+    for name, value in owned.items():
+        merged[own_key(merged, name) or name] = value
     return merged
 
 
@@ -173,83 +196,78 @@ def renumber_shortcuts(shortcuts: Mapping[str, Any], drop: List[str]) -> Dict[st
     return result
 
 
-def backup_shortcuts_vdf(path: Path, *, keep: int = BACKUP_KEEP) -> Optional[Path]:
-    """Copy ``path`` to ``<name>.vnpm-<stamp>.bak`` before a write. Keeps the newest ``keep``.
-
-    Returns the backup path, or None when there is nothing to back up.
-    Raises OSError when the copy fails, so the caller can skip the write.
-    """
-    return bounded_backup(Path(path), keep=keep)
+def _parse_binary(payload: bytes) -> Any:
+    if vdf is None:
+        raise ShortcutsVdfError("vdf module not available")
+    return vdf.binary_loads(payload)
 
 
-def _lock_dir() -> Path:
-    from .luna import vnpm_share_dir
+def parse_shortcuts(payload: Optional[bytes], path: Path) -> Dict[str, Any]:
+    """The content of a binary shortcuts file. ``path`` is only named in errors.
 
-    return vnpm_share_dir()
-
-
-@contextmanager
-def shortcuts_write_lock(lock_dir: Optional[Path] = None) -> Iterator[None]:
-    """One shortcuts.vdf read-modify-write at a time, across threads and VNPM processes."""
-    with _thread_lock:
-        directory = Path(lock_dir) if lock_dir is not None else _lock_dir()
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-            fd: Optional[int] = os.open(directory / LOCK_FILE_NAME, os.O_CREAT | os.O_RDWR, 0o600)
-        except OSError:
-            fd = None  # no share dir: the thread lock still serialises this process
-        try:
-            if fd is not None:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            if fd is not None:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-                finally:
-                    os.close(fd)
-
-
-def load_shortcuts_vdf(path: Path) -> dict:
-    """Load a binary shortcuts file.
-
-    A missing path or an empty file returns ``{"shortcuts": {}}``.
+    No file and an empty file give ``{"shortcuts": {}}``.
     Non-empty bytes that cannot be parsed raise ``ShortcutsVdfError``.
     A parsed value that is not a dict, or whose ``shortcuts`` value is not a dict,
     raises ``ShortcutsVdfError``. Other top-level keys are preserved. A dict with
-    no ``shortcuts`` key is returned with that key set to ``{}``.
+    no ``shortcuts`` key in any spelling is returned with that key set to ``{}``.
     """
-    path = Path(path)
-    if vdf is None:
-        raise ShortcutsVdfError("vdf module not available")
-    if not path.exists():
-        return {"shortcuts": {}}
-
-    payload = path.read_bytes()
     if not payload:
         return {"shortcuts": {}}
 
     try:
-        parsed = vdf.binary_loads(payload)
+        parsed = _parse_binary(payload)
     except Exception as exc:
         raise ShortcutsVdfError(f"Failed to parse {path}: {exc}") from exc
 
     if not isinstance(parsed, dict):
         raise ShortcutsVdfError(f"shortcuts.vdf at {path} is not a dictionary")
 
-    shortcuts = parsed.get("shortcuts")
-    if shortcuts is None and "shortcuts" not in parsed:
-        parsed = dict(parsed)
-        parsed["shortcuts"] = {}
-        return parsed
-    if not isinstance(shortcuts, dict):
+    key = shortcuts_key(parsed)
+    if key not in parsed:
+        return {**parsed, key: {}}
+    if not isinstance(parsed[key], dict):
         raise ShortcutsVdfError(f"shortcuts.vdf at {path} has a non-dict 'shortcuts' value")
     return parsed
 
 
-def write_shortcuts_vdf(path: Path, data: dict) -> None:
-    """Replace ``path`` with a binary dump of ``data`` via a unique same-directory temp file."""
+def load_shortcuts_vdf(path: Path) -> Dict[str, Any]:
+    """Read a binary shortcuts file (see ``parse_shortcuts``). A missing file counts as empty."""
+    path = Path(path)
+    return parse_shortcuts(path.read_bytes() if path.exists() else None, path)
+
+
+def _dump_shortcuts(data: Mapping[str, Any]) -> bytes:
     if vdf is None:
         raise ShortcutsVdfError("vdf module not available")
+    return vdf.binary_dumps(data)
 
-    atomic_write_bytes(Path(path), vdf.binary_dumps(data))
+
+def edit_shortcuts(
+    path: Path,
+    change: Callable[[Dict[str, Any]], bool],
+    *,
+    steam_root: Optional[Path] = None,
+) -> SteamEdit:
+    """Change ``shortcuts.vdf`` through ``steam_files.edit_steam_file``.
+
+    ``change`` edits the parsed file in place and returns False to write
+    nothing. It can run more than once, each time on a fresh copy. Raises
+    ShortcutsVdfError for a file that cannot be parsed, and SteamFileError for
+    one that would lose something else when it is written back.
+    """
+    path = Path(path)
+
+    def _change(payload: Optional[bytes]) -> Optional[bytes]:
+        data = parse_shortcuts(payload, path)
+        if not change(data):
+            return None
+        if payload and _dump_shortcuts(_parse_binary(payload)) != payload:
+            raise lossy_file_error(path)
+        return _dump_shortcuts(data)
+
+    return edit_steam_file(path, _change, steam_root=steam_root)
+
+
+def write_shortcuts_vdf(path: Path, data: dict) -> None:
+    """Replace ``path`` with a binary dump of ``data``, with no check or backup. Use ``edit_shortcuts`` for Steam's file."""
+    atomic_write_bytes(Path(path), _dump_shortcuts(data))

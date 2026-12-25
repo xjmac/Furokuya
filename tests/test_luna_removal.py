@@ -127,7 +127,7 @@ def test_remove_luna_reports_clear_errors_and_keeps_games_launching(luna_share, 
     user = steam_root / "userdata" / "10001"
     cfg = _localconfig(user, f'"{wrapper}" %command%')
 
-    def boom(path, text):
+    def boom(path, text, **_options):
         raise OSError("disk full")
 
     monkeypatch.setattr(slo, "_atomic_write_text", boom)
@@ -241,7 +241,7 @@ def test_clear_luna_launch_options_reports_write_failure(tmp_path, monkeypatch):
     user = tmp_path / "userdata" / "10001"
     cfg = _localconfig(user, f'"{wrapper}" %command%')
 
-    def boom(path, text):
+    def boom(path, text, **_options):
         raise OSError("disk full")
 
     monkeypatch.setattr(slo, "_atomic_write_text", boom)

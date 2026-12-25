@@ -7,6 +7,15 @@
 - Launch options: only VNPM's own LunaTranslator wrapper is removed, as a whole word. Options such as `bash "…/luna-launch" %command%` are left working and reported instead of being broken, and options that never had the wrapper are not touched.
 - The LunaTranslator launch option is refused on Flatpak Steam, is added only for the active Steam account, and is never added when the wrapper is missing or LunaTranslator was removed in the meantime.
 - In Game Mode, trying to remove LunaTranslator while it runs no longer clears every game's launch option later.
+- VNPM no longer changes Steam's files while a Flatpak Steam runs. It did not notice that one before. "Exit Steam and apply" now closes the Steam that is really running, native or Flatpak.
+- Steam's files are safer: VNPM checks right before each write that Steam is still closed and that nothing else changed the file, two VNPM processes can no longer overwrite each other's changes, a file that is a link stays a link, and a file VNPM could not write back without losing something is left alone. A shortcut that spells its fields differently is recognised instead of being added twice.
+- Backups of Steam's files carry UTC time, a failed copy leaves no half backup, and the backup just made is never the one that is cleaned up.
+- Changes made in Game Mode are no longer lost when Steam starts again at the wrong moment, when VNPM is stopped half-way, or when their file is damaged. They go only to the Steam account that made them, are applied in order, and never undo something newer. The daemon applies them within half a minute after Steam closes, not only when it starts. If one fails, the window always says so.
+- After such changes were applied the library is read again and the message stays visible.
+- The artwork browser no longer says "Applied" when the picture did not reach Steam because it is not known which account is in use. It says whether VNPM kept the picture for its own pages, and what to do.
+- "Stop waiting" ends the wait for Steam at once and says that Steam may still close.
+- The uninstaller stops the daemon before it cleans Steam, so the daemon cannot put anything back, and starts it again if nothing was deleted.
+- For the Decky plugin: new fields `account`, `steam_root`, `waiting_for`, `failed` and `waiting`, and the method `steam_failures_dismiss`. See `docs/IPC.md`.
 - Saves are safe from patches: a patch that ships save files never overwrites yours, and more save names are recognised (`Save Data`, `savegame`, `sav`, `UserData`, `*.sav`, LiveMaker, RPG Maker, NScripter). Art in folders such as `gui/save/` is no longer mistaken for saves.
 - A restore keeps your version of original files you changed, linked save folders, and saves written while it runs. Files it moves are named in a dialog and in the daemon's `notes`.
 - VNPM refuses to patch or restore while the game is running (`game_running` for daemon clients).
@@ -19,7 +28,7 @@
 - `start.sh` installs the pinned `requirements-lock.txt` like the installed launcher. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack no longer leaves a broken runtime.
 - CI runs Ruff on `scripts/` too. The coverage floors for the Steam, config and Luna writers were raised to just under what the suite reaches (measured with pytest-cov in a local sandbox; CI may differ slightly).
 - README and `docs/IPC.md` now state the known limits: restore keeps save folders and still deletes patch-added files you edited, `.vnpm-old-kept-*` folders can hold the only complete copy of a game and are never deleted, stale-build detection needs a readable `appmanifest`, a fresh backup after a Steam update may include files of a patch still applied, and Proton installers run against the game's real prefix (back up `compatdata` for that game if worried).
-- A queued Steam change that fails when later applied with Steam closed, including an `add_shortcut` that meets a same-name shortcut, is reported once and dropped. Redo it from VNPM.
+- A queued Steam change that fails for good when later applied with Steam closed, including an `add_shortcut` that meets a same-name shortcut, is reported and dropped. Redo it from VNPM.
 - The daemon's `restore_via_steam` and `fix_codecs` do not confirm; the Decky plugin must ask first. The plugin (separate project) still has to use `cancel_job`, `config_warning`, `dismiss_config_warning`, restore warnings and `backup_build_mismatch`.
 - Job time limits are fixed defaults (4 hours apply and restore, 15 minutes scan); cancel works only while a job waits for the install lock; no job starts after a timeout until the stuck thread ends.
 - Tests should run under `xvfb-run`: a GUI test uses whatever display `DISPLAY` names.

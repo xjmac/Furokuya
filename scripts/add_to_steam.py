@@ -8,7 +8,7 @@ custom grid artwork (vertical capsule, wide capsule, hero banner, and app icon).
 import sys
 import zlib
 from pathlib import Path
-from typing import List, NoReturn, Optional, Tuple
+from typing import Any, Dict, List, NoReturn, Optional, Tuple
 
 # Run as a file, Python only looks in scripts/ for modules. The package is one
 # folder up, both in an install and in a source checkout.
@@ -29,23 +29,22 @@ try:
     import vdf
 
     from vnpatchmanager import steam_guard, steam_paths
+    from vnpatchmanager.exceptions import SteamFileError
     from vnpatchmanager.launch_option_words import names_wrapper
     from vnpatchmanager.safe_write import atomic_write_bytes
     from vnpatchmanager.shortcuts_vdf import (
-        ShortcutsVdfError,
-        backup_shortcuts_vdf,
+        edit_shortcuts,
         entry_appid32,
+        field,
         find_entry_by_exe,
         find_same_name_entries,
-        load_shortcuts_vdf,
         merge_vnpm_entry,
         next_shortcut_index,
         normalize_exe,
         quote_path,
         renumber_shortcuts,
         same_exe,
-        shortcuts_write_lock,
-        write_shortcuts_vdf,
+        shortcuts_key,
     )
 except ImportError as exc:
     _unavailable(exc)
@@ -155,25 +154,16 @@ def register_shortcut(
         quoted_exe = quote_path(str(exe_path))
         quoted_start_dir = quote_path(str(exe_path.parent) + "/")
 
-        with shortcuts_write_lock():
-            try:
-                shortcuts_data = load_shortcuts_vdf(shortcuts_file)
-            except ShortcutsVdfError as e:
-                print(f"Warning: Failed to parse {shortcuts_file}: {e}")
-                continue
+        others: List[str] = []
 
-            shortcuts = shortcuts_data.setdefault("shortcuts", {})
-
+        def _change(data: Dict[str, Any]) -> bool:
+            nonlocal others
+            shortcuts = data[shortcuts_key(data)]
             # Only VNPM's own entry (same launcher path) is updated. An older
             # "VN Patch Manager" shortcut that points elsewhere is left alone.
             existing_idx = find_entry_by_exe(shortcuts, str(exe_path), int(appid_32))
-            others = [] if existing_idx is not None else find_same_name_entries(shortcuts, APP_NAME, str(exe_path))
-            for idx in others:
-                print(
-                    f"ℹ️ Left another '{APP_NAME}' shortcut alone in profile {user_dir.name} "
-                    f"(it starts {normalize_exe(shortcuts[idx].get('Exe'))}). Remove it in Steam if it is not wanted."
-                )
-
+            same_name = [] if existing_idx is not None else find_same_name_entries(shortcuts, APP_NAME, str(exe_path))
+            others = [normalize_exe(field(shortcuts[idx], "Exe")) for idx in same_name]
             target_idx = existing_idx if existing_idx is not None else next_shortcut_index(shortcuts)
             shortcuts[target_idx] = merge_vnpm_entry(
                 shortcuts.get(target_idx) if existing_idx is not None else None,
@@ -198,13 +188,18 @@ def register_shortcut(
                     "tags": {},
                 },
             )
+            return True
 
-            try:
-                backup_shortcuts_vdf(shortcuts_file)
-                write_shortcuts_vdf(shortcuts_file, shortcuts_data)
-            except OSError as e:
-                print(f"Error saving {shortcuts_file}: {e}")
-                continue
+        try:
+            edit_shortcuts(shortcuts_file, _change)
+        except (SteamFileError, OSError) as e:
+            print(f"Warning: '{APP_NAME}' was not added to {shortcuts_file}: {e}")
+            continue
+        for other_exe in others:
+            print(
+                f"ℹ️ Left another '{APP_NAME}' shortcut alone in profile {user_dir.name} "
+                f"(it starts {other_exe}). Remove it in Steam if it is not wanted."
+            )
 
         # Deploy Grid Artwork
         portrait_src = assets_dir / "steam_grid_portrait.jpg"
@@ -221,7 +216,7 @@ def register_shortcut(
             (icon_src, f"{appid_32}_icon.jpg"),
         ):
             if src.is_file():
-                atomic_write_bytes(grid_dir / name, src.read_bytes())
+                atomic_write_bytes(grid_dir / name, src.read_bytes(), follow_symlinks=False)
 
         registered_count += 1
         print(f"✅ Added '{APP_NAME}' to Steam profile {user_dir.name} with custom grid artwork.")
@@ -271,36 +266,33 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
         if not shortcuts_file.exists():
             continue
 
-        with shortcuts_write_lock():
-            try:
-                shortcuts_data = load_shortcuts_vdf(shortcuts_file)
-            except ShortcutsVdfError as e:
-                print(f"Error reading {shortcuts_file}: {e}")
-                continue
+        dropped: List[Dict[str, Any]] = []
 
-            shortcuts = shortcuts_data.get("shortcuts", {})
-            drop = []
-            for idx, entry in shortcuts.items():
-                if not isinstance(entry, dict):
-                    continue
-                if normalize_exe(entry.get("Exe")) in candidates or entry_appid32(entry) in appids:
-                    drop.append(str(idx))
-            if not drop:
-                continue
+        def _change(data: Dict[str, Any]) -> bool:
+            nonlocal dropped
+            shortcuts = data[shortcuts_key(data)]
+            drop = [
+                str(idx) for idx, entry in shortcuts.items()
+                if isinstance(entry, dict)
+                and (normalize_exe(field(entry, "Exe")) in candidates or entry_appid32(entry) in appids)
+            ]
+            dropped = [shortcuts[idx] for idx in drop]
+            data[shortcuts_key(data)] = renumber_shortcuts(shortcuts, drop)
+            return bool(drop)
 
-            shortcuts_data["shortcuts"] = renumber_shortcuts(shortcuts, drop)
-            try:
-                backup_shortcuts_vdf(shortcuts_file)
-                write_shortcuts_vdf(shortcuts_file, shortcuts_data)
-            except OSError as e:
-                print(f"Error saving {shortcuts_file}: {e}")
-                continue
+        try:
+            edit_shortcuts(shortcuts_file, _change)
+        except (SteamFileError, OSError) as e:
+            print(f"Error: '{APP_NAME}' was not removed from {shortcuts_file}: {e}")
+            continue
+        if not dropped:
+            continue
         removed_count += 1
         print(f"✅ Removed '{APP_NAME}' from Steam profile {user_dir.name}.")
 
         art_ids = set(appids)
-        for idx in drop:
-            stored = entry_appid32(shortcuts[idx])
+        for entry in dropped:
+            stored = entry_appid32(entry)
             if stored is not None:
                 art_ids.add(stored)
         if grid_dir.exists():
@@ -316,21 +308,22 @@ def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[Lis
 
 def _drop_own_entries(shortcuts_file: Path, exe: Path) -> List[Optional[int]]:
     """Remove the entries that start ``exe`` from one file. Returns their stored app ids."""
-    with shortcuts_write_lock():
-        data = load_shortcuts_vdf(shortcuts_file)
-        shortcuts = data.get("shortcuts", {})
-        drop = []
-        for idx, entry in shortcuts.items():
-            if isinstance(entry, dict):
-                exe_values = [value for key, value in entry.items() if str(key).lower() == "exe"]
-                if any(same_exe(value, str(exe)) for value in exe_values):
-                    drop.append(str(idx))
-        if not drop:
-            return []
-        data["shortcuts"] = renumber_shortcuts(shortcuts, drop)
-        backup_shortcuts_vdf(shortcuts_file)
-        write_shortcuts_vdf(shortcuts_file, data)
-    return [entry_appid32(shortcuts[idx]) for idx in drop]
+    dropped: List[Dict[str, Any]] = []
+
+    def _change(data: Dict[str, Any]) -> bool:
+        nonlocal dropped
+        shortcuts = data[shortcuts_key(data)]
+        drop = [
+            str(idx) for idx, entry in shortcuts.items()
+            if isinstance(entry, dict)
+            and any(same_exe(value, str(exe)) for key, value in entry.items() if str(key).lower() == "exe")
+        ]
+        dropped = [shortcuts[idx] for idx in drop]
+        data[shortcuts_key(data)] = renumber_shortcuts(shortcuts, drop)
+        return bool(drop)
+
+    edit_shortcuts(shortcuts_file, _change)
+    return [entry_appid32(entry) for entry in dropped]
 
 
 def remove_own_shortcuts(
@@ -359,7 +352,7 @@ def remove_own_shortcuts(
         problem = "it is used in a way VNPM does not edit"
         try:
             dropped = _drop_own_entries(shortcuts_file, exe)
-        except (ShortcutsVdfError, OSError) as exc:
+        except (SteamFileError, OSError) as exc:
             dropped = []
             problem = str(exc)
         if dropped:

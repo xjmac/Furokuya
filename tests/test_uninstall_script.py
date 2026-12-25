@@ -8,6 +8,7 @@ import os
 import pty
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -192,6 +193,92 @@ def test_a_launcher_command_of_another_program_stays(machine):
     assert result.returncode == 0
     assert machine.cli.read_text(encoding="utf-8") == "another program"
     assert f"{machine.cli}, which does not belong" in result.stdout
+
+
+# ------------------------------------------------------------------ the daemon
+
+
+def _add_daemon(machine: Machine, active: bool = True, on_stop: str = ":") -> Path:
+    """A user unit, and a systemctl that notes for each call whether Steam still has VNPM's shortcut."""
+    unit = machine.home / ".config" / "systemd" / "user" / "vnpm.service"
+    unit.parent.mkdir(parents=True)
+    unit.write_text("[Unit]\n", encoding="utf-8")
+    shortcuts = machine.native / "userdata" / "10001" / "config" / "shortcuts.vdf"
+    Machine._script(machine.tools / "systemctl", f"""#!/bin/bash
+grep -aq "VN Patch Manager" "{shortcuts}" && there=before || there=after
+echo "$there $*" >> "{machine.calls}"
+case "$2" in
+    is-active) {str(active).lower()} ;;
+    stop) {on_stop} ;;
+esac
+""")
+    return unit
+
+
+def _calls(machine: Machine) -> list:
+    return machine.calls.read_text(encoding="utf-8").splitlines()
+
+
+STOPPED = ["before --user is-active --quiet vnpm.service", "before --user stop vnpm.service"]
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_the_daemon_is_stopped_before_steam_is_cleaned(machine, active):
+    machine.add_profile("10001")
+    unit = _add_daemon(machine, active)
+    result = machine.run()
+    assert result.returncode == 0, result.stdout
+    assert _calls(machine) == [
+        *STOPPED, "after --user disable --now vnpm.service", "after --user daemon-reload"
+    ]
+    assert result.stdout.count("Stopping the VNPM daemon") == int(active)
+    assert not unit.exists() and not machine.install.exists()
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_the_daemon_runs_again_when_the_uninstall_stops_early(machine, active):
+    config = machine.add_profile("10001")
+    unit = _add_daemon(machine, active)
+    config.chmod(0o555)
+    result = machine.run()
+    assert result.returncode == 1 and "Nothing was deleted" in result.stdout
+    assert _calls(machine) == STOPPED + ["before --user start vnpm.service"] * active
+    assert unit.exists()
+
+
+def test_steam_opened_while_the_daemon_finishes_its_job_changes_nothing(machine):
+    machine.add_profile("10001")
+    pid_file = machine.home / ".steam" / "steam.pid"
+    machine.start_steam()
+    pid = pid_file.read_text(encoding="utf-8").strip()
+    pid_file.unlink()
+    _add_daemon(machine, on_stop=f'echo {pid} > "{pid_file}"')
+    before = machine.snapshot()
+    result = machine.run()
+    pid_file.unlink()
+    assert result.returncode == 1 and "Steam is running" in result.stdout, result.stdout
+    assert machine.snapshot() == before
+    assert _calls(machine) == [*STOPPED, "before --user start vnpm.service"]
+
+
+def test_the_daemon_runs_again_after_an_interrupted_uninstall(machine):
+    machine.add_profile("10001")
+    unit = _add_daemon(machine)
+
+    def interrupt() -> None:
+        for entry in Path("/proc").glob("[0-9]*"):
+            try:
+                command = (entry / "cmdline").read_bytes()
+                home = (entry / "environ").read_bytes()
+            except OSError:
+                continue
+            if command == f"bash\0{SCRIPT}\0".encode() and f"HOME={machine.home}\0".encode() in home:
+                os.kill(int(entry.name), signal.SIGTERM)
+
+    code, shown = _in_terminal(machine, ("[y/N]", interrupt, b""))
+    assert code != 0 and "Starting the VNPM daemon again" in shown
+    assert _calls(machine)[-1] == "after --user start vnpm.service"
+    assert unit.exists() and machine.launcher.exists()
 
 
 # ------------------------------------------------------------------ stops before deleting anything

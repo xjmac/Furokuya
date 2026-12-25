@@ -276,15 +276,25 @@ back when it exits, so VNPM never writes those files while Steam runs:
   "Exit Steam and apply" (`steam -shutdown`, wait for Steam to exit, then write).
   `install.sh` prints the same advice and skips its Steam step. `uninstall.sh`
   stops before it deletes anything (in a terminal it waits for Steam to be closed).
+  It stops the daemon before it touches Steam's files.
 - **Game Mode:** Steam always runs. The change goes into a pending queue
   (`$VNPM_SHARE_DIR/steam-pending.json`, default `~/.local/share/vnpm`). The
   plugin applies it through `SteamClient` when it is connected and said it can.
-  Anything else stays *pending until Steam is closed* and is applied the next time
-  the window or the daemon starts (or `steam_changes_apply` runs) with Steam closed.
+  Anything else stays *pending until Steam is closed*. The daemon looks every 30
+  seconds whether it can be applied, for the first time a minute after
+  `vnpm --daemon` started, so a Steam that starts at login is seen. The window
+  applies it when it starts, and before any newer change it writes itself.
+
+Every VNPM process takes one lock before it reads either file and keeps it until
+the new file is in place. Right before the rename it checks again that Steam is
+closed and that the file is still the one it read. A moment remains between that
+check and the rename: if Steam starts or saves exactly then, one of the two
+writes is lost. VNPM cannot lock Steam out.
 
 ### Change kinds
 
-Each pending change has `id`, `kind`, `queued_at`, `plugin_failed` and:
+Each pending change has `id`, `kind`, `queued_at`, `plugin_failed`, the
+`account` and `steam_root` described below, and:
 
 | `kind` | Fields | SteamClient call the plugin makes |
 |---|---|---|
@@ -299,9 +309,23 @@ file writer adds it only in the active Steam account's profile; switching it off
 and `clear_luna` cover every profile. Removing LunaTranslator drops queued
 changes with `enabled: true`.
 
+`account` is the Steam account (its `userdata` folder name) and `steam_root` the
+Steam install that were in use when the change was queued. The change waits
+until both are in use again. Both are `null` for changes that cover every
+profile (`luna_option` with `enabled: false`, `clear_luna`); those never wait
+for an account. A change without an account from an older version is applied when
+there is only one profile, and otherwise fails instead of going to a guess.
+
 A newer change for the same target (same app for `luna_option`, same
 `game_path` for `add_shortcut`, same `appid_32`/`exe_path` for
-`remove_shortcut`) replaces the older one.
+`remove_shortcut`) replaces the older one of the same account. `enabled: false`
+replaces the waiting `enabled: true` of every account. `enabled: true` does not
+replace a waiting `enabled: false`, which still counts for the other profiles;
+both stay, in order.
+
+Changes are applied oldest first. One leaves the queue only after it worked or
+failed for good. When Steam starts in the middle, or another program keeps
+changing the file, it stays with everything after it.
 
 Shortcut rules (the same for the file writer and the plugin):
 
@@ -318,8 +342,10 @@ Shortcut rules (the same for the file writer and the plugin):
   recently logged-in one); other profiles are never touched. With several
   profiles and no recorded login it writes nothing and the change fails.
   Grid art for the shortcut is replaced in place, without a backup.
-- VNPM copies `shortcuts.vdf` to `shortcuts.vdf.vnpm-<time>.bak` (newest five
-  kept) before each write.
+- VNPM copies `shortcuts.vdf` to `shortcuts.vdf.vnpm-<UTC time>Z.bak` (newest five
+  kept) before each write. Older backups have local time and no `Z`.
+- A file that VNPM could not write back without losing something is left alone
+  and the change fails.
 
 ### Flow
 
@@ -328,14 +354,20 @@ Shortcut rules (the same for the file writer and the plugin):
    or `steam_changes_list` the plugin counts as disconnected, and the window shows
    new changes as pending until Steam is closed.
 2. `steam_changes_list` returns the pending changes of those kinds that the
-   plugin has not failed yet.
+   plugin has not failed yet and that fit the account in use, oldest first.
+   Apply them in that order. A change is held back while an older one for the
+   same game or shortcut has to wait for Steam to be closed, because that one
+   would undo it later.
 3. For each change: apply it through `SteamClient`, then `steam_change_done`.
 4. On any error, or when `SteamClient` is missing, report `ok: false`. The
    change stays pending until Steam is closed and is not offered to the plugin again.
-   If it then fails when applied with Steam closed, it is reported once and
-   dropped; there is no retry queue and the user repeats the action from VNPM.
-   A pending `add_shortcut` that meets a same-name shortcut is handled the same
-   way.
+   If it then fails for good when applied with Steam closed, it leaves the queue
+   and the user repeats the action from VNPM. A pending `add_shortcut` that meets
+   a same-name shortcut is handled the same way.
+5. Such a failure is kept as a notice under `failed` in `steam_changes_status`,
+   whoever applied the change, until someone has shown it. The window shows it in
+   a dialog and dismisses it. A plugin that shows it calls
+   `steam_failures_dismiss` with its `id`. The newest 20 are kept.
 
 The Game Mode `SteamClient` write path lives in the plugin (separate
 `decky-vnpm` project) and is not implemented in this repository; this section
@@ -349,7 +381,7 @@ Params: `{ "capabilities": ["luna_option", "remove_shortcut"], "plugin_version":
 
 ### `steam_changes_list` (immediate)
 
-No params. Result: `{ "changes": [ { "id": "<id>", "kind": "luna_option", ... } ], "label": "pending until Steam is closed" }`.
+No params. Result: `{ "changes": [ { "id": "<id>", "kind": "luna_option", "account": "<account id>", "steam_root": "<path>", ... } ], "label": "pending until Steam is closed" }`.
 
 ### `steam_launch_options_compute` (immediate)
 
@@ -374,14 +406,24 @@ kept for the Steam-closed path), or `{ ..., "status": "missing" }`.
 
 ### `steam_changes_status` (immediate)
 
-No params. Result: `{ "steam_running": bool, "plugin_capabilities": [...], "label": "...", "changes": [ { ..., "description": "..." } ] }`.
+No params. Result: `{ "steam_running": bool, "plugin_capabilities": [...], "label": "...", "changes": [ { ..., "description": "...", "waiting_for": null } ], "failed": [ { "id": "<id>", "change": "...", "error": "...", "failed_at": 1700000000.0 } ] }`.
+`changes` holds every waiting change, also those of another account; for these
+`waiting_for` says in a sentence what they wait for.
+
+### `steam_failures_dismiss` (immediate)
+
+Params: `{ "ids": ["<id from failed>"] }`. Forgets these failures once the user
+has seen them. Result: `{ "dismissed": 1 }`; unknown ids are ignored.
 
 ### `steam_changes_apply` (job)
 
 No params. Returns a job ticket. The job result is
-`{ "applied": [...], "failed": [...], "pending": n, "steam_running": bool, "busy": bool }`.
-While Steam runs nothing is applied (`steam_running: true`). The daemon also
-queues this job when it starts and the queue is not empty.
+`{ "applied": [...], "failed": [...], "waiting": [...], "pending": n, "steam_running": bool, "busy": bool }`.
+`waiting` lists changes that were left in the queue, each with `id`, `change` and
+`reason`. While Steam runs nothing is applied (`steam_running: true`). `busy`
+means another VNPM process is applying the queue. The daemon also queues this job
+itself when Steam is closed and a change can be applied (see above); a try of its
+own that changed nothing does not stay in `list_jobs`.
 
 ## Start
 

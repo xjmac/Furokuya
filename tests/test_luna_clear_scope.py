@@ -117,10 +117,10 @@ def test_switching_off_reports_a_second_profile_that_could_not_be_written(tmp_pa
     cfgs = [_write_config(user, _config(f'"{wrapper}" %command%')) for user in users]
     real = slo._atomic_write_text
 
-    def second_fails(path, text):
+    def second_fails(path, text, **options):
         if path == cfgs[1]:
             raise OSError("disk full")
-        real(path, text)
+        real(path, text, **options)
 
     monkeypatch.setattr(slo, "_atomic_write_text", second_fails)
     result = slo.apply_luna_launch_option(APP, False, wrapper_path=wrapper, userdata_dirs=users)

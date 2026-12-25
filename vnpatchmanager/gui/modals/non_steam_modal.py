@@ -26,7 +26,7 @@ from ..constants import (
     COLOR_TEXT_MUTED,
 )
 from .. import dialogs
-from ..steam_gate import gate_steam_write, queued_message
+from ..steam_gate import finish_steam_change, gate_steam_write, queued_message, write_in_order
 from ..theme import COLOR_STATUS_PATCHED, MIN_TOUCH_TARGET
 
 logger = logging.getLogger(__name__)
@@ -239,11 +239,26 @@ def show_add_non_steam_modal(app: Any):
         )
 
     def _register(game_path: Path, title_str: str, *, replace_same_name: bool) -> None:
+        change = {
+            "kind": "add_shortcut",
+            "game_path": str(game_path),
+            "app_name": title_str,
+            "replace_same_name": replace_same_name,
+        }
+
         def _worker():
-            try:
+            success, msg = False, ""
+
+            def _add() -> bool:
+                nonlocal success, msg
                 success, msg, _ = app.non_steam_manager.register_non_steam_game(
                     game_path=game_path, app_name=title_str, replace_same_name=replace_same_name
                 )
+                return success
+
+            try:
+                write_in_order(app, change, _add)
+
                 def _done():
                     if success:
                         _close_add_modal()
@@ -252,12 +267,15 @@ def show_add_non_steam_modal(app: Any):
                         app.refresh_data()
                     else:
                         lbl_matched_meta.configure(text=f"❌ Registration Failed: {msg}", text_color="#f87171")
+                    finish_steam_change(app)
                 app.run_on_main_thread(_done)
             except Exception as e:
                 logger.error(f"Error registering non-steam game: {e}", exc_info=True)
-                app.run_on_main_thread(
-                    lambda err=e: lbl_matched_meta.configure(text=f"❌ Registration Failed: {err}", text_color="#f87171")
-                )
+
+                def _failed(err=e):
+                    lbl_matched_meta.configure(text=f"❌ Registration Failed: {err}", text_color="#f87171")
+                    finish_steam_change(app)
+                app.run_on_main_thread(_failed)
 
         def _start():
             if not modal.winfo_exists():
@@ -280,12 +298,7 @@ def show_add_non_steam_modal(app: Any):
 
         gate_steam_write(
             app,
-            {
-                "kind": "add_shortcut",
-                "game_path": str(game_path),
-                "app_name": title_str,
-                "replace_same_name": replace_same_name,
-            },
+            change,
             _start,
             action="Adding this shortcut",
             on_queued=_queued,

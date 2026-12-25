@@ -18,6 +18,7 @@ FLOORS = {
     "vnpatchmanager/ipc_service.py": FLOOR,
     "vnpatchmanager/codec_fixer.py": FLOOR,
     "vnpatchmanager/steam_paths.py": FLOOR,
+    "vnpatchmanager/steam_files.py": FLOOR,
     # Measured with pytest-cov in the local sandbox (config 85.8, safe_write 85.7,
     # steam_guard 87.8, shortcuts_vdf 84.1, non_steam 88.9, cover_art 85.8,
     # steam_launch_options 81.4, luna 79.6). Floors sit about 1.5 points below so

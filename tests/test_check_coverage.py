@@ -33,6 +33,7 @@ def test_coverage_gate_covers_steam_and_config_writers():
         "config_manager",
         "safe_write",
         "steam_guard",
+        "steam_files",
         "steam_paths",
         "steam_launch_options",
         "shortcuts_vdf",

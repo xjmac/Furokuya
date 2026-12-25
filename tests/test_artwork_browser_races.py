@@ -142,3 +142,36 @@ def test_failed_local_upload_tells_the_user(app, tmp_path):
         assert any("Could not use broken.png" in t for t in _all_label_texts(modal))
     finally:
         _close(modal, patches)
+
+
+@pytest.mark.parametrize("source", ["local file", "download"])
+@pytest.mark.parametrize("tab, kind, start", [
+    ("Wide Header", "wide", "Saved only in VNPM"), ("Logo (PNG)", "logo", "Not applied"),
+])
+def test_an_unknown_steam_account_is_not_shown_as_applied(app, tmp_path, monkeypatch, source, tab, kind, start):
+    root = tmp_path / "Steam"  # two profiles and no recorded login
+    for account in ("10001", "10002"):
+        (root / "userdata" / account / "config").mkdir(parents=True)
+    monkeypatch.setattr(app.cover_manager, "_resolve_steam_root", lambda _root: root)
+    picked = tmp_path / "picture.png"
+    picked.write_bytes(_png())
+    modal, patches = _open_browser(app, lambda *a, **k: [])
+    try:
+        modal._set_tab(tab)
+        _pump(app, 0.3)
+        if source == "download":
+            modal._apply_selected_asset("https://example.com/picture.png", kind)
+        else:
+            modal._apply_local_file(picked)
+        _pump(app, 0.3)
+        texts = _all_label_texts(modal)
+        assert any(start in text and "which account is in use" in text for text in texts), texts
+        assert not any("✅" in text for text in texts)
+        assert not list(root.rglob("grid"))
+        # Once Steam says who is logged in, the same choice works and the note is gone.
+        monkeypatch.setattr(app.cover_manager, "active_grid_dir", lambda _root=None: tmp_path / "grid")
+        modal._apply_local_file(picked)
+        assert any("Applied local image" in text for text in _all_label_texts(modal))
+        assert app.cover_manager.asset_problem(APP_ID, kind) == ""
+    finally:
+        _close(modal, patches)
