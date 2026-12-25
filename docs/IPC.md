@@ -169,8 +169,9 @@ cancelled.
 
 Not implemented in this repository: the Decky plugin is a separate project. It
 still has to consume `config_warning`, `dismiss_config_warning`, the restore
-warnings (`warning_code`) and the `backup_build_mismatch` result with its
-`actions`.
+warnings (`warning_code`), the `backup_build_mismatch` result with its
+`actions`, the error codes `game_running`, `game_folder_unconfirmed` and
+`game_folder_refused`, and `notes`.
 
 IPC callers pass `app_id` as a string. The desktop window may pass a
 resolved game or patch record in-process; that is not on the wire.
@@ -205,6 +206,36 @@ send it only after the user confirmed that question:
   "logs": []
 }
 ```
+
+`apply_patch`, `restore_backup` and `restore_via_steam` change nothing while the
+game runs: a running game would keep writing its saves into the old folder. The
+result has `"success": false`, `"error_code": "game_running"` and `programs`,
+the names of the programs found. A program counts when its working directory,
+its executable or a file it has open is inside the game folder, so a terminal
+opened in there counts too. The check runs before the work starts and again
+right before the changed folder is swapped in. Show `error` and let the user
+try again after closing the game.
+
+A result can hold `notes`, a list of sentences the user has to see because some
+of their files were moved, for example a file they had edited that a restore put
+back to the original. Each one names the files and the folder they are in now
+(`.vnpm-moved-aside/<time>` in the game folder). The key is missing when there
+is nothing to say. The same lines are in `logs`.
+
+For a non-Steam game Steam only knows the executable, so VNPM takes the folder
+around it for the game. The same three methods refuse such a folder and change
+nothing in two cases; both results have `"success": false` and `folder`:
+
+- `"error_code": "game_folder_unconfirmed"`: the user has not confirmed yet that
+  the folder holds only this game. The daemon cannot ask. Tell the user to open
+  the game in the VNPM window and apply or restore it there once. The window
+  asks, remembers the answer in `config.json` (`confirmed_game_folders`), and
+  the daemon accepts the folder from then on.
+- `"error_code": "game_folder_refused"`: the folder is shared, for example the
+  home folder, a system folder, a whole drive, `Downloads`, `Desktop`, `Games`, a
+  Steam library, or a folder that also holds another game in Steam. `error` says
+  why. No confirmation changes that; the game has to move into a folder of its
+  own.
 
 `restore_via_steam` results carry `validate_started` (bool): Steam validation
 was started. When it was started but some patch files could not be removed,

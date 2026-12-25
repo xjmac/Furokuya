@@ -140,7 +140,8 @@ def test_backup_skips_the_moved_aside_folder(tmp_path):
 def test_restore_deletes_only_added_files_and_moves_user_files_aside(tmp_path):
     game = _game(tmp_path)
     _apply(tmp_path, game, _patch_data(_source(tmp_path)))
-    # User data created after the patch, outside the old save allowlist.
+    # User data created after the patch.
+    (game / "notes.txt").write_bytes(b"user file")
     (game / "sav").mkdir()
     (game / "sav" / "slot1.sav").write_bytes(b"progress")
     (game / "UserData").mkdir()
@@ -159,9 +160,10 @@ def test_restore_deletes_only_added_files_and_moves_user_files_aside(tmp_path):
     assert not (game / ".patch_applied.json").exists()
     # Unknown files are moved aside, never deleted. Allowlisted saves stay put.
     aside = _only_aside_dir(game)
-    assert (aside / "sav" / "slot1.sav").read_bytes() == b"progress"
-    assert (aside / "UserData" / "system.dat").read_bytes() == b"settings"
-    assert not (game / "sav").exists()
+    assert (aside / "notes.txt").read_bytes() == b"user file"
+    assert (game / "sav" / "slot1.sav").read_bytes() == b"progress"
+    assert (game / "UserData" / "system.dat").read_bytes() == b"settings"
+    assert not (aside / "sav").exists()
     assert (game / "savedata" / "slot.dat").read_bytes() == b"kept in place"
     assert not (aside / "patch.xp3").exists()
     assert any(MOVED in line for line in logs)
@@ -186,8 +188,8 @@ def test_restore_of_an_unrecorded_patch_moves_unknown_files_aside(tmp_path):
     assert BackupManager.restore_backup(game) is True
 
     aside = _only_aside_dir(game)
-    assert (aside / "sav" / "slot1.sav").read_bytes() == b"progress"
-    assert (aside / "UserData" / "system.dat").read_bytes() == b"settings"
+    assert (game / "sav" / "slot1.sav").read_bytes() == b"progress"
+    assert (game / "UserData" / "system.dat").read_bytes() == b"settings"
     # Without a record the patch file is not known to be the patch's: kept aside.
     assert (aside / "adult.xp3").read_bytes() == b"patch from an older VNPM"
     assert not (game / "adult.xp3").exists()
@@ -201,14 +203,14 @@ def test_restore_keeps_earlier_moved_aside_folders(tmp_path):
     earlier = game / MOVED / "20260101_000000"
     earlier.mkdir(parents=True)
     (earlier / "old.sav").write_bytes(b"old")
-    (game / "new.sav").write_bytes(b"new")
+    (game / "new.txt").write_bytes(b"new")
 
     assert BackupManager.restore_backup(game) is True
 
     folders = sorted(p.name for p in (game / MOVED).iterdir())
     assert len(folders) == 2 and folders[0] == "20260101_000000"
     assert (earlier / "old.sav").read_bytes() == b"old"
-    assert (game / MOVED / folders[1] / "new.sav").read_bytes() == b"new"
+    assert (game / MOVED / folders[1] / "new.txt").read_bytes() == b"new"
 
 
 # ------------------------------------------------------------ restore via Steam
@@ -283,6 +285,7 @@ def test_steam_restore_with_recorded_list_and_clean_backup_moves_unknown_aside(t
     _apply(tmp_path, game, _patch_data(_source(tmp_path)))
     (game / "sav").mkdir()
     (game / "sav" / "slot1.sav").write_bytes(b"progress")
+    (game / "notes.txt").write_bytes(b"user file")
     logs = []
 
     ok, order = _steam_restore(game, None, logs)
@@ -292,7 +295,8 @@ def test_steam_restore_with_recorded_list_and_clean_backup_moves_unknown_aside(t
     assert not (game / "patch.xp3").exists()
     assert not (game / "data" / "sub" / "patched.bin").exists()
     aside = _only_aside_dir(game)
-    assert (aside / "sav" / "slot1.sav").read_bytes() == b"progress"
+    assert (aside / "notes.txt").read_bytes() == b"user file"
+    assert (game / "sav" / "slot1.sav").read_bytes() == b"progress"
     assert not (aside / "patch.xp3").exists()
     assert any(MOVED in line for line in logs)
 

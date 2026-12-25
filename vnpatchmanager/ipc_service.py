@@ -24,16 +24,22 @@ from .backup_manager import BackupManager
 from .patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
 from .codec_fixer import CodecFixer
 from .install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
-from .exceptions import BackupBuildMismatchError
-from . import steam_guard
+from .exceptions import BackupBuildMismatchError, GameRunningError
+from . import install_folder, steam_guard
 from .vndb_scanner import VNDBScanner
-from .types import GameData, PatchData, ScanGameSummary
+from .types import GameData, PatchData, ScanGameSummary, UserNote
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
 
 # ``error_code`` of a restore refused because Steam updated the game after the backup.
 BUILD_MISMATCH_ERROR_CODE = "backup_build_mismatch"
+# ``error_code`` of a patch or restore refused because the game is running.
+GAME_RUNNING_ERROR_CODE = "game_running"
+# ``error_code`` values for the folder of a non-Steam game: shared with other
+# things (never used), or not confirmed by the user in the window yet.
+FOLDER_REFUSED_ERROR_CODE = "game_folder_refused"
+FOLDER_UNCONFIRMED_ERROR_CODE = "game_folder_unconfirmed"
 # ``warning_code`` of a Steam restore that started validation but left files behind.
 STEAM_RESTORE_LEFTOVERS_WARNING = "steam_restore_leftovers"
 
@@ -379,7 +385,40 @@ class VNPMService:
         entry = self._game_summary(key, gdata)
         if not entry or not entry.get("path"):
             return None
-        return self._engine_game(entry, key)
+        game = self._engine_game(entry, key)
+        if gdata.get("exe_path"):
+            game["exe_path"] = str(gdata["exe_path"])
+        return game
+
+    def _folder_refusal(self, game_data: GameData) -> Optional[Dict[str, Any]]:
+        """Result that refuses a non-Steam game's folder, or None when it may be used.
+
+        Steam tells only the executable of such a game. The folder around it is
+        used when nothing else is known to live there and the user confirmed it.
+        """
+        path = game_data.get("path")
+        if not game_data.get("is_non_steam") or not path:
+            return None
+        folder = str(path)
+        name = game_data.get("name") or "this game"
+        reason = install_folder.refusal_reason(game_data, self.steam_scanner.get_installed_games())
+        if reason:
+            error = (
+                f"VNPM does not patch or restore {name} in {folder}, because {reason}. A patch or "
+                "restore changes the whole folder. Move the game into a folder of its own and "
+                "update its shortcut in Steam."
+            )
+            code = FOLDER_REFUSED_ERROR_CODE
+        elif not install_folder.is_confirmed(self.config_manager.config, path):
+            error = (
+                f"It is not confirmed yet that {folder} holds only {name}. Open the game in the "
+                "VNPM window and apply or restore it there once to confirm the folder."
+            )
+            code = FOLDER_UNCONFIRMED_ERROR_CODE
+        else:
+            return None
+        logger.warning("Refused the folder of a non-Steam game: %s", code)
+        return {"success": False, "error": error, "error_code": code, "folder": folder, "logs": []}
 
     def _run_mutation(
         self,
@@ -392,15 +431,19 @@ class VNPMService:
         A busy lock is polled: the wait is logged, ends with ``error_code``
         ``install_busy`` after ``_LOCK_WAIT_SECONDS``, and a daemon job whose
         cancel was requested gives up with ``error_code`` ``cancelled``. The
-        engine is not called in either case.
+        engine is not called in either case. Log lines the user has to see
+        (``UserNote``) are also returned in ``notes``, when there are any.
         """
         if not install_path:
             return {"success": False, "error": "Game install path is missing", "logs": []}
 
         logs: list[str] = []
+        notes: list[str] = []
 
         def _log(message: str) -> None:
             logs.append(str(message))
+            if isinstance(message, UserNote):
+                notes.append(str(message))
             if log_callback is not None:
                 log_callback(message)
 
@@ -439,10 +482,22 @@ class VNPMService:
                 "installed_build": exc.installed_build,
                 "logs": logs,
             }
+        except GameRunningError as exc:
+            logger.warning("Refused while the game is running: %s", exc)
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_code": GAME_RUNNING_ERROR_CODE,
+                "programs": list(exc.programs),
+                "logs": logs,
+            }
         except Exception as exc:
             logger.error("VNPMService mutation failed: %s", exc, exc_info=True)
             return {"success": False, "error": str(exc), "logs": logs}
-        return {"success": bool(success), "logs": logs}
+        result: Dict[str, Any] = {"success": bool(success), "logs": logs}
+        if notes:
+            result["notes"] = notes
+        return result
 
     def apply_patch(
         self,
@@ -472,6 +527,9 @@ class VNPMService:
                 return {"success": False, "error": f"No patch available for app {app_id}"}
             game_data = self._use_provided_game(game_data)
 
+        refusal = self._folder_refusal(game_data)
+        if refusal is not None:
+            return refusal
         install_path = str(game_data.get("path") or "")
         return self._run_mutation(
             install_path,
@@ -504,6 +562,9 @@ class VNPMService:
         else:
             game_data = self._use_provided_game(game_data)
 
+        refusal = self._folder_refusal(game_data)
+        if refusal is not None:
+            return refusal
         install_path = str(game_data.get("path") or "")
         result = self._run_mutation(
             install_path,
@@ -563,6 +624,9 @@ class VNPMService:
         else:
             game_data = self._use_provided_game(game_data)
 
+        refusal = self._folder_refusal(game_data)
+        if refusal is not None:
+            return {**refusal, "validate_started": False}
         install_path = str(game_data.get("path") or "")
         result = self._run_mutation(
             install_path,

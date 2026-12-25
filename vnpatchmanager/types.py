@@ -6,6 +6,13 @@ from typing import Any, Callable, Dict, List, Optional, TypedDict, Union
 LogCallback = Callable[[str], None]
 
 
+class UserNote(str):
+    """A log line the user has to see after the action, not only in the log.
+
+    ``VNPMService`` collects these in the result's ``notes``.
+    """
+
+
 class PatchAction(TypedDict, total=False):
     type: str  # e.g., "copy_file", "extract_archive", "innoextract"
     source: str
@@ -51,6 +58,7 @@ class GameData(TypedDict, total=False):
     library_path: Union[str, Path]
     is_installed: bool
     is_non_steam: bool
+    exe_path: str  # non-Steam games only: the executable Steam starts
     appid: str
     steam_app_id: str
     has_backup: bool
@@ -110,6 +118,7 @@ class LibraryGame(TypedDict, total=False):
     library_path: Union[str, Path]
     is_installed: bool
     is_non_steam: bool
+    exe_path: str
     appid: str
     steam_app_id: str
     has_backup: bool

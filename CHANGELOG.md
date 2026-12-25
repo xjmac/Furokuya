@@ -2,14 +2,18 @@
 
 ## Unreleased
 
+- Saves are safe from patches: a patch that ships save files never overwrites yours, and more save names are recognised (`Save Data`, `savegame`, `sav`, `UserData`, `*.sav`, LiveMaker, RPG Maker, NScripter). Art in folders such as `gui/save/` is no longer mistaken for saves.
+- A restore keeps your version of original files you changed, linked save folders, and saves written while it runs. Files it moves are named in a dialog and in the daemon's `notes`.
+- VNPM refuses to patch or restore while the game is running (`game_running` for daemon clients).
+- Non-Steam games: the window asks once whether the folder holds only that game. Shared folders such as `Downloads` are refused. The daemon reports `game_folder_unconfirmed` or `game_folder_refused`.
+- Backups now include the game's own links and empty folders, and files with unusual names can be restored. A folder that cannot be read, an empty game folder or a damaged backup list stops the action instead of losing files. Older backups still restore.
+- A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own VNPM shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.
 - Steam grid art is replaced in place with no backup. A manual pick overwrites the grid file atomically (temporary file in the same folder, then rename). VNPM no longer creates `grid-backups`; folders left by earlier versions are not deleted.
 
-Final audit pass:
-
 - `start.sh` installs the pinned `requirements-lock.txt` like the installed launcher. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack no longer leaves a broken runtime.
 - CI runs Ruff on `scripts/` too. The coverage floors for the Steam, config and Luna writers were raised to just under what the suite reaches (measured with pytest-cov in a local sandbox; CI may differ slightly).
-- README and `docs/IPC.md` now state the known limits: restore keeps save folders and still deletes patch-added files you edited, `.vnpm-old-kept-*` folders are left for you to delete, stale-build detection needs a readable `appmanifest`, a fresh backup after a Steam update may include files of a patch still applied, and Proton installers run against the game's real prefix (back up `compatdata` for that game if worried).
+- README and `docs/IPC.md` now state the known limits: restore keeps save folders and still deletes patch-added files you edited, `.vnpm-old-kept-*` folders can hold the only complete copy of a game and are never deleted, stale-build detection needs a readable `appmanifest`, a fresh backup after a Steam update may include files of a patch still applied, and Proton installers run against the game's real prefix (back up `compatdata` for that game if worried).
 - A queued Steam change that fails when later applied with Steam closed, including an `add_shortcut` that meets a same-name shortcut, is reported once and dropped. Redo it from VNPM.
 - The daemon's `restore_via_steam` and `fix_codecs` do not confirm; the Decky plugin must ask first. The plugin (separate project) still has to use `cancel_job`, `config_warning`, `dismiss_config_warning`, restore warnings and `backup_build_mismatch`.
 - Job time limits are fixed defaults (4 hours apply and restore, 15 minutes scan); cancel works only while a job waits for the install lock; no job starts after a timeout until the stuck thread ends.

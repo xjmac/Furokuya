@@ -138,6 +138,7 @@ class SteamScanner:
                                             "name": app_name,
                                             "path": exe_path.parent if exe_path.is_file() else exe_path,
                                             "library_path": exe_path.parent,
+                                            "exe_path": exe,
                                             "is_installed": exe_path.exists(),
                                             "is_non_steam": True
                                         }

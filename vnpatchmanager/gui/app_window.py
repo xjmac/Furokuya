@@ -65,6 +65,7 @@ from .action_state import (
     steam_validate_started,
 )
 from .icons import icon
+from .outcomes import handle_refusal, show_notes
 from .theme import (
     COLOR_BORDER_2,
     COLOR_ELEVATION_1,
@@ -1107,9 +1108,12 @@ class VNPatchManagerApp(
                     patch_data=patch_data,
                     log_callback=self._status_log,
                 )
+                if handle_refusal(self, result, name, lambda: self.run_patch(game_data, patch_data)):
+                    return
                 if not result.get("success"):
                     raise RuntimeError(self._mutation_detail(result, "Patch failed"))
                 self.run_on_main_thread(lambda: self._mutation_succeeded(f"Patched {name}.", app_id=app_id))
+                show_notes(self, result)
             except Exception as exc:
                 logger.error("Patch task failed", exc_info=True)
                 detail = str(exc)
@@ -1153,6 +1157,10 @@ class VNPatchManagerApp(
                         lambda: self._offer_build_mismatch_choice(game_data, result)
                     )
                     return
+                if handle_refusal(
+                    self, result, name, lambda: self.run_rollback(game_data, allow_build_mismatch)
+                ):
+                    return
                 if not result.get("success"):
                     raise RuntimeError(self._mutation_detail(result, "Rollback failed"))
                 self.run_on_main_thread(
@@ -1160,6 +1168,7 @@ class VNPatchManagerApp(
                         f"Restored the original files of {name} from the backup.", app_id=app_id
                     )
                 )
+                show_notes(self, result)
             except Exception as exc:
                 logger.error(f"ROLLBACK ERROR: {exc}", exc_info=True)
                 detail = str(exc)
@@ -1262,6 +1271,10 @@ class VNPatchManagerApp(
                     patch_data=patch_data,
                     log_callback=self._status_log,
                 )
+                if handle_refusal(
+                    self, result, name, lambda: self.run_steam_restore(game_data, patch_data, app_id)
+                ):
+                    return
                 if not result.get("success"):
                     if steam_validate_started(result):
                         # Steam is repairing the game; only some patch files
@@ -1274,6 +1287,7 @@ class VNPatchManagerApp(
                                 app_id=str(resolved_app_id or "") or None,
                             )
                         )
+                        show_notes(self, result)
                         return
                     raise RuntimeError(self._mutation_detail(result, "Steam restore failed"))
                 self.run_on_main_thread(
@@ -1282,6 +1296,7 @@ class VNPatchManagerApp(
                         app_id=str(resolved_app_id or "") or None,
                     )
                 )
+                show_notes(self, result)
             except Exception as exc:
                 logger.error(f"STEAM RESTORE ERROR: {exc}", exc_info=True)
                 detail = str(exc)

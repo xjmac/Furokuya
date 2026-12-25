@@ -855,6 +855,7 @@ def test_apply_patch_extract_archive_tar_gz(temp_config_dir, mock_steam_structur
 
     game_dir = tmp_path / "TarGzGame"
     game_dir.mkdir()
+    (game_dir / "game.exe").write_bytes(b"game")
 
     game_data = {
         "name": "TarGzGame",
@@ -958,6 +959,7 @@ def test_apply_patch_archive_tools_and_fallbacks(temp_config_dir, tmp_path):
 
     game_dir = tmp_path / "Game"
     game_dir.mkdir()
+    (game_dir / "game.exe").write_bytes(b"game")
     source_dir = tmp_path / "Patches"
     source_dir.mkdir()
 
@@ -1085,6 +1087,7 @@ def test_archive_tools_prefer_vnpm_bin(temp_config_dir, tmp_path, monkeypatch):
     cm.config["mode"] = "local"
     game_dir = tmp_path / "Game"
     game_dir.mkdir()
+    (game_dir / "game.exe").write_bytes(b"game")
     source_dir = tmp_path / "Patches"
     source_dir.mkdir()
     (source_dir / "patch.7z").write_bytes(b"dummy 7z")
@@ -2561,7 +2564,7 @@ def test_fingerprint_skips_a_missing_install_backup_parents_and_unreadable_files
     nested = tmp_path / ".backup" / "Game"
     nested.mkdir(parents=True)
     (nested / "story.txt").write_text("story")
-    assert PatchExecutionEngine._fingerprint_install(nested) == {}
+    assert set(PatchExecutionEngine._fingerprint_install(nested)) == {"story.txt"}
 
     install = tmp_path / "Game"
     install.mkdir()
@@ -2631,7 +2634,7 @@ def test_merge_tree_replaces_directory_entries_that_are_symlinks(tmp_path):
     (dest / "dir-over-dir" / "old.txt").write_text("old")
     (dest / "dir-over-file").write_text("old")
 
-    def walk_directories(top, followlinks=False):
+    def walk_directories(top, followlinks=False, onerror=None):
         yield top, ["dir-over-dir", "dir-over-file"], []
 
     with patch("vnpatchmanager.patch_execution.os.walk", side_effect=walk_directories):

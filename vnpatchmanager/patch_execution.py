@@ -18,7 +18,7 @@ from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
 from .config_manager import config_snapshot
 from .exceptions import BackupError, PatchSecurityError, PatchExtractionError, ProtonExecutionError
-from .types import GameData, PatchData
+from .types import GameData, PatchData, UserNote
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -336,7 +336,7 @@ class PatchExecutionEngine:
         """Validates that all extracted files and symlinks stay strictly within extract_dir."""
         base_resolved = extract_dir.resolve()
         base_str = str(base_resolved)
-        for root, dirs, files in os.walk(extract_dir, followlinks=False):
+        for root, dirs, files in BackupManager.walk_tree(extract_dir):
             root_path = Path(root)
             if os.path.commonpath([base_str, str(root_path.resolve())]) != base_str:
                 raise PatchSecurityError(f"Directory traversal detected: {root_path} escapes {extract_dir}")
@@ -514,7 +514,7 @@ class PatchExecutionEngine:
         """
         file_count = 0
         total_bytes = 0
-        for root, dirs, files in os.walk(extract_dir, followlinks=False):
+        for root, dirs, files in BackupManager.walk_tree(extract_dir):
             root_path = Path(root)
             dirs[:] = [directory for directory in dirs if not (root_path / directory).is_symlink()]
             for name in files:
@@ -599,7 +599,7 @@ class PatchExecutionEngine:
         cache_resolved = Path(cache_root).resolve()
         extract_resolved = Path(extract_dir).resolve()
         escaped = False
-        for root, dirs, files in os.walk(extract_dir, followlinks=False):
+        for root, dirs, files in BackupManager.walk_tree(extract_dir):
             root_path = Path(root)
             for name in dirs + files:
                 path = root_path / name
@@ -870,11 +870,15 @@ class PatchExecutionEngine:
         if source_root is None or source_root.is_symlink() or not source_root.is_dir():
             return None
         paths: List[str] = []
-        for root, dirs, files in os.walk(source_root, followlinks=False):
-            root_path = Path(root)
-            dirs[:] = [directory for directory in dirs if not (root_path / directory).is_symlink()]
-            for name in files:
-                paths.append((root_path / name).relative_to(source_root).as_posix())
+        try:
+            for root, dirs, files in BackupManager.walk_tree(source_root):
+                root_path = Path(root)
+                dirs[:] = [directory for directory in dirs if not (root_path / directory).is_symlink()]
+                for name in files:
+                    paths.append((root_path / name).relative_to(source_root).as_posix())
+        except BackupError as exc:
+            logger.warning("Could not list the patch folder: %s", exc)
+            return None
         return paths
 
     @staticmethod
@@ -1089,10 +1093,11 @@ class PatchExecutionEngine:
             BackupManager.prune_empty_parents(stage_root, target)
 
         if BackupManager.has_clean_backup(stage_root):
-            _, manifest = BackupManager.get_latest_backup(stage_root)
-            orig_files = set((manifest or {}).get("files", {}).keys())
+            _, latest = BackupManager.get_latest_backup(stage_root)
+            manifest: Dict[str, Any] = latest or {}
+            orig_files = BackupManager.recorded_paths(manifest)
             unknown: List[str] = []
-            for root, dirs, files in os.walk(stage_root, followlinks=False):
+            for root, dirs, files in BackupManager.walk_tree(stage_root):
                 root_path = Path(root)
                 if root_path == stage_root:
                     dirs[:] = [d for d in dirs if not BackupManager.is_vnpm_entry(d)]
@@ -1105,6 +1110,8 @@ class PatchExecutionEngine:
                         continue
                     # A game's own nested .backup is not listed by older backups.
                     if BackupManager.is_nested_backup_path(rel):
+                        continue
+                    if BackupManager.is_unrecorded_link(manifest, root_path / name):
                         continue
                     unknown.append(rel)
             for rel in unknown:
@@ -1131,14 +1138,20 @@ class PatchExecutionEngine:
                     continue
                 move(rel)
 
+        # A backup that already holds patched files is of no use any more. Only
+        # VNPM's own backup folders go: the rest of .backup is not VNPM's.
         backup_root = stage_root / BackupManager.BACKUP_DIR_NAME
-        try:
+        if not BackupManager.has_clean_backup(stage_root):
             if backup_root.is_symlink():
-                backup_root.unlink()
-            elif backup_root.exists() and not BackupManager.has_clean_backup(stage_root):
-                shutil.rmtree(backup_root, ignore_errors=True)
-        except OSError as exc:
-            logger.warning(f"Failed to remove backup root: {exc}")
+                move(BackupManager.BACKUP_DIR_NAME)
+            elif backup_root.is_dir():
+                for entry in list(backup_root.iterdir()):
+                    if BackupManager.is_backup_dir(entry):
+                        shutil.rmtree(entry, ignore_errors=True)
+                try:
+                    backup_root.rmdir()
+                except OSError:
+                    pass  # not empty
 
         return _SteamPurge(leftovers=leftovers, moved=moved, aside_name=aside.name)
 
@@ -1157,7 +1170,7 @@ class PatchExecutionEngine:
         the swap, the purge stays committed and the user is told to verify the
         files in Steam.
         """
-        install_dir = Path(game_data["path"])
+        install_dir = BackupManager.real_install_dir(game_data["path"])
         app_id = str(game_data.get("steam_app_id") or "")
         if not app_id and patch_data:
             app_id = str(patch_data.get("steam_app_id", ""))
@@ -1174,6 +1187,7 @@ class PatchExecutionEngine:
             emit(f"Failed to initiate Steam verification: AppID not found for {game_data.get('name')}.")
             return False
 
+        BackupManager.require_game_closed(install_dir)
         BackupManager.recover_interrupted_swap(install_dir)
         if not install_dir.exists():
             emit(f"Launching Steam verification (AppID {app_id})...")
@@ -1194,6 +1208,7 @@ class PatchExecutionEngine:
             if PatchExecutionEngine._fingerprint_install(install_dir) != live_baseline:
                 emit("Live install was modified during staging; aborting Steam restore.")
                 return False
+            BackupManager.require_game_closed(install_dir)
 
             BackupManager.commit_directory_swap(stage, install_dir)
             swapped = True
@@ -1202,10 +1217,11 @@ class PatchExecutionEngine:
                 shutil.rmtree(stage, ignore_errors=True)
 
         if purge.moved:
-            emit(
-                f"Moved {len(purge.moved)} file(s) aside to "
+            emit(UserNote(
+                f"Moved {len(purge.moved)} file(s) that are not part of the original game: "
+                f"{BackupManager.name_some(purge.moved)}. They are in "
                 f"{BackupManager.MOVED_ASIDE_DIR_NAME}/{purge.aside_name} in the game folder."
-            )
+            ))
         leftover_message = ""
         if purge.leftovers:
             shown = ", ".join(purge.leftovers[:5])
@@ -1243,7 +1259,7 @@ class PatchExecutionEngine:
         is the most free space the restore can need. Free space is ``None`` when it
         cannot be read. Symlinks are not followed.
         """
-        install_dir = Path(install_dir)
+        install_dir = BackupManager.real_install_dir(install_dir)
         total = 0
         for root, _dirs, files in os.walk(install_dir, followlinks=False):
             for name in files:
@@ -1267,25 +1283,10 @@ class PatchExecutionEngine:
         Only ``<install>/.backup`` is VNPM's; a game's own nested ``.backup``
         folder is part of the game and is fingerprinted.
         """
-        fingerprint: Dict[str, tuple] = {}
         install_dir = Path(install_dir)
         if not install_dir.exists():
-            return fingerprint
-        if BackupManager.BACKUP_DIR_NAME in install_dir.parts:
-            return fingerprint
-        for root, dirs, files in os.walk(install_dir, followlinks=False):
-            root_path = Path(root)
-            if root_path == install_dir:
-                dirs[:] = [d for d in dirs if d != BackupManager.BACKUP_DIR_NAME]
-            for name in files:
-                path = root_path / name
-                try:
-                    st = path.lstat() if path.is_symlink() else path.stat()
-                except OSError:
-                    continue
-                rel = str(path.relative_to(install_dir))
-                fingerprint[rel] = (st.st_dev, st.st_ino, st.st_size, getattr(st, "st_mtime_ns", st.st_mtime))
-        return fingerprint
+            return {}
+        return BackupManager.fingerprint_tree(install_dir)
 
     @staticmethod
     def _require_live_unchanged(install_dir: Path, baseline: Dict[str, tuple]) -> None:
@@ -1317,6 +1318,41 @@ class PatchExecutionEngine:
             return True
 
     @staticmethod
+    def _keep_live_saves(install_dir: Path, stage_root: Path, baseline: Dict[str, tuple]) -> List[str]:
+        """Put the player's own saves back where the patch changed them in the stage.
+
+        This covers every kind of patch step, installers included. A save the
+        player does not have stays as the patch installed it. Returns the saves
+        that were put back.
+        """
+        kept: List[str] = []
+        for root, dirs, files in BackupManager.walk_tree(install_dir):
+            root_path = Path(root)
+            if root_path == install_dir:
+                dirs[:] = [d for d in dirs if not BackupManager.is_vnpm_entry(d)]
+            for name in files + [d for d in dirs if (root_path / d).is_symlink()]:
+                live = root_path / name
+                relative = live.relative_to(install_dir)
+                if not BackupManager.is_protected_save_path(relative):
+                    continue
+                staged = stage_root / relative
+                if live.is_symlink():
+                    unchanged = staged.is_symlink() and os.readlink(staged) == os.readlink(live)
+                else:
+                    base = baseline.get(str(relative))
+                    unchanged = (
+                        base is not None
+                        and staged.is_file()
+                        and not staged.is_symlink()
+                        and not PatchExecutionEngine._stage_entry_differs(live, staged, base)
+                    )
+                if unchanged:
+                    continue
+                BackupManager._put_live_entry(live, stage_root, relative)
+                kept.append(relative.as_posix())
+        return kept
+
+    @staticmethod
     def _stage_changes(
         install_dir: Path,
         stage_root: Path,
@@ -1331,7 +1367,7 @@ class PatchExecutionEngine:
         stage_root = Path(stage_root)
         added: Set[str] = set()
         replaced: Set[str] = set()
-        for root, dirs, files in os.walk(stage_root, followlinks=False):
+        for root, dirs, files in BackupManager.walk_tree(stage_root):
             root_path = Path(root)
             if root_path == stage_root:
                 dirs[:] = [d for d in dirs if not BackupManager.is_vnpm_entry(d)]
@@ -1373,7 +1409,7 @@ class PatchExecutionEngine:
             dest_dir.unlink()
         dest_dir.mkdir(parents=True, exist_ok=True)
         confine = Path(confine_root).resolve() if confine_root is not None else None
-        for root, dirs, files in os.walk(src_dir, followlinks=False):
+        for root, dirs, files in BackupManager.walk_tree(src_dir):
             root_path = Path(root)
             target_root = dest_dir / root_path.relative_to(src_dir)
             target_root.mkdir(parents=True, exist_ok=True)
@@ -1424,7 +1460,7 @@ class PatchExecutionEngine:
         """Sha256 of each regular file under ``root``. Symlinks are skipped."""
         hashes: Dict[str, str] = {}
         root = Path(root)
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for dirpath, dirnames, filenames in BackupManager.walk_tree(root):
             current = Path(dirpath)
             dirnames[:] = [
                 directory for directory in dirnames if not (current / directory).is_symlink()
@@ -1682,7 +1718,10 @@ class PatchExecutionEngine:
             app_id: Union[str, int] = raw_app_id
         else:
             app_id = str(game_data.get('steam_app_id') or "")
-        install_dir = Path(game_data['path'])
+        # The stage, swap and recovery work beside the real folder when the
+        # install is reached through a link. steam_path finds the app manifest.
+        steam_path = Path(game_data['path'])
+        install_dir = BackupManager.real_install_dir(steam_path)
         source_dir = patch_data.get('patch_source_dir')
         if not isinstance(source_dir, str) or not source_dir:
             raise BackupError("Patch source directory is missing")
@@ -1697,6 +1736,7 @@ class PatchExecutionEngine:
 
         try:
             log_callback(f"Starting patch for {game_data['name']}...")
+            BackupManager.require_game_closed(install_dir)
             BackupManager.recover_interrupted_swap(install_dir)
             if not install_dir.exists():
                 raise BackupError(f"Game directory does not exist: {install_dir}")
@@ -1958,12 +1998,30 @@ class PatchExecutionEngine:
 
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
 
+            kept_saves = PatchExecutionEngine._keep_live_saves(install_dir, stage_root, live_baseline)
+            if kept_saves:
+                log_callback(
+                    f"Kept your own save files and skipped the patch's: {BackupManager.name_some(kept_saves)}."
+                )
+
             # Record what this patch added and replaced, so a restore deletes only
             # files the patch put there. Lists from an earlier VNPM patch carry over.
             added_files, replaced_files = PatchExecutionEngine._stage_changes(
                 install_dir, stage_root, live_baseline
             )
             previous = BackupManager.read_file_record(install_dir)
+            user_files, aside_name = BackupManager.keep_files_missing_from_backup(
+                steam_path,
+                stage_root,
+                replaced_files,
+                previous["added"] | previous["replaced"] if previous is not None else set(),
+            )
+            if user_files:
+                log_callback(UserNote(
+                    f"This patch replaced {len(user_files)} file(s) that changed after the backup was "
+                    f"made: {BackupManager.name_some(user_files)}. The versions you had are in "
+                    f"{aside_name} in the game folder."
+                ))
             if previous is not None:
                 added_files |= previous["added"]
                 replaced_files |= previous["replaced"]
@@ -1977,7 +2035,7 @@ class PatchExecutionEngine:
             # tree from the live backup, or create the backup only after it is gone.
             BackupManager.replace_stage_backup(
                 stage_root,
-                install_dir,
+                steam_path,
                 app_id,
                 game_data['name'],
                 # The local working copy, so collision checks also work for SMB
@@ -1987,7 +2045,13 @@ class PatchExecutionEngine:
             )
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
 
-            tracking_file = stage_root / ".patch_applied.json"
+            # The staged file is a hardlink of the live one after an earlier patch
+            # (or something the patch put there), so it is never written in place.
+            tracking_file = stage_root / BackupManager.TRACKING_FILE_NAME
+            if tracking_file.is_dir() and not tracking_file.is_symlink():
+                shutil.rmtree(tracking_file)
+            elif os.path.lexists(tracking_file):
+                tracking_file.unlink()
             metadata = {
                 "steam_app_id": app_id,
                 "game_name": game_data['name'],
@@ -2007,6 +2071,8 @@ class PatchExecutionEngine:
             with open(tracking_file, 'w') as f:
                 json.dump(metadata, f)
 
+            PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
+            BackupManager.require_game_closed(install_dir)
             BackupManager.commit_directory_swap(stage_root, install_dir)
             swapped = True
             log_callback(f"Patch successfully applied to {game_data['name']}!")

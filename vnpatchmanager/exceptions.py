@@ -30,6 +30,16 @@ class BackupBuildMismatchError(BackupError):
         self.backup_build = backup_build
         self.installed_build = installed_build
 
+class GameRunningError(VNPatchError):
+    """The game, or another program in its folder, is running. Nothing was changed.
+
+    ``programs`` holds the names of the programs found.
+    """
+
+    def __init__(self, message: str, programs: list) -> None:
+        super().__init__(message)
+        self.programs = programs
+
 class ConfigError(VNPatchError):
     """Raised when loading or saving configuration fails."""
     pass
