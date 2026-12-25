@@ -20,7 +20,7 @@ from .patch_manifest import MAX_MANIFEST_BYTES, ManifestError, parse_manifest
 from .patch_titles import NO_MATCH, Match, TitleIndex, in_doubt, is_generic, repeats
 from .scan_status import COMPLETE, FAILED, NOT_CONFIGURED, PARTIAL, ScanStatus, folder_problem, smb_problem
 from .types import PatchData, PatchQuestion
-from .utils import find_database_file as _find_db, user_folder
+from .utils import find_database_file as _find_db, redact_secret, user_folder
 
 logger = logging.getLogger(__name__)
 
@@ -720,14 +720,6 @@ def decode_text(raw: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return raw.decode("cp1252", errors="replace")
-
-
-def redact_secret(value, secret) -> str:
-    """Text of ``value`` with the secret removed, for log lines and messages."""
-    text = str(value)
-    if isinstance(secret, str) and secret:
-        text = text.replace(secret, "***")
-    return text
 
 
 def _parts(value: object) -> List[str]:

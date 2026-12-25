@@ -243,7 +243,7 @@ def test_http_calls_use_injected_session_even_when_requests_is_patched(tmp_path)
     post_resp = MagicMock(status_code=200)
     post_resp.json.return_value = {"results": [{"id": "v1"}]}
     get_resp = MagicMock(status_code=200)
-    get_resp.json.return_value = []
+    get_resp.json.return_value = [{"steam_appid": "900001", "vn_id": "v90001", "vn_title": "Sample VN"}]
     session.post.return_value = post_resp
     session.get.return_value = get_resp
     scanner = VNDBScanner(cache_file=tmp_path / "cache.json", session=session)
@@ -413,7 +413,7 @@ def test_sync_vndb_snapshot_cooldown(tmp_path):
     # With force=True: should query network
     mock_resp = MagicMock()
     mock_resp.status_code = 200
-    mock_resp.json.return_value = []
+    mock_resp.json.return_value = [{"steam_appid": "900001", "vn_id": "v90001", "vn_title": "Sample VN"}]
     mock_get.return_value = mock_resp
 
     success_force = scanner.sync_vndb_snapshot(timeout_sec=5, force=True)

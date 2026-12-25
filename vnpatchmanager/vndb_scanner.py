@@ -1,15 +1,16 @@
-import fcntl
 import json
 import logging
-import os
+import math
 import re
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Any, Iterable, Iterator, Optional
 import requests
+from .file_lock import file_lock
 from .safe_write import atomic_write_text
+from .types import PatchRelease, VNInfo
 from .utils import ensure_private_cache_dir, extract_part_numbers, find_database_file as _find_db
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,65 @@ FROM steam_releases sr
 LEFT JOIN patch_releases pr ON pr.steam_appid = sr.steam_appid;
 '''
 
+# Words in the title of a patch that make it one for the Steam version, whenever it was released.
+_STEAM_PATCH_WORDS = (
+    "steam", "uncensor", "restoration", "r-18", "adult patch", "18+ patch", "18+ dlc", "director",
+)
+_EDITION_OF_RELEASE = re.compile(
+    r"(?i)\s*[-~–—]\s*(?:censored|all-ages|steam|download|package|english)?\s*(?:edition|version|ver\.?|release)\b.*$"
+)
+
+# A row of the snapshot has these, or None.
+_ROW_TYPES: dict[str, tuple[type, ...]] = {
+    "vn_id": (str,),
+    "vn_title": (str,),
+    "steam_rel_title": (str,),
+    "steam_minage": (int,),
+    "steam_uncensored": (bool,),
+    "steam_released": (int,),
+    "c_rating": (int, float),
+    "c_votecount": (int,),
+    "patch_release_id": (str,),
+    "patch_title": (str,),
+    "minage": (int,),
+    "patch_released": (int,),
+}
+# The same for a stored record. A value of another kind is left out when it is read.
+_RECORD_TYPES: dict[str, tuple[type, ...]] = {
+    "vn_id": (str,),
+    "vn_title": (str,),
+    "steam_title": (str,),
+    "vndb_url": (str,),
+    "rating": (int, float),
+    "votecount": (int,),
+    "patch_releases": (list,),
+}
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _usable_record(entry: Any) -> Any:
+    """A stored record without the values that would break its readers. None when it is no record."""
+    if not isinstance(entry, dict):
+        return None
+    wrong = [key for key, types in _RECORD_TYPES.items() if entry.get(key) is not None and not isinstance(entry[key], types)]
+    if wrong:
+        entry = {key: value for key, value in entry.items() if key not in wrong}
+    patches = entry.get("patch_releases")
+    if patches is None or not all(isinstance(patch, dict) for patch in patches):
+        entry = {**entry, "patch_releases": [patch for patch in patches or [] if isinstance(patch, dict)]}
+    return entry
+
+
+def _date_number(date: Any) -> Optional[int]:
+    """A date of the VNDB API as the snapshot has it: "2021-04" is 20210499. None for "TBA"."""
+    if not isinstance(date, str) or not re.fullmatch(r"\d{4}(-\d\d){0,2}", date):
+        return None
+    return int(date.replace("-", "").ljust(8, "9"))
+
+
 class VNDBScanner:
     """Scans Steam AppIDs against VNDB (Visual Novel Database) to identify Visual Novels and 18+ English patches."""
 
@@ -79,8 +139,12 @@ class VNDBScanner:
 
     NEGATIVE_TTL_SECONDS = 86400  # "not a VN" answers are rechecked daily
     MAX_PAGES = 20  # 50 results per page
+    BATCH_SIZE = 15  # apps asked about in one scan, so that VNDB does not refuse the queries
 
     SCHEMA_VERSION = 3
+
+    # How long a save waits for another VNPM process that writes the cache.
+    LOCK_SECONDS = 5.0
 
     # Seconds to wait for a connection before giving up (the read timeout stays
     # longer), and how long later queries skip the network after one failed.
@@ -104,18 +168,34 @@ class VNDBScanner:
         self._offline_at = None
         return False
 
-    def _entry_expired(self, entry: dict) -> bool:
+    # A clock that is a little ahead of the one that made a time stamp is no reason to doubt it.
+    CLOCK_TOLERANCE = 300
+
+    @classmethod
+    def _age(cls, stamp: Any) -> Optional[float]:
+        """Seconds since a stored time, or None when it is none, or in the future: the clock was wrong then."""
+        if not _is_number(stamp):
+            return None
+        age = time.time() - stamp
+        return max(age, 0.0) if age >= -cls.CLOCK_TOLERANCE else None
+
+    @classmethod
+    def _stamp(cls, entry: Any) -> float:
+        """When a record was made, or 0 when that is not known."""
+        stamp = entry.get("cached_at") if isinstance(entry, dict) else None
+        return stamp if cls._age(stamp) is not None else 0.0
+
+    def _entry_expired(self, entry: VNInfo) -> bool:
         """True when a cached answer is older than its time to live.
 
         Positive answers last CACHE_TTL_SECONDS, negatives the shorter
         NEGATIVE_TTL_SECONDS. A positive without a timestamp (older cache
         files) is kept; a negative without one is rechecked.
         """
-        cached_at = entry.get("cached_at")
-        if not isinstance(cached_at, (int, float)):
-            return not entry.get("is_vn")
-        ttl = self.CACHE_TTL_SECONDS if entry.get("is_vn") else self.NEGATIVE_TTL_SECONDS
-        return time.time() - cached_at > ttl
+        if entry.get("is_vn") and entry.get("cached_at") is None:
+            return False
+        age = self._age(entry.get("cached_at"))
+        return age is None or age > (self.CACHE_TTL_SECONDS if entry.get("is_vn") else self.NEGATIVE_TTL_SECONDS)
 
     @classmethod
     def find_database_file(cls, explicit_path: Path = None) -> Path:
@@ -129,6 +209,9 @@ class VNDBScanner:
         self.bundled_db = self._load_bundled_db()
         # Calls that change ``cache`` in place now. It is not replaced under them.
         self._updates = 0
+        self._unsaved = False
+        # App -> when it was last asked about. One that VNDB does not answer must not keep others waiting.
+        self._asked: dict[str, float] = {}
         self._updates_lock = threading.Lock()
         self._cache_stamp = self._file_stamp()
         self.cache = self._load_cache()
@@ -138,10 +221,17 @@ class VNDBScanner:
         if db_path and db_path.exists():
             try:
                 with open(db_path, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    return self._usable_records(json.load(f))
             except Exception as e:
                 logger.error(f"Error loading bundled VNDB database: {e}")
         return {}
+
+    @staticmethod
+    def _usable_records(data: Any) -> dict:
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+        checked = {key: value if key.startswith("_") else _usable_record(value) for key, value in data.items()}
+        return {key: value for key, value in checked.items() if value is not None or key.startswith("_")}
 
     def _read_cache_file(self) -> Optional[dict]:
         """The on-disk cache when it is a JSON object of the current schema, else None."""
@@ -158,7 +248,7 @@ class VNDBScanner:
             return None
         if data.get("_schema_version") != self.SCHEMA_VERSION:
             return None
-        return data
+        return self._usable_records(data)
 
     def _file_stamp(self) -> Optional[tuple[int, ...]]:
         """Differs after every write to the cache file, also two within one second."""
@@ -193,7 +283,8 @@ class VNDBScanner:
             data = self._read_cache_file()
             if data is None:
                 return False
-            self.cache = data
+            unsaved, self.cache = self.cache if self._unsaved else {}, data
+            self._take_newer(unsaved)
             return True
 
     def _load_cache(self) -> dict:
@@ -202,46 +293,41 @@ class VNDBScanner:
             return data
         return {"_schema_version": self.SCHEMA_VERSION}
 
-    @contextmanager
-    def _cache_file_lock(self) -> Iterator[None]:
-        """One cache write at a time across VNPM processes (window and daemon)."""
-        lock_path = self.cache_file.with_name(self.cache_file.name + ".lock")
-        try:
-            fd: Optional[int] = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-        except OSError:
-            fd = None
-        try:
-            if fd is not None:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            if fd is not None:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-                finally:
-                    os.close(fd)
+    def _take_newer(self, other: dict) -> None:
+        """Take over from ``other`` what is missing here, or was asked later than here."""
+        for key, value in other.items():
+            if key == "_last_snapshot_sync":
+                if self._age(value) is not None and (self._age(self.cache.get(key)) is None or value > self.cache[key]):
+                    self.cache[key] = value
+            elif key not in self.cache or not key.startswith("_") and self._stamp(value) > self._stamp(self.cache[key]):
+                self.cache[key] = value
 
-    def _save_cache(self):
+    def _save_cache(self) -> bool:
         """Write the cache through a unique temp file under a cross-process lock.
 
-        Entries another process saved meanwhile (keys this process does not
-        have) are kept, so two scanners no longer drop each other's results.
+        Of each entry the newer one is kept, so two processes no longer undo
+        each other's results. What could not be saved stays in memory for the next save.
         """
+        self._unsaved = True
         try:
-            with self._cache_file_lock():
-                on_disk = self._read_cache_file()
-                if on_disk:
-                    for key, value in on_disk.items():
-                        self.cache.setdefault(key, value)
+            lock = self.cache_file.with_name(self.cache_file.name + ".lock")
+            with file_lock(lock, self.LOCK_SECONDS) as locked:
+                if not locked:
+                    logger.warning("The VNDB cache was not saved: another VNPM process is using it")
+                    return False
+                self._take_newer(self._read_cache_file() or {})
                 self.cache["_schema_version"] = self.SCHEMA_VERSION
                 atomic_write_text(self.cache_file, json.dumps(self.cache), mode=0o600)
                 self._cache_stamp = self._file_stamp()
+                self._unsaved = False
+                return True
         except Exception as e:
             logger.error(f"Failed to save cache: {e}")
+            return False
 
-    def get_cached_vns(self) -> dict[str, dict]:
+    def get_cached_vns(self) -> dict[str, VNInfo]:
         """Returns all known visual novels currently in bundled database or cache without making network requests."""
-        cached_vns = {}
+        cached_vns: dict[str, VNInfo] = {}
         # 1. Baseline from bundled snapshot
         for aid_str, entry in self.bundled_db.items():
             if isinstance(entry, dict) and entry.get("is_vn"):
@@ -252,7 +338,15 @@ class VNDBScanner:
                 cached_vns[aid_str] = entry
         return cached_vns
 
-    def check_app_ids(self, app_ids: list[str], on_batch_complete=None) -> dict[str, dict]:
+    def outdated_ids(self, app_ids: Iterable[str]) -> list[str]:
+        """The apps VNPM does not know as visual novels, or knows from too long ago."""
+        known = self.get_cached_vns()
+        return [
+            aid for aid in map(str, app_ids)
+            if aid not in known or known[aid].get("is_vn") and self._entry_expired(known[aid])
+        ]
+
+    def check_app_ids(self, app_ids: list[str], on_batch_complete=None) -> dict[str, VNInfo]:
         """
         Takes a list of Steam AppIDs, resolves against bundled DB and local cache instantly (<0.01s).
         Returns a dict of {app_id: vn_info}.
@@ -260,40 +354,30 @@ class VNDBScanner:
         with self._updating():
             return self._check_app_ids(app_ids, on_batch_complete)
 
-    def _check_app_ids(self, app_ids: list[str], on_batch_complete) -> dict[str, dict]:
-        results = {}
+    def _check_app_ids(self, app_ids: list[str], on_batch_complete) -> dict[str, VNInfo]:
+        results: dict[str, VNInfo] = {}
         to_query = []
 
-        stale: dict[str, dict] = {}
-
-        for aid in app_ids:
-            aid_str = str(aid)
-            # Check user cache first. An expired entry is asked about again; a
-            # stale positive is kept as the answer if that query fails.
+        for aid_str in dict.fromkeys(map(str, app_ids)):
             cached_entry = self.cache.get(aid_str)
-            if cached_entry and isinstance(cached_entry, dict):
-                if not self._entry_expired(cached_entry):
-                    if cached_entry.get("is_vn"):
-                        results[aid_str] = cached_entry
-                    continue
+            if not isinstance(cached_entry, dict):
+                cached_entry = None
+            if cached_entry and not self._entry_expired(cached_entry):
                 if cached_entry.get("is_vn"):
-                    stale[aid_str] = cached_entry
-
-            # Check bundled database
-            bundled_entry = self.bundled_db.get(aid_str)
-            if bundled_entry and isinstance(bundled_entry, dict):
-                if bundled_entry.get("is_vn"):
-                    results[aid_str] = bundled_entry
-                    stale.pop(aid_str, None)
+                    results[aid_str] = cached_entry
+                continue
+            if cached_entry and cached_entry.get("is_vn"):
+                # The answer until there is a newer one. The bundled database is older.
+                results[aid_str] = cached_entry
+            else:
+                bundled_entry = self.bundled_db.get(aid_str)
+                if isinstance(bundled_entry, dict):
+                    if bundled_entry.get("is_vn"):
+                        results[aid_str] = bundled_entry
                     continue
-                if aid_str not in stale:
-                    continue
-
-            to_query.append(aid_str)
-
-        for aid_str, entry in stale.items():
-            if aid_str in to_query:
-                results[aid_str] = entry
+            # Shortcuts have larger numbers. VNDB knows Steam's own only.
+            if aid_str.isdecimal() and 0 < int(aid_str) < 2 ** 31:
+                to_query.append(aid_str)
 
         if on_batch_complete:
             on_batch_complete(results.copy(), len(app_ids) - len(to_query), len(app_ids))
@@ -303,96 +387,186 @@ class VNDBScanner:
 
         # For remaining truly uncached AppIDs, do a quick batch query if online (limited to max 15 to prevent 429)
         try:
-            batch = to_query[:15]
-            filters = ["or"] + [["extlink", "=", ["steam", int(a)]] for a in batch if a.isdigit()]
-            if len(filters) > 1:
-                payload = {
-                    "filters": filters,
-                    "fields": "id, title, extlinks.id, extlinks.name, vns.id, vns.title, vns.rating, vns.votecount",
-                    "results": 50
-                }
-                data = self._post_query_all(payload)
-                if data and "results" in data:
-                    releases_complete = data.get("complete", True)
-                    patches_complete = True
-                    found_app_to_vn = {}
-                    vn_ids_to_fetch = set()
-                    for release in data.get("results", []):
-                        steam_aid = None
-                        for ext in release.get("extlinks", []):
-                            if ext.get("name") == "steam" and ext.get("id"):
-                                steam_aid = str(ext["id"])
-                                break
-                        if not steam_aid:
-                            continue
-                        vns = release.get("vns", [])
-                        if vns:
-                            p_vn = vns[0]
-                            vn_id = p_vn.get("id")
-                            raw_rating = p_vn.get("rating")
-                            found_app_to_vn[steam_aid] = {
-                                "vn_id": vn_id,
-                                "vn_title": p_vn.get("title"),
-                                "vndb_url": f"https://vndb.org/{vn_id}",
-                                "rating": round(raw_rating / 10.0, 1) if raw_rating else None,
-                                "votecount": p_vn.get("votecount", 0),
-                                "is_vn": True,
-                                "has_18plus_en_patch": False,
-                                "patch_releases": [],
-                                "cached_at": time.time()
-                            }
-                            if vn_id:
-                                vn_ids_to_fetch.add(vn_id)
-
-                    if vn_ids_to_fetch:
-                        vn_filter_list = ["or"] + [["vn", "=", ["id", "=", vid]] for vid in vn_ids_to_fetch]
-                        patch_payload = {
-                            "filters": ["and", ["patch", "=", True], vn_filter_list],
-                            "fields": "id, title, minage, uncensored, languages.lang, vns.id, vns.title",
-                            "results": 50
-                        }
-                        patch_data = self._post_query_all(patch_payload)
-                        if not patch_data or "results" not in patch_data or not patch_data.get("complete", True):
-                            patches_complete = False
-                        if patch_data and "results" in patch_data:
-                            for p_rel in patch_data.get("results", []):
-                                p_vns = p_rel.get("vns", [])
-                                langs = [lang_item.get("lang") for lang_item in p_rel.get("languages", [])]
-                                is_en = "en" in langs
-                                is_18 = (p_rel.get("minage") == 18) or (p_rel.get("uncensored") is True)
-                                if is_en and is_18:
-                                    for p_vn in p_vns:
-                                        p_vn_id = p_vn.get("id")
-                                        if not p_vn_id:
-                                            continue
-                                        for aid_key, vn_entry in found_app_to_vn.items():
-                                            if vn_entry.get("vn_id") == p_vn_id:
-                                                vn_entry["has_18plus_en_patch"] = True
-                                                vn_entry["patch_releases"].append({
-                                                    "id": p_rel.get("id"),
-                                                    "title": p_rel.get("title"),
-                                                    "url": f"https://vndb.org/{p_rel.get('id')}",
-                                                    "minage": p_rel.get("minage")
-                                                })
-
-                    for aid_k in batch:
-                        if aid_k not in found_app_to_vn:
-                            # A missing id is only a negative when every page of
-                            # the answer was read.
-                            if releases_complete:
-                                results.pop(aid_k, None)
-                                self.cache[aid_k] = {"is_vn": False, "cached_at": time.time()}
-                        else:
-                            results[aid_k] = found_app_to_vn[aid_k]
-                            # Without the full patch list the entry would say
-                            # "no patch" for a week. Use it now, ask again later.
-                            if patches_complete:
-                                self.cache[aid_k] = found_app_to_vn[aid_k]
-                    self._save_cache()
+            # First what was not asked about since VNPM started, and of that what is not known at all.
+            batch = sorted(to_query, key=lambda aid: (
+                self._asked.get(aid, 0.0), self.cache.get(aid) is not None, self._stamp(self.cache.get(aid))
+            ))[:self.BATCH_SIZE]
+            self._asked.update(dict.fromkeys(batch, time.monotonic()))
+            data = self._post_query_all({
+                "filters": ["or"] + [["extlink", "=", ["steam", int(a)]] for a in batch],
+                "fields": "id, title, minage, uncensored, released, extlinks.id, extlinks.name, "
+                          "vns.id, vns.title, vns.rating, vns.votecount",
+                "results": 50
+            })
+            if data and "results" in data:
+                rows = self._release_rows(data["results"], set(batch))
+                patches_complete = self._add_patches(rows)
+                by_app, damaged = self._rows_by_app(rows)
+                now = time.time()
+                for aid_k in batch:
+                    if aid_k in damaged:
+                        continue
+                    if aid_k in by_app:
+                        results[aid_k] = record = self._record(aid_k, by_app[aid_k], now)
+                        # Without the full patch list the entry would say
+                        # "no patch" for a week. Use it now, ask again later.
+                        if patches_complete:
+                            self.cache[aid_k] = record
+                    elif data.get("complete", True):
+                        # A missing id is only a negative when every page of
+                        # the answer was read.
+                        self._not_listed(aid_k, results, now)
+                self._save_cache()
         except Exception as e:
             logger.warning(f"Batch query failed: {e}")
 
         return results
+
+    def _not_listed(self, app_id: str, results: dict[str, VNInfo], now: float) -> None:
+        """VNDB has no release for this app. A game it had before goes only when it is still missing the next time."""
+        known = self.cache.get(app_id)
+        if isinstance(known, dict) and known.get("is_vn") and "unlisted_at" not in known:
+            results[app_id] = self.cache[app_id] = {**known, "unlisted_at": now, "cached_at": now}
+            return
+        results.pop(app_id, None)
+        self.cache[app_id] = {"is_vn": False, "cached_at": now}
+
+    @staticmethod
+    def _release_rows(releases: list, app_ids: set[str]) -> list[dict]:
+        """The answer of the VNDB API as rows of the snapshot, still without patches."""
+        rows = []
+        for release in releases:
+            links = {str(link.get("id")) for link in release.get("extlinks") or [] if link.get("name") == "steam"}
+            for app_id in sorted(links & app_ids):
+                for novel in release.get("vns") or []:
+                    rating = novel.get("rating")
+                    rows.append({
+                        "steam_appid": app_id,
+                        "steam_rel_title": release.get("title"),
+                        "steam_minage": release.get("minage"),
+                        "steam_uncensored": release.get("uncensored"),
+                        "steam_released": _date_number(release.get("released")),
+                        "vn_id": novel.get("id"),
+                        "vn_title": novel.get("title"),
+                        "c_rating": rating * 10 if _is_number(rating) else rating,
+                        "c_votecount": novel.get("votecount"),
+                    })
+        return rows
+
+    def _add_patches(self, rows: list[dict]) -> bool:
+        """Add the English 18+ patches of the novels in ``rows``. False when not all of them are known."""
+        vn_ids = sorted({row["vn_id"] for row in rows if isinstance(row["vn_id"], str)})
+        if not vn_ids:
+            return True
+        data = self._post_query_all({
+            "filters": ["and", ["patch", "=", True], ["or"] + [["vn", "=", ["id", "=", vid]] for vid in vn_ids]],
+            "fields": "id, title, minage, uncensored, released, languages.lang, vns.id, vns.title",
+            "results": 50
+        })
+        if not data or "results" not in data:
+            return False
+        without = list(rows)
+        for patch in data["results"]:
+            adult = patch.get("minage") == 18 or patch.get("uncensored") is True
+            if not adult or "en" not in [language.get("lang") for language in patch.get("languages") or []]:
+                continue
+            novels = {novel.get("id") for novel in patch.get("vns") or []}
+            rows.extend(
+                {
+                    **row,
+                    "patch_release_id": patch.get("id"),
+                    "patch_title": patch.get("title"),
+                    "minage": patch.get("minage"),
+                    "patch_released": _date_number(patch.get("released")),
+                }
+                for row in without if row["vn_id"] in novels
+            )
+        return bool(data.get("complete", True))
+
+    @staticmethod
+    def _rows_by_app(rows: list) -> tuple[dict[str, list[dict]], set[str]]:
+        """The good rows of each Steam app, and the apps that have a row that cannot be used."""
+        by_app: dict[str, list[dict]] = {}
+        damaged: set[str] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            app_id = str(row.get("steam_appid") or "").strip()
+            if not app_id.isdecimal():
+                continue
+            good = all(
+                row.get(key) is None or isinstance(row[key], types) and (bool in types or not isinstance(row[key], bool))
+                for key, types in _ROW_TYPES.items()
+            )
+            if good and row.get("vn_id") and row.get("vn_title"):
+                by_app.setdefault(app_id, []).append(row)
+            else:
+                damaged.add(app_id)
+        return by_app, damaged
+
+    @staticmethod
+    def _steam_title(row: dict) -> str:
+        title = (row.get("steam_rel_title") or "").strip()
+        return _EDITION_OF_RELEASE.sub("", title).strip() or title
+
+    def _known_record(self, app_id: str) -> VNInfo:
+        """What VNPM knew about a visual novel before."""
+        for source in (self.cache, self.bundled_db):
+            entry = source.get(app_id)
+            if isinstance(entry, dict) and entry.get("is_vn"):
+                return entry
+        return {}
+
+    def _record(self, app_id: str, rows: list[dict], now: float) -> VNInfo:
+        """The record of one app, made of all its rows. Their order makes no difference."""
+        known = self._known_record(app_id)
+        rows = sorted(rows, key=lambda row: (row.get("steam_released") or 20100101, row.get("steam_rel_id") or ""))
+        # A bundle has several novels. Stay with the one that was shown before.
+        novel = min(rows, key=lambda row: (
+            row["vn_id"] != known.get("vn_id"), -(row.get("c_votecount") or 0), row["vn_id"]
+        ))
+        titles = [title for title in map(self._steam_title, rows) if title]
+        steam_title = known.get("steam_title")
+        if titles and steam_title not in titles:
+            steam_title = titles[0]
+        patches: dict[str, PatchRelease] = {}
+        for row in rows:
+            if row.get("patch_release_id") and not self._natively_18(row) and self._fits(row, steam_title):
+                patches[row["patch_release_id"]] = {
+                    "id": row["patch_release_id"],
+                    "title": row.get("patch_title") or "",
+                    "url": f"https://vndb.org/{row['patch_release_id']}",
+                    "minage": row.get("minage"),
+                }
+        rating = novel.get("c_rating")
+        return {
+            "vn_id": novel["vn_id"],
+            "vn_title": novel["vn_title"],
+            "steam_title": steam_title,
+            "vndb_url": f"https://vndb.org/{novel['vn_id']}",
+            "rating": round(rating / 100.0, 1) if rating else None,
+            "votecount": novel.get("c_votecount") or 0,
+            "is_vn": True,
+            "is_natively_18": any(map(self._natively_18, rows)),
+            "has_18plus_en_patch": bool(patches),
+            "patch_releases": list(patches.values()),
+            "cached_at": now,
+        }
+
+    @staticmethod
+    def _natively_18(row: dict) -> bool:
+        return row.get("steam_minage") == 18 or row.get("steam_uncensored") is True
+
+    def _fits(self, row: dict, steam_title: Optional[str]) -> bool:
+        """True when the patch of a row is one for its Steam release: not for another part, nor older than it."""
+        patch_title = row.get("patch_title") or ""
+        parts_app = extract_part_numbers(self._steam_title(row) or steam_title or "")
+        parts_patch = extract_part_numbers(patch_title)
+        if parts_app and parts_patch and not parts_app & parts_patch:
+            return False
+        if (row.get("patch_released") or 20300101) >= (row.get("steam_released") or 20100101):
+            return True
+        return any(word in patch_title.lower() for word in _STEAM_PATCH_WORDS)
 
     def sync_vndb_snapshot(self, timeout_sec=15, force=False) -> bool:
         """
@@ -404,9 +578,9 @@ class VNDBScanner:
             return self._sync_vndb_snapshot(timeout_sec, force)
 
     def _sync_vndb_snapshot(self, timeout_sec, force: bool) -> bool:
-        now = int(time.time())
-        last_sync = self.cache.get("_last_snapshot_sync", 0)
-        if not force and (now - last_sync < 86400):
+        now = time.time()
+        since_sync = self._age(self.cache.get("_last_snapshot_sync"))
+        if not force and since_sync is not None and since_sync < 86400:
             # Already synced within the last 24 hours; make 0 network requests
             return False
 
@@ -422,96 +596,19 @@ class VNDBScanner:
                 url, params=params, headers=headers, timeout=(min(self.CONNECT_TIMEOUT, timeout_sec), timeout_sec)
             )
             response.raise_for_status()
-            raw_data = response.json()
-
-            for row in raw_data:
-                aid = str(row.get("steam_appid", "")).strip()
-                if not aid or not aid.isdigit():
-                    continue
-
-                steam_minage = row.get("steam_minage")
-                steam_uncensored = row.get("steam_uncensored")
-                is_natively_18 = (steam_minage == 18) or (steam_uncensored is True)
-
-                vn_id = row.get("vn_id")
-                vn_title = row.get("vn_title")
-                raw_rating = row.get("c_rating")
-                rating_score = round(raw_rating / 100.0, 1) if raw_rating else None
-                votes = row.get("c_votecount") or 0
-                patch_id = row.get("patch_release_id")
-                patch_title = row.get("patch_title") or ""
-                minage = row.get("minage")
-                patch_released = row.get("patch_released") or 20300101
-                steam_released = row.get("steam_released") or 20100101
-
-                steam_rel_title = row.get("steam_rel_title") or ""
-                clean_steam_title = None
-                if steam_rel_title:
-                    clean_steam_title = re.sub(
-                        r"(?i)\s*[-~–—]\s*(?:censored|all-ages|steam|download|package|english)?\s*(?:edition|version|ver\.?|release)\b.*$",
-                        "",
-                        steam_rel_title,
-                    ).strip() or steam_rel_title.strip()
-
-                existing = self.cache.get(aid)
-                # A cached "not a VN" (or a damaged entry) must not hide what
-                # the snapshot knows, so the snapshot replaces it.
-                if not isinstance(existing, dict) or not existing.get("is_vn"):
-                    self.cache[aid] = {
-                        "vn_id": vn_id,
-                        "vn_title": vn_title,
-                        "steam_title": clean_steam_title or row.get("steam_title"),
-                        "vndb_url": f"https://vndb.org/{vn_id}",
-                        "rating": rating_score,
-                        "votecount": votes,
-                        "is_vn": True,
-                        "is_natively_18": is_natively_18,
-                        "has_18plus_en_patch": False,
-                        "patch_releases": [],
-                        "cached_at": now,
-                    }
-                elif clean_steam_title and not self.cache[aid].get("steam_title"):
-                    self.cache[aid]["steam_title"] = clean_steam_title
-
-                if patch_id and not is_natively_18:
-                    title_for_part_check = clean_steam_title or self.cache[aid].get("steam_title") or ""
-                    parts_app = extract_part_numbers(title_for_part_check)
-                    parts_patch = extract_part_numbers(patch_title)
-                    is_part_conflict = bool(parts_app and parts_patch and not (parts_app & parts_patch))
-
-                    is_relevant_patch = (
-                        not is_part_conflict
-                        and (
-                            (patch_released >= steam_released)
-                            or any(
-                                kw in patch_title.lower()
-                                for kw in [
-                                    "steam",
-                                    "uncensor",
-                                    "restoration",
-                                    "r-18",
-                                    "adult patch",
-                                    "18+ patch",
-                                    "18+ dlc",
-                                    "director",
-                                ]
-                            )
-                        )
-                    )
-                    if is_relevant_patch:
-                        entry = self.cache[aid]
-                        entry["has_18plus_en_patch"] = True
-                        if not any(p.get("id") == patch_id for p in entry.get("patch_releases", [])):
-                            entry.setdefault("patch_releases", []).append({
-                                "id": patch_id,
-                                "title": patch_title,
-                                "url": f"https://vndb.org/{patch_id}",
-                                "minage": minage,
-                            })
+            rows = response.json()
+            by_app, damaged = self._rows_by_app(rows if isinstance(rows, list) else [])
+            if not by_app:
+                raise ValueError("the answer holds no visual novels")
+            if damaged:
+                logger.warning("VNDB sent unusable entries for %d apps", len(damaged))
+            # Records of apps that are not in the answer stay as they are.
+            for aid, app_rows in by_app.items():
+                if aid not in damaged or not self._known_record(aid):
+                    self.cache[aid] = self._record(aid, app_rows, now)
 
             self.cache["_last_snapshot_sync"] = now
-            self._save_cache()
-            return True
+            return self._save_cache()
         except Exception as e:
             if isinstance(e, requests.exceptions.ConnectionError):
                 self._mark_offline()

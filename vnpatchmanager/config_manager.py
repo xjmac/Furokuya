@@ -1,7 +1,7 @@
 import copy
-import fcntl
 import json
 import os
+import stat
 import sys
 import logging
 import threading
@@ -9,8 +9,9 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, FrozenSet, Iterator, Optional, Set
 
+from .file_lock import file_lock
 from .safe_write import atomic_write_text, write_target
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,23 @@ PATCH_CHOICES_KEY = "patch_choices"
 
 # A save that races a writer on another thread is retried this many times.
 _SNAPSHOT_ATTEMPTS = 5
+
+# How long to wait for another VNPM process that saves settings or puts them back.
+_LOCK_SECONDS = 3.0
+
+_DEFAULTS: Dict[str, Any] = {
+    "mode": "local", # 'local' or 'smb'
+    "local_path": "",
+    "smb_server": "",
+    "smb_share": "",
+    "smb_path": "",
+    "smb_username": "",
+    "smb_password": "",
+    "smb_guest": False,  # log in to the share without an account
+    "steamgriddb_api_key": "",
+    "steamgriddb_nsfw": True,
+    "steamgriddb_animated": True
+}
 
 
 def _get_config_dir() -> Path:
@@ -61,6 +79,35 @@ def _atomic_write_text(path: Path, text: str) -> None:
     atomic_write_text(path, text, mode=0o600)
 
 
+def _keep_private(path: Path) -> None:
+    """Settings hold a password and a key. A file from elsewhere, or made by hand, may be readable for everyone."""
+    try:
+        if stat.S_IMODE(path.stat().st_mode) & 0o077:
+            os.chmod(path, 0o600)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        logger.warning("Could not make %s private: %s", path, exc)
+
+
+def _merge_changes(
+    theirs: Dict[str, Any], before: Dict[str, Any], mine: Dict[str, Any], chosen: FrozenSet[str] = frozenset()
+) -> Dict[str, Any]:
+    """``theirs`` with what changed from ``before`` to ``mine``, and with ``mine`` for every key in ``chosen``."""
+    merged = dict(theirs)
+    for key in {**before, **mine, **dict.fromkeys(chosen)}:
+        if key not in mine:
+            merged.pop(key, None)
+        elif key in before and before[key] == mine[key]:
+            if key in chosen:
+                merged[key] = mine[key]
+        elif all(isinstance(value, dict) for value in (theirs.get(key), before.get(key), mine[key])):
+            merged[key] = _merge_changes(theirs[key], before[key], mine[key])
+        else:
+            merged[key] = mine[key]
+    return merged
+
+
 class ConfigManager:
     """Handles saving and loading the user's settings, including NAS configurations.
 
@@ -76,6 +123,9 @@ class ConfigManager:
     and the daemon are different processes, so ``config.json.recovery`` tells the
     others: until settings are saved again when there were none to put back, and
     otherwise until the user dismissed the message somewhere.
+
+    They also save to the same file. A save reads it again and changes only
+    what this process changed since it last read or wrote it.
     """
 
     def __init__(self) -> None:
@@ -90,19 +140,12 @@ class ConfigManager:
         self._warning_later = ""
         self._unsaved_choices: Dict[str, Any] = {}
         self.load_warning: Optional[str] = None
-        self.config: Dict[str, Any] = {
-            "mode": "local", # 'local' or 'smb'
-            "local_path": "",
-            "smb_server": "",
-            "smb_share": "",
-            "smb_path": "",
-            "smb_username": "",
-            "smb_password": "",
-            "smb_guest": False,  # log in to the share without an account
-            "steamgriddb_api_key": "",
-            "steamgriddb_nsfw": True,
-            "steamgriddb_animated": True
-        }
+        self.config: Dict[str, Any] = copy.deepcopy(_DEFAULTS)
+        # The settings as this process last read or wrote them. What differs in ``config`` is a change of its own.
+        self._before: Dict[str, Any] = copy.deepcopy(_DEFAULTS)
+        # Keys given to ``update_and_save`` since then: they are saved also when they look unchanged from here.
+        self._chosen: Set[str] = set()
+        self._file_locked = False
         self.load_config()
 
     def dismiss_load_warning(self) -> bool:
@@ -120,6 +163,8 @@ class ConfigManager:
     def load_config(self) -> None:
         cfg_file = Path(_get_config_file())
         with self._lock:
+            for path in (cfg_file, _backup_path(cfg_file)):
+                _keep_private(path)
             try:
                 loaded_config = _read_config_object(cfg_file)
             except FileNotFoundError:
@@ -135,7 +180,7 @@ class ConfigManager:
 
     def _take(self, loaded_config: Dict[str, Any]) -> None:
         """Use settings that were read from the file."""
-        self.config.update(loaded_config)
+        self._use(loaded_config)
         self._settings_are_good()
         note = self._read_note()
         if note is None:
@@ -144,6 +189,18 @@ class ConfigManager:
             self._warn_of_damage(note, note["restored"])
         else:
             self._drop_note()  # somebody put a good file there
+
+    def _use(self, settings: Dict[str, Any]) -> None:
+        """Fill ``config`` with ``settings`` and the defaults for the rest. It stays the same dict: others hold it."""
+        self._before = copy.deepcopy({**_DEFAULTS, **settings})
+        self._chosen.clear()
+        new = copy.deepcopy(self._before)
+        if self._unsaved_choices:
+            choices = new.get(PATCH_CHOICES_KEY)
+            new[PATCH_CHOICES_KEY] = {**(choices if isinstance(choices, dict) else {}), **self._unsaved_choices}
+        self.config.update(new)
+        for key in [key for key in self.config if key not in new]:
+            self.config.pop(key, None)
 
     def _settings_are_good(self) -> None:
         """The file holds the user's settings (again), and so does ``config``."""
@@ -173,21 +230,22 @@ class ConfigManager:
 
     @contextmanager
     def _one_process_at_a_time(self, folder: Path) -> Iterator[None]:
-        """So a second process does not move the good file aside that the first just put back."""
-        try:
-            fd: Optional[int] = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-        except OSError:
-            fd = None
-        try:
-            if fd is not None:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX)
-                except OSError as exc:
-                    logger.debug("No file lock for %s: %s", folder, exc)
+        """So two processes do not undo each other's saves, or move a file aside that the other just put back.
+
+        Call it with ``_lock`` held. Putting settings back saves them, so it may be entered twice.
+        """
+        if self._file_locked:
             yield
-        finally:
-            if fd is not None:
-                os.close(fd)
+            return
+        with file_lock(folder, _LOCK_SECONDS) as locked:
+            if not locked:
+                # A process that hangs must not keep the user from saving.
+                logger.warning("Another VNPM process has kept the settings locked. Going on without the lock.")
+            self._file_locked = True
+            try:
+                yield
+            finally:
+                self._file_locked = False
 
     def _recover(self, cfg_file: Path) -> None:
         """Move a damaged ``config.json`` aside if nobody has yet, and put the best settings there is in its place."""
@@ -222,6 +280,7 @@ class ConfigManager:
         self._write_note(note)
         try:
             os.replace(damaged, quarantine)
+            _keep_private(quarantine)
             logger.warning("Moved the damaged config to %s", quarantine)
         except OSError as exc:
             logger.error("Could not move the damaged config aside: %s", exc)
@@ -246,6 +305,7 @@ class ConfigManager:
             k += 1
         try:
             os.replace(bak, bak_quarantine)
+            _keep_private(bak_quarantine)
             note["text"] += f" The backup was damaged too and was moved to {bak_quarantine.name}."
         except OSError as move_exc:
             logger.error("Could not move the damaged config backup aside: %s", move_exc)
@@ -254,7 +314,7 @@ class ConfigManager:
     def _put_settings_back(self, cfg_file: Path, note: Dict[str, str]) -> None:
         backup = self._good_backup(cfg_file, note)
         if backup is not None:
-            self.config.update(backup)
+            self._use(backup)
             restored = f"The last good settings were loaded from the backup {_backup_path(cfg_file).name}."
         elif self._has_settings:
             restored = "The settings VNPM had read before were saved again."
@@ -305,21 +365,46 @@ class ConfigManager:
         except OSError as exc:
             logger.warning("Could not delete the note about the damaged config: %s", exc)
 
-    def _snapshot_text(self) -> str:
-        """Serialise the config, retrying if another thread changes it meanwhile."""
+    def _settings_now(self) -> Dict[str, Any]:
+        """The config as it will be in the file, retrying if another thread changes it meanwhile."""
         last_error: Optional[Exception] = None
         for _ in range(_SNAPSHOT_ATTEMPTS):
             try:
                 # The compact one-shot dump runs in C without releasing the GIL,
                 # so it reads one consistent state of the dict.
-                snapshot = json.loads(json.dumps(self.config))
-                return json.dumps(snapshot, indent=4)
+                return json.loads(json.dumps(self.config))
             except RuntimeError as exc:
                 last_error = exc
         raise RuntimeError(f"config kept changing while it was saved: {last_error}")
 
+    def _settings_to_save(self, cfg_file: Path, mine: Dict[str, Any], user_confirmed: bool) -> Dict[str, Any]:
+        """The settings in the file with the changes made here, or all of ``mine`` when there are none to keep."""
+        try:
+            theirs = _read_config_object(cfg_file)
+        except (FileNotFoundError, ValueError):
+            return mine
+        except OSError as e:
+            if user_confirmed:
+                return mine
+            self._leave_unreadable(e)
+            raise
+        return _merge_changes({**_DEFAULTS, **theirs}, self._before, mine, frozenset(self._chosen))
+
+    def _saved(self, settings: Dict[str, Any], mine: Dict[str, Any]) -> None:
+        """Take over what others had changed in the file. What a thread changed here meanwhile is for the next save."""
+        self._before = settings
+        self._chosen.clear()
+        for key in {**mine, **settings}:
+            if settings.get(key) == mine.get(key) and (key in settings) == (key in mine):
+                continue
+            if self.config.get(key) == mine.get(key):
+                if key in settings:
+                    self.config[key] = copy.deepcopy(settings[key])
+                else:
+                    self.config.pop(key, None)
+
     def save_config(self, *, user_confirmed: bool = False) -> bool:
-        """Replace ``config.json`` via a unique same-directory temp file.
+        """Save the changes made here to ``config.json``, via a unique same-directory temp file.
 
         Returns True on success and False on failure (the reason is logged).
         A crash while the temp file is being written leaves the previous JSON.
@@ -336,24 +421,28 @@ class ConfigManager:
                 )
                 return False
             try:
-                choices = self.patch_choices()
-                if choices:
-                    self.config[PATCH_CHOICES_KEY] = choices
-                text = self._snapshot_text()
                 cfg_dir.mkdir(parents=True, exist_ok=True)
-                _atomic_write_text(cfg_file, text)
+                with self._one_process_at_a_time(cfg_file.parent):
+                    choices = self.patch_choices()
+                    if choices:
+                        self.config[PATCH_CHOICES_KEY] = choices
+                    mine = self._settings_now()
+                    settings = self._settings_to_save(cfg_file, mine, user_confirmed)
+                    text = json.dumps(settings, indent=4)
+                    _atomic_write_text(cfg_file, text)
+                    try:
+                        _atomic_write_text(_backup_path(cfg_file), text)
+                    except Exception as e:
+                        logger.warning(f"Saved config, but could not update its backup: {e}")
             except Exception as e:
                 logger.error(f"Failed to save config: {e}")
                 return False
+            self._saved(settings, mine)
             self._settings_are_good()
             self._unsaved_choices = {}
             note = self._read_note()
             if note is not None and not note["restored"]:
                 self._drop_note()
-            try:
-                _atomic_write_text(_backup_path(cfg_file), text)
-            except Exception as e:
-                logger.warning(f"Saved config, but could not update its backup: {e}")
             return True
 
     def snapshot(self) -> Dict[str, Any]:
@@ -387,8 +476,12 @@ class ConfigManager:
     def update_and_save(
         self, changes: Dict[str, Any], remove: tuple = (), *, user_confirmed: bool = False
     ) -> bool:
-        """Apply ``changes`` and drop ``remove`` keys under the save lock, then save."""
+        """Apply ``changes`` and drop ``remove`` keys under the save lock, then save.
+
+        They replace what is in the file even when they are nothing new here.
+        """
         with self._lock:
+            self._chosen.update(changes, remove)
             for key in remove:
                 self.config.pop(key, None)
             self.config.update(changes)

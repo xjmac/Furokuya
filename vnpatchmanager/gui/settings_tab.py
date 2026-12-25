@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 import customtkinter as ctk
 
+from ..steamgriddb_client import api_key_problem
 from ..utils import user_folder
 from ..version import APP_NAME, get_version
 from . import dialogs
@@ -669,12 +670,24 @@ class SettingsTabMixin(MixinHost):
         }
         for key, entry in self.smb_entries.items():
             changes[key] = entry.get()
-        self.steamgriddb_client.set_api_key(sgdb_key)
+        key_problem = api_key_problem(sgdb_key)
+        if key_problem:
+            del changes["steamgriddb_api_key"]  # the one that is stored stays
+        else:
+            self.steamgriddb_client.set_api_key(sgdb_key)
+        # Only what the user changed: another VNPM process may have saved the rest since.
+        stored = self.config_manager.config
+        changes = {key: value for key, value in changes.items() if key not in stored or stored[key] != value}
         # All keys change together under the config lock, so a scan on a worker
         # never sees half of them. An explicit Settings save may also replace a
         # settings file that failed to load.
         if self.config_manager.update_and_save(changes, user_confirmed=True):
             self._settings_save_error = None
+            if key_problem:
+                # Kept so the rescan below does not overwrite it.
+                self._settings_save_error = f"The API key was not saved. {key_problem}"
+                self.lbl_status.configure(text=self._settings_save_error, text_color=COLOR_STATUS_RED)
+                dialogs.notify(self, "Settings", self._settings_save_error, level="error")
         else:
             message = (
                 "Settings could not be saved. They are used until VNPM closes. "

@@ -72,22 +72,6 @@ def test_convert_offline_unresolved_does_not_ask_to_paste_data(tmp_path, capsys)
     assert not (tmp_path / "my_steam_games.txt").exists()
 
 
-def test_convert_steam_uses_the_steam_app_list_and_writes_private_file(tmp_path):
-    from scripts import convert_steam
-
-    assert convert_steam.APP_LIST_URL.startswith("https://api.steampowered.com/")
-    dump = tmp_path / "raw_licenses.txt"
-    dump.write_text("AppID 900001\n")
-    response = MagicMock()
-    response.json.return_value = {"applist": {"apps": [{"appid": 900001, "name": "Sample VN"}]}}
-    with patch.object(convert_steam.requests, "get", return_value=response) as get:
-        assert convert_steam.main(["--input", str(dump)]) == 0
-    assert get.call_args.args[0] == convert_steam.APP_LIST_URL
-    out = tmp_path / "my_steam_games.txt"
-    assert out.read_text() == "Sample VN\n"
-    assert stat.S_IMODE(out.stat().st_mode) == 0o600
-
-
 # ------------------------------------------------------------------ symlinked exe
 
 

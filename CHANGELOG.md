@@ -96,6 +96,7 @@
 - "Launch with LunaTranslator" waits up to 20 minutes for a game that starts late. When the game runs without LunaTranslator, the window says why.
 - LunaTranslator starts once when both the button and the Steam launch option ask for it, closes when the game is stopped from Steam, and the game's exit code reaches Steam.
 - An existing LunaTranslator wrapper is brought up to date when VNPM starts or is installed again.
+- The LunaTranslator wrapper stays until the game has ended, also when a second stop signal comes at the wrong moment. Rarely it used to end while the game was still saving.
 - The installer makes the new version complete beside the installed one and then swaps it in. A failed download, a full disk or an interruption leaves the old version, or is finished at the next start. It used to overwrite the files of the running version first.
 - The installer waits for an open VNPM window and stops the daemon after its running job, then starts it again. It does not download 7-Zip again when it is up to date, and lists what failed at the end with exit status 1.
 - `curl … | bash` always installs from GitHub. Started in a folder that held a `vnpatchmanager` folder, it installed that one. Install folders with spaces, `%`, `$` or quotes in their path work.
@@ -108,6 +109,19 @@
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own VNPM shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.
 - Steam grid art is replaced in place with no backup. A manual pick overwrites the grid file atomically (temporary file in the same folder, then rename). VNPM no longer creates `grid-backups`; folders left by earlier versions are not deleted.
+- Covers and heroes: a login page or another file that is no picture is no longer stored as one, and a damaged file in the cache is fetched again. Downloads have a size limit and a deadline, and a small file that would unpack to gigabytes is refused before it is opened.
+- A scan without a network no longer stops the search for heroes for a week, and no longer waits for each game.
+- A game with only a wide Steam picture gets the header instead of a tiny capsule, and is not searched again at every scan.
+- Art that is searched by name is that of the game. The first result used to be taken, also when it was a sequel or another game. Titles in other languages and names of editions are understood.
+- "Include adult artwork" and "Include animated artwork" now count for automatic downloads and for VNDB covers, too. A new shortcut gets art from SteamGridDB as well.
+- The artwork browser says when SteamGridDB refused the key, got too many requests, has a problem or could not be reached, and shows the Steam and VNDB pictures. It used to say "No artwork found".
+- A SteamGridDB key with a space or line break in it is refused in Settings, and the key no longer ends up in the log.
+- PNG and WebP pictures are no longer all called animated, and animated art has a card in the artwork browser.
+- VNDB data is renewed: ratings, titles and patches follow VNDB, withdrawn patches go, and old records are asked about again. An empty or damaged answer no longer blocks syncing for a day, and one bad entry no longer stops the rest.
+- A game that VNPM patched or backed up stays in the window and in `scan_games` when VNDB no longer lists its patch, so you can restore it.
+- With many unknown games, each scan asks about others instead of the same 15.
+- `scripts/convert_steam.py` is gone: Steam removed the list of apps it needs, so it always failed. Use `vnpm --export-licenses` or `scripts/convert_offline.py`.
+- Two windows, or the window and the daemon, no longer write their old settings or VNDB data over each other's changes. A settings file that others could read is made private.
 
 - `start.sh` installs the pinned `requirements-lock.txt` like the installed launcher. The Python runtime download is unpacked into a temporary folder and moved into place, so an interrupted unpack no longer leaves a broken runtime.
 - CI runs Ruff on `scripts/` too. The coverage floors for the Steam, config and Luna writers were raised to just under what the suite reaches (measured with pytest-cov in a local sandbox; CI may differ slightly).

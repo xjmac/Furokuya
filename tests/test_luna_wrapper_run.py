@@ -53,12 +53,14 @@ class Deck:
         self.events = tmp_path / "events"
         self.events.write_text("", encoding="utf-8")
         # LunaTranslator notes its pid and that it was closed. The wrapper ends its program
-        # first, so it can be over before it gets a signal itself.
+        # and sends it one or two signals, so none of them may end it before it wrote that.
         _script(self.bin / "protontricks-launch", f"""
-trap 'echo "closed luna" >> "{self.events}"' EXIT
-trap 'kill $!; exit 0' TERM
+trap 'stopped=1' TERM
 echo "luna $$ $*" >> "{self.events}"
-"{self.bin}/LunaTranslator.exe" 60 & wait
+"{self.bin}/LunaTranslator.exe" 60 &
+[[ -n "${{stopped:-}}" ]] || wait
+kill $! 2>/dev/null
+echo "closed luna" >> "{self.events}"
 """)
         self.steam()
         self.processes: list = []
@@ -183,6 +185,8 @@ def test_a_signal_reaches_the_game_and_luna_is_closed_after_it(deck, sent):
     process = deck.start(deck.game(SAVES_ON_TERM.format(events=deck.events)))
     deck.wait_for_line("ready")
     luna_pid = int(deck.wait_for_line("luna").split()[1])
+    # Until then bash runs small commands, and can miss a SIGINT that comes while it waits for one.
+    _wait_for(lambda: "scheduled" in deck.log(), "LunaTranslator was not scheduled")
     process.send_signal(sent)
     deck.wait_for_line("asked")
     process.send_signal(sent)  # asking twice does not end the wrapper before the game
@@ -190,6 +194,20 @@ def test_a_signal_reaches_the_game_and_luna_is_closed_after_it(deck, sent):
     _wait_for(lambda: not _alive(luna_pid), "LunaTranslator is still there")
     order = [line for line in deck.events.read_text(encoding="utf-8").splitlines() if line in ("game saved", "closed luna")]
     assert order == ["game saved", "closed luna"]
+
+
+def test_a_wait_that_ends_too_early_does_not_end_the_wrapper_before_the_game(deck, tmp_path):
+    # A second signal at the wrong moment makes bash's "wait" end once more, after its trap already ran.
+    early = tmp_path / "early-wait"
+    early.write_text(
+        'if [[ "$0" == */luna-launch ]]; then\n'
+        '    wait() { if [[ -z "${ended_early:-}" ]]; then ended_early=1; return 143; fi; builtin wait "$@"; }\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    game = deck.game(f"sleep 1\necho 'game saved' >> '{deck.events}'\nexit 5\n")
+    assert deck.start(game, BASH_ENV=str(early)).wait(20) == 5
+    assert "game saved" in deck.events.read_text(encoding="utf-8")
 
 
 def test_a_signal_before_luna_starts_also_stops_its_start(deck):

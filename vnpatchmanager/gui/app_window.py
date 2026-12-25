@@ -194,7 +194,7 @@ class VNPatchManagerApp(
         self._pending_success_message: Optional[Tuple[str, str]] = None
         self.steam_scanner = self.service.steam_scanner
         self.repo = self.service.repo
-        self.cover_manager = CoverArtManager()
+        self.cover_manager = CoverArtManager(art_settings=lambda: self.config_manager.config)
         self.vndb_scanner = self.service.vndb_scanner
         self.steamgriddb_client = SteamGridDBClient(
             api_key=self.config_manager.config.get("steamgriddb_api_key", "")
@@ -203,6 +203,7 @@ class VNPatchManagerApp(
         self.non_steam_manager = NonSteamManager(
             steam_root=self.steam_scanner.get_steam_root(),
             vndb_scanner=self.vndb_scanner,
+            cover_manager=self.cover_manager,
         )
 
         # UI State Variables
@@ -644,6 +645,8 @@ class VNPatchManagerApp(
         self._apply_focus_visuals()
 
     def _open_settings(self):
+        if not self._settings_open:
+            self._reset_settings_form()  # a save may have brought in what another VNPM process changed
         self._settings_open = True
         self._settings_index = 0
         self._focused_zone = "SETTINGS"
@@ -832,16 +835,13 @@ class VNPatchManagerApp(
 
                 # 3. Synchronize / Pre-cache VNDB Catalog Data
                 self.vndb_scanner.sync_vndb_snapshot(timeout_sec=8, force=False)
-                cached_vndb = self.vndb_scanner.get_cached_vns()
+                outdated = self.vndb_scanner.outdated_ids(
+                    [aid for aid, game in all_games.items() if not game.get("is_non_steam")]
+                )
+                if outdated:
+                    self.vndb_scanner.check_app_ids(outdated)
 
-                # Find un-cached AppIDs
-                uncached_ids = [
-                    aid for aid in all_games if aid not in cached_vndb and str(aid) not in cached_vndb
-                ]
-                if uncached_ids:
-                    self.vndb_scanner.check_app_ids(uncached_ids)
-
-                # 4. Same short list as VNPMService.scan_games.
+                # 4. The games to show.
                 supported = self._build_supported_games(all_games)
 
                 self.run_on_main_thread(lambda: self._show_scan_result(supported, generation))
@@ -869,6 +869,7 @@ class VNPatchManagerApp(
         """Main thread: fetch missing art in the background, without holding up scans or game actions."""
         self._stop_cover_prefetch()
         cancel = self._cover_cancel = threading.Event()
+        self.cover_manager.begin_scan()
         threading.Thread(target=lambda: self._prefetch_covers(supported, cancel), daemon=True).start()
 
     def _stop_cover_prefetch(self) -> None:
@@ -919,7 +920,7 @@ class VNPatchManagerApp(
             worker.join()
 
     def _build_supported_games(self, all_games: Dict[str, Any]) -> Dict[str, LibraryGame]:
-        """Same short list as VNPMService.scan_games, with status info computed."""
+        """The list of VNPMService.scan_games and every other game VNPM changed, with status info computed."""
         supported: Dict[str, LibraryGame] = {}
         for app_id, game_data in all_games.items():
             app_key = str(app_id)
@@ -935,7 +936,9 @@ class VNPatchManagerApp(
             vn_info = self.service._vn_info_for(app_key)
             patch_info = self.repo.available_patches.get(app_key)
             if not self.service._include_in_library(game_data, vn_info, patch_info):
-                continue
+                # VNDB may withdraw a patch. A game that has it must still be here to be restored.
+                if not self.service.changed_by_vnpm(game_path):
+                    continue
 
             display_vn = cast(VNInfo, vn_info)
             if is_non_steam and game_data.get("name"):

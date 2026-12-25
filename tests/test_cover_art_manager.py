@@ -1,7 +1,16 @@
+import io
+import zlib
 from unittest.mock import patch, MagicMock
 from PIL import Image
 import customtkinter as ctk
 from vnpatchmanager import CoverArtManager
+
+
+def _picture(label: str) -> bytes:
+    """A real picture that differs for each label."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (60, 60), color="#%06x" % (zlib.crc32(label.encode()) & 0xFFFFFF)).save(buffer, format="JPEG")
+    return buffer.getvalue()
 
 
 def test_cover_art_manager_init(tmp_path):
@@ -46,7 +55,7 @@ def test_download_cover_already_cached(tmp_path):
     session = MagicMock()
     mgr = CoverArtManager(cache_dir=tmp_path, session=session)
     cache_file = tmp_path / "900001.jpg"
-    cache_file.write_bytes(b"dummy image data")
+    cache_file.write_bytes(_picture("dummy image data"))
 
     result = mgr.download_cover("900001")
     assert result is True
@@ -58,12 +67,12 @@ def test_download_cover_success_remote(tmp_path):
     mgr = CoverArtManager(cache_dir=tmp_path, session=session)
     mock_resp = MagicMock()
     mock_resp.status_code = 200
-    mock_resp.content = b"fake jpeg bytes from steam"
+    mock_resp.content = _picture("fake jpeg bytes from steam")
     session.get.return_value = mock_resp
 
     result = mgr.download_cover("900002")
     assert result is True
-    assert (tmp_path / "900002.jpg").read_bytes() == b"fake jpeg bytes from steam"
+    assert (tmp_path / "900002.jpg").read_bytes() == _picture("fake jpeg bytes from steam")
 
 
 def test_download_cover_http_error_graceful(tmp_path):
@@ -146,7 +155,7 @@ def test_download_cover_store_item_assets_fallback(tmp_path):
 
     mock_img_resp = MagicMock()
     mock_img_resp.status_code = 200
-    mock_img_resp.content = b"modern header bytes"
+    mock_img_resp.content = _picture("modern header bytes")
 
     mock_404 = MagicMock()
     mock_404.status_code = 404
@@ -163,7 +172,7 @@ def test_download_cover_store_item_assets_fallback(tmp_path):
     session.get.side_effect = mock_requests_get
     result = mgr.download_cover("900099")
     assert result is True
-    assert (tmp_path / "900099.jpg").read_bytes() == b"modern header bytes"
+    assert (tmp_path / "900099.jpg").read_bytes() == _picture("modern header bytes")
 
 
 def test_invalidate_memory_cache_and_corrupt_disk_image(tmp_path):
@@ -207,12 +216,12 @@ def test_cover_art_check_steam_grid(tmp_path):
     grid_dir = steam_root / "userdata" / "12345" / "config" / "grid"
     grid_dir.mkdir(parents=True, exist_ok=True)
     grid_img = grid_dir / "2348572834.jpg"
-    grid_img.write_bytes(b"steam grid artwork bytes")
+    grid_img.write_bytes(_picture("steam grid artwork bytes"))
 
     mgr = CoverArtManager(cache_dir=cache_dir)
     assert mgr.check_steam_grid("2348572834", steam_root=steam_root) is True
     assert (cache_dir / "2348572834.jpg").exists()
-    assert (cache_dir / "2348572834.jpg").read_bytes() == b"steam grid artwork bytes"
+    assert (cache_dir / "2348572834.jpg").read_bytes() == _picture("steam grid artwork bytes")
 
 
 def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch):
@@ -245,7 +254,7 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch)
     # 2. Test download_cover with game_data fallback
     mock_get_img_resp = MagicMock()
     mock_get_img_resp.status_code = 200
-    mock_get_img_resp.content = b"vndb cover image bytes"
+    mock_get_img_resp.content = _picture("vndb cover image bytes")
 
     def mock_get(url, *args, **kwargs):
         if "vndb.org" in url:
@@ -263,10 +272,12 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch)
     success = mgr.download_cover("2348572834", game_data=game_data)
     assert success is True
     assert (cache_dir / "2348572834.jpg").exists()
-    assert (cache_dir / "2348572834.jpg").read_bytes() == b"vndb cover image bytes"
-    # The fake bytes do not decode as an image, so no grid art is written;
-    # either way nothing may land outside the fake Steam root.
-    assert list(grid.iterdir()) == []
+    with Image.open(cache_dir / "2348572834.jpg") as cover:
+        assert cover.size == (60, 60)
+    # Steam has no art of its own for a shortcut, so its empty slots are filled.
+    assert sorted(path.name for path in grid.iterdir()) == [
+        "2348572834.jpg", "2348572834_hero.jpg", "2348572834_icon.jpg", "2348572834p.jpg"
+    ]
 
 
 def test_set_specific_grid_asset(tmp_path):
@@ -355,12 +366,12 @@ def test_check_steam_grid_portrait_precedence(tmp_path):
     grid_dir.mkdir(parents=True, exist_ok=True)
 
     # Create both wide and portrait
-    (grid_dir / "9999.jpg").write_bytes(b"wide image bytes")
-    (grid_dir / "9999p.jpg").write_bytes(b"portrait capsule bytes")
+    (grid_dir / "9999.jpg").write_bytes(_picture("wide image bytes"))
+    (grid_dir / "9999p.jpg").write_bytes(_picture("portrait capsule bytes"))
 
     mgr = CoverArtManager(cache_dir=cache_dir)
     assert mgr.check_steam_grid("9999", steam_root=steam_root) is True
-    assert (cache_dir / "9999.jpg").read_bytes() == b"portrait capsule bytes"
+    assert (cache_dir / "9999.jpg").read_bytes() == _picture("portrait capsule bytes")
 
 
 def test_download_cover_legacy_wide_upgrade(tmp_path):
@@ -375,14 +386,14 @@ def test_download_cover_legacy_wide_upgrade(tmp_path):
 
     mock_resp = MagicMock()
     mock_resp.status_code = 200
-    mock_resp.content = b"new portrait capsule bytes"
+    mock_resp.content = _picture("new portrait capsule bytes")
 
     with patch.object(mgr, "_get", return_value=mock_resp) as mock_get:
         res = mgr.download_cover("8888")
         assert res is True
         mock_get.assert_called()
         assert "library_600x900_2x.jpg" in mock_get.call_args_list[0][0][0]
-        assert (cache_dir / "8888.jpg").read_bytes() == b"new portrait capsule bytes"
+        assert (cache_dir / "8888.jpg").read_bytes() == _picture("new portrait capsule bytes")
 
 
 def test_download_cover_capsule_priority_and_vndb_fallback(tmp_path):
@@ -397,7 +408,7 @@ def test_download_cover_capsule_priority_and_vndb_fallback(tmp_path):
         resp = MagicMock()
         if "vndb.org" in url:
             resp.status_code = 200
-            resp.content = b"vndb capsule bytes"
+            resp.content = _picture("vndb capsule bytes")
             return resp
         resp.status_code = 404
         resp.content = b""
@@ -417,7 +428,7 @@ def test_download_cover_capsule_priority_and_vndb_fallback(tmp_path):
         }
         res = mgr.download_cover("3830560", game_data=game_data)
         assert res is True
-        assert (cache_dir / "3830560.jpg").read_bytes() == b"vndb capsule bytes"
+        assert (cache_dir / "3830560.jpg").read_bytes() == _picture("vndb capsule bytes")
         # First attempt should have been Steam capsule
         assert "library_600x900_2x.jpg" in called_urls[0]
         # Then VNDB cover was fetched
@@ -437,18 +448,18 @@ def test_check_steam_library_hero_folder_and_flat(tmp_path):
     app_dir.mkdir(parents=True, exist_ok=True)
 
     hero_file = app_dir / "library_hero.jpg"
-    hero_file.write_bytes(b"steam hero banner bytes")
+    hero_file.write_bytes(_picture("steam hero banner bytes"))
 
     cache_dir = tmp_path / "cache"
     mgr = CoverArtManager(cache_dir=cache_dir)
 
     assert mgr.check_steam_library_hero("889700", steam_root=steam_root) is True
-    assert (cache_dir / "889700_hero.jpg").read_bytes() == b"steam hero banner bytes"
+    assert (cache_dir / "889700_hero.jpg").read_bytes() == _picture("steam hero banner bytes")
 
     # Flat file test
-    (lib_dir / "777777_header.jpg").write_bytes(b"flat header bytes")
+    (lib_dir / "777777_header.jpg").write_bytes(_picture("flat header bytes"))
     assert mgr.check_steam_library_hero("777777", steam_root=steam_root) is True
-    assert (cache_dir / "777777_hero.jpg").read_bytes() == b"flat header bytes"
+    assert (cache_dir / "777777_hero.jpg").read_bytes() == _picture("flat header bytes")
 
 
 def test_check_steam_library_hero_userdata_grid(tmp_path):
@@ -484,11 +495,11 @@ def test_download_hero_cached_and_cdn(tmp_path):
 
     mock_resp = MagicMock()
     mock_resp.status_code = 200
-    mock_resp.content = b"cdn hero bytes"
+    mock_resp.content = _picture("cdn hero bytes")
 
     with patch.object(mgr, "_get", return_value=mock_resp):
         assert mgr.download_hero("5678") is True
-        assert (cache_dir / "5678_hero.jpg").read_bytes() == b"cdn hero bytes"
+        assert (cache_dir / "5678_hero.jpg").read_bytes() == _picture("cdn hero bytes")
 
 
 def test_download_hero_steamgriddb(tmp_path):
@@ -502,9 +513,9 @@ def test_download_hero_steamgriddb(tmp_path):
 
     with patch.object(mgr, "check_steam_library_hero", return_value=False), \
          patch.object(mgr, "_get", side_effect=Exception("CDN offline")), \
-         patch.object(mgr, "download_image_bytes", return_value=b"sgdb hero bytes"):
+         patch.object(mgr, "download_image_bytes", return_value=_picture("sgdb hero bytes")):
         assert mgr.download_hero("999", steamgriddb_client=mock_sgdb) is True
-        assert (cache_dir / "999_hero.jpg").read_bytes() == b"sgdb hero bytes"
+        assert (cache_dir / "999_hero.jpg").read_bytes() == _picture("sgdb hero bytes")
 
 
 def test_get_hero_image_cached_and_fallback(tmp_path):
@@ -579,7 +590,7 @@ def test_download_hero_non_steam_matched_app_id(tmp_path):
         resp = MagicMock()
         if "888111" in url:
             resp.status_code = 200
-            resp.content = b"matched hero bytes"
+            resp.content = _picture("matched hero bytes")
         else:
             resp.status_code = 404
             resp.content = b""
@@ -594,7 +605,7 @@ def test_download_hero_non_steam_matched_app_id(tmp_path):
          patch.object(mgr, "_get", side_effect=mock_get):
         res = mgr.download_hero("non_steam_1", game_data=game_data)
         assert res is True
-        assert (cache_dir / "non_steam_1_hero.jpg").read_bytes() == b"matched hero bytes"
+        assert (cache_dir / "non_steam_1_hero.jpg").read_bytes() == _picture("matched hero bytes")
 
 
 def test_download_image_bytes_and_set_specific_asset(tmp_path):

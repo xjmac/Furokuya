@@ -415,8 +415,17 @@ class VNPMService:
             return False
         return bool(vn_info.get("is_vn") and vn_info.get("has_18plus_en_patch"))
 
+    @staticmethod
+    def changed_by_vnpm(install_path: Any) -> bool:
+        """True when the game folder holds a patch VNPM applied, or a backup of VNPM."""
+        if not install_path or not os.path.isdir(install_path):
+            return False
+        return os.path.exists(os.path.join(install_path, ".patch_applied.json")) or (
+            BackupManager.backup_status(install_path).exists
+        )
+
     def scan_games(self) -> Dict[str, ScanGameSummary]:
-        """Return visual novels that have an English 18+ patch.
+        """Return visual novels that have an English 18+ patch, and installed games VNPM changed.
 
         Steam's artwork cache lists every app the client has seen, often as
         ``Steam App #``. Those records are not the library.
@@ -454,7 +463,9 @@ class VNPMService:
         patch_data = self.repo.available_patches.get(app_id)
         vn_info = self._vn_info_for(app_id)
         if listed_only and not self._include_in_library(gdata, vn_info, patch_data):
-            return None
+            # VNDB may withdraw a patch. A game that has it must still be here to be restored.
+            if not self.changed_by_vnpm(install_path):
+                return None
         is_patched = bool(install_path and PatchExecutionEngine.get_patch_status(install_path, patch_data, vn_info))
         backup = BackupManager.backup_status(install_path) if install_path else BackupStatus(False, False, False)
 
@@ -523,8 +534,8 @@ class VNPMService:
         Looks at the installed games only and builds the entry of this one
         game, not the status of every game in the library. ``refresh_patches``
         reads the patch folder first, for callers that need the patch.
-        ``listed_only`` False also finds a game the library leaves out: what was
-        patched must stay restorable when VNDB no longer lists the game.
+        ``listed_only`` False also finds a game the library leaves out, for
+        example one whose backup cannot be read right now.
         """
         if refresh_patches:
             self._reload_config()
@@ -972,9 +983,14 @@ class VNPMService:
         steam_root = self._steam_root_path()
 
         def _manager() -> Any:
+            from .cover_art_manager import CoverArtManager
             from .non_steam_manager import NonSteamManager
 
-            return NonSteamManager(steam_root=steam_root, vndb_scanner=self.vndb_scanner)
+            return NonSteamManager(
+                steam_root=steam_root,
+                vndb_scanner=self.vndb_scanner,
+                cover_manager=CoverArtManager(art_settings=lambda: self.config_manager.config),
+            )
 
         summary = steam_guard.apply_pending_changes(
             steam_root=steam_root,

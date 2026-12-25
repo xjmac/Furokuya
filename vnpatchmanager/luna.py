@@ -393,8 +393,9 @@ while :; do
     stopped=""
     wait "$game_pid"
     status=$?
-    [[ -n "$stopped" ]] || break
-    log "asked the game to stop"
+    # "wait" can also end for a signal whose trap ran just before "stopped" was cleared.
+    [[ -n "$stopped" ]] || { ((status > 128)) && kill -0 "$game_pid" 2>/dev/null; } || break
+    [[ -z "$stopped" ]] || log "asked the game to stop"
 done
 log "game exited ($status)"
 close_luna "$luna_pid" "${STEAM_COMPAT_DATA_PATH:-}"

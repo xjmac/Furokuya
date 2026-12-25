@@ -7,6 +7,7 @@ import pytest
 
 from tests._games import APP_ID, make_patch, make_steam_game
 from vnpatchmanager import ipc_service
+from vnpatchmanager.backup_manager import BackupManager
 from vnpatchmanager.config_manager import ConfigManager
 from vnpatchmanager.install_lock import install_lock
 from vnpatchmanager.ipc_service import GAME_NOT_INSTALLED_ERROR_CODE, GAME_NOT_LISTED_ERROR_CODE, VNPMService
@@ -70,11 +71,32 @@ def test_a_patched_game_that_vndb_no_longer_lists_can_be_restored(service, game,
     assert service.apply_patch(APP_ID)["success"] is True
     assert (game / "game.exe").read_bytes() == b"PATCHED"
     service.vndb_scanner.bundled_db = {}
-    assert service.scan_games() == {}
+    entry = service.scan_games()[APP_ID]
+    assert (entry["is_patched"], entry["has_backup"], entry["has_vndb_18_patch"]) == (True, True, False)
     result = getattr(service, job)(APP_ID)
     assert result["success"] is True, result
     if job == "restore_backup":  # the other one leaves the replaced file to Steam
         assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"
+
+
+def test_a_withdrawn_game_is_listed_by_its_marker_or_its_backup(service, game):
+    service.vndb_scanner.bundled_db = {}
+    assert service.scan_games() == {}
+    marker = game / ".patch_applied.json"
+    marker.write_text("{}")
+    assert list(service.scan_games()) == [APP_ID]
+    marker.unlink()
+    BackupManager.create_backup(game, APP_ID, "Sample VN")
+    entry = service.scan_games()[APP_ID]
+    assert (entry["is_patched"], entry["has_backup"]) == (False, True)
+
+
+def test_a_listed_game_is_never_called_not_listed(service, game):
+    """The jobs take every game the list shows."""
+    assert service.apply_patch(APP_ID)["success"] is True
+    service.vndb_scanner.bundled_db = {}
+    for job in JOBS:
+        assert getattr(service, job)(APP_ID).get("error_code") != GAME_NOT_LISTED_ERROR_CODE, job
 
 
 # ------------------------------------------------------------ one set of settings per job

@@ -322,7 +322,10 @@ The result of `scan_games` is a map from `app_id` to the game:
 }
 ```
 
-It holds the visual novels that have an English 18+ patch on VNDB, installed or not.
+It holds the visual novels that have an English 18+ patch on VNDB, installed or not,
+and every installed game that VNPM patched or has a backup of. Such a game stays in
+the list when VNDB no longer has its patch, so that it can be restored;
+`has_vndb_18_patch` is then `false`.
 `has_local_patch` says that the patch folder has a patch for the game. `path` and
 `library_path` can be `""` for a game that is not installed. `vndb_rating` (0 to 10),
 `developer` and `released` can be `null`. `has_clean_backup` is a backup of the
@@ -373,9 +376,8 @@ it back and the game counts as installed. A scan never waits for another action.
 A job for a game that Steam does not have installed answers `"error_code":
 "game_not_installed"`. `apply_patch` and `fix_codecs` answer `"game_not_listed"` when
 the game is installed but `scan_games` leaves it out, because VNDB does not know it
-as a visual novel with an English 18+ patch. `restore_backup` and
-`restore_via_steam` work for such a game, too: a game that was patched can drop out
-of the VNDB data. It is then missing in `scan_games`, so keep the `app_id`.
+as a visual novel with an English 18+ patch and VNPM has not changed it.
+`restore_backup` and `restore_via_steam` do not look at the list.
 
 `backup_unreadable: true` is added to the entry of a game whose backup cannot be
 read right now. `has_backup` and `has_clean_backup` are then false, but that does

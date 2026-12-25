@@ -131,6 +131,18 @@ def test_hero_with_no_art_anywhere_is_not_searched_again(tmp_path):
 # ------------------------------------------------------------ atomic cache writes
 
 
+@pytest.mark.parametrize("status", [403, 500, 503])
+def test_a_server_that_refuses_or_fails_leaves_no_marker(tmp_path, status):
+    session = FakeSession()
+    session.get = lambda url, headers=None, timeout=None: FakeResponse(status)
+    mgr = _manager(tmp_path, session)
+    with patch.object(CoverArtManager, "check_steam_library_hero", return_value=False):
+        assert mgr.download_hero(APP_ID) is False
+        assert not (mgr.cache_dir / f"{APP_ID}.hero-miss").exists()
+        session.get = lambda url, headers=None, timeout=None: FakeResponse(200, _image((1920, 620)))
+        assert mgr.download_hero(APP_ID) is True
+
+
 def test_cover_and_hero_cache_files_are_written_atomically(tmp_path, monkeypatch):
     written = []
     real = cover_art_manager.atomic_write_bytes

@@ -15,12 +15,15 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - Full support for both native Linux Steam and Flatpak Steam installations. One library that is damaged or not mounted does not hide the others.
   - A game whose manifest is still there but whose folder is gone is shown as not installed.
   - Automatically identifies installed Visual Novels using `appmanifest` files and internal database matching.
-  - The desktop window and Quick Access use one list. A Steam app appears when its VNDB record has `is_vn` and `has_18plus_en_patch`. A non-Steam shortcut of the Steam account in use appears when its normalized name is one of those titles. A patch file alone does not add a Steam game.
+  - The desktop window and Quick Access use one list. It also has every installed game VNPM patched or backed up, so that it can be restored when VNDB no longer lists its patch. A Steam app appears when its VNDB record has `is_vn` and `has_18plus_en_patch`. A non-Steam shortcut of the Steam account in use appears when its normalized name is one of those titles. A patch file alone does not add a Steam game.
 
 - **📖 VNDB Integration & Cover Art**
   - Matches Steam App IDs against VNDB (Visual Novel Database) metadata.
   - Automatically downloads and caches high-quality cover art and game information locally.
   - Steam grid art is written only to the active Steam account (the most recently logged-in one). When Steam does not say which one that is, nothing is written and the artwork browser says so. Automatic art fills empty slots only. Art you pick yourself replaces the existing grid file in place, with no backup: the new file is written to a temporary file in the same folder and renamed over the old one. Old `grid-backups` folders from earlier versions are left on disk for you to delete.
+
+  - The settings "Include adult artwork" and "Include animated artwork" count for automatic downloads as well, from the moment they are saved. With adult art off, SteamGridDB is asked for safe pictures only, and VNDB covers rated above 1.3 of 2 for sexual content are left out; a cover without a rating is shown. Pictures VNPM already has stay.
+  - Art that is found by name belongs to a game of exactly that title. Capitals, punctuation, full-width letters and the name of an edition do not matter. Without such a title there is no automatic picture.
 
 - **📁 Flexible Patch Sources (Local & SMB / Network Shares)**
   - Scan local directories or SMB network storage for patches.
@@ -224,7 +227,8 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - A patch or a step that brings no files is an error, and the game is not marked as patched.
 - When an SMB share sends nothing for 60 seconds while a patch is copied, the job fails and the game is left untouched. Wake the NAS and try again.
 - The bundled `innoextract` reads installers made with Inno Setup up to 6.0.5.
-- After a VNDB bulk snapshot merge, positive hits are stamped with `cached_at=now` and re-queried after the 7-day TTL. If VNDB is unreachable, the stale cached value is kept. Queries are batched 15 ids per call.
+- VNPM reads VNDB's whole list of Steam releases at most once a day (`--sync-vndb` does it at once). It makes the record of every game in it anew, so a patch that VNDB withdrew goes. Games that are not in the list keep their record. After 7 days without a new one a game is asked about by itself, 15 games per scan: unknown ones first, then the oldest. It is dropped only when VNDB does not know it two times in a row. While VNDB cannot be reached, the old record stays in use.
+- An empty or damaged answer of VNDB does not count as a sync; the next scan tries again.
 - A failed partial SMB copy relies on the temp-folder cleanup; the game is left untouched.
 - "Keep the password out of logs" covers VNPM's own messages only. `smbprotocol` debug logging is not scrubbed.
 - UNC sources in status rely on `.patch_applied.json` and signature files only.
@@ -241,13 +245,16 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - The folder picker shows at most 400 entries, has no type-to-filter and offers no other mounts such as `/mnt` as roots (see Roadmap below).
 - The Luna launch is blocked while VNPM waits for Steam. With a link overlay open, the Luna project link and Get key are not reachable from the pad; B or A closes the overlay first.
 - The Game Mode link QR uses a fixed mask (valid, no penalty scoring) and holds links up to about 270 bytes. The overlay still shows the address if a link is too long.
+- A picture may have up to 50 million pixels, and a download 25 MiB and one minute. Larger ones are refused.
+- Animated SteamGridDB art has a video as its preview, which VNPM cannot show. Its card has a placeholder until it has the focus.
+- Two windows, or a window and the daemon, can save settings side by side: each save changes only what was changed in that process. When both change the same setting, the last one counts. A process that hangs with the settings locked is waited for three seconds.
 - The artwork browser starts its fetch from the tab or toggle, not on open.
 - With the game page open beside the library, Right at the end of a row or B moves the pad back to the page. Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
 - The button hints show in Game Mode, and otherwise while a pad is connected.
 - The meaning of a pad's buttons is read from the kernel. X and Y go by the letter on the pad, but by the place of the button on Sony and Nintendo pads: the left one is X. A pad that the kernel does not describe as a gamepad gets the numbers of an Xbox pad.
 - Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists only, and the icon grid stays at 4 columns at any width.
 - Still on the Tk thread: image decode and resize, `get_steam_root` and `is_steam_running` in the Luna switch and the Steam-write gate, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
-- A hero/header marker means a new SteamGridDB key or new Steam art is picked up only after 7 days, or when the marker is deleted. The game page's own Steam hero search still runs.
+- When every source says that it has no hero or no portrait cover for a game, VNPM does not look again for 7 days. A new SteamGridDB key, a changed art setting or new Steam art is picked up only then, or when the marker (`*.hero-miss`, `*.header-only` in `~/.cache/vnpatchmanager/covers`) is deleted. A source that could not be reached or refused the key leaves no marker. A server that fails twice in a row is left alone for two minutes or until the next scan. The game page's own Steam hero search still runs.
 - The Luna result file is plain on disk by design, readable only by its owner.
 
 ### Checks on a real Deck (after a run)
@@ -324,6 +331,9 @@ Visual-Novel-Patch-Manager/
 │   ├── patch_manifest.py     # Reads and checks patch.json
 │   ├── scan_status.py        # How a scan ended, in words for the user
 │   ├── grid_art.py           # The files of one app in Steam's grid folder
+│   ├── file_lock.py          # One VNPM process at a time, with a time limit
+│   ├── pictures.py           # Limits and checks for every downloaded or opened picture
+│   ├── steamgriddb_client.py # SteamGridDB, and why it did not answer
 │   └── cover_art_manager.py  # Local caching and fetching of game cover art
 ├── scripts/                  # add_to_steam.py and VNDB/license helpers
 ├── tests/                    # Automated unit and integration tests

@@ -1,8 +1,10 @@
 """The daemon sees what the window learned from VNDB, without a restart and without the network."""
 
+import fcntl
 import json
 import os
 import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -107,3 +109,64 @@ def test_nothing_is_replaced_under_a_sync(service, window):
     thread.join(5)
     assert synced == [True]
     assert {"900001", "900002"} <= set(scanner.cache)  # the save took over what the window had written
+
+
+# ------------------------------------------------------------ two processes that save
+
+
+def _dated(age, title):
+    return {"is_vn": True, "vn_title": title, "patch_releases": [], "cached_at": time.time() - age}
+
+
+@pytest.mark.parametrize("mine, theirs, kept", [(100, 10, "theirs"), (10, 100, "mine"), (100, -90000, "mine"), (100, None, "mine")])
+def test_the_newer_record_is_kept(window, mine, theirs, kept):
+    """A process wrote its own old copy over what the other one had just learned."""
+    other = VNDBScanner()
+    window.cache["900001"] = _dated(theirs or 0, "theirs")
+    if theirs is None:
+        del window.cache["900001"]["cached_at"]
+    assert window._save_cache() is True
+    other.cache["900001"] = _dated(mine, "mine")
+    assert other._save_cache() is True
+    assert json.loads(window.cache_file.read_text())["900001"]["vn_title"] == kept
+    assert other.cache["900001"]["vn_title"] == kept
+
+
+@pytest.mark.parametrize("mine, theirs, kept", [(100, 10, 10), (10, 100, 10), (None, 100, 100), (100, -90000, 100), (100, "x", 100)])
+def test_the_newer_time_of_the_last_sync_is_kept(window, mine, theirs, kept):
+    now = time.time()
+    other = VNDBScanner()
+    window.cache["_last_snapshot_sync"] = theirs if isinstance(theirs, str) else now - theirs
+    window._save_cache()
+    if mine is not None:
+        other.cache["_last_snapshot_sync"] = now - mine
+    other._save_cache()
+    assert json.loads(window.cache_file.read_text())["_last_snapshot_sync"] == now - kept
+
+
+def test_a_save_does_not_wait_for_ever_and_loses_nothing(window, monkeypatch):
+    monkeypatch.setattr(VNDBScanner, "LOCK_SECONDS", 0.1)
+    other = VNDBScanner()
+    lock = window.cache_file.with_name(window.cache_file.name + ".lock")
+    before = window.cache_file.read_bytes()
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        window.cache["900001"] = _dated(10, "not saved yet")
+        assert window._save_cache() is False
+    assert window.cache_file.read_bytes() == before
+
+    other.cache["900002"] = _dated(10, "from the other process")
+    assert other._save_cache() is True
+    assert window.reload_if_changed() is True  # takes the new file, and keeps what is not in it
+    assert {"900001", "900002"} <= set(window.cache)
+    assert window._save_cache() is True
+    assert {"900001", "900002"} <= set(json.loads(window.cache_file.read_text()))
+
+
+def test_a_sync_that_could_not_be_saved_is_no_success(window, monkeypatch):
+    window._session = MagicMock()
+    window._session.get.return_value.json = lambda: [{"steam_appid": "900002", "vn_id": "v1", "vn_title": "Sample VN Two"}]
+    with monkeypatch.context() as patched:
+        patched.setattr("vnpatchmanager.vndb_scanner.atomic_write_text", MagicMock(side_effect=OSError("disk full")))
+        assert window.sync_vndb_snapshot(force=True) is False
+    assert window.cache["900002"]["is_vn"] is True

@@ -2,7 +2,6 @@
 Interactive artwork browser modal dialog for selecting SteamGridDB and VNDB visual assets.
 """
 
-import io
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +11,8 @@ from PIL import Image, ImageSequence
 import customtkinter as ctk
 
 from ...cover_art_manager import DOWNLOAD_POOL_SIZE
+from ...pictures import open_picture
+from ...steamgriddb_client import find_game, is_video
 from ...types import LibraryGame
 from ...controller_manager import (
     ACTION_UP,
@@ -225,10 +226,8 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             return full_frames_cache[url]
         raw = app.steamgriddb_client.download_image_bytes(url, timeout=7)
         if not raw:
-            raw = app.cover_manager.download_image_bytes(url, timeout=7)
-        if not raw:
             return None
-        pil_raw = Image.open(io.BytesIO(raw))
+        pil_raw = open_picture(raw)
         frames, durations = [], []
         for frame in ImageSequence.Iterator(pil_raw):
             if len(frames) >= MAX_ANIMATION_FRAMES:
@@ -679,21 +678,20 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
         def _collect():
             found_assets = []
+            problem = None
 
             # 1. Check SteamGridDB if API key present
             if app.steamgriddb_client.has_api_key():
-                sgdb_game_id = None
-                if app_id.isdigit() and int(app_id) < 2147483647:
-                    sgdb_game_id = app.steamgriddb_client.get_game_by_steam_appid(app_id)
-                if not sgdb_game_id:
-                    search_res = app.steamgriddb_client.search_games(game_name)
-                    if search_res:
-                        sgdb_game_id = search_res[0].get("id")
+                sgdb_game_id, others = find_game(app.steamgriddb_client, app_id, game_name)
+                if not sgdb_game_id and others:
+                    # The user sees what it is before choosing it.
+                    sgdb_game_id = others[0].get("id")
 
                 if sgdb_game_id:
                     found_assets = app.steamgriddb_client.get_assets(
                         sgdb_game_id, curr_type, nsfw=is_nsfw, animated=is_animated
                     )
+                problem = app.steamgriddb_client.last_problem
 
             # 2. Add fallback assets from VNDB and Steam CDN
             fallbacks = app.steamgriddb_client.get_fallback_assets(
@@ -702,6 +700,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 asset_type=curr_type,
                 vndb_meta=game_data.get("vndb"),
                 cover_manager=app.cover_manager,
+                nsfw=is_nsfw,
             )
             found_assets.extend(fallbacks)
 
@@ -714,12 +713,15 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 is_item_anim = bool(item.get("is_animated") or item.get("types") == "animated")
                 t_url = item.get("thumb") or item.get("url")
                 try:
-                    raw_bytes = app.steamgriddb_client.download_image_bytes(t_url, timeout=7)
-                    if not raw_bytes:
-                        raw_bytes = app.cover_manager.download_image_bytes(t_url, timeout=7)
-                    if not raw_bytes:
-                        return None
-                    pil_raw = Image.open(io.BytesIO(raw_bytes))
+                    if is_video(t_url):
+                        # The picture itself may be large. It is loaded when the card gets the focus.
+                        pil_raw = app.cover_manager.generate_fallback_image(game_name, thumb_size)
+                    else:
+                        raw_bytes = app.steamgriddb_client.download_image_bytes(t_url, timeout=7)
+                        if not raw_bytes:
+                            return None
+                        pil_raw = open_picture(raw_bytes)
+                    is_item_anim = is_item_anim or getattr(pil_raw, "is_animated", False)
                     mode = "RGBA" if curr_type == "logo" else "RGB"
                     pil_resized = pil_raw.convert(mode).resize(thumb_size, Image.Resampling.BICUBIC)
                     f_ctk = ctk.CTkImage(light_image=pil_resized, dark_image=pil_resized, size=thumb_size)
@@ -732,14 +734,14 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
             with ThreadPoolExecutor(max_workers=DOWNLOAD_POOL_SIZE) as pool:
                 loaded = list(pool.map(_load_preview, found_assets[:36]))
             rendered_cards = [entry for entry in loaded if entry is not None]
-            if generation == fetch_generation["n"] and rendered_cards:
+            if generation == fetch_generation["n"] and rendered_cards and not problem:
                 tab_cache[cache_key] = rendered_cards
-            return rendered_cards
+            return rendered_cards, problem
 
         def _worker():
-            rendered_cards = tab_cache.get(cache_key)
+            rendered_cards, problem = tab_cache.get(cache_key), None
             if rendered_cards is None:
-                rendered_cards = _collect()
+                rendered_cards, problem = _collect()
 
             def _populate():
                 if generation != fetch_generation["n"]:
@@ -770,11 +772,14 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     else:
                         ctk.CTkLabel(
                             scroll_grid,
-                            text="No artwork found on SteamGridDB for this category.",
+                            text=problem.text if problem else "No artwork found on SteamGridDB for this category.",
                             font=ctk.CTkFont(size=MODAL_FONT),
                             text_color=COLOR_TEXT_MUTED,
                         ).pack(pady=40)
-                    lbl_modal_status.configure(text="No items found.", text_color=COLOR_TEXT_MUTED)
+                    if problem:
+                        lbl_modal_status.configure(text=problem.text, text_color="#fbbf24")
+                    else:
+                        lbl_modal_status.configure(text="No items found.", text_color=COLOR_TEXT_MUTED)
                     _apply_modal_focus_visuals()
                     return
 
@@ -829,6 +834,12 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                         }
                     )
 
+                if problem:
+                    lbl_modal_status.configure(
+                        text=f"{problem.text} These are from Steam and VNDB.", text_color="#fbbf24"
+                    )
+                    _apply_modal_focus_visuals()
+                    return
                 lbl_modal_status.configure(
                     text=f"Found {len(rendered_cards)} artwork choices. Click 'Apply This Art' or press (A) to select.",
                     text_color=COLOR_STATUS_GREEN,

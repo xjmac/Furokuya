@@ -2,12 +2,16 @@ import io
 import requests
 from collections import OrderedDict
 import logging
+import threading
 import time
 from pathlib import Path
-from typing import Optional, Any
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
 from PIL import Image, ImageDraw, ImageOps
-from . import grid_art
+from . import grid_art, pictures
+from .pictures import NotAPicture, PictureTooLarge, open_picture, picture_size
+from .patch_titles import find_title, search_names
 from .safe_write import atomic_write_bytes
+from .steamgriddb_client import Problem, SteamGridDBClient, find_game
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -27,55 +31,68 @@ class _PerSizeLRU:
 
     def __init__(self, limit):
         self._limit = limit
+        # Download threads drop entries while the window thread reads others.
+        self._lock = threading.Lock()
         self._buckets: dict[Any, OrderedDict] = {}
 
-    def _bucket(self, key):
-        return self._buckets.get(key[-1])
-
     def __contains__(self, key) -> bool:
-        bucket = self._bucket(key)
-        return bucket is not None and key in bucket
+        with self._lock:
+            return key in self._buckets.get(key[-1], ())
+
+    def get(self, key) -> Any:
+        with self._lock:
+            bucket = self._buckets.get(key[-1])
+            if bucket is None or key not in bucket:
+                return None
+            bucket.move_to_end(key)
+            return bucket[key]
 
     def __getitem__(self, key):
-        bucket = self._bucket(key)
-        if bucket is None or key not in bucket:
+        value = self.get(key)
+        if value is None:
             raise KeyError(key)
-        bucket.move_to_end(key)
-        return bucket[key]
+        return value
 
     def __setitem__(self, key, value) -> None:
-        bucket = self._buckets.setdefault(key[-1], OrderedDict())
-        bucket[key] = value
-        bucket.move_to_end(key)
-        while len(bucket) > max(1, int(self._limit())):
-            bucket.popitem(last=False)
+        with self._lock:
+            bucket = self._buckets.setdefault(key[-1], OrderedDict())
+            bucket[key] = value
+            bucket.move_to_end(key)
+            while len(bucket) > max(1, int(self._limit())):
+                bucket.popitem(last=False)
 
-    def __delitem__(self, key) -> None:
-        bucket = self._bucket(key)
-        if bucket is None or key not in bucket:
-            raise KeyError(key)
-        del bucket[key]
+    def discard(self, key) -> None:
+        with self._lock:
+            self._buckets.get(key[-1], {}).pop(key, None)
 
     def __len__(self) -> int:
-        return sum(len(bucket) for bucket in self._buckets.values())
+        with self._lock:
+            return sum(len(bucket) for bucket in self._buckets.values())
 
     def keys(self) -> list:
-        return [key for bucket in self._buckets.values() for key in bucket]
+        with self._lock:
+            return [key for bucket in self._buckets.values() for key in bucket]
 
     def size_count(self, size) -> int:
-        bucket = self._buckets.get(size)
-        return len(bucket) if bucket else 0
+        with self._lock:
+            return len(self._buckets.get(size, ()))
 
     def clear(self) -> None:
-        self._buckets.clear()
+        with self._lock:
+            self._buckets.clear()
+
+
+class _Search:
+    """One search for a picture. ``certain`` until a source could not say whether it has one."""
+
+    def __init__(self) -> None:
+        self.certain = True
 
 
 class CoverArtManager:
     """Handles fetching, caching, and generating Steam game cover art banners."""
 
     CACHE_DIR = Path.home() / ".cache" / "vnpatchmanager" / "covers"
-    STEAM_CAPSULE_URL = "https://cdn.akamai.steamstatic.com/steam/apps/{appid}/library_600x900_2x.jpg"
-    STEAM_HEADER_URL = "https://cdn.akamai.steamstatic.com/steam/apps/{appid}/header.jpg"
     MAX_CACHE_SIZE = 400  # per image size (poster, list thumbnail, hero)
 
     def __init__(
@@ -83,7 +100,9 @@ class CoverArtManager:
         cache_dir: Optional[Path] = None,
         session: Optional[requests.Session] = None,
         steamgriddb_client: Optional[Any] = None,
+        art_settings: Optional[Callable[[], Mapping[str, Any]]] = None,
     ):
+        """``art_settings`` returns VNPM's settings as they are now, for the choice of automatic art."""
         self.cache_dir = cache_dir or self.CACHE_DIR
         ensure_private_cache_dir(self.cache_dir.parent)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -93,8 +112,14 @@ class CoverArtManager:
         self._hero_steam_misses: set[str] = set()
         # (app id, asset type) -> why the last picture chosen for it did not reach Steam.
         self._asset_problems: dict[tuple[str, str], str] = {}
-        self._session = session or requests.Session()
+        self._session = session or pictures.http_session()
         self.steamgriddb_client = steamgriddb_client
+        self.art_settings = art_settings
+        self._hosts = pictures.UnreachableHosts()
+        # The SteamGridDB key that was refused. It is not tried again for each game of a scan.
+        self._refused_key: Optional[str] = None
+        # Path -> (state of the file, size of the picture in it or None), for files that were decoded once.
+        self._checked: dict[str, tuple[tuple[int, ...], Optional[tuple[int, int]]]] = {}
 
     def _get(self, url: str, headers: Optional[dict] = None, timeout: int = 5):
         return self._session.get(url, headers=headers, timeout=timeout)
@@ -102,18 +127,27 @@ class CoverArtManager:
     def _post(self, url: str, json: Optional[dict] = None, headers: Optional[dict] = None, timeout: int = 5):
         return self._session.post(url, json=json, headers=headers, timeout=timeout)
 
-    def download_image_bytes(self, url: str, timeout: int = 12) -> Optional[bytes]:
-        """Downloads raw image bytes from URL using connection pool."""
+    def _wanted(self, setting: str) -> bool:
+        """A choice from Settings as it is now: the user may change it while VNPM runs."""
+        return bool((self.art_settings() if self.art_settings else {}).get(setting, True))
+
+    def begin_scan(self) -> None:
+        """A new scan starts: ask servers again that did not answer in the last one."""
+        self._hosts.clear()
+        self._refused_key = None
+
+    def download_image_bytes(self, url: str, timeout: int = 12, search: Optional[_Search] = None) -> Optional[bytes]:
+        """Downloads raw image bytes from URL using connection pool.
+
+        With ``search`` (automatic art), servers that are down are skipped, and
+        the search is told when the answer says nothing about the picture.
+        """
         if not url:
             return None
-        try:
-            headers = {"User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"}
-            resp = self._get(url, headers=headers, timeout=timeout)
-            if resp.status_code == 200 and len(resp.content) > 0:
-                return resp.content
-        except Exception as e:
-            logger.warning(f"Failed to download image from {url}: {e}")
-        return None
+        found = pictures.download(self._get, url, timeout, self._hosts if search is not None else None)
+        if search is not None and not found.certain:
+            search.certain = False
+        return found.data
 
     def download_and_set_specific_asset(
         self,
@@ -125,12 +159,7 @@ class CoverArtManager:
         timeout: int = 12
     ) -> bool:
         """Downloads artwork from URL and saves as a specific grid asset."""
-        image_bytes = None
-        if steamgriddb_client and hasattr(steamgriddb_client, "download_image_bytes"):
-            image_bytes = steamgriddb_client.download_image_bytes(url, timeout=timeout)
-        if not image_bytes:
-            image_bytes = self.download_image_bytes(url, timeout=timeout)
-
+        image_bytes = (steamgriddb_client or self).download_image_bytes(url, timeout=timeout)
         if not image_bytes:
             return False
 
@@ -161,8 +190,10 @@ class CoverArtManager:
         except OSError:
             return True
 
-    def check_steam_grid(self, app_id: str, steam_root: Optional[Path] = None, portrait_only: bool = False) -> bool:
-        """Checks if cover artwork already exists in Steam userdata grid directories."""
+    def check_steam_grid(
+        self, app_id: str, steam_root: Optional[Path] = None, portrait_only: bool = False, settled: bool = False
+    ) -> bool:
+        """Copy a cover from the active account's Steam grid to the cache. ``settled``: see ``_store_cover``."""
         if not steam_root:
             from .steam_scanner import SteamScanner
             steam_root = SteamScanner.get_steam_root()
@@ -174,7 +205,6 @@ class CoverArtManager:
         if not userdata_dir.exists():
             return False
 
-        cache_path = self.get_cached_path(str(app_id))
         patterns = (f"{app_id}p.jpg", f"{app_id}p.png") if portrait_only else (
             f"{app_id}p.jpg", f"{app_id}p.png", f"{app_id}.jpg", f"{app_id}.png", f"{app_id}_hero.jpg"
         )
@@ -186,14 +216,15 @@ class CoverArtManager:
 
             for pattern in patterns:
                 cand = grid_dir / pattern
-                if cand.exists() and cand.stat().st_size > 0:
-                    try:
-                        import shutil
-                        shutil.copy2(cand, cache_path)
-                        self.invalidate_memory_cache(str(app_id))
-                        return True
-                    except Exception as e:
-                        logger.warning(f"Error copying grid image {cand}: {e}")
+                try:
+                    data = cand.read_bytes()
+                except FileNotFoundError:
+                    continue
+                except OSError as e:
+                    logger.warning(f"Error reading grid image {cand}: {e}")
+                    continue
+                if self._store_cover(app_id, data, settled=settled):
+                    return True
         return False
 
     @staticmethod
@@ -242,91 +273,86 @@ class CoverArtManager:
         for udir in user_dirs:
             app_cache_dirs.append(udir / "config" / "librarycache")
 
+        candidates = []
         for c_dir in app_cache_dirs:
-            if not c_dir.exists():
-                continue
-            # Subdirectory check: {app_id}/library_hero.jpg, {app_id}/header.jpg, etc.
             app_sub = c_dir / str(app_id)
-            if app_sub.is_dir():
-                for name in ("library_hero.jpg", "header.jpg", "library_header.jpg"):
-                    cand = app_sub / name
-                    if cand.exists() and cand.stat().st_size > 0:
-                        try:
-                            import shutil
-                            shutil.copy2(cand, hero_cache_path)
-                            return True
-                        except Exception as e:
-                            logger.warning(f"Error copying librarycache hero {cand}: {e}")
+            candidates += [app_sub / name for name in ("library_hero.jpg", "header.jpg", "library_header.jpg")]
+            candidates += [c_dir / f"{app_id}_{name}" for name in ("library_hero.jpg", "header.jpg", "library_header.jpg")]
+        # 2. Heroes in the Steam grid
+        grid_dirs = [udir / "config" / "grid" for udir in user_dirs]
+        candidates += [grid / f"{app_id}_hero.{ending}" for grid in grid_dirs for ending in ("jpg", "png")]
+        if any(pictures.copy_picture(cand, hero_cache_path) for cand in candidates):
+            return True
 
-            # Flat file check: {app_id}_library_hero.jpg, {app_id}_header.jpg, etc.
-            for pat in (f"{app_id}_library_hero.jpg", f"{app_id}_header.jpg", f"{app_id}_library_header.jpg"):
-                cand = c_dir / pat
-                if cand.exists() and cand.stat().st_size > 0:
-                    try:
-                        import shutil
-                        shutil.copy2(cand, hero_cache_path)
-                        return True
-                    except Exception as e:
-                        logger.warning(f"Error copying librarycache flat hero {cand}: {e}")
+        # 3. Wide headers in the Steam grid
+        headers = [grid / name for grid in grid_dirs for name in (f"{app_id}.jpg", f"{app_id}.png", f"{app_id}_header.jpg")]
+        return any(pictures.copy_picture(cand, hero_cache_path, lambda w, h: w >= h) for cand in headers)
 
-        # 2. Search Steam userdata grid directories: {app_id}_hero.jpg, {app_id}.jpg (if landscape)
-        for udir in user_dirs:
-            grid_dir = udir / "config" / "grid"
-            if not grid_dir.exists():
-                continue
-            # Prefer explicit hero files first
-            for pat in (f"{app_id}_hero.jpg", f"{app_id}_hero.png"):
-                cand = grid_dir / pat
-                if cand.exists() and cand.stat().st_size > 0:
-                    try:
-                        import shutil
-                        shutil.copy2(cand, hero_cache_path)
-                        return True
-                    except Exception as e:
-                        logger.warning(f"Error copying grid hero {cand}: {e}")
+    def fetch_vndb_cover(
+        self,
+        vn_id: Optional[str] = None,
+        title: Optional[str] = None,
+        search: Optional[_Search] = None,
+        nsfw: Optional[bool] = None,
+    ) -> Optional[str]:
+        """Queries VNDB Kana API for a Visual Novel's cover artwork URL.
 
-            # Wide header files in grid: {app_id}.jpg, {app_id}.png
-            for pat in (f"{app_id}.jpg", f"{app_id}.png", f"{app_id}_header.jpg"):
-                cand = grid_dir / pat
-                if cand.exists() and cand.stat().st_size > 0:
-                    try:
-                        with Image.open(cand) as im:
-                            w, h = im.size
-                            if w >= h:
-                                import shutil
-                                shutil.copy2(cand, hero_cache_path)
-                                return True
-                    except Exception:
-                        pass
-
-        return False
-
-    def fetch_vndb_cover(self, vn_id: Optional[str] = None, title: Optional[str] = None) -> Optional[str]:
-        """Queries VNDB Kana API for a Visual Novel's cover artwork URL."""
+        An explicit cover is left out unless ``nsfw``; without it, the setting for adult art counts.
+        """
         if not vn_id and not title:
             return None
 
-        url = "https://api.vndb.org/kana/vn"
-        headers = {"User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"}
-        payload: dict[str, Any] = {"fields": "id, title, image.url"}
-
+        if nsfw is None:
+            nsfw = self._wanted("steamgriddb_nsfw")
+        search = search or _Search()
         if vn_id:
-            payload["filters"] = ["id", "=", vn_id]
-        else:
-            payload["filters"] = ["search", "=", title]
-
-        try:
-            resp = self._post(url, json=payload, headers=headers, timeout=5)
-            if resp.status_code == 200:
-                data = resp.json()
-                results = data.get("results", [])
-                if results:
-                    img_info = results[0].get("image")
-                    if img_info and isinstance(img_info, dict) and img_info.get("url"):
-                        return img_info["url"]
-        except Exception as e:
-            logger.warning(f"Failed fetching VNDB cover for {vn_id or title}: {e}")
+            found = self._ask_vndb({"filters": ["id", "=", vn_id]}, search)
+            return self._vndb_picture(found[0], nsfw) if found else None
+        for query in search_names(title or ""):
+            found = self._ask_vndb({"filters": ["search", "=", query], "sort": "searchrank", "results": 25}, search)
+            index = find_title(title or "", [self._vndb_titles(entry) for entry in found])
+            if index is not None:
+                return self._vndb_picture(found[index], nsfw)
         return None
+
+    def _ask_vndb(self, query: dict[str, Any], search: _Search) -> list[dict]:
+        """The visual novels VNDB finds. ``search`` is told when it did not answer."""
+        payload = {**query, "fields": "id, title, alttitle, aliases, titles.title, titles.latin, image.url, image.sexual"}
+        answer, certain = pictures.ask(
+            lambda url, headers, timeout: self._post(url, json=payload, headers=headers, timeout=timeout),
+            "https://api.vndb.org/kana/vn", 5, self._hosts,
+        )
+        if answer is None:
+            search.certain = search.certain and certain
+            return []
+        try:
+            return [entry for entry in answer.json()["results"] if isinstance(entry, dict)]
+        except Exception as e:
+            logger.warning(f"Unexpected answer of VNDB: {e}")
+            search.certain = False
+            return []
+
+    @staticmethod
+    def _vndb_titles(entry: dict) -> list[Any]:
+        titles = [title for title in entry.get("titles") or [] if isinstance(title, dict)]
+        return [
+            entry.get("title"), entry.get("alttitle"), *(entry.get("aliases") or []),
+            *(title.get(key) for title in titles for key in ("title", "latin")),
+        ]
+
+    # Average of VNDB's votes, from 0 (safe) over 1 (suggestive) to 2 (explicit).
+    # VNDB itself calls a picture explicit above this.
+    EXPLICIT_ABOVE = 1.3
+
+    @classmethod
+    def _vndb_picture(cls, entry: dict, nsfw: bool) -> Optional[str]:
+        image = entry.get("image")
+        if not isinstance(image, dict):
+            return None
+        rating = image.get("sexual")
+        if not nsfw and isinstance(rating, (int, float)) and rating > cls.EXPLICIT_ABOVE:
+            return None
+        return image.get("url") or None
 
     HEADER_ONLY_RETRY_SECONDS = 7 * 24 * 3600
 
@@ -340,27 +366,70 @@ class CoverArtManager:
             return False
         return 0 <= age < self.HEADER_ONLY_RETRY_SECONDS
 
-    def _store_cover(self, app_id: Any, data: bytes, header_only: bool = False) -> None:
-        """Write the cover cache file atomically and keep the header-only marker in step."""
-        atomic_write_bytes(self.get_cached_path(str(app_id)), data)
-        marker = self._header_only_marker(str(app_id))
+    def _store_cover(self, app_id: Any, data: bytes, settled: bool) -> bool:
+        """Put a picture in the cover cache and keep the header-only marker in step. False when it is none.
+
+        ``settled``: every source of a portrait picture was asked and has none,
+        so a wide one is not replaced for a while. Otherwise the next scan asks again.
+        """
+        size = picture_size(data)
+        if size is None:
+            logger.warning("Ignored a cover for app %s that is not a usable picture", app_id)
+            return False
+        path, marker = self.get_cached_path(str(app_id)), self._header_only_marker(str(app_id))
         try:
-            if header_only:
+            atomic_write_bytes(path, data)
+        except OSError as exc:
+            logger.warning("Could not store the cover of app %s: %s", app_id, exc)
+            return False
+        try:
+            if settled and self._is_wide(size):
                 atomic_write_bytes(marker, b"")
             else:
                 marker.unlink(missing_ok=True)
         except OSError as exc:
             logger.debug("Could not update header-only marker for %s: %s", app_id, exc)
         self.invalidate_memory_cache(str(app_id))
+        return True
 
-    def _store_hero(self, app_id: Any, data: bytes) -> None:
-        """Write the hero cache file atomically and drop the "nothing found" marker."""
-        atomic_write_bytes(self.get_cached_hero_path(str(app_id)), data)
+    @staticmethod
+    def _is_wide(size: tuple[int, int]) -> bool:
+        return size[0] > size[1] * 1.15
+
+    def _store_hero(self, app_id: Any, data: bytes) -> bool:
+        """Put a picture in the hero cache and drop the "nothing found" marker. False when it is none."""
+        if picture_size(data) is None:
+            logger.warning("Ignored a hero for app %s that is not a usable picture", app_id)
+            return False
+        try:
+            atomic_write_bytes(self.get_cached_hero_path(str(app_id)), data)
+        except OSError as exc:
+            logger.warning("Could not store the hero of app %s: %s", app_id, exc)
+            return False
         try:
             (self.cache_dir / f"{app_id}.hero-miss").unlink(missing_ok=True)
         except OSError:
             pass
         self.invalidate_memory_cache(str(app_id))
+        return True
+
+    def _cached_size(self, path: Path) -> Optional[tuple[int, int]]:
+        """Size of the picture in a cache file, or None when there is no usable one.
+
+        Raises OSError when the file cannot be read now: it may be good. Each
+        state of a file is decoded once.
+        """
+        try:
+            info = path.stat()
+            state = (info.st_ino, info.st_mtime_ns, info.st_size)
+            known = self._checked.get(str(path))
+            if known is None or known[0] != state:
+                known = self._checked[str(path)] = (state, picture_size(path.read_bytes()))
+        except FileNotFoundError:
+            return None
+        except MemoryError as exc:
+            raise OSError(f"not enough memory for {path.name}") from exc
+        return known[1]
 
     def adopt_art(self, app_id: str, old_app_id: str) -> None:
         """Give a shortcut the art VNPM stored under the id it used for it before.
@@ -391,6 +460,96 @@ class CoverArtManager:
         except OSError as exc:
             logger.warning("Could not take over the art of shortcut %s from its old id %s: %s", aid, old, exc)
 
+    @staticmethod
+    def _portrait_urls(app_id: Any) -> list[str]:
+        return [
+            f"https://cdn.{host}.steamstatic.com/steam/apps/{app_id}/{name}"
+            for host in ("akamai", "cloudflare") for name in ("library_600x900_2x.jpg", "library_600x900.jpg")
+        ]
+
+    @staticmethod
+    def _landscape_urls(app_id: Any) -> list[str]:
+        return [
+            f"https://cdn.{host}.steamstatic.com/steam/apps/{app_id}/{name}"
+            for host in ("akamai", "cloudflare") for name in ("library_hero.jpg", "header.jpg")
+        ]
+
+    def _fetch(
+        self,
+        app_id: str,
+        urls: Iterable[str],
+        store: Callable[[str, bytes], bool],
+        search: _Search,
+        timeout: int = 4,
+    ) -> bool:
+        """Store the first picture that one of ``urls`` has."""
+        for url in urls:
+            data = self.download_image_bytes(url, timeout=timeout, search=search)
+            if data:
+                if store(app_id, data):
+                    return True
+                search.certain = False  # a login page, for example
+        return False
+
+    def _steamgriddb_urls(
+        self, sgdb: Any, app_id: str, game_data: Optional[dict], asset_types: tuple[str, ...], search: _Search
+    ) -> Iterator[str]:
+        """The picture SteamGridDB lists first for each of ``asset_types``."""
+        if not (sgdb and hasattr(sgdb, "has_api_key") and sgdb.has_api_key()):
+            return
+        if sgdb.api_key == self._refused_key or self._hosts.skip(SteamGridDBClient.API_BASE):
+            search.certain = False
+            return
+        try:
+            gid, _others = find_game(sgdb, app_id, (game_data or {}).get("name") or "")
+            if not gid:
+                self._steamgriddb_failed(sgdb, search)
+                return
+            for asset_type in asset_types:
+                assets = sgdb.get_assets(
+                    gid,
+                    asset_type,
+                    nsfw=self._wanted("steamgriddb_nsfw"),
+                    animated=self._wanted("steamgriddb_animated"),
+                )
+                if self._steamgriddb_failed(sgdb, search):
+                    return
+                if assets and assets[0].get("url"):
+                    yield assets[0]["url"]
+        except Exception as e:
+            logger.debug(f"SteamGridDB fetch error for {app_id}: {e}")
+            search.certain = False
+
+    def _steamgriddb_failed(self, sgdb: Any, search: _Search) -> bool:
+        """True when SteamGridDB did not answer the last question. Later games of this scan do not ask in vain."""
+        problem = sgdb.last_problem
+        if not isinstance(problem, Problem):
+            self._hosts.answered(SteamGridDBClient.API_BASE)
+            return False
+        search.certain = False
+        if problem.kind == "key":
+            self._refused_key = sgdb.api_key
+        elif problem.kind in ("busy", "network"):
+            self._hosts.failed(SteamGridDBClient.API_BASE, at_once=problem.kind == "busy")
+        return True
+
+    def _store_header_url(self, app_id: str, search: _Search) -> Optional[str]:
+        """The wide picture the Steam store shows for an app."""
+        url = f"https://store.steampowered.com/api/appdetails?appids={app_id}&filters=basic"
+        answer, certain = pictures.ask(self._get, url, 4, self._hosts)
+        if answer is None:
+            search.certain = search.certain and certain
+            return None
+        try:
+            details = answer.json()[app_id].get("data")
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            logger.warning(f"Unexpected answer of the Steam store for app {app_id}: {e}")
+            search.certain = False
+            return None
+        if not isinstance(details, dict):
+            return None  # the store does not know the app
+        return details.get("header_image") or details.get("capsule_image") or details.get("capsule_imagev5")
+
     def download_cover(
         self,
         app_id: str,
@@ -398,137 +557,66 @@ class CoverArtManager:
         steamgriddb_client: Optional[Any] = None,
     ) -> bool:
         """Attempts to download game cover artwork (prioritizing 2:3 portrait capsules) from Steam Grid, Steam CDN, or VNDB Kana API."""
-        cache_path = self.get_cached_path(str(app_id))
-        if cache_path.exists() and cache_path.stat().st_size > 0:
-            is_legacy_wide = False
-            try:
-                with Image.open(cache_path) as im:
-                    w, h = im.size
-                    if w > h * 1.15:
-                        is_legacy_wide = True
-            except Exception:
-                pass
-            if not is_legacy_wide:
-                return True
-            if self._header_only_is_fresh(app_id):
-                # Only the wide header exists; do not repeat every download each scan.
-                return True
-
-        # 1. Check local Steam userdata grid files (prioritizing portrait {app_id}p.jpg)
-        if self.check_steam_grid(str(app_id), portrait_only=True):
+        app_id = str(app_id)
+        cache_path = self.get_cached_path(app_id)
+        try:
+            size = self._cached_size(cache_path)
+        except OSError as exc:
+            logger.warning("Could not read the cover of app %s: %s", app_id, exc)
+            return True
+        if size is not None and (not self._is_wide(size) or self._header_only_is_fresh(app_id)):
+            # With only a wide header, do not repeat every download each scan.
             return True
 
-        headers = {"User-Agent": "Mozilla/5.0 (Linux; SteamDeck; VNPM)"}
+        # 1. Check local Steam userdata grid files (prioritizing portrait {app_id}p.jpg)
+        if self.check_steam_grid(app_id, portrait_only=True):
+            return True
+
+        search = _Search()
+
+        def _store(aid: str, data: bytes) -> bool:
+            return self._store_cover(aid, data, settled=search.certain)
+
+        def _store_for_steam(aid: str, data: bytes) -> bool:
+            """Steam has no pictures of its own for a shortcut."""
+            if not _store(aid, data):
+                return False
+            if game_data and game_data.get("is_non_steam"):
+                self.set_custom_artwork(aid, cache_path)
+            return True
 
         # 2. Try Steam Library Capsule URLs (600x900 / 300x450 portrait)
-        cdn_urls = [
-            self.STEAM_CAPSULE_URL.format(appid=app_id),
-            f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/library_600x900.jpg",
-            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/library_600x900_2x.jpg",
-            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/library_600x900.jpg",
-        ]
-        for url in cdn_urls:
-            try:
-                resp = self._get(url, headers=headers, timeout=4)
-                if resp.status_code == 200 and len(resp.content) > 0:
-                    self._store_cover(app_id, resp.content)
-                    return True
-            except Exception as e:
-                logger.warning(f"Failed downloading {url} for app {app_id}: {e}")
+        if self._fetch(app_id, self._portrait_urls(app_id), _store, search):
+            return True
 
         # 3. Try SteamGridDB for high-res 600x900 capsule artwork
         sgdb = steamgriddb_client or self.steamgriddb_client
-        if sgdb and hasattr(sgdb, "has_api_key") and sgdb.has_api_key():
-            try:
-                gid = sgdb.get_game_by_steam_appid(str(app_id))
-                if not gid and game_data and game_data.get("name"):
-                    results = sgdb.search_games(game_data["name"])
-                    if results:
-                        gid = results[0].get("id")
-                if gid:
-                    assets = sgdb.get_assets(gid, "capsule")
-                    if assets and assets[0].get("url"):
-                        sgdb_bytes = self.download_image_bytes(assets[0]["url"], timeout=8)
-                        if sgdb_bytes and len(sgdb_bytes) > 0:
-                            self._store_cover(app_id, sgdb_bytes)
-                            if game_data and game_data.get("is_non_steam"):
-                                self.set_custom_artwork(str(app_id), cache_path)
-                            return True
-            except Exception as e:
-                logger.debug(f"SteamGridDB capsule fetch error for {app_id}: {e}")
+        urls = self._steamgriddb_urls(sgdb, app_id, game_data, ("capsule",), search)
+        if self._fetch(app_id, urls, _store_for_steam, search, timeout=8):
+            return True
 
         # 4. Try VNDB Kana API for Visual Novel cover art (authentic vertical package artwork)
         if game_data:
-            vndb_meta = game_data.get("vndb", {})
-            vn_id = vndb_meta.get("vn_id")
-            game_name = game_data.get("name")
-            vndb_cover_url = self.fetch_vndb_cover(vn_id=vn_id, title=game_name)
-            if vndb_cover_url:
-                try:
-                    resp = self._get(vndb_cover_url, headers=headers, timeout=6)
-                    if resp.status_code == 200 and len(resp.content) > 0:
-                        self._store_cover(app_id, resp.content)
-                        if game_data.get("is_non_steam"):
-                            self.set_custom_artwork(str(app_id), cache_path)
-                        return True
-                except Exception as e:
-                    logger.warning(f"Failed downloading VNDB cover {vndb_cover_url}: {e}")
-
+            vndb_meta = game_data.get("vndb") or {}
+            vndb_url = self.fetch_vndb_cover(vn_id=vndb_meta.get("vn_id"), title=game_data.get("name"), search=search)
+            if vndb_url and self._fetch(app_id, [vndb_url], _store_for_steam, search, timeout=6):
+                return True
             matched_aid = vndb_meta.get("matched_app_id")
-            if matched_aid and str(matched_aid) != str(app_id):
-                matched_urls = [
-                    self.STEAM_CAPSULE_URL.format(appid=matched_aid),
-                    f"https://cdn.akamai.steamstatic.com/steam/apps/{matched_aid}/library_600x900.jpg",
-                    f"https://cdn.cloudflare.steamstatic.com/steam/apps/{matched_aid}/library_600x900_2x.jpg",
-                    f"https://cdn.cloudflare.steamstatic.com/steam/apps/{matched_aid}/library_600x900.jpg",
-                ]
-                for m_url in matched_urls:
-                    try:
-                        resp = self._get(m_url, headers=headers, timeout=4)
-                        if resp.status_code == 200 and len(resp.content) > 0:
-                            self._store_cover(app_id, resp.content)
-                            if game_data.get("is_non_steam"):
-                                self.set_custom_artwork(str(app_id), cache_path)
-                            return True
-                    except Exception:
-                        pass
+            if matched_aid and str(matched_aid) != app_id:
+                if self._fetch(app_id, self._portrait_urls(matched_aid), _store_for_steam, search):
+                    return True
 
-        # 4. Try Steam Store API for capsule or fallback
-        try:
-            api_url = f"https://store.steampowered.com/api/appdetails?appids={app_id}&filters=basic"
-            resp = self._get(api_url, headers=headers, timeout=4)
-            if resp.status_code == 200:
-                data = resp.json()
-                app_data = data.get(str(app_id), {}).get("data", {})
-                img_url = app_data.get("capsule_imagev5") or app_data.get("capsule_image") or app_data.get("header_image")
-                if img_url:
-                    img_resp = self._get(img_url, headers=headers, timeout=4)
-                    if img_resp.status_code == 200 and len(img_resp.content) > 0:
-                        self._store_cover(app_id, img_resp.content)
-                        return True
-        except Exception as e:
-            logger.warning(f"Failed fallback download for app {app_id}: {e}")
-
-        # 5. Check local Steam userdata grid for any artwork format before downloading wide headers
-        if self.check_steam_grid(str(app_id), portrait_only=False):
+        # 5. The wide picture of the Steam store
+        store_url = self._store_header_url(app_id, search)
+        if store_url and self._fetch(app_id, [store_url], _store, search):
             return True
 
-        # 6. Last resort fallback to wide Steam header if no capsule or VNDB artwork found
-        fallback_headers = [
-            self.STEAM_HEADER_URL.format(appid=app_id),
-            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/header.jpg",
-        ]
-        for h_url in fallback_headers:
-            try:
-                resp = self._get(h_url, headers=headers, timeout=4)
-                if resp.status_code == 200 and len(resp.content) > 0:
-                    # Only a wide header exists: remember it so scans stop retrying.
-                    self._store_cover(app_id, resp.content, header_only=True)
-                    return True
-            except Exception:
-                pass
+        # 6. Check local Steam userdata grid for any artwork format before downloading wide headers
+        if self.check_steam_grid(app_id, portrait_only=False, settled=search.certain):
+            return True
 
-        return False
+        # 7. Last resort fallback to wide Steam header if no capsule or VNDB artwork found
+        return self._fetch(app_id, [url for url in self._landscape_urls(app_id) if "header" in url], _store, search)
 
     def download_hero(
         self,
@@ -537,23 +625,19 @@ class CoverArtManager:
         steamgriddb_client: Optional[Any] = None,
     ) -> bool:
         """Attempts to obtain a landscape hero banner for the visual novel detail view."""
-        hero_path = self.get_cached_hero_path(str(app_id))
-        if hero_path.exists() and hero_path.stat().st_size > 0:
-            is_valid = True
-            try:
-                with Image.open(hero_path) as im:
-                    w, h = im.size
-                    if w < h:
-                        is_valid = False
-            except Exception:
-                is_valid = False
-            if is_valid:
-                return True
-            else:
-                try:
-                    hero_path.unlink(missing_ok=True)
-                except Exception:
-                    pass
+        app_id = str(app_id)
+        hero_path = self.get_cached_hero_path(app_id)
+        try:
+            size = self._cached_size(hero_path)
+        except OSError as exc:
+            logger.warning("Could not read the hero of app %s: %s", app_id, exc)
+            return True
+        if size is not None and size[0] >= size[1]:
+            return True
+        try:
+            hero_path.unlink(missing_ok=True)  # damaged, or a portrait
+        except OSError:
+            pass
 
         miss = self.cache_dir / f"{app_id}.hero-miss"
         try:
@@ -563,73 +647,33 @@ class CoverArtManager:
             pass
 
         # 1. Check local Steam librarycache and grid
-        if self.check_steam_library_hero(str(app_id)):
+        if self.check_steam_library_hero(app_id):
             miss.unlink(missing_ok=True)
             return True
 
-        headers = {"User-Agent": "Mozilla/5.0 (Linux; SteamDeck; VNPM)"}
-
         # 2. Try Steam CDN landscape URLs (hero and header)
-        cdn_urls = [
-            f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/library_hero.jpg",
-            f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
-            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/library_hero.jpg",
-            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/header.jpg",
-        ]
-        for url in cdn_urls:
-            try:
-                resp = self._get(url, headers=headers, timeout=4)
-                if resp.status_code == 200 and len(resp.content) > 0:
-                    self._store_hero(app_id, resp.content)
-                    return True
-            except Exception as e:
-                logger.debug(f"Failed downloading hero {url} for app {app_id}: {e}")
+        search = _Search()
+        if self._fetch(app_id, self._landscape_urls(app_id), self._store_hero, search):
+            return True
 
         # 3. Try SteamGridDB for hero / wide assets
         sgdb = steamgriddb_client or self.steamgriddb_client
-        if sgdb and hasattr(sgdb, "has_api_key") and sgdb.has_api_key():
-            try:
-                gid = sgdb.get_game_by_steam_appid(str(app_id))
-                if not gid and game_data and game_data.get("name"):
-                    results = sgdb.search_games(game_data["name"])
-                    if results:
-                        gid = results[0].get("id")
-                if gid:
-                    for asset_type in ("hero", "wide"):
-                        assets = sgdb.get_assets(gid, asset_type)
-                        if assets and assets[0].get("url"):
-                            sgdb_bytes = self.download_image_bytes(assets[0]["url"], timeout=8)
-                            if sgdb_bytes and len(sgdb_bytes) > 0:
-                                self._store_hero(app_id, sgdb_bytes)
-                                return True
-            except Exception as e:
-                logger.debug(f"SteamGridDB hero fetch error for {app_id}: {e}")
+        urls = self._steamgriddb_urls(sgdb, app_id, game_data, ("hero", "wide"), search)
+        if self._fetch(app_id, urls, self._store_hero, search, timeout=8):
+            return True
 
         # 4. Fallback for non-Steam or matched app id
-        if game_data:
-            vndb_meta = game_data.get("vndb", {})
-            matched_aid = vndb_meta.get("matched_app_id")
-            if matched_aid and str(matched_aid) != str(app_id):
-                matched_urls = [
-                    f"https://cdn.akamai.steamstatic.com/steam/apps/{matched_aid}/library_hero.jpg",
-                    f"https://cdn.akamai.steamstatic.com/steam/apps/{matched_aid}/header.jpg",
-                    f"https://cdn.cloudflare.steamstatic.com/steam/apps/{matched_aid}/library_hero.jpg",
-                    f"https://cdn.cloudflare.steamstatic.com/steam/apps/{matched_aid}/header.jpg",
-                ]
-                for m_url in matched_urls:
-                    try:
-                        resp = self._get(m_url, headers=headers, timeout=4)
-                        if resp.status_code == 200 and len(resp.content) > 0:
-                            self._store_hero(app_id, resp.content)
-                            return True
-                    except Exception:
-                        pass
+        matched_aid = ((game_data or {}).get("vndb") or {}).get("matched_app_id")
+        if matched_aid and str(matched_aid) != app_id:
+            if self._fetch(app_id, self._landscape_urls(matched_aid), self._store_hero, search):
+                return True
 
         # Nothing found anywhere: remember it so each scan does not repeat every request.
-        try:
-            atomic_write_bytes(self.cache_dir / f"{app_id}.hero-miss", b"")
-        except OSError as exc:
-            logger.debug("Could not record hero miss for %s: %s", app_id, exc)
+        if search.certain:
+            try:
+                atomic_write_bytes(miss, b"")
+            except OSError as exc:
+                logger.debug("Could not record hero miss for %s: %s", app_id, exc)
         return False
 
     def invalidate_memory_cache(self, app_id: Optional[str] = None):
@@ -640,12 +684,10 @@ class CoverArtManager:
         else:
             aid_str = str(app_id)
             hero_aid_str = f"{aid_str}_hero"
-            for k in list(self._image_cache.keys()):
-                if k[0] in (aid_str, hero_aid_str):
-                    del self._image_cache[k]
-            for k in list(self._fallback_cache.keys()):
-                if k[0] in (aid_str, hero_aid_str):
-                    del self._fallback_cache[k]
+            for cache in (self._image_cache, self._fallback_cache):
+                for k in cache.keys():
+                    if k[0] in (aid_str, hero_aid_str):
+                        cache.discard(k)
 
     # ------------------------------------------------------------ Steam grid files
     #
@@ -749,7 +791,7 @@ class CoverArtManager:
             return False
 
         try:
-            pil_img = Image.open(image_path).convert("RGB")
+            pil_img = open_picture(image_path.read_bytes()).convert("RGB")
             # 1. Save to local VNPM cache
             cache_path = self.get_cached_path(aid)
             atomic_write_bytes(cache_path, self._encode(pil_img, "JPEG"))
@@ -788,8 +830,7 @@ class CoverArtManager:
                 continue
             for source in (hero, cover) if slot in ("hero", "wide") else (cover,):
                 try:
-                    with Image.open(source) as picture:
-                        fitted = ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC)
+                    fitted = self._fitted(source, size)
                 except (OSError, ValueError) as exc:
                     logger.debug("No %s art for app %s from %s: %s", slot, aid, source.name, exc)
                     continue
@@ -824,8 +865,10 @@ class CoverArtManager:
         app_id = aid
 
         try:
-            pil_img = Image.open(io.BytesIO(image_bytes))
-        except Exception as e:
+            pil_img = open_picture(image_bytes)
+        except NotAPicture as e:
+            if isinstance(e, PictureTooLarge):
+                self._asset_problems[(app_id, asset_type)] = str(e)
             logger.error(f"Failed to decode image bytes for {asset_type}: {e}")
             return False
 
@@ -918,6 +961,11 @@ class CoverArtManager:
             draw.text((w // 2 - (len(initials) * 4), py1 + max(2, (pill_h - 14) // 2)), initials, fill=(226, 232, 240))
         return img
 
+    @staticmethod
+    def _fitted(path: Path, size: tuple[int, int]) -> "Image.Image":
+        with open_picture(path.read_bytes()) as picture:
+            return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC)
+
     def get_cover_image(self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125)):
         """Retrieves a CTkImage for the given AppID, from disk cache or procedural fallback."""
         import customtkinter as ctk  # type: ignore[import-untyped]
@@ -926,13 +974,13 @@ class CoverArtManager:
         cache_path = self.get_cached_path(str(app_id))
 
         # If already cached in memory from disk
-        if cache_key in self._image_cache:
-            return self._image_cache[cache_key]
+        known = self._image_cache.get(cache_key)
+        if known is not None:
+            return known
 
         if cache_path.exists() and cache_path.stat().st_size > 0:
             try:
-                pil_img = Image.open(cache_path).convert("RGB")
-                pil_img = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
+                pil_img = self._fitted(cache_path, size)
                 ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
                 self._image_cache[cache_key] = ctk_img
                 return ctk_img
@@ -941,8 +989,9 @@ class CoverArtManager:
 
         # Fallback image with memory caching
         fallback_key = (str(app_id), title or "", size)
-        if fallback_key in self._fallback_cache:
-            return self._fallback_cache[fallback_key]
+        known = self._fallback_cache.get(fallback_key)
+        if known is not None:
+            return known
 
         pil_img = self.generate_fallback_image(title or str(app_id), size)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
@@ -968,14 +1017,14 @@ class CoverArtManager:
         cache_key = (f"{app_id}_hero", size)
         hero_path = self.get_cached_hero_path(str(app_id))
 
-        if cache_key in self._image_cache:
-            return self._image_cache[cache_key]
+        known = self._image_cache.get(cache_key)
+        if known is not None:
+            return known
 
         # 1. Check disk cache
         if hero_path.exists() and hero_path.stat().st_size > 0:
             try:
-                pil_img = Image.open(hero_path).convert("RGB")
-                pil_img = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
+                pil_img = self._fitted(hero_path, size)
                 ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
                 self._image_cache[cache_key] = ctk_img
                 return ctk_img
@@ -986,8 +1035,7 @@ class CoverArtManager:
         if search_steam and self.check_steam_library_hero(str(app_id)):
             if hero_path.exists() and hero_path.stat().st_size > 0:
                 try:
-                    pil_img = Image.open(hero_path).convert("RGB")
-                    pil_img = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
+                    pil_img = self._fitted(hero_path, size)
                     ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
                     self._image_cache[cache_key] = ctk_img
                     return ctk_img
@@ -996,8 +1044,9 @@ class CoverArtManager:
 
         # 3. Fallback procedural banner
         fallback_key = (f"{app_id}_hero", title or "", size)
-        if fallback_key in self._fallback_cache:
-            return self._fallback_cache[fallback_key]
+        known = self._fallback_cache.get(fallback_key)
+        if known is not None:
+            return known
 
         pil_img = self.generate_fallback_image(title or str(app_id), size)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)

@@ -14,7 +14,7 @@ import re
 import unicodedata
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Hashable, Iterable, Iterator, List, NamedTuple, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Hashable, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from .archive_types import later_volume, strip_archive_suffix
 from .utils import extract_part_numbers, labelled_part_numbers
@@ -102,6 +102,61 @@ def repeats(name: str, longer: str) -> bool:
     return bool(short.keys and full.keys) and f" {short.keys[-1]} " in f" {full.keys[0]} "
 
 
+# "Sample: Deluxe Edition", "Sample HD Remaster", "Sample Director's Cut". Databases of games and novels
+# rarely have an entry for each edition.
+_EDITION_WORD = (
+    r"(?:all[\s-]ages|anniversary|\d+(?:st|nd|rd|th)|collector['’]?s?|complete|definitive|deluxe|digital|director['’]?s"
+    r"|enhanced|extended|final|full|game\s+of\s+the\s+year|goty|hd|international|limited|premium|remastered|special"
+    r"|standard|ultimate)"
+)
+_EDITION_ENDING = re.compile(
+    rf"(?:(?<=[\s\-–—:~,.(\[])|^)(?:(?:the\s+)?(?:{_EDITION_WORD}\s+)+(?:edition|version|ver\.?)|director['’]?s\s+cut"
+    r"|[\-–—:]\s[^\-–—:]+\sedition|(?:hd\s+)?remaster(?:ed)?|hd|(?:完全|通常|限定|豪華|廉価|新装|hd|フルボイス)版)[\s\-–—:~,.!)\]]*$"
+)
+
+
+def without_edition(title: str) -> str:
+    """The title without what names an edition, a version or a language, in lower case."""
+    text = " ".join(_VERSION.sub(" ", _TAG.sub(" ", _readable(title))).split())
+    while True:
+        shorter = _EDITION_ENDING.sub("", text)
+        if shorter == text:
+            shorter = _strip_endings(text)
+        shorter = shorter.rstrip(" -–—:~,.([")
+        if shorter == text or not _names_something(shorter):
+            return text
+        text = shorter
+
+
+def search_names(title: str) -> List[str]:
+    """What to search a database for: the title, and then without its edition when it names one."""
+    if not title.strip():
+        return []
+    shorter = without_edition(title)
+    return [title] if title_key(shorter) in ("", title_key(title)) else [title, shorter]
+
+
+def _title_forms(title: str) -> Tuple[Set[str], ...]:
+    """The spellings two titles are compared by, the strictest first."""
+    keys = {title_key(title), title_key(without_edition(title))} - {""}
+    joined = {_without_spaces(title), _without_spaces(without_edition(title))} - {""}
+    unlabelled = {key for key in (_PART_LABEL.sub("", key) for key in keys) if _names_something(key)}
+    return {title_key(title)} - {""}, keys, joined, unlabelled
+
+
+def find_title(title: str, entries: Sequence[Iterable[Any]]) -> Optional[int]:
+    """Index of the entry that has ``title`` among its titles, or None. The closest spelling wins, then the first one."""
+    wanted = _title_forms(title)
+    known = [
+        [_title_forms(name) for name in names if isinstance(name, str) and name] for names in entries
+    ]
+    for level, forms in enumerate(wanted):
+        for index, names in enumerate(known):
+            if any(forms & name[level] for name in names):
+                return index
+    return None
+
+
 class PatchName:
     """The name of a patch, or a title, cut back step by step to the title in it."""
 
@@ -186,7 +241,8 @@ class _Database:
                 self.titles.add(app_id, name)
             if entry.get("has_18plus_en_patch"):
                 self.with_patch.add(app_id)
-            for release in entry.get("patch_releases") or ():
+            releases = entry.get("patch_releases")
+            for release in releases if isinstance(releases, list) else ():
                 title = release.get("title") if isinstance(release, dict) else None
                 if isinstance(title, str) and title:
                     for key in self.titles.add(app_id, title, own=False):

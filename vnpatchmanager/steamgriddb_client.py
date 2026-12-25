@@ -1,8 +1,68 @@
 import logging
+import threading
 import requests
-from typing import Optional, List, Dict, Any
+from urllib.parse import urlsplit
+from typing import Optional, List, Dict, Any, NamedTuple, Set, Tuple
+
+from . import pictures
+from .patch_titles import find_title, search_names
+from .utils import redact_secret
 
 logger = logging.getLogger(__name__)
+
+
+class Problem(NamedTuple):
+    """Why SteamGridDB did not answer a question."""
+
+    kind: str
+    text: str
+
+
+KEY_REFUSED = Problem("key", "SteamGridDB refused the API key. Check it in Settings.")
+TOO_MANY_REQUESTS = Problem("busy", "SteamGridDB got too many requests. Try again in a few minutes.")
+BROKEN = Problem("server", "SteamGridDB has a problem right now. Try again later.")
+UNREACHABLE = Problem("network", "SteamGridDB could not be reached. Check the network connection.")
+
+
+def api_key_problem(api_key: str) -> str:
+    """Why this text cannot be a SteamGridDB key, or "". It would only fail later, and end up in the log."""
+    if all("!" <= char <= "~" for char in api_key.strip()):
+        return ""
+    return "A SteamGridDB key has no spaces, line breaks or special letters in it. Copy the key again."
+
+
+def is_video(url: Any) -> bool:
+    """SteamGridDB shows animated art in its lists as a short video, which VNPM cannot open."""
+    return urlsplit(str(url or "")).path.lower().endswith((".webm", ".mp4"))
+
+
+def _says_animated(item: Dict[str, Any]) -> bool:
+    """True when SteamGridDB says so. PNG and WebP hold both kinds, so the format says nothing."""
+    return (
+        item.get("types") == "animated"
+        or item.get("animated") is True
+        or item.get("mime") == "image/gif"
+        or is_video(item.get("thumb"))
+    )
+
+
+def find_game(client: Any, app_id: str, name: str) -> Tuple[Optional[int], List[Dict[str, Any]]]:
+    """The SteamGridDB id of a game, and else the games whose names are like ``name``. See ``client.last_problem``."""
+    others: List[Dict[str, Any]] = []
+    if app_id.isdigit() and int(app_id) < 2 ** 31:  # larger ones are shortcuts, which SteamGridDB does not know
+        game_id = client.get_game_by_steam_appid(app_id)
+        if game_id or isinstance(client.last_problem, Problem):
+            return game_id, others
+    for query in search_names(name):
+        found = client.search_games(query)
+        index = find_title(name, [(game.get("name"),) for game in found])
+        if index is not None:
+            return found[index].get("id"), others
+        others = others or found
+        if isinstance(client.last_problem, Problem):
+            break
+    return None, others
+
 
 class SteamGridDBClient:
     """
@@ -13,11 +73,25 @@ class SteamGridDBClient:
     API_BASE = "https://www.steamgriddb.com/api/v2"
 
     def __init__(self, api_key: str = "", session: Optional[requests.Session] = None):
-        self.api_key = api_key.strip()
-        self._session = session or requests.Session()
+        self._session = session or pictures.http_session()
+        self._calls = threading.local()
+        self._logged: Set[str] = set()
+        self.api_key = ""
+        self.set_api_key(api_key)
 
-    def set_api_key(self, api_key: str):
-        self.api_key = api_key.strip()
+    def set_api_key(self, api_key: str) -> bool:
+        """Use ``api_key`` from now on. A key that cannot be one is refused (see ``api_key_problem``): there is none then."""
+        refused = api_key_problem(api_key)
+        if refused:
+            logger.warning("The SteamGridDB key was not used: %s", refused)
+        self.api_key = "" if refused else api_key.strip()
+        self._logged.clear()
+        return not refused
+
+    @property
+    def last_problem(self) -> Optional[Problem]:
+        """Why the last question this thread asked got no answer. None when SteamGridDB answered."""
+        return getattr(self._calls, "problem", None)
 
     def has_api_key(self) -> bool:
         return bool(self.api_key)
@@ -35,44 +109,54 @@ class SteamGridDBClient:
         """Downloads raw image bytes from a URL using connection pool."""
         if not url:
             return None
+        return pictures.download(self._get, url, timeout).data
+
+    def _note(self, problem: Problem, detail: str) -> None:
+        self._calls.problem = problem
+        if problem.kind not in self._logged:  # not again for each game of a scan
+            self._logged.add(problem.kind)
+            logger.warning("%s (%s)", problem.text, redact_secret(detail, self.api_key))
+
+    def _ask(self, path: str) -> Any:
+        """The ``data`` SteamGridDB has at ``path``. None when it has none, or did not answer: see ``last_problem``."""
+        self._calls.problem = None
         try:
-            resp = self._get(url, headers={"User-Agent": "VNPM/2.0 (Linux; SteamDeck; github.com/user/VNPM)"}, timeout=timeout)
-            if resp.status_code == 200 and len(resp.content) > 0:
-                return resp.content
+            resp = self._get(f"{self.API_BASE}{path}", headers=self._get_headers(), timeout=6)
         except Exception as e:
-            logger.warning(f"Failed to download image from {url}: {e}")
-        return None
+            self._note(UNREACHABLE, f"{type(e).__name__}: {e}")
+            return None
+        status = resp.status_code
+        if status == 404:
+            return None
+        if status != 200:
+            self._note({401: KEY_REFUSED, 403: KEY_REFUSED, 429: TOO_MANY_REQUESTS}.get(status, BROKEN), f"HTTP {status}")
+            return None
+        try:
+            answer = resp.json()
+            data = answer.get("data") if answer.get("success") else None
+        except Exception as e:
+            self._note(BROKEN, f"{type(e).__name__}: {e}")
+            return None
+        if data is None:
+            self._note(BROKEN, "no data in the answer")
+            return None
+        self._logged.clear()
+        return data
 
     def search_games(self, query: str) -> List[Dict[str, Any]]:
         """Searches SteamGridDB for games matching query string."""
         if not self.has_api_key() or not query.strip():
             return []
         # safe="" so a "/" in a title stays inside the one path segment.
-        url = f"{self.API_BASE}/search/autocomplete/{requests.utils.quote(query, safe='')}"
-        try:
-            resp = self._get(url, headers=self._get_headers(), timeout=5)
-            if resp.status_code == 200:
-                data = resp.json()
-                if data.get("success"):
-                    return data.get("data") or []
-        except Exception as e:
-            logger.warning(f"SteamGridDB search error: {e}")
-        return []
+        found = self._ask(f"/search/autocomplete/{requests.utils.quote(query, safe='')}")
+        return [game for game in found if isinstance(game, dict)] if isinstance(found, list) else []
 
     def get_game_by_steam_appid(self, app_id: str) -> Optional[int]:
         """Resolves SteamGridDB game ID from a Steam AppID."""
         if not self.has_api_key() or not app_id:
             return None
-        url = f"{self.API_BASE}/games/steam/{app_id}"
-        try:
-            resp = self._get(url, headers=self._get_headers(), timeout=5)
-            if resp.status_code == 200:
-                data = resp.json()
-                if data.get("success") and data.get("data"):
-                    return data["data"].get("id")
-        except Exception as e:
-            logger.warning(f"SteamGridDB appid resolution error: {e}")
-        return None
+        found = self._ask(f"/games/steam/{app_id}")
+        return found.get("id") if isinstance(found, dict) else None
 
     def get_assets(
         self,
@@ -94,54 +178,36 @@ class SteamGridDBClient:
         types_param = "static,animated" if animated else "static"
 
         endpoints = {
-            "capsule": f"{self.API_BASE}/grids/game/{game_id}?dimensions=600x900&types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any",
-            "wide": f"{self.API_BASE}/grids/game/{game_id}?dimensions=920x430,460x215&types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any",
-            "hero": f"{self.API_BASE}/heroes/game/{game_id}?types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any",
-            "logo": f"{self.API_BASE}/logos/game/{game_id}?types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any",
-            "icon": f"{self.API_BASE}/icons/game/{game_id}?types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any"
+            "capsule": f"/grids/game/{game_id}?dimensions=600x900&types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any",
+            "wide": f"/grids/game/{game_id}?dimensions=920x430,460x215&types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any",
+            "hero": f"/heroes/game/{game_id}?types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any",
+            "logo": f"/logos/game/{game_id}?types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any",
+            "icon": f"/icons/game/{game_id}?types={types_param}&nsfw={nsfw_param}&humor=any&epilepsy=any"
         }
 
         url = endpoints.get(asset_type)
         if not url:
             return []
 
-        try:
-            resp = self._get(url, headers=self._get_headers(), timeout=6)
-            if resp.status_code == 200:
-                data = resp.json()
-                if data.get("success"):
-                    results = []
-                    for item in data.get("data") or []:
-                        if not isinstance(item, dict):
-                            continue
-                        # Detect if asset is animated from API response
-                        item_types = item.get("types", "")
-                        item_mime = item.get("mime", "image/jpeg")
-                        is_item_anim = (
-                            item_types == "animated"
-                            or item.get("animated") is True
-                            or item_mime in ("image/png", "image/webp", "image/gif")
-                        )
-                        results.append({
-                            "id": item.get("id"),
-                            "url": item.get("url"),
-                            "thumb": item.get("thumb") or item.get("url"),
-                            "width": item.get("width"),
-                            "height": item.get("height"),
-                            "author": (
-                                item.get("author").get("name")
-                                if isinstance(item.get("author"), dict)
-                                else None
-                            ) or "Community",
-                            "mime": item_mime,
-                            "types": item_types,
-                            "is_animated": is_item_anim,
-                            "source": "SteamGridDB"
-                        })
-                    return results
-        except Exception as e:
-            logger.warning(f"SteamGridDB fetch error for {asset_type}: {e}")
-        return []
+        found = self._ask(url)
+        results = []
+        for item in found if isinstance(found, list) else []:
+            if not isinstance(item, dict):
+                continue
+            author = item.get("author")
+            results.append({
+                "id": item.get("id"),
+                "url": item.get("url"),
+                "thumb": item.get("thumb") or item.get("url"),
+                "width": item.get("width"),
+                "height": item.get("height"),
+                "author": (author.get("name") if isinstance(author, dict) else None) or "Community",
+                "mime": item.get("mime", "image/jpeg"),
+                "types": item.get("types", ""),
+                "is_animated": _says_animated(item),
+                "source": "SteamGridDB"
+            })
+        return results
 
     def get_fallback_assets(
         self,
@@ -150,13 +216,15 @@ class SteamGridDBClient:
         asset_type: str,
         vndb_meta: Optional[Dict[str, Any]] = None,
         cover_manager: Optional[Any] = None,
+        nsfw: Optional[bool] = None,
     ) -> List[Dict[str, Any]]:
         """
         Provides fallback visual assets directly from VNDB and Steam CDN
         when SteamGridDB API key is missing or yields no results.
 
         The VNDB cover lookup uses `cover_manager` when given; otherwise a
-        CoverArtManager that shares this client's HTTP session.
+        CoverArtManager that shares this client's HTTP session. ``nsfw`` says
+        whether it may be explicit; without it, the cover manager decides.
         """
         assets = []
         vndb_meta = vndb_meta or {}
@@ -212,7 +280,9 @@ class SteamGridDBClient:
                 if cam is None:
                     from .cover_art_manager import CoverArtManager
                     cam = CoverArtManager(session=self._session)
-                vndb_url = cam.fetch_vndb_cover(vn_id=vn_id, title=game_name)
+                vndb_url = cam.fetch_vndb_cover(
+                    vn_id=vn_id, title=game_name, **({} if nsfw is None else {"nsfw": nsfw})
+                )
                 if vndb_url:
                     assets.append({
                         "id": f"vndb_cover_{vn_id or 'title'}",

@@ -169,17 +169,23 @@ def test_game_page_searches_the_steam_hero_off_the_tk_thread(tmp_path, monkeypat
 
 
 def test_hero_found_in_the_grid_folder_is_copied_without_manager_state(tmp_path):
+    import io
+
+    from PIL import Image
+
     from vnpatchmanager.cover_art_manager import CoverArtManager
 
     steam_root = tmp_path / "Steam"
     grid = steam_root / "userdata" / "10001" / "config" / "grid"
     grid.mkdir(parents=True)
-    (grid / f"{APP_ID}_hero.jpg").write_bytes(b"hero")
+    hero = io.BytesIO()
+    Image.new("RGB", (192, 62), color="navy").save(hero, format="JPEG")
+    (grid / f"{APP_ID}_hero.jpg").write_bytes(hero.getvalue())
     target = tmp_path / "covers" / f"{APP_ID}_hero.jpg"
     target.parent.mkdir()
 
     assert CoverArtManager.find_steam_library_hero(APP_ID, steam_root, target) is True
-    assert target.read_bytes() == b"hero"
+    assert target.read_bytes() == hero.getvalue()
 
 
 def test_steam_restore_confirm_measures_the_install_off_the_tk_thread(tmp_path, monkeypatch):

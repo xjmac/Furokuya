@@ -1,7 +1,7 @@
 """Type definitions and TypedDict schemas for Visual Novel Patch Manager."""
 
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, TypedDict, Union
+from typing import Callable, Iterable, List, Optional, TypedDict, Union
 
 LogCallback = Callable[[str], None]
 
@@ -75,23 +75,35 @@ class PatchQuestion(TypedDict):
     answer: Optional[str]  # the app id the user chose, "" for none of them, None while it is open
 
 
-class VNInfo(TypedDict, total=False):
-    vn_id: str
+class PatchRelease(TypedDict, total=False):
+    """An English 18+ patch as VNDB lists it."""
+
+    id: str
     title: str
-    developer: str
-    rating: Optional[float]
-    vote_count: Optional[int]
-    description: str
-    image_url: str
-    tags: List[str]
-    has_18plus_en_patch: bool
-    patch_releases: List[Dict[str, Any]]
-    steam_title: str
+    url: str
+    minage: Optional[int]
+
+
+class VNInfo(TypedDict, total=False):
+    """What ``VNDBScanner`` stores about one Steam app, also in the bundled database."""
+
+    is_vn: bool  # False: VNDB does not know the app. Then there is only ``cached_at``
+    vn_id: str
     vn_title: str
+    steam_title: Optional[str]  # of the Steam release, which may be one part of the novel
     vndb_url: str
-    is_vn: bool
+    rating: Optional[float]  # 1 to 10
+    votecount: int
+    is_natively_18: bool
+    has_18plus_en_patch: bool
+    patch_releases: List[PatchRelease]
+    cached_at: float
+    unlisted_at: float  # VNDB did not list the app when it was last asked
+    # The game page and the daemon show these when they are there. ``VNDBScanner`` does not store them.
+    developer: str
     released: Optional[str]
     length_str: str
+    description: str
 
 
 class GameData(TypedDict, total=False):

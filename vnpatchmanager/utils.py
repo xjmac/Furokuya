@@ -42,6 +42,14 @@ def user_folder(text: object) -> Optional[Path]:
         return Path(typed)
 
 
+def redact_secret(value, secret) -> str:
+    """Text of ``value`` with the secret removed, for log lines and messages."""
+    text = str(value)
+    if isinstance(secret, str) and secret:
+        text = text.replace(secret, "***")
+    return text
+
+
 def ensure_private_cache_dir(path: Path) -> None:
     """Create `path`. Set mode 0700 only when the directory name is vnpatchmanager.
 
