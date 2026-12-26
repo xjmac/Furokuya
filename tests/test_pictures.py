@@ -15,6 +15,7 @@ from PIL import Image
 
 from vnpatchmanager import cover_art_manager, pictures
 from vnpatchmanager.cover_art_manager import CoverArtManager
+from vnpatchmanager.gui.look import letter_cover
 from vnpatchmanager.pictures import NotAPicture, UnreachableHosts, http_session, open_picture, picture_size
 from vnpatchmanager.steamgriddb_client import SteamGridDBClient
 
@@ -123,7 +124,7 @@ def test_a_huge_picture_in_the_cache_is_not_decoded(make, tmp_path):
     for path in (manager.get_cached_path(APP_ID), manager.get_cached_hero_path(APP_ID), tmp_path / "chosen.png"):
         path.write_bytes(huge)
     assert manager.get_cover_image(APP_ID, size=(60, 90)) in manager._fallback_cache._buckets[(60, 90)].values()
-    assert manager.get_hero_image(APP_ID, size=(64, 22)) in manager._fallback_cache._buckets[(64, 22)].values()
+    assert manager.banner_picture(APP_ID, "S", size=(64, 22)).tobytes() == letter_cover("S", (64, 22)).tobytes()
     assert manager.set_custom_artwork(APP_ID, tmp_path / "chosen.png") is False
 
 

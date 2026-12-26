@@ -30,7 +30,10 @@ from .exceptions import (
     PatchSourceError, ProtonExecutionError, VNPatchError,
 )
 from .installed_names import InstalledNames
-from .types import GameData, HeldNotes, PatchData, UserNote, tell_user
+from .types import (
+    PATCH_APPLY, PATCH_BACK_UP, PATCH_GET_READY, PATCH_PUT_IN_PLACE, GameData, HeldNotes, PatchData, Progress, UserNote,
+    file_progress, tell_user,
+)
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -2496,7 +2499,7 @@ class PatchExecutionEngine:
         working_source = Path(source_dir)
 
         try:
-            log_callback(f"Starting patch for {game_data['name']}...")
+            log_callback(Progress(f"Starting patch for {game_data['name']}...", PATCH_GET_READY))
             if not isinstance(actions, list) or not actions:
                 raise PatchExtractionError("This patch has no steps, so there is nothing to install.")
             BackupManager.require_game_closed(install_dir)
@@ -2535,6 +2538,9 @@ class PatchExecutionEngine:
                 game_staging,
                 skip_dir_names={BackupManager.BACKUP_DIR_NAME},
                 link_files=not runs_proton,
+                on_file=None if links and not runs_proton else file_progress(
+                    log_callback, "Copying the game", len(live_baseline)
+                ),
             )
             stage_root = game_staging
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
@@ -2543,7 +2549,7 @@ class PatchExecutionEngine:
             # mount, and the default temp directory is a small tmpfs on SteamOS.
             # The game shadow above stays a sibling of the install so the final
             # rename stays on one filesystem.
-            log_callback("Staging patch files to a local temporary folder...")
+            log_callback(Progress("Staging patch files to a local temporary folder...", PATCH_GET_READY))
             ensure_private_cache_dir(PATCH_SOURCE_ROOT.parent)
             PATCH_SOURCE_ROOT.mkdir(parents=True, exist_ok=True)
             os.chmod(PATCH_SOURCE_ROOT, 0o700)
@@ -2596,7 +2602,7 @@ class PatchExecutionEngine:
             # 2. Execute Actions
             for i, action in enumerate(actions):
                 action_type = action.get('type')
-                log_callback(f"Executing step {i+1}/{len(actions)}: {action_type}...")
+                log_callback(Progress(f"Executing step {i+1}/{len(actions)}: {action_type}...", PATCH_APPLY))
                 installed: List[Path] = []
                 # Messages name the path in the patch folder, not in the working copy.
                 shown_source = PatchExecutionEngine._source_rel(action.get('source', '')) or "."
@@ -2803,6 +2809,7 @@ class PatchExecutionEngine:
 
             # A patch action may have written .backup into the stage. Replace that
             # tree from the live backup, or create the backup only after it is gone.
+            log_callback(Progress("Saving the backup...", PATCH_BACK_UP))
             BackupManager.replace_stage_backup(
                 stage_root,
                 steam_path,
@@ -2848,6 +2855,7 @@ class PatchExecutionEngine:
                 update_is_due = PatchExecutionEngine._require_steam_done(game_data, app_id, ignore_update)
 
             last_checks()
+            log_callback(Progress("Putting the patched game in place...", PATCH_PUT_IN_PLACE))
             after += BackupManager.commit_directory_swap(stage_root, install_dir, last_checks) or []
             swapped = True
             held.release()

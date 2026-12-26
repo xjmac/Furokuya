@@ -119,12 +119,12 @@ def test_game_page_reads_launch_options_off_the_tk_thread(luna_share, tmp_path, 
         game = {"name": "Sample VN", "path": str(tmp_path / "game"), "steam_app_id": APP_ID}
         page = show_game_detail_modal(root, APP_ID, game, dict(_STATUS))
         # The page is drawn before Steam's files are read.
-        assert page.switch_luna_steam.cget("text") == LUNA_SWITCH_CHECKING
+        assert page._luna_row.state.cget("text") == LUNA_SWITCH_CHECKING
         _pump(root, page.luna_state_ready)
         assert seen == [False], "launch options must be read on a worker thread"
         assert page.switch_luna_steam.get() == 1
         assert str(page.switch_luna_steam.cget("state")) == "normal"
-        assert page.switch_luna_steam.cget("text").startswith("Use LunaTranslator in Steam")
+        assert page._luna_row.state.cget("text") == ""
     finally:
         root.destroy()
 
@@ -161,7 +161,7 @@ def test_game_page_searches_the_steam_hero_off_the_tk_thread(tmp_path, monkeypat
             root.update()
             time.sleep(0.01)
         assert seen == [False], "Steam's library cache must be searched on a worker thread"
-        assert page._hero_label is not None
+        assert page._banner.cget("image") is not None
         # Found once: the next page open needs no search.
         assert root.cover_manager.hero_needs_steam_lookup(APP_ID) is False
     finally:

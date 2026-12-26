@@ -13,6 +13,37 @@ class UserNote(str):
     """
 
 
+class Progress(str):
+    """A log line that also says how far a patch is.
+
+    ``step`` is one of the four ``PATCH_*`` below, or 0 for the step that runs already. ``done`` and
+    ``total`` count the files it copies. ``total`` is 0 when nobody knows how much there is to do.
+    """
+
+    step: int
+    done: int
+    total: int
+
+    def __new__(cls, text: str, step: int = 0, done: int = 0, total: int = 0) -> "Progress":
+        line = super().__new__(cls, text)
+        line.step, line.done, line.total = step, done, total
+        return line
+
+
+PATCH_GET_READY, PATCH_APPLY, PATCH_BACK_UP, PATCH_PUT_IN_PLACE = 1, 2, 3, 4
+
+
+def file_progress(log_callback: LogCallback, text: str, total: int) -> Callable[[int], None]:
+    """Logs ``text`` with the count, about fifty times for few files and every hundredth for many."""
+    every = max(1, min(100, total // 50))
+
+    def count(done: int) -> None:
+        if done % every == 0 or done == total:
+            log_callback(Progress(f"{text}: {done} of {total} files", done=done, total=total))
+
+    return count
+
+
 class HeldNotes:
     """A log callback that holds ``UserNote`` lines back until ``release``.
 

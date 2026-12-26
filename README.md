@@ -167,7 +167,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - VNPM uses only its own backups in `.backup`. Anything else a game keeps in there stays.
 - For a non-Steam game, Steam only knows the executable, so VNPM takes the folder around it. The window asks once whether that folder holds only this game. Shared folders are always refused: the home folder, system folders, whole drives, `Downloads`, `Desktop`, `Games`, Steam libraries, and folders that hold another game in your Steam library.
 - A `.vnpm-old-kept-*` folder next to the install is a full earlier copy of the game and its saves. VNPM keeps one when a patch or restore was cut short and it cannot tell which copy is the right one, so **it can be the only complete copy**. Start the game and check that your saves are there before you delete it; if something is missing, copy it from there first.
-- The game page lists these copies, the `.vnpm-moved-aside` folders and an old copy that could not be deleted, with their size and what they are for. VNPM does not delete them; do that in a file manager when you no longer need them.
+- The game page says how much room these copies, the `.vnpm-moved-aside` folders and an old copy that could not be deleted take. "What are they?" next to that explains each one. VNPM does not delete them; do that in a file manager when you no longer need them.
 - A backup that is damaged or incomplete is not used and not deleted. If the game is not patched, the next patch takes a new backup and moves the damaged one to `.vnpm-moved-aside`. If it is patched, VNPM stops, because a new backup would not hold the original game: use Restore via Steam (install a game that is not from Steam again). VNPM checks names and sizes before a patch, and every checksum before a restore.
 - While a backup cannot be read, for example because its drive has errors, VNPM neither patches nor restores the game, and the game page says so.
 - If you restore an older backup over a Steam update anyway, VNPM remembers that until Steam has repaired the game. A patch then keeps that backup and does not take the older files for the new version's.
@@ -244,7 +244,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - Closing the window, or opening a game beside Settings, with unsaved settings asks about those first: save, discard or stay. When they cannot be saved, the window stays open. A signal such as SIGTERM does not ask, and unsaved settings are lost then.
 - "Launch with LunaTranslator" does not count as a job: the window can be closed while the game runs.
 - Closing the window while a change waits for Steam to exit names that change. Closing then drops it.
-- A question on the game page ("Apply patch", "Restore backup" and so on) covers the whole window until you answer it.
+- A question on the game page ("Re-apply patch", "Restore backup" and so on) covers the whole window until you answer it. "Remove from Steam?" and "Which game is this patch for?" are asked on the page itself.
 - The folder picker shows at most 400 entries, has no type-to-filter and offers no other mounts such as `/mnt` as roots (see Roadmap below).
 - The Luna launch is blocked while VNPM waits for Steam. With a link overlay open, the Luna project link and Get key are not reachable from the pad; B or A closes the overlay first.
 - The Game Mode link QR uses a fixed mask (valid, no penalty scoring) and holds links up to about 270 bytes. The overlay still shows the address if a link is too long.
@@ -255,7 +255,8 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - A picture may have up to 50 million pixels, and a download 25 MiB and one minute. Larger ones are refused.
 - Animated SteamGridDB art has a video as its preview, which VNPM cannot show. Its card has a placeholder until it has the focus.
 - Two windows, or a window and the daemon, can save settings side by side: each save changes only what was changed in that process. When both change the same setting, the last one counts. A process that hangs with the settings locked is waited for three seconds.
-- With the game page open beside the library, Right at the end of a row or B moves the pad back to the page. Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
+- While a patch with a Windows installer runs, the bar on the page only shows that something happens: the installer does not say how far it is.
+- Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
 - The button hints show in Game Mode, and otherwise while a pad is connected.
 - The meaning of a pad's buttons is read from the kernel. X and Y go by the letter on the pad, but by the place of the button on Sony and Nintendo pads: the left one is X. A pad that the kernel does not describe as a gamepad gets the numbers of an Xbox pad.
 - Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists and long dialog texts only, and icons in the artwork browser stay in 4 columns at any width.

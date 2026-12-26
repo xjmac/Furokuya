@@ -16,7 +16,7 @@ from .safe_write import atomic_write_text
 from .save_paths import is_save_path
 from .steam_app_state import read_app_state
 from .tree_files import copy_folder_modes, flush_folder, flush_tree, remove_tree
-from .types import HeldNotes, UserNote, tell_user
+from .types import HeldNotes, UserNote, file_progress, tell_user
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,6 @@ class BackupManager:
         "Use Restore via Steam to get the original files (install a game that is not from Steam again)."
     )
     INSTEAD_ADVICE = "Use Restore via Steam instead (install a game that is not from Steam again)."
-    _BACKUP_PROGRESS_INTERVAL = 100
     # Archives and the trees they unpack. A restored game backup is not capped.
     MAX_BOUND_FILES = 100_000
     MAX_BOUND_BYTES = 32 * 1024 ** 3
@@ -767,6 +766,7 @@ class BackupManager:
         dest: Path,
         skip_dir_names: Optional[Iterable[str]] = None,
         link_files: bool = True,
+        on_file: Optional[Callable[[int], None]] = None,
     ) -> None:
         """Reproduce ``src`` at ``dest``, hardlinking files when the filesystem allows.
 
@@ -781,6 +781,8 @@ class BackupManager:
         ``skip_dir_names`` are skipped only directly under ``src`` (VNPM's own
         ``<install>/.backup``); a folder of the same name deeper in the tree is
         the game's own and is cloned.
+
+        ``on_file`` gets the number of files and links that are done, after each one.
 
         Raises ``BackupError`` when nothing could be cloned: ``src`` is missing, or
         it is a link and ``dest`` is already taken.
@@ -801,6 +803,7 @@ class BackupManager:
 
         skip = set(skip_dir_names or ())
         dest.mkdir(parents=True, exist_ok=True)
+        done = 0
         for root, dirs, files in BackupManager.walk_tree(src):
             root_path = Path(root)
             target_root = dest / root_path.relative_to(src)
@@ -818,6 +821,9 @@ class BackupManager:
                 kept_dirs.append(directory)
             dirs[:] = kept_dirs
             for name in files:
+                done += 1
+                if on_file is not None:
+                    on_file(done)
                 src_file = root_path / name
                 dest_file = target_root / name
                 if dest_file.exists() or dest_file.is_symlink():
@@ -1161,6 +1167,7 @@ class BackupManager:
                 )
             return text
 
+        to_copy: List[Tuple[str, Path]] = []
         # Recursively scan original files. Only VNPM's own top-level .backup and
         # moved-aside folders are pruned; a game's nested .backup is a game folder.
         for root, dirs, files in BackupManager.walk_tree(install_dir):
@@ -1188,29 +1195,33 @@ class BackupManager:
                     # Recorded as a link. Its target may be gone or outside the game.
                     links_manifest[rel_path_str] = os.readlink(full_file_path)
                     continue
+                to_copy.append((rel_path_str, full_file_path))
 
-                sha256_hash = BackupManager.compute_sha256(full_file_path)
-                file_size = full_file_path.stat().st_size
+        def _log_progress(line: str) -> None:
+            logger.info("%s", line)
+            if log_callback:
+                log_callback(line)
 
-                # Copy to backup location
-                dst_backup_file = files_backup_dir / rel_path
-                dst_backup_file.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(full_file_path, dst_backup_file)
-                if BackupManager.compute_sha256(dst_backup_file) != sha256_hash:
-                    raise BackupError(
-                        f"The backup copy of '{rel_path_str}' does not match the game file, so no backup was "
-                        "made and nothing was changed. The file changed meanwhile, or the drive has errors."
-                    )
+        copied = file_progress(_log_progress, f"Backup progress for {game_name}", len(to_copy))
+        for rel_path_str, full_file_path in to_copy:
+            sha256_hash = BackupManager.compute_sha256(full_file_path)
+            file_size = full_file_path.stat().st_size
 
-                files_manifest[rel_path_str] = {
-                    "sha256": sha256_hash,
-                    "size": file_size
-                }
-                copied = len(files_manifest)
-                if copied % BackupManager._BACKUP_PROGRESS_INTERVAL == 0:
-                    logger.info("Backup progress for %s: %s files", game_name, copied)
-                    if log_callback:
-                        log_callback(f"Backup progress for {game_name}: {copied} files")
+            # Copy to backup location
+            dst_backup_file = files_backup_dir / rel_path_str
+            dst_backup_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(full_file_path, dst_backup_file)
+            if BackupManager.compute_sha256(dst_backup_file) != sha256_hash:
+                raise BackupError(
+                    f"The backup copy of '{rel_path_str}' does not match the game file, so no backup was "
+                    "made and nothing was changed. The file changed meanwhile, or the drive has errors."
+                )
+
+            files_manifest[rel_path_str] = {
+                "sha256": sha256_hash,
+                "size": file_size
+            }
+            copied(len(files_manifest))
 
         if detected_collisions:
             manifest_data["is_clean_original"] = False

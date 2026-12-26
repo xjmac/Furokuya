@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 from vnpatchmanager import BackupManager
 from vnpatchmanager.exceptions import BackupError
+from vnpatchmanager.types import Progress
 
 
 def test_compute_sha256(tmp_path):
@@ -527,18 +528,18 @@ def test_create_backup_logs_start_progress_and_file_count(tmp_path, caplog):
     (game_dir / "b.txt").write_text("b")
     logs = []
     caplog.set_level(logging.INFO, logger="vnpatchmanager.backup_manager")
-    with patch.object(BackupManager, "_BACKUP_PROGRESS_INTERVAL", 1):
-        BackupManager.create_backup(
-            game_dir,
-            "900001",
-            "Synthetic Visual Novel",
-            log_callback=logs.append,
-        )
+    BackupManager.create_backup(
+        game_dir,
+        "900001",
+        "Synthetic Visual Novel",
+        log_callback=logs.append,
+    )
     messages = [record.message for record in caplog.records]
     assert any(message.startswith("Creating backup for Synthetic Visual Novel in backup_") for message in messages)
-    assert any("Backup progress for Synthetic Visual Novel: 1 files" in message for message in messages)
+    assert any("Backup progress for Synthetic Visual Novel: 1 of 2 files" in message for message in messages)
     assert any("Backup complete for Synthetic Visual Novel: 2 files" in message for message in messages)
-    assert any("Backup progress for Synthetic Visual Novel: 1 files" in line for line in logs)
+    counts = [(line.done, line.total) for line in logs if isinstance(line, Progress)]
+    assert counts == [(1, 2), (2, 2)]
     assert any("Backup complete: 2 files cataloged." in line for line in logs)
 
 

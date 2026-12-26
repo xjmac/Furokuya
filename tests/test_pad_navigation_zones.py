@@ -227,6 +227,8 @@ def test_scroll_actions_move_the_game_page_not_the_hidden_library(app, tmp_path,
     library.yview_moveto(0.0)
     app.open_game_detail("900001", games["900001"])
     _settle(app)
+    app._game_page._toggle_synopsis()
+    _settle(app)
     page_canvas = app._game_page._scroll._parent_canvas
     page_canvas.yview_moveto(0.0)
     _settle(app)
@@ -254,16 +256,16 @@ def test_scroll_actions_move_settings_while_it_is_open(app):
 
 
 def test_every_game_page_button_is_on_screen_when_focused(app, tmp_path, game_mode):
+    app.geometry("800x520")
+    app.update()
     game = _game(tmp_path, "900001", "Sample VN", synopsis=LONG_SYNOPSIS)
     _show_library(app, {"900001": game})
     page = app.open_game_detail("900001", game)
     _settle(app)
     scroll = page._scroll
-    assert scroll._parent_canvas.winfo_height() < 800
-
     in_scroll = [b for b in page._action_buttons if _offset_in(scroll, b) is not None]
     assert len(in_scroll) >= 6
-    assert not _is_visible(scroll, in_scroll[-1]), "the long synopsis should push buttons below the fold"
+    assert not _is_visible(scroll, in_scroll[-1]), "the test needs a button that is out of sight"
 
     seen = []
     for _ in range(len(page._action_buttons)):

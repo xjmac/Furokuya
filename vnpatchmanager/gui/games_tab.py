@@ -171,7 +171,6 @@ class GamesTabMixin(MixinHost):
                 "LIBRARY",
                 self.first_run.rows,
                 remembers="_focused_first_run_idx",
-                beside=self._enter_game_page,
                 shown=self._empty_folder,
             ),
         ]
@@ -183,7 +182,6 @@ class GamesTabMixin(MixinHost):
                     in_rows(cards, self._library_columns()),
                     remembers="_focused_card_idx",
                     lands_on={ACTION_DOWN: 0},
-                    beside=self._enter_game_page,
                     shown=not self._empty_folder,
                 )
             )

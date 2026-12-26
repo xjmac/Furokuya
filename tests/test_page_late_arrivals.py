@@ -1,4 +1,8 @@
-"""What the game page learns after it was opened moves no button: a finger may be on its way to one."""
+"""What the page of a game learns after it was opened: a finger may be on its way to a button then.
+
+A line that comes up below the strip moves the actions down. A click on a button that has just
+moved, or that is new, does nothing for a moment; the others work at once.
+"""
 
 import threading
 from unittest.mock import MagicMock
@@ -7,34 +11,28 @@ import customtkinter as ctk
 import pytest
 
 from tests._window import APP_ID, make_game, only_dialog, open_window, pump, show_library
-from vnpatchmanager.controller_manager import ACTION_DOWN, ACTION_SELECT
+from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SELECT
+from vnpatchmanager.gui import dialogs
 from vnpatchmanager.gui.app_window import SteamOSHelper
 from vnpatchmanager.gui.scroll_focus import is_in_view, scroll_into_view
-from vnpatchmanager.gui.theme import MIN_TOUCH_TARGET
 from vnpatchmanager.gui.views import game_detail_view
+from vnpatchmanager.left_copies import LeftCopies
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 from vnpatchmanager.vndb_scanner import VNDBScanner
 
-NOTE = (
-    "VNPM moved files aside that were in the way of a patch or restore. They are in .vnpm-moved-aside in the game "
-    "folder: 20260106_000000 (6.0 KB). Take out what you still need; the rest can be deleted."
-)
-STORY = "A story about a small town. " * 20
-# The Deck in Game Mode, the Deck's desktop, a large window, and a small one.
-SCREENS = {
-    "game-mode": ("1280x800", True, True),
-    "deck-desktop": ("1280x800", False, True),
-    "large": ("1920x1080", False, False),
-    "small": ("800x520", False, True),
-}
+COPIES = LeftCopies("Files moved out of the way", "Take out what you still need.", ".vnpm-moved-aside", 1, 6 * 1024)
+LINE = "One older copy of this game's files takes up 6.0 KB."
+STORY = "A story about a small town. " * 100
+# The Deck in Game Mode, its desktop, and a small window.
+SCREENS = {"game-mode": ("1280x800", True), "deck-desktop": ("1000x610", False), "small": ("800x520", False)}
 
 
 @pytest.fixture
 def late(monkeypatch):
-    """What the page gets later: ``notes`` once ``measured`` is set, ``novel`` once ``answered`` is."""
+    """What the page gets later: ``copies`` once ``measured`` is set, ``novel`` once ``answered`` is."""
 
     class Late:
-        notes = [NOTE]
+        copies = [COPIES]
         novel = {"description": STORY}
         measured = threading.Event()
         answered = threading.Event()
@@ -43,7 +41,7 @@ def late(monkeypatch):
         assert event.wait(20)
         return getattr(Late, name)
 
-    monkeypatch.setattr(game_detail_view, "describe_left_copies", lambda _path: after(Late.measured, "notes"))
+    monkeypatch.setattr(game_detail_view, "find_left_copies", lambda _path: after(Late.measured, "copies"))
     monkeypatch.setattr(VNDBScanner, "details_outdated", lambda *_a: not Late.answered.is_set())
     monkeypatch.setattr(VNDBScanner, "load_details", lambda *_a: after(Late.answered, "novel"))
     yield Late
@@ -53,9 +51,8 @@ def late(monkeypatch):
 
 @pytest.fixture(params=SCREENS)
 def app(request, temp_config_dir, monkeypatch, late):
-    geometry, game_mode, short = SCREENS[request.param]
+    geometry, game_mode = SCREENS[request.param]
     monkeypatch.setattr(SteamOSHelper, "is_game_mode", staticmethod(lambda: game_mode))
-    monkeypatch.setattr(game_detail_view, "screen_is_short", lambda _widget: short)
     with open_window(geometry) as window:
         yield window
 
@@ -65,28 +62,18 @@ def settle(app):
         app.update()
 
 
-def open_page(app, tmp_path, scrolled=False, **status):
+def open_page(app, tmp_path, **status):
     game = make_game(tmp_path, **{"vn_info": {"vn_id": "v90001", "description": STORY}, **status})
     page = app._open_game_page(APP_ID, game, game["status_info"])
     pump(app, page.luna_state_ready.is_set)
     settle(app)
-    if scrolled:
-        page._scroll._parent_canvas.yview_moveto(1.0)
-        settle(app)
     return page
 
 
-def places(page):
-    """Where on the screen each button is that can be pressed."""
-    canvas = page._scroll._parent_canvas
-    top, bottom = canvas.winfo_rooty(), canvas.winfo_rooty() + canvas.winfo_height()
-    found = {}
-    for button in page._action_buttons:
-        x, y = button.winfo_rootx(), button.winfo_rooty()
-        if button.master.master is page or top <= y < bottom - MIN_TOUCH_TARGET:  # the first is the row at the bottom
-            found[button._action_name] = (x, y)
-    assert found, "no button is in sight, so the test would check nothing"
-    return found
+def copies_arrive(app, page, late):
+    late.measured.set()
+    pump(app, page.storage_looked_up.is_set)
+    settle(app)
 
 
 def shown_texts(widget):
@@ -94,51 +81,92 @@ def shown_texts(widget):
     return found + [text for child in widget.winfo_children() for text in shown_texts(child)]
 
 
-# ------------------------------------------------------------ the storage note
+def named(page, name):
+    (button,) = [button for button in page._action_buttons if button._action_name == name]
+    return button
 
 
-@pytest.mark.parametrize("scrolled", [False, True], ids=["top", "scrolled"])
-def test_a_storage_note_that_arrives_later_moves_no_button(app, tmp_path, late, scrolled):
-    page = open_page(app, tmp_path, scrolled, word="Ready")
-    before = places(page)
-    late.measured.set()
-    pump(app, page.storage_looked_up.is_set)
-    settle(app)
-    assert NOTE in shown_texts(page._storage_notes) and page._storage_notes.winfo_ismapped()
-    assert places(page) == before
+def tap(button, scroll=None):
+    if scroll is not None:
+        scroll_into_view(scroll, button)
+        button.update()
+    x, y = button.winfo_rootx() + button.winfo_width() // 2, button.winfo_rooty() + button.winfo_height() // 2
+    hit = button.winfo_containing(x, y)
+    assert str(hit).startswith(str(button)), "something else is in front of it"
+    for event in ("<Enter>", "<Button-1>", "<ButtonRelease-1>"):
+        hit.event_generate(event)
 
 
-def test_a_storage_note_moves_neither_the_focus_nor_its_button(app, tmp_path, late):
+@pytest.fixture
+def no_end(monkeypatch):
+    """The moment in which clicks do nothing does not pass."""
+    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+
+
+# ------------------------------------------------------------ the line about older copies
+
+
+def test_a_click_on_a_button_that_just_moved_does_nothing(app, tmp_path, late, no_end):
     page = open_page(app, tmp_path, word="Ready")
-    for _ in range(4):
-        app._handle_controller_action(ACTION_DOWN)
-    settle(app)
-    before, focus = places(page), page.focus_place()
-    assert focus[0][focus[1]] in before
-    late.measured.set()
-    pump(app, page.storage_looked_up.is_set)
-    settle(app)
-    assert places(page) == before and page.focus_place() == focus
+    before = page._places()
+    copies_arrive(app, page, late)
+    assert LINE in shown_texts(page._lines) and page._lines.winfo_ismapped()
+    moved = {name for name, place in page._places().items() if before.get(name) != place}
+    assert "Fix video" in moved
+    tap(named(page, "Fix video"), page._scroll)
+    page._luna_row.switch.configure(state="normal")
+    tap(page.switch_luna_steam, page._scroll)
+    assert dialogs.open_dialogs(app) == [] and not page.switch_luna_steam.get()
 
 
-@pytest.mark.parametrize("order", ["note first", "synopsis first"])
-def test_a_note_and_a_synopsis_move_no_button_one_after_the_other(app, tmp_path, late, order):
+def test_it_works_a_moment_later(app, tmp_path, late, monkeypatch):
+    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 0)
+    page = open_page(app, tmp_path, word="Ready")
+    copies_arrive(app, page, late)
+    tap(named(page, "Fix video"), page._scroll)
+    assert only_dialog(app).title == "Fix video"
+
+
+def test_a_press_on_the_pad_goes_to_the_focused_button_also_after_it_moved(app, tmp_path, late, no_end):
+    page = open_page(app, tmp_path, word="Ready")
+    page._focused_btn_idx = page._action_buttons.index(named(page, "Fix video"))
+    names, index = page.focus_place()
+    copies_arrive(app, page, late)
+    now, focused = page.focus_place()
+    assert now[focused] == names[index] == "Fix video"
+    app._handle_controller_action(ACTION_SELECT)
+    assert only_dialog(app).title == "Fix video"
+
+
+@pytest.mark.parametrize("app", ["game-mode"], indirect=True)
+def test_a_button_that_stays_works_at_once(app, tmp_path, late, no_end):
+    app.run_patch = MagicMock()
     page = open_page(app, tmp_path, word="Ready", vn_info={"vn_id": "v90001"})
-    before = places(page)
-    arrivals = [(late.measured, page.storage_looked_up), (late.answered, page.details_asked)]
-    for arrives, shown in arrivals if order == "note first" else arrivals[::-1]:
-        arrives.set()
-        pump(app, shown.is_set)
-        settle(app)
-        now = places(page)
-        assert {name: now.get(name) for name in before} == before
-    texts = shown_texts(page._scroll)
-    assert NOTE in texts and any(text.startswith(STORY[:50]) for text in texts)
+    before = page._places()
+    late.answered.set()  # a synopsis stands beside the actions
+    pump(app, page.details_asked.is_set)
+    settle(app)
+    assert any(text.startswith(STORY[:50]) for text in shown_texts(page._story))
+    now = page._places()
+    assert {name: now[name] for name in before} == before
+    tap(named(page, "Apply patch"))
+    app.run_patch.assert_called_once()
+
+
+def test_copies_that_are_found_during_a_question_wait_for_the_answer(app, tmp_path, late):
+    page = open_page(app, tmp_path, word="Ready", vn_info={})
+    app._game_page._ask_remove()
+    copies_arrive(app, page, late)
+    assert shown_texts(page._lines) == []
+    app._handle_controller_action(ACTION_BACK)
+    settle(app)
+    assert shown_texts(page._lines) == [LINE] and page._lines.winfo_ismapped()
 
 
 # ------------------------------------------------------------ a page that is built again: a scan has ended
 
 
+READY = {"status_word": "Ready", "has_local_patch": True}
 QUESTION = {
     "patch": "sample", "name": "Sample patch.zip", "answer": None,
     "candidates": [{"app_id": APP_ID, "name": "Sample VN"}, {"app_id": "900002", "name": "Sample VN 2"}],
@@ -160,163 +188,112 @@ def build_again(app, late, news=None, question=False):
     return app._game_page
 
 
-@pytest.mark.parametrize("scrolled", [False, True], ids=["top", "scrolled"])
-@pytest.mark.parametrize("notes", [[], [NOTE]], ids=["no note", "note"])
-def test_a_page_built_again_has_its_buttons_where_they_were(app, tmp_path, late, scrolled, notes):
-    late.notes = notes
-    late.measured.set()
+@pytest.mark.parametrize("copies", [[], [COPIES]], ids=["no line", "a line"])
+def test_a_page_built_again_has_its_buttons_where_they_were(app, tmp_path, late, copies):
+    late.copies = copies
     page = open_page(app, tmp_path, word="Ready")
-    pump(app, page.storage_looked_up.is_set)
-    if scrolled:
-        page._scroll._parent_canvas.yview_moveto(1.0)
+    copies_arrive(app, page, late)
+    page._scroll._parent_canvas.yview_moveto(1.0)
     settle(app)
-    before = places(page)
+    before = page._places()
     late.measured.clear()
     app._remount_game_page()
     page = app._game_page
     settle(app)
-    assert places(page) == before
-    assert (NOTE in shown_texts(page._storage_notes)) is bool(notes)  # known from the page before
-    late.measured.set()
-    pump(app, page.storage_looked_up.is_set)
-    settle(app)
-    assert places(page) == before and shown_texts(page._storage_notes).count(NOTE) == len(notes)
-
-
-@pytest.mark.parametrize("scrolled", [False, True], ids=["top", "scrolled"])
-def test_a_note_that_no_longer_holds_goes_without_moving_a_button(app, tmp_path, late, scrolled):
-    late.measured.set()
-    page = open_page(app, tmp_path, scrolled, word="Ready")
-    pump(app, page.storage_looked_up.is_set)
-    settle(app)
-    before = places(page)
-    late.notes = []
-    page = build_again(app, late)
-    pump(app, page.storage_looked_up.is_set)
-    settle(app)
-    assert places(page) == before
-    assert shown_texts(page._storage_notes) == [] and not page._storage_notes.winfo_ismapped()
+    assert page._places() == before
+    assert shown_texts(page._lines) == [LINE] * len(copies)  # known from the page before
+    copies_arrive(app, page, late)
+    assert page._places() == before and shown_texts(page._lines) == [LINE] * len(copies)
 
 
 @pytest.mark.parametrize("app", ["deck-desktop"], indirect=True)
-@pytest.mark.parametrize("gone", ["the game", "the drive"])
-def test_a_note_goes_when_the_copies_can_no_longer_be_looked_up(app, tmp_path, late, monkeypatch, gone):
-    late.measured.set()
+@pytest.mark.parametrize("gone", ["the copies", "the game", "the drive"])
+def test_a_line_goes_when_it_no_longer_holds(app, tmp_path, late, monkeypatch, gone):
     page = open_page(app, tmp_path, word="Ready")
-    pump(app, page.storage_looked_up.is_set)
-    settle(app)
-    assert NOTE in shown_texts(page._storage_notes)
-    if gone == "the game":
+    copies_arrive(app, page, late)
+    page._btn_copies._press()  # what they are stands on the page, too
+    assert COPIES.title in shown_texts(page._story)
+    if gone == "the copies":
+        late.copies = []
+    elif gone == "the game":
         app._selected_game = {**app._selected_game, "path": "", "is_installed": False}
     else:
-        monkeypatch.setattr(game_detail_view, "describe_left_copies", MagicMock(side_effect=OSError("read error")))
+        monkeypatch.setattr(game_detail_view, "find_left_copies", MagicMock(side_effect=OSError("read error")))
     page = build_again(app, late)
-    if gone == "the drive":
+    if gone != "the game":
         pump(app, page.storage_looked_up.is_set)
         settle(app)
-    assert shown_texts(page._storage_notes) == []
+    assert shown_texts(page._lines) == [] and not page._lines.winfo_ismapped()
+    assert COPIES.title not in shown_texts(page._story) and "Sample VN" in shown_texts(page._story)
 
 
-@pytest.mark.parametrize("scrolled", [False, True], ids=["top", "scrolled"])
-def test_what_a_scan_brings_goes_above_the_buttons_that_stay(app, tmp_path, late, scrolled):
-    page = open_page(app, tmp_path, scrolled, word="Missing")
-    app._handle_controller_action(ACTION_DOWN)
-    canvas = page._scroll._parent_canvas
-    canvas.yview_moveto(1.0 if scrolled else 0.0)
-    settle(app)
-    while "Fix video" not in places(page):  # too far down in the small window
-        canvas.yview_scroll(1, "units")
-        settle(app)
-    before = places(page)
-    news = {"status_word": "Ready", "has_local_patch": True, "has_clean_backup": True}
-    page = build_again(app, late, news, question=True)
-    now = places(page)
-    assert "Choose its game" in [button.cget("text") for button in page._action_buttons]
-    stayed = [name for name in before if name in now and name != "synopsis"]
-    assert stayed and {name: now[name] for name in stayed} == {name: before[name] for name in stayed}
-
-
-def test_apply_stays_where_it_is_when_a_question_arrives(app, tmp_path, late):
-    page = open_page(app, tmp_path, word="Ready")
-    before = places(page)
-    now = places(build_again(app, late, question=True))
-    if "Apply patch" in before:
-        assert now["Apply patch"] == before["Apply patch"]
-    else:
-        assert not page.pinned
+@pytest.mark.parametrize("app", ["deck-desktop"], indirect=True)
+def test_a_click_meant_for_the_page_before_does_nothing_on_a_button_that_moved(app, tmp_path, late, no_end):
+    late.copies = []
+    page = open_page(app, tmp_path, word="Missing")
+    copies_arrive(app, page, late)
+    before = page._places()
+    page = build_again(app, late, READY, question=True)
+    now = page._places()
+    assert "Choose the game" in [button.cget("text") for button in page._action_buttons] and now["Fix video"] != before["Fix video"]
+    for name in ("Fix video", QUESTION["patch"]):
+        tap(named(page, name if name in now else f"question {name}"), page._scroll)
+    assert dialogs.open_dialogs(app) == [] and not page.confirming
 
 
 def test_what_was_opened_stays_open(app, tmp_path, late):
     page = open_page(app, tmp_path, word="Ready")
-    if page._btn_synopsis_more is not None:
-        page._toggle_synopsis()
+    page._toggle_synopsis()
+    settle(app)
+    page = build_again(app, late)
+    assert STORY.strip() in shown_texts(page._story)
     page._toggle_details()
     settle(app)
-    page._scroll._parent_canvas.yview_moveto(1.0)
-    settle(app)
-    before = places(page)
     page = build_again(app, late)
-    assert STORY.strip() in shown_texts(page._scroll) and "Install path" in shown_texts(page._details_body)
-    assert places(page) == before
+    assert "Install path" in shown_texts(page._story) and page._btn_details.cget("text") == "Hide details"
 
 
 def test_the_place_in_a_long_text_stays(app, tmp_path, late):
-    page = open_page(app, tmp_path, word="Missing", vn_info={"vn_id": "v90001", "description": STORY * 40})
-    if page._btn_synopsis_more is not None:
-        page._toggle_synopsis()
-        settle(app)
+    page = open_page(app, tmp_path, word="Missing", vn_info={"vn_id": "v90001", "description": STORY * 10})
+    copies_arrive(app, page, late)
+    page._toggle_synopsis()
+    settle(app)
     canvas = page._scroll._parent_canvas
     canvas.yview_moveto(0.4)
     settle(app)
     top = canvas.canvasy(0)
-    assert top > 0 and page.view().places == {}
+    assert top > 0
     page = build_again(app, late)
-    assert page._scroll._parent_canvas.canvasy(0) == top
+    assert page._scroll._parent_canvas.canvasy(0) == pytest.approx(top, abs=2)
 
 
+@pytest.mark.parametrize("app", ["deck-desktop", "small"], indirect=True)
 def test_with_a_pad_the_focused_button_stays_in_sight(app, tmp_path, late, monkeypatch):
     monkeypatch.setattr(app, "_should_show_hints", lambda: True)
     page = open_page(app, tmp_path, word="Missing")
-    first = page._action_buttons[page.pinned]  # the first one that is not in the row at the bottom
-    page._focused_btn_idx = page._action_buttons.index(first)
-    canvas = page._scroll._parent_canvas
-    canvas.yview_moveto(1.0)
+    for _ in range(12):
+        app._handle_controller_action(ACTION_DOWN)
     settle(app)
-    while not is_in_view(page._scroll, first):
-        canvas.yview_scroll(-1, "units")
-        settle(app)
-    news = {"status_word": "Ready", "has_local_patch": True, "has_clean_backup": True}
-    page = build_again(app, late, news, question=True)
+    names, index = page.focus_place()
+    assert is_in_view(page._scroll, page._action_buttons[index])
+    page = build_again(app, late, {**READY, "has_clean_backup": True}, question=True)
     focused = page._action_buttons[page._focused_btn_idx]
-    assert focused._action_name == first._action_name and is_in_view(page._scroll, focused)
+    assert focused._action_name == names[index] and is_in_view(page._scroll, focused)
 
 
 # ------------------------------------------------------------ "Apply patch" comes up under a finger
 
 
-READY = {"status_word": "Ready", "has_local_patch": True}
-# It is at the bottom of the window on the first, and above the other buttons on the second.
 BOTH_PLACES = pytest.mark.parametrize("app", ["game-mode", "deck-desktop"], indirect=True)
 
 
-def tap(button):
-    x, y = button.winfo_rootx() + button.winfo_width() // 2, button.winfo_rooty() + button.winfo_height() // 2
-    hit = button.winfo_containing(x, y)
-    assert str(hit).startswith(str(button)), "something else is in front of it"
-    for event in ("<Enter>", "<Button-1>", "<ButtonRelease-1>"):
-        hit.event_generate(event)
-
-
 def apply_button(page):
-    (button,) = [button for button in page._action_buttons if button._action_name == "Apply patch"]
-    scroll_into_view(page._scroll, button)
-    button.update()
-    return button
+    page.update()
+    return named(page, "Apply patch")
 
 
 @BOTH_PLACES
-def test_a_press_meant_for_another_button_does_not_apply_the_patch(app, tmp_path, late, monkeypatch):
-    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+def test_a_press_meant_for_another_button_does_not_apply_the_patch(app, tmp_path, late, no_end):
     app.run_patch = MagicMock()
     open_page(app, tmp_path, word="Missing")
     tap(apply_button(build_again(app, late, READY)))
@@ -326,8 +303,7 @@ def test_a_press_meant_for_another_button_does_not_apply_the_patch(app, tmp_path
 
 
 @BOTH_PLACES
-def test_a_press_on_the_pad_does_not_start_a_new_apply_either(app, tmp_path, late, monkeypatch):
-    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+def test_a_press_on_the_pad_does_not_start_a_new_apply_either(app, tmp_path, late, no_end):
     app.run_patch = MagicMock()
     open_page(app, tmp_path, word="Patched")
     page = build_again(app, late, {"status_word": "Ready", "has_local_patch": True, "is_patched": False})
@@ -336,16 +312,15 @@ def test_a_press_on_the_pad_does_not_start_a_new_apply_either(app, tmp_path, lat
     app.run_patch.assert_not_called()
 
 
-@pytest.mark.parametrize("app", ["large"], indirect=True)
-def test_another_layout_does_not_end_the_wait(app, tmp_path, late, monkeypatch):
-    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+@pytest.mark.parametrize("app", ["game-mode"], indirect=True)
+def test_another_layout_does_not_end_the_wait(app, tmp_path, late, no_end):
     app.run_patch = MagicMock()
     open_page(app, tmp_path, word="Missing")
-    assert not build_again(app, late, READY).pinned
-    monkeypatch.setattr(app, "_use_full_page", lambda: True)
-    page = build_again(app, late)
-    assert page.pinned
-    tap(apply_button(page))
+    before = build_again(app, late, READY)
+    app.geometry("1000x610")
+    pump(app, lambda: app._game_page is not before)
+    settle(app)
+    tap(apply_button(app._game_page))
     app.run_patch.assert_not_called()
 
 
@@ -361,9 +336,9 @@ def test_the_new_apply_works_a_moment_later(app, tmp_path, late, monkeypatch):
 
 
 @BOTH_PLACES
-def test_apply_that_was_there_before_works_at_once(app, tmp_path, late, monkeypatch):
-    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+def test_apply_that_was_there_before_works_at_once(app, tmp_path, late, no_end):
     app.run_patch = MagicMock()
+    late.copies = []  # their line would move it
     apply_button(open_page(app, tmp_path, word="Ready"))
     tap(apply_button(build_again(app, late)))
     app.run_patch.assert_called_once()
@@ -390,8 +365,7 @@ def test_a_page_closed_during_the_wait_is_left_alone(app, tmp_path, late, monkey
 @BOTH_PLACES
 @pytest.mark.parametrize("view", ["Grid View", "List View"])
 @pytest.mark.parametrize("by", ["pad", "finger"])
-def test_a_double_press_on_a_card_only_opens_the_page(app, tmp_path, late, monkeypatch, view, by):
-    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 60_000)
+def test_a_double_press_on_a_card_only_opens_the_page(app, tmp_path, late, no_end, view, by):
     app.run_patch = MagicMock()
     app.view_var.set(view)
     show_library(app, {APP_ID: make_game(tmp_path)})

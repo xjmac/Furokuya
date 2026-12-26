@@ -83,6 +83,7 @@ def make_game(tmp_path, app_id=APP_ID, name="Sample VN", word="Ready", **status)
         "is_installed": True,
         "has_local_patch": word in ("Ready", "Patched"),
         "is_patched": word == "Patched",
+        "has_vndb_18_patch": word == "Missing",
         "vn_info": {},
         **status,
     }

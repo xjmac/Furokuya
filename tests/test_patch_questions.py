@@ -9,8 +9,9 @@ from unittest.mock import patch
 import pytest
 
 from vnpatchmanager import ConfigManager, VNPatchManagerApp, cli
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SELECT
-from vnpatchmanager.gui import dialogs, patch_question
+from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
+from vnpatchmanager.gui import patch_question
+from vnpatchmanager.gui.scroll_focus import is_in_view
 from vnpatchmanager.ipc_service import IPCServer, VNPMService
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 from vnpatchmanager.patch_repository import PatchRepository
@@ -148,8 +149,8 @@ def test_the_page_names_the_archives_before_applying(app, library, root):
     for name in ("Main.zip", "Voice.zip"):
         (root / "Sample VN Red" / name).write_bytes(b"zip")
     page = open_page(app, library, RED)
-    assert "Voice.zip" in page.lbl_patch_note.cget("text")
-    assert open_page(app, library, BLUE).lbl_patch_note is None
+    assert any("Voice.zip" in line.label.cget("text") for line in page._lines.winfo_children())
+    assert open_page(app, library, BLUE)._lines.winfo_children() == []
 
 
 @pytest.fixture
@@ -161,28 +162,32 @@ def asked(root):
 
 def test_the_window_asks_with_a_pad_and_remembers(app, library, asked):
     page = open_page(app, library, RED)
-    texts = [button.cget("text") for button in page._action_buttons]
-    page._focused_btn_idx = texts.index("Choose its game")
-    page._handle_controller_input(ACTION_SELECT)
-
-    dialog, = dialogs.open_dialogs(app)
-    assert dialog.button_texts() == ["Sample VN Red", "Sample VN Blue", "None of these games", "Cancel"]
-    app._handle_controller_action(ACTION_DOWN)
+    assert page._strip.word.cget("text") == "Is this your patch?"
+    assert page._action_buttons[page._focused_btn_idx].cget("text") == "Choose the game"
+    app._handle_controller_action(ACTION_SELECT)
+    choice = page._confirm
+    assert choice.names == ["Sample VN Red", "Sample VN Blue", "None of these games"]
+    assert page.hints() == [("A", "Choose"), ("B", "Cancel")]
+    app._handle_controller_action(ACTION_RIGHT)  # the first one is the game of this page
     app._handle_controller_action(ACTION_SELECT)
     pump(app, lambda: not app._scan_running and "Your choice is saved." in app.lbl_status.cget("text"))
 
     assert set(app.repo.available_patches) == {BLUE}
     assert app._all_supported_games[BLUE]["status_info"]["status_word"] == "Ready"
     # The open page is redrawn, and the answer can be changed there.
-    assert "Change that" in [button.cget("text") for button in app._game_page._action_buttons]
+    assert "Change patch's game" in [button.cget("text") for button in app._game_page._action_buttons]
     assert set(scanned_again(app).available_patches) == {BLUE}
 
 
 def test_cancel_leaves_the_question_open(app, library, asked):
     open_page(app, library, RED)
     patch_question.ask(app, app.repo.questions[0])
+    page = app._game_page
+    place = page._scroll._parent_frame.winfo_manager  # a scrolled frame is in a canvas itself
+    assert page.confirming and not place()
     app._handle_controller_action(ACTION_BACK)
-    assert dialogs.open_dialogs(app) == []
+    assert not page.confirming and place()  # the page is as it was
+    assert page._strip.word.cget("text") == "Is this your patch?"
     assert app.repo.questions[0]["answer"] is None
 
 
@@ -190,22 +195,32 @@ def test_the_question_waits_while_a_scan_runs(app, library, asked):
     open_page(app, library, RED)
     app._scan_running = True
     patch_question.ask(app, app.repo.questions[0])
-    assert dialogs.open_dialogs(app) == []
+    assert not app._game_page.confirming
     assert "scanning" in app.lbl_status.cget("text")
     app._scan_running = False
 
 
-def test_many_games_scroll_and_equal_names_can_be_told_apart(app):
+def test_many_games_scroll_and_equal_names_can_be_told_apart(app, library, asked):
+    app.deiconify()
+    app.geometry("1000x610")
+    app.update()
+    page = open_page(app, library, RED)
     names = ["Sample VN", "Sample VN"] + [f"Tale {n}" for n in range(10)]
     candidates = [{"app_id": str(n), "name": name} for n, name in enumerate(names)]
     patch_question.ask(app, {"patch": "x", "name": "x.zip", "candidates": candidates, "answer": None})
-    dialog, = dialogs.open_dialogs(app)
-    assert dialog.button_texts()[:2] == ["Sample VN (App 0)", "Sample VN (App 1)"]
-    assert dialog.button_list is not None
+    choice = page._confirm
+    assert choice.names[:2] == ["Sample VN (App 0)", "Sample VN (App 1)"] and len(choice.cards) == len(names) + 1
+    app.update()
+    assert not is_in_view(choice.frame, choice.cards[-1])
     for _ in range(20):
-        dialog.handle_action(ACTION_DOWN)
-    assert dialog.focus_index == len(names) + 1  # Cancel
-    dialog.close()
+        app._handle_controller_action(ACTION_DOWN)
+    for _ in range(3):
+        app._handle_controller_action(ACTION_RIGHT)
+    assert choice.focus_index == len(names) + 1 and is_in_view(choice.frame, choice.cards[-1])
+    for _ in range(20):
+        app._handle_controller_action(ACTION_UP)
+    app._handle_controller_action(ACTION_SELECT)  # the button in the strip: Cancel
+    assert not page.confirming and choice.closed
 
 
 # ------------------------------------------------ the answer
@@ -357,7 +372,7 @@ def test_one_bad_game_does_not_hide_the_others(service, app, library, broken_red
     assert "Sample VN Blue" in capsys.readouterr().out
 
 
-def test_the_footer_keeps_the_note_and_the_texts_fit_a_narrow_panel(app, library, asked):
+def test_the_footer_keeps_the_note_while_the_window_changes(app, library, asked):
     app.deiconify()
     app.geometry("1280x800")
     open_page(app, library, RED)
@@ -367,14 +382,9 @@ def test_the_footer_keeps_the_note_and_the_texts_fit_a_narrow_panel(app, library
         pump(app, lambda: time.monotonic() > end)
     app._apply_filters_and_render()
     assert app.lbl_status.cget("text") == "1 patch fits more than one game. Open the game to choose."
-    waiting, labels = [app._game_page], []
-    while waiting:
-        widget = waiting.pop()
-        waiting.extend(widget.winfo_children())
-        if "may be for this game" in str(getattr(widget, "_text", "")):
-            labels.append(widget)
-    label, = labels
-    assert label.winfo_reqwidth() <= label.master.winfo_width()
+    line = app._game_page._strip.lines[0]
+    assert line.cget("text") == "Sample VN Patch.zip fits this game and one more."
+    assert line.winfo_reqwidth() <= line.master.winfo_width()
 
 
 def test_the_footer_counts_only_patches_for_games_in_the_list(app, library, root, asked):

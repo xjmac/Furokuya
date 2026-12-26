@@ -11,7 +11,6 @@ from vnpatchmanager.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_NEXT_TAB,
-    ACTION_PREV_TAB,
     ACTION_QUICK_ACTION,
     ACTION_RIGHT,
     ACTION_SCROLL_DOWN,
@@ -19,6 +18,7 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
+from vnpatchmanager.gui.navigation import NavigationMixin
 from vnpatchmanager.gui.theme import MIN_TOUCH_TARGET
 from vnpatchmanager.steamos_helper import SteamOSHelper
 
@@ -66,32 +66,20 @@ def focused(app):
 # ------------------------------------------------------------ the place in the list
 
 
-def test_back_returns_to_the_card_that_was_opened_with_the_mouse(small, tmp_path):
-    games = library(small, tmp_path)
-    place = scroll_to(small, 0.5)
-    small.open_game_detail("900023", games["900023"])
-    settle(small)
-    small._handle_controller_action(ACTION_BACK)
-    settle(small)
-    assert top(small) == pytest.approx(place, abs=0.01)
-    assert focused(small) == "900023"
-
-
 @pytest.mark.parametrize("view", ["List", "Posters"])
-def test_closing_the_page_beside_the_library_leaves_the_list_alone(app, tmp_path, view):
+@pytest.mark.parametrize("geometry", ["1280x800", "1000x700"])
+def test_back_returns_to_the_card_that_was_opened_with_the_mouse(app, tmp_path, geometry, view):
+    app.geometry(geometry)
+    settle(app)
     games = library(app, tmp_path, view=view)
-
-    def redrawn(compact):
-        """The library has another width beside the page, and is drawn again for it a moment later."""
-        pump(app, lambda: app._library_layout.compact is compact and app._active_render_job is None)
-        settle(app)
-
+    place = scroll_to(app, 0.5)
     app.open_game_detail("900023", games["900023"])
-    redrawn(compact=True)
-    place = scroll_to(app, 0.4)  # the list can be scrolled while the page is open
-    app._close_game_page()
-    redrawn(compact=False)
-    assert top(app) == pytest.approx(place, abs=0.02)
+    settle(app)
+    app._remount_game_page()  # what the end of a scan does
+    app._handle_controller_action(ACTION_BACK)
+    settle(app)
+    assert top(app) == pytest.approx(place, abs=0.01)
+    assert focused(app) == "900023"
 
 
 def test_a_rebuild_does_not_jump_to_the_focused_card(app, tmp_path):
@@ -136,47 +124,6 @@ def test_the_pad_reaches_choose_folder_and_nothing_hidden(app, tmp_path):
         app._handle_controller_action(ACTION_SELECT)
         choose.assert_called_once()
     assert app._game_page is None
-
-
-# ------------------------------------------------------------ the page beside the library
-
-
-@pytest.mark.parametrize("view", ["List", "Posters"])
-@pytest.mark.parametrize("way_back", [ACTION_RIGHT, ACTION_BACK])
-def test_the_pad_returns_to_the_page_beside_the_library(app, tmp_path, view, way_back):
-    games = library(app, tmp_path, 6, view)
-    app.open_game_detail("900001", games["900001"])
-    settle(app)
-    page = app._game_page
-    app._handle_controller_action(ACTION_NEXT_TAB)
-    app._handle_controller_action(ACTION_PREV_TAB)
-    pump(app, lambda: app._active_render_job is None and len(app._card_entries) == 6)
-    app._handle_controller_action(ACTION_DOWN)
-    assert app._focused_zone == "LIBRARY"
-    assert "Game page" in app.lbl_prompt_hints.cget("text")
-    for _ in range(app._library_columns()):
-        assert app._focused_zone == "LIBRARY"
-        app._handle_controller_action(way_back)
-        if way_back == ACTION_BACK:
-            break
-    assert app._focused_zone == "DETAIL"
-    assert app._game_page is page  # still open, and the pad drives it
-    app._handle_controller_action(ACTION_BACK)
-    assert app._game_page is None
-
-
-def test_the_pad_returns_to_the_page_when_the_filter_shows_nothing(app, tmp_path):
-    games = library(app, tmp_path, 3)
-    app.open_game_detail("900001", games["900001"])
-    app.search_var.set("no such title")
-    pump(app, lambda: not app._card_entries)
-    app._focused_zone = "LIBRARY"
-    app._handle_controller_action(ACTION_BACK)  # clears the search first
-    assert app.search_var.get() == "" and app._focused_zone == "LIBRARY"
-    app.search_var.set("no such title")
-    pump(app, lambda: not app._card_entries)
-    app._handle_controller_action(ACTION_RIGHT)
-    assert app._focused_zone == "DETAIL"
 
 
 def test_right_and_back_stay_in_the_library_without_a_page(app, tmp_path):
@@ -247,6 +194,14 @@ def keyboard():
 
 def in_search(app):
     return app.focus_get() is app.entry_search._entry
+
+
+def test_a_search_opened_right_after_the_start_keeps_the_focus(app, keyboard):
+    app._handle_controller_action(ACTION_SEARCH)
+    NavigationMixin._ensure_game_mode_focus(app)  # half a second after the start; the helper leaves it out
+    settle(app)
+    assert app.focus_lastfor() is app.entry_search._entry
+    keyboard[0].assert_called_once()
 
 
 @pytest.mark.parametrize("action", [ACTION_RIGHT, ACTION_DOWN, ACTION_BACK, ACTION_NEXT_TAB])

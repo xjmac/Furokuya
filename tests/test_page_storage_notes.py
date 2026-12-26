@@ -1,26 +1,35 @@
-"""The game page says what the user should know about the backup and the copies VNPM left on the drive."""
+"""The page of a game says what the user should know about the backup and the copies VNPM left on the drive."""
 
 import errno
 import os
 import threading
 from pathlib import Path
 
+import customtkinter as ctk
 import pytest
 
 from tests._games import apply, make_game as make_files, make_patch
 from tests._window import APP_ID, open_window, pump, show_library
 from vnpatchmanager.backup_manager import BackupManager
+from vnpatchmanager.gui.views import game_detail_view
 
 
 @pytest.fixture
-def app(temp_config_dir):
+def app(temp_config_dir, monkeypatch):
+    monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 0)  # a new button takes no click at first
     with open_window() as window:
         yield window
 
 
 def _texts(widget) -> list:
-    found = [str(widget.cget("text"))] if hasattr(widget, "_label") else []
+    found = [str(widget.cget("text"))] if isinstance(widget, (ctk.CTkLabel, ctk.CTkButton)) else []
     return found + [text for child in widget.winfo_children() for text in _texts(child)]
+
+
+def _explained(page) -> list:
+    """Of each kind of copy: its name, its size, what it is, and where."""
+    texts = _texts(page._story)
+    return [texts[start:start + 4] for start in range(0, len(texts), 4)]
 
 
 def _open(app, folder: Path):
@@ -45,16 +54,15 @@ def test_the_page_says_that_the_backup_cannot_be_read(app, tmp_path, monkeypatch
 
     monkeypatch.setattr(os, "listdir", listdir)
     page = _open(app, game)
-    assert any("cannot read the backup" in text for text in _texts(page._storage_notes))
-    assert page._storage_notes.winfo_ismapped()
+    (text,) = _texts(page._lines)
+    assert "cannot read the backup" in text and page._lines.winfo_ismapped()
 
 
 def test_a_page_without_notes_shows_none(app, tmp_path):
     game = make_files(tmp_path)
     BackupManager.create_backup(game, APP_ID, "Sample VN")
     page = _open(app, game)
-    assert _texts(page._storage_notes) == []
-    assert not page._storage_notes.winfo_ismapped()
+    assert _texts(page._lines) == [] and not page._lines.winfo_ismapped()
 
 
 def _kept_copy(game: Path, size: int) -> Path:
@@ -72,12 +80,22 @@ def test_the_page_lists_moved_files_and_kept_copies_with_their_size(app, tmp_pat
         (aside / "mod.dat").write_bytes(b"M" * 1024 * index)
     _kept_copy(game, 3 * 1024 * 1024)
     page = _open(app, game)
-    moved, kept = _texts(page._storage_notes)
-    assert "20260106_000000 (6.0 KB), 20260105_000000 (5.0 KB)" in moved and "and 2 older (3.0 KB)" in moved
-    assert ".vnpm-moved-aside in the game folder" in moved
-    assert ".SampleVN.vnpm-old-kept-20260102_030405 (3.0 MB)" in kept and str(tmp_path) in kept
-    assert "check your saves before you delete it" in kept
-    assert page._storage_notes.winfo_ismapped()
+    assert _texts(page._lines) == ["Seven older copies of this game's files take up 3.0 MB.", "What are they?"]
+    assert page._lines.winfo_ismapped()
+    story = _texts(page._story)
+
+    page._btn_copies.invoke()
+    app.update()
+    kept, moved = _explained(page)
+    assert kept[:2] == ["An earlier copy of the whole game", "3.0 MB"] and moved[:2] == ["Files moved out of the way", "21.0 KB"]
+    assert "check them before you delete it" in kept[2]
+    assert kept[3] == ".SampleVN.vnpm-old-kept-20260102_030405, next to the game's folder"
+    assert moved[3].startswith(".vnpm-moved-aside, in the game's folder: 20260106_000000 (6.0 KB), 20260105_000000 (5.0 KB)")
+    assert moved[3].endswith("and 2 older (3.0 KB)")
+
+    assert page._btn_copies.cget("text") == "Hide"
+    page._btn_copies.invoke()
+    assert _texts(page._story) == story and page._btn_copies.cget("text") == "What are they?"
 
 
 @pytest.mark.parametrize("finished", [True, False])
@@ -88,8 +106,11 @@ def test_the_page_explains_an_old_copy(app, tmp_path, finished):
     (old / "game.exe").write_bytes(b"O" * 2048)
     if finished:
         (game / BackupManager.SWAP_MARKER_NAME).write_text("")
-    (text,) = _texts(_open(app, game)._storage_notes)
-    assert ".SampleVN.vnpm-old (2.0 KB)" in text
+    page = _open(app, game)
+    assert _texts(page._lines) == ["One older copy of this game's files takes up 2.0 KB.", "What is it?"]
+    page._btn_copies.invoke()
+    ((_title, size, text, where),) = _explained(page)
+    assert size == "2.0 KB" and where == ".SampleVN.vnpm-old, next to the game's folder"
     assert ("not needed any more" in text) is finished and ("Do not delete it before" in text) is not finished
 
 
@@ -115,7 +136,7 @@ def test_a_folder_that_cannot_be_read_does_not_break_the_page(app, tmp_path, mon
         return real_listdir(path)
 
     monkeypatch.setattr(os, "listdir", listdir)
-    assert _texts(_open(app, game)._storage_notes) == []
+    assert _texts(_open(app, game)._lines) == []
 
 
 def test_the_kept_copy_of_an_unclear_crash_is_on_the_page_after_the_next_action(app, tmp_path):
@@ -124,5 +145,6 @@ def test_the_kept_copy_of_an_unclear_crash_is_on_the_page_after_the_next_action(
     old.mkdir()
     (old / "game.exe").write_bytes(b"ANOTHER VERSION")
     assert apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCH"})) is True
-    (text,) = _texts(_open(app, game)._storage_notes)
-    assert ".SampleVN.vnpm-old-kept-" in text
+    page = _open(app, game)
+    page._btn_copies.invoke()
+    assert any(text.startswith(".SampleVN.vnpm-old-kept-") for text in _texts(page._story))

@@ -431,7 +431,7 @@ def test_game_mode_queues_launch_option_instead_of_writing(fake_proc, game_mode,
     assert [(p["kind"], p["app_id"], p["enabled"]) for p in pending] == [("luna_option", "900001", True)]
     assert "pending until Steam is closed" in _status_text(fake)
     page = SimpleNamespace(app_id="900001")
-    assert GamePage._luna_switch_text(page) == "Use LunaTranslator in Steam (on: pending until Steam is closed)"
+    assert GamePage._luna_switch_text(page) == "On once Steam is closed"
 
     # Switching back before Steam closes replaces the queued change.
     VNPatchManagerApp.run_luna_steam_option(fake, "900001", {}, False)

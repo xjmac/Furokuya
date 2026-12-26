@@ -5,10 +5,10 @@ import logging
 import shutil
 from pathlib import Path
 from tkinter import font as tkfont
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 import customtkinter as ctk
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from .theme import (
     COLOR_BORDER_2,
@@ -120,6 +120,40 @@ def text_width(font: Any, text: str) -> int:
     return font.measure(text)
 
 
+def wrapped(font: Any, text: str, width: int) -> List[str]:
+    """The lines this text takes in a CTkFont at this width, before scaling."""
+    lines: List[str] = []
+    for paragraph in text.split("\n"):
+        line = ""
+        for word in paragraph.split():
+            longer = f"{line} {word}" if line else word
+            if text_width(font, longer) <= width:
+                line = longer
+                continue
+            if line:
+                lines.append(line)
+            # Japanese has no spaces, so a word can be longer than the line.
+            while text_width(font, word) > width and len(word) > 1:
+                fits = max(1, next(n for n in range(1, len(word) + 1) if text_width(font, word[:n]) > width) - 1)
+                lines.append(word[:fits])
+                word = word[fits:]
+            line = word
+        lines.append(line)
+    return lines
+
+
+def first_lines(font: Any, text: str, width: int, count: int) -> str:
+    """As much of the text as fits into this many lines, with an ellipsis when there is more."""
+    lines = wrapped(font, text, width)
+    if len(lines) <= count:
+        return text
+    # Whole words, and without the punctuation in front of the ellipsis.
+    shown = " ".join(line for line in lines[:count] if line)
+    while text_width(font, wrapped(font, shown, width)[-1] + "…") > width or len(wrapped(font, shown, width)) > count:
+        shown = shown.rsplit(" ", 1)[0] if " " in shown else shown[:-1]
+    return shown.rstrip(" ,.;:") + "…"
+
+
 def letter_cover(title: str, size: Tuple[int, int]) -> Image.Image:
     """Stands in for missing art: the first letter of the title, large on plum."""
     width, height = (max(side, 10) for side in size)
@@ -132,3 +166,19 @@ def letter_cover(title: str, size: Tuple[int, int]) -> Image.Image:
     middle = (width / 2, (height - 42 if upright else height) / 2)
     ImageDraw.Draw(picture).text(middle, letter, fill=COLOR_TRACK, font=font, anchor="mm")
     return picture
+
+
+def in_front_of_itself(picture: Image.Image, size: Tuple[int, int]) -> Image.Image:
+    """An upright or small picture for a wide place: whole at the right end, and blurred behind it."""
+    width, height = size
+    small = (max(width // 16, 1), max(height // 16, 1))
+    ground = ImageOps.fit(picture, small, centering=(0.5, 0.35)).filter(ImageFilter.GaussianBlur(3))
+    ground = Image.blend(ground.resize(size, Image.Resampling.BICUBIC), Image.new("RGB", size, COLOR_CANVAS), 0.45)
+    whole = ImageOps.contain(picture, (width // 2, height), Image.Resampling.BICUBIC)
+    ground.paste(whole, (width - whole.width - width // 27, (height - whole.height) // 2))
+    return ground
+
+
+def dimmed(picture: Image.Image) -> Image.Image:
+    """The picture while something in front of it asks a question."""
+    return Image.blend(picture, Image.new("RGB", picture.size, COLOR_CANVAS), 0.62)

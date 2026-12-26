@@ -23,8 +23,8 @@ DOWNLOAD_POOL_SIZE = 3
 class _PerSizeLRU:
     """In-memory image cache with one least-recently-used list per image size.
 
-    Keys are tuples whose last item is the size. Poster, list thumbnail and hero
-    images each get their own ``limit()`` entries, so filling one size never
+    Keys are tuples whose last item is the size. Posters and list
+    thumbnails each get their own ``limit()`` entries, so filling one size never
     pushes out another (one shared list made a big library evict the images a
     rebuild was about to need again).
     """
@@ -93,7 +93,7 @@ class CoverArtManager:
     """Handles fetching, caching, and generating Steam game cover art banners."""
 
     CACHE_DIR = Path.home() / ".cache" / "vnpatchmanager" / "covers"
-    MAX_CACHE_SIZE = 400  # per image size (poster, list thumbnail, hero)
+    MAX_CACHE_SIZE = 400  # per image size (poster, list thumbnail)
 
     def __init__(
         self,
@@ -110,6 +110,7 @@ class CoverArtManager:
         self._fallback_cache = _PerSizeLRU(lambda: self.MAX_CACHE_SIZE)
         # App ids whose Steam library cache search found no hero this session.
         self._hero_steam_misses: set[str] = set()
+        self._banner: Optional[tuple[Any, Image.Image]] = None
         # (app id, asset type) -> why the last picture chosen for it did not reach Steam.
         self._asset_problems: dict[tuple[str, str], str] = {}
         self._session = session or pictures.http_session()
@@ -682,11 +683,9 @@ class CoverArtManager:
             self._image_cache.clear()
             self._fallback_cache.clear()
         else:
-            aid_str = str(app_id)
-            hero_aid_str = f"{aid_str}_hero"
             for cache in (self._image_cache, self._fallback_cache):
                 for k in cache.keys():
-                    if k[0] in (aid_str, hero_aid_str):
+                    if k[0] == str(app_id):
                         cache.discard(k)
 
     # ------------------------------------------------------------ Steam grid files
@@ -969,59 +968,33 @@ class CoverArtManager:
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img
 
-    def get_hero_image(
-        self,
-        app_id: str,
-        title: str = "",
-        size: tuple[int, int] = (640, 220),
-        game_data: Optional[dict] = None,
-        search_steam: bool = True,
-    ):
-        """Retrieves a CTkImage hero banner for the visual novel detail view.
+    def banner_picture(self, app_id: str, title: str = "", size: tuple[int, int] = (1280, 382)) -> "Image.Image":
+        """The picture across the top of a game's page, in this size.
 
-        ``search_steam=False`` skips the Steam library cache search, so the Tk
-        thread never walks Steam folders; the game page runs
-        ``check_steam_library_hero`` on a worker instead.
+        A picture that is upright or small is shown whole in front of a blurred one of itself.
+        Only what is in the cache is used, so the Tk thread never walks Steam's folders. The
+        manager keeps the last one: a page is built again after each scan.
         """
-        import customtkinter as ctk
+        for path in (self.get_cached_hero_path(str(app_id)), self.get_cached_path(str(app_id))):
+            try:
+                key = (path, size, path.stat().st_mtime_ns)
+                if self._banner is None or self._banner[0] != key:
+                    self._banner = (key, self._across(path, size))
+                return self._banner[1]
+            except FileNotFoundError:
+                continue
+            except Exception as e:
+                logger.warning(f"Failed to process cached banner {path}: {e}")
         from .gui.look import letter_cover
 
-        cache_key = (f"{app_id}_hero", size)
-        hero_path = self.get_cached_hero_path(str(app_id))
+        return letter_cover(title or str(app_id), size)
 
-        known = self._image_cache.get(cache_key)
-        if known is not None:
-            return known
+    @staticmethod
+    def _across(path: Path, size: tuple[int, int]) -> "Image.Image":
+        from .gui.look import in_front_of_itself
 
-        # 1. Check disk cache
-        if hero_path.exists() and hero_path.stat().st_size > 0:
-            try:
-                pil_img = self._fitted(hero_path, size)
-                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
-                self._image_cache[cache_key] = ctk_img
-                return ctk_img
-            except Exception as e:
-                logger.warning(f"Failed to process cached hero image {hero_path}: {e}")
-
-        # 2. Synchronous local Steam library discovery
-        if search_steam and self.check_steam_library_hero(str(app_id)):
-            if hero_path.exists() and hero_path.stat().st_size > 0:
-                try:
-                    pil_img = self._fitted(hero_path, size)
-                    ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
-                    self._image_cache[cache_key] = ctk_img
-                    return ctk_img
-                except Exception as e:
-                    logger.warning(f"Failed to process local hero image {hero_path}: {e}")
-
-        # 3. Fallback procedural banner
-        fallback_key = (f"{app_id}_hero", title or "", size)
-        known = self._fallback_cache.get(fallback_key)
-        if known is not None:
-            return known
-
-        pil_img = letter_cover(title or str(app_id), size)
-        ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
-        self._fallback_cache[fallback_key] = ctk_img
-        return ctk_img
-
+        with open_picture(path.read_bytes()) as picture:
+            if picture.width < picture.height or picture.width < size[0] * 0.55:
+                return in_front_of_itself(picture.convert("RGB"), size)
+            # The upper part of a wide picture shows more than its middle.
+            return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.4))

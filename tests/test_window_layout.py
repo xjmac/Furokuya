@@ -1,11 +1,13 @@
 """The parts of the window at the sizes people use: wide desktop, small window, Game Mode."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import customtkinter as ctk
 import pytest
 
-from tests._window import APP_ID, make_game, open_window, show_library
+from tests._window import APP_ID, make_game, open_window, pump, show_library
+from vnpatchmanager.gui.page_layout import page_layout
 from vnpatchmanager.steamos_helper import SteamOSHelper
 
 LONG_TITLE = "Sample VN: The Long Road Home After Summer, Complete Edition"
@@ -50,31 +52,70 @@ def inside(widget, parent):
     return left >= 0 and left + max(widget.winfo_width(), widget.winfo_reqwidth()) <= parent.winfo_width()
 
 
-# ------------------------------------------------------------ panels beside the library
+# ------------------------------------------------------------ the page of a game fills the window
 
-
-@pytest.mark.parametrize(
-    "geometry, scaling", [("1280x800", 1.0), ("1100x700", 1.0), ("1700x900", 1.5)], ids=["1280", "1100", "scaled"]
+SIZES = pytest.mark.parametrize(
+    "geometry, scaling",
+    [("1280x800", 1.0), ("1000x610", 1.0), ("800x520", 1.0), ("1920x1080", 1.0), ("1700x900", 1.5), ("1280x800", 1.5)],
 )
-def test_the_panels_beside_the_library_have_room_for_their_text(window, tmp_path, geometry, scaling):
-    app = window(geometry, scaling=scaling)
-    page = open_page(app, tmp_path, vn_info={"description": "A long story. " * 30})
-    assert app.library_host.winfo_ismapped()
-    assert app.detail_host.winfo_width() == 420 * scaling
-    assert inside(page.lbl_title, app.detail_host)
-    assert inside(page._lbl_synopsis, app.detail_host)
-    assert all(inside(button, app.detail_host) for button in page._action_buttons)
+STORY = "A long story about a small town. " * 40
 
+
+@SIZES
+@pytest.mark.parametrize("word", ["Ready", "Patched", "Missing"])
+def test_everything_on_the_page_has_room(window, tmp_path, geometry, scaling, word):
+    app = window(geometry, scaling=scaling)
+    page = open_page(app, tmp_path, word=word, vn_info={"description": STORY, "vn_id": "v1"}, has_clean_backup=True)
+    assert not app.library_host.winfo_ismapped() and not app.header.winfo_ismapped()
+    assert page.winfo_width() == app.winfo_width()
+    assert app.lbl_prompt_hints.winfo_rooty() + app.lbl_prompt_hints.winfo_height() <= app.winfo_rooty() + app.winfo_height()
+    for widget in (page.lbl_title, page._lbl_synopsis, page._strip.word, *page._strip.lines, *page._action_buttons):
+        assert inside(widget, page), widget
+    story, side = page._story, page._side
+    assert story.winfo_rootx() + story.winfo_width() <= side.winfo_rootx()
+    (primary,) = page._strip.buttons
+    assert primary.winfo_rooty() + primary.winfo_height() <= app.winfo_rooty() + app.winfo_height()
+
+
+@pytest.mark.parametrize("geometry", ["1280x800", "1920x1080"])
+def test_the_page_needs_no_scrolling_in_a_large_window(window, tmp_path, geometry):
+    page = open_page(window(geometry), tmp_path, vn_info={"description": STORY, "vn_id": "v1"}, has_clean_backup=True)
+    assert page._scroll._parent_canvas.yview() == (0.0, 1.0)
+
+
+def test_the_page_follows_the_window(window, tmp_path):
+    app = window("1280x800")
+    page = open_page(app, tmp_path, vn_info={"description": STORY})
+    app.geometry("1200x760")
+    pump(app, lambda: page.layout.width == 1200 and page._picture_job is None)
+    settle(app)
+    assert app._game_page is page and page._banner.winfo_width() == 1200
+    assert all(inside(widget, page) for widget in page._action_buttons)
+    app.geometry("1000x610")  # smaller texts everywhere, so the page is built again
+    pump(app, lambda: app._game_page is not page and app._game_page.layout.compact)
+    settle(app)
+    assert all(inside(widget, app._game_page) for widget in app._game_page._action_buttons)
+
+
+def test_the_page_is_not_replaced_while_tk_draws_it(window, tmp_path):
+    """customtkinter runs the idle calls in the middle of its drawing. Tk crashed there when the page went."""
+    app = window("1280x800")
+    page = open_page(app, tmp_path)
+    with patch.object(page, "_measure", return_value=page_layout(1000, 566)):
+        page._resized(SimpleNamespace(width=1000, height=566))
+        app.update_idletasks()
+        assert app._game_page is page
+        pump(app, lambda: app._game_page is not page)
+
+
+@pytest.mark.parametrize("geometry, scaling", [("1280x800", 1.0), ("1700x900", 1.5)])
+def test_settings_open_beside_the_page_in_a_wide_window(window, tmp_path, geometry, scaling):
+    app = window(geometry, scaling=scaling)
+    open_page(app, tmp_path)
     app._open_settings()
     settle(app)
     assert app.settings_host.winfo_width() == 480 * scaling
     assert all(inside(widget, app.settings_host) for widget in app._settings_targets() if widget.winfo_ismapped())
-
-
-def test_a_scaled_window_without_room_for_two_panels_shows_one(window, tmp_path):
-    app = window("1280x800", scaling=1.5)
-    open_page(app, tmp_path)
-    assert app._use_full_page() and not app.library_host.winfo_ismapped()
 
 
 # ------------------------------------------------------------ full-window Settings

@@ -67,7 +67,7 @@ def test_steam_restore_confirm_warns_when_space_is_short(tmp_path):
     (game / "game.exe").write_bytes(b"x" * 4096)
 
     with patch("shutil.disk_usage", return_value=_Usage(10_000, 9_000, 1000)):
-        body = game_detail_view._steam_restore_body("Sample VN", game)
+        body = game_detail_view._steam_restore_space_text(game)
 
     assert "4.0 KB" in body
     assert "1000 B free now" in body

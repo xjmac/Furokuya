@@ -111,25 +111,28 @@ def test_every_control_of_the_bar_can_be_reached_and_pressed(app, tmp_path, monk
     assert app._focused_zone == "LIBRARY" and rings(app) == []
 
 
-def test_two_columns_of_actions_on_the_game_page(app, tmp_path, monkeypatch):
-    game = make_game(tmp_path)
+def test_the_rows_of_the_game_page(app, tmp_path):
+    game = make_game(tmp_path, vn_info={"description": "A long story. " * 200})
     show_library(app, {"900001": game})
     page = app.open_game_detail("900001", game)
-    names = [button._action_name for button in page._action_buttons]
-    assert len(names) >= 5
-    monkeypatch.setattr(
-        page, "_focus_rows", lambda: [page._action_buttons[:1], *in_rows(page._action_buttons[1:], 2)]
-    )
+    rows = [[button._action_name for button in row] for row in page._focus_rows()]
+    assert rows == [
+        ["Apply patch"], ["synopsis"], ["Launch with LunaTranslator", "luna option"],
+        ["Restore via Steam", "Fix video"], ["Artwork", "Details"],
+    ]
 
     def after(action):
         app._handle_controller_action(action)
         (focused,) = [
-            button for button in page._action_buttons if getattr(button, "_focus_ring", button).cget("border_width") == 3
+            button for button in page._action_buttons if getattr(button, "_focus_ring", button).cget("border_width") > 0
         ]
-        return names.index(focused._action_name)
+        return focused._action_name
 
-    page._focused_btn_idx = 0
-    assert [after(action) for action in (ACTION_DOWN, ACTION_DOWN, ACTION_RIGHT, ACTION_UP, ACTION_UP)] == [1, 3, 4, 2, 0]
+    way = [ACTION_DOWN, ACTION_DOWN, ACTION_RIGHT, ACTION_DOWN, ACTION_DOWN, ACTION_LEFT, ACTION_UP, ACTION_UP, ACTION_UP, ACTION_UP]
+    assert [after(action) for action in way] == [
+        "synopsis", "Launch with LunaTranslator", "luna option", "Fix video", "Details", "Artwork",
+        "Restore via Steam", "Launch with LunaTranslator", "synopsis", "Apply patch",
+    ]
 
 
 def test_a_filter_without_games_leaves_one_control_marked(app, tmp_path):

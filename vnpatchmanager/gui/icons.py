@@ -45,6 +45,12 @@ def _draw(draw: ImageDraw.ImageDraw, name: str, size: int) -> None:
     elif name == "close":
         draw.line((pad, pad, size - pad, size - pad), fill=ink, width=stroke)
         draw.line((size - pad, pad, pad, size - pad), fill=ink, width=stroke)
+    elif name == "back":
+        mid = size / 2
+        draw.line(((size * 0.62, pad), (size * 0.34, mid), (size * 0.62, size - pad)), fill=ink, width=stroke, joint="curve")
+    elif name == "check":
+        points = [(x * size / 24, y * size / 24) for x, y in ((5, 12.5), (10, 17.5), (19.5, 7))]
+        draw.line(points, fill=ink, width=stroke, joint="curve")
     elif name == "grid":
         gap = size * 0.14
         cell = (size - pad * 2 - gap) / 2

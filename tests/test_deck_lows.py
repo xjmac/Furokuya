@@ -4,7 +4,7 @@ touch-sized controls, readable muted text, artwork grid columns and the
 no-key call-to-action in the pad focus order, the Luna switch and a collapsed
 synopsis on the game page, and a hint bar that names the controls.
 
-Seams stubbed: the SteamGridDB client (no network) and the screen height.
+Seam stubbed: the SteamGridDB client (no network).
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
 from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
 from vnpatchmanager.gui.library_layout import layout_for
 from vnpatchmanager.gui.touch import TapDrag, bind_tap_recursive
-from vnpatchmanager.gui.views import game_detail_view
 from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
 from vnpatchmanager.gui.views.poster_card import create_poster_card
 
@@ -396,11 +395,10 @@ def test_luna_switch_gets_a_focus_ring_and_a_press_toggles_it(app):
         ring = switch._focus_ring
         page._focused_btn_idx = page._action_buttons.index(switch)
         page._paint_button_focus()
-        assert int(ring.cget("border_width")) == 3
-        assert ring.cget("border_color") == theme.COLOR_BORDER_FOCUSED
+        assert ring.cget("border_width") > 0 and ring.cget("border_color") == theme.COLOR_BORDER_FOCUSED
         page._focused_btn_idx = 0
         page._paint_button_focus()
-        assert ring.cget("border_color") == theme.COLOR_BORDER_2
+        assert ring.cget("border_width") == 0
 
         # Enabled switch: A flips it and asks before writing anything.
         switch.configure(state="normal")
@@ -419,51 +417,32 @@ def test_luna_switch_gets_a_focus_ring_and_a_press_toggles_it(app):
         page.destroy()
 
 
-LONG_TEXT = ("A long synopsis sentence that keeps going. " * 12).strip()
+LONG_TEXT = ("A long synopsis sentence that keeps going. " * 60).strip()
 
 
-def test_synopsis_collapses_on_a_short_screen_with_a_pad_toggle(app):
-    with patch.object(game_detail_view, "screen_is_short", return_value=True):
-        page = _page(app, LONG_TEXT)
+def test_a_long_synopsis_is_cut_with_a_pad_toggle(app):
+    page = _page(app, LONG_TEXT)
     try:
-        label = page._lbl_synopsis
-        collapsed = label.cget("text")
-        assert len(collapsed) < len(LONG_TEXT)
-        assert collapsed.endswith("…")
-        more = page._btn_synopsis_more
-        assert more is not None and more.cget("text") == "More"
-        assert more in page._action_buttons
-        page._focused_btn_idx = page._action_buttons.index(more)
-        page._handle_controller_input(ACTION_SELECT)
-        assert label.cget("text") == LONG_TEXT
-        assert more.cget("text") == "Less"
-        page._handle_controller_input(ACTION_SELECT)
-        assert label.cget("text") == collapsed
+        def is_cut():
+            shown = page._lbl_synopsis.cget("text")
+            return shown.endswith("…") and len(shown) < len(LONG_TEXT)
+
+        assert is_cut()
+        for text, cut in (("Read the full synopsis", False), ("Show less", True)):
+            more = page._btn_synopsis_more
+            assert more.cget("text") == text and more in page._action_buttons
+            page._focused_btn_idx = page._action_buttons.index(more)
+            page._handle_controller_input(ACTION_SELECT)
+            assert is_cut() is cut and (cut or page._lbl_synopsis.cget("text") == LONG_TEXT)
+            assert page._action_buttons[page._focused_btn_idx] is page._btn_synopsis_more  # made again, still focused
     finally:
         page.destroy()
 
 
-def test_synopsis_stays_expanded_on_a_tall_screen(app):
-    with patch.object(game_detail_view, "screen_is_short", return_value=False):
-        page = _page(app, LONG_TEXT)
-    try:
-        assert page._lbl_synopsis.cget("text") == LONG_TEXT
-        assert page._btn_synopsis_more is None
-    finally:
-        page.destroy()
-
-
-def test_short_synopsis_needs_no_toggle_even_on_a_short_screen(app):
-    with patch.object(game_detail_view, "screen_is_short", return_value=True):
-        page = _page(app, "Short text.")
+def test_a_short_synopsis_needs_no_toggle(app):
+    page = _page(app, "Short text.")
     try:
         assert page._lbl_synopsis.cget("text") == "Short text."
         assert page._btn_synopsis_more is None
     finally:
         page.destroy()
-
-
-def test_screen_is_short_uses_the_screen_height():
-    assert game_detail_view.screen_is_short(SimpleNamespace(winfo_screenheight=lambda: 800))
-    assert not game_detail_view.screen_is_short(SimpleNamespace(winfo_screenheight=lambda: 1080))
-    assert not game_detail_view.screen_is_short(SimpleNamespace())

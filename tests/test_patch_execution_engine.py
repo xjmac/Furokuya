@@ -6,6 +6,7 @@ import pytest
 from vnpatchmanager import PatchExecutionEngine, ConfigManager, SteamScanner, BackupManager
 from vnpatchmanager.exceptions import ProtonExecutionError
 from vnpatchmanager.patch_execution import resolve_tool
+from vnpatchmanager.types import Progress
 
 
 def _empty_tool_bin(tmp_path):
@@ -183,6 +184,12 @@ def test_apply_patch_copy_file_and_dir_local(temp_config_dir, mock_steam_structu
     success = PatchExecutionEngine.apply_patch(game_data, patch_data, cm, log_callback)
     assert success is True
 
+    progress = [line for line in logs if isinstance(line, Progress)]
+    steps = [line.step for line in progress if line.step]
+    assert steps == sorted(steps) and set(steps) == {1, 2, 3, 4}
+    counted = [(line.done, line.total) for line in progress if line.total]
+    assert counted and counted[-1][0] == counted[-1][1], "the backup says how many files it has"
+
     # Verify copied file and folder
     game_path = mock_steam_structure["game1"]["path"]
     assert (game_path / "update.xp3").exists()
@@ -353,8 +360,13 @@ def test_apply_patch_run_proton_executable_success(temp_config_dir, mock_steam_s
         mock_steam_structure[key].write_text(recorder)
 
     with patch.object(SteamScanner, "get_steam_root", return_value=mock_steam_structure["steam_root"]):
-        success = PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
+        logs = []
+        success = PatchExecutionEngine.apply_patch(game_data, patch_data, cm, logs.append)
         assert success is True
+
+    # The installer gets a real copy of the game, which can take as long as the backup.
+    copied = next(line for line in logs if isinstance(line, Progress) and line.total)
+    assert copied.startswith("Copying the game: ") and copied.total >= copied.done > 0
 
     executed_cmd = (record / "args").read_text().splitlines()
     app_id_env, data_path_env, wineprefix_env = (record / "env").read_text().splitlines()

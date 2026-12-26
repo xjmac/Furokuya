@@ -54,7 +54,7 @@
 - Restore via Steam no longer takes away files of a game that was never patched, or files a Steam update brought. It is refused for games that are not from Steam. It says when Steam could not be opened, where it used to report success, and it keeps a backup until Steam has started.
 - For a non-Steam game without a good backup the messages say to install it again. They named Restore via Steam, which is refused for it.
 - Non-Steam games: the window asks once whether the folder holds only that game. Shared folders such as `Downloads` are refused. The daemon reports `game_folder_unconfirmed` or `game_folder_refused`.
-- The game page lists files VNPM moved aside and earlier copies of the game, with their size.
+- The game page says in one line how many files and earlier copies of a game VNPM left on the drive and how much room they take. A button next to it explains what each one is, where it is, and whether it can go.
 - Old copies with read-only folders are deleted completely. What is left is named, also after a failed action, and notes about moved files appear only when the files were really moved.
 - Two VNPM actions on one game no longer run at the same time after a cache cleaner deleted the lock file they waited for.
 - A `.backup` folder that VNPM did not create is left alone, a game folder that is a link stays a link, and a patch file can no longer replace a game folder that holds files.
@@ -115,13 +115,17 @@
 - A failed patch, restore, video fix or shortcut change opens a dialog instead of only a line in the footer, and the game's status is read again.
 - Scans, cover downloads and jobs no longer get in each other's way: slow covers do not hold up a scan or a patch, a scan that began before a patch does not show the old status, and the messages in the footer stay until you could read them. Pressing Scan during a scan says that another one follows.
 - An open window notices when the daemon patched or restored a game, or applied changes that waited for Steam.
+- The page of a game has a new look and always fills the window: its picture across the top, a strip in the colour of its status with the button for the next step, the story on the left and the other actions on the right.
+- While VNPM patches, the page of the game shows the four steps, the number of files done and in total, and a bar with the percentage. The footer says the same while you look around the library.
+- When a patch fits several games, you choose the game by its cover.
+- "Remove from Steam?" is asked on the page itself, with "Keep it" chosen at first.
 - Questions on the game page cover the whole window, and no longer vanish or start something else when the window is resized or the library is read again. The focus stays on the same action, and never lands on "Apply patch" by itself.
 - The page of a game that is gone from the library closes and says so.
-- Layout: the game page and Settings keep their width beside the library, also with a larger display scale. The footer stays in sight in full-window Settings. List rows fill the window after a change from posters.
+- Layout: in a wide window Settings keeps its width, also with a larger display scale. The footer stays in sight in full-window Settings. List rows fill the window after a change from posters.
 - The library stays where you scrolled it when a page closes or the list is rebuilt, and the game you opened has the focus.
 - The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page and sends only the VNDB id. `developer` and `released` in the daemon's `scan_games` come from there, too.
-- The buttons of the game page stay where they are when the synopsis from VNDB or the note about files and copies VNPM left on the drive arrives. They used to move down under the finger, so a tap could hit "Apply patch" by mistake.
-- The open game page no longer jumps to the top when a scan ends. Buttons stay where they are, new ones appear above them, and an opened synopsis or "Details" stays open.
+- The buttons of the game page stay where they are when the synopsis from VNDB arrives. When the line about older copies or the end of a scan does move a button, it takes no tap for the first 0.6 seconds, so a tap meant for another one does nothing.
+- The open game page no longer jumps to the top when a scan ends. An opened synopsis or "Details" stays open.
 - When a scan makes "Apply patch" appear on the open game page, it takes no press for the first 0.6 seconds. A tap meant for the button that was there would have started the patch. The same holds right after a press on a card opened the page, so pressing twice no longer starts the patch.
 - When a new save stops a patch or a Restore via Steam, the message says that nothing was changed and what to do. The daemon's `restore_via_steam` gives it as `error`; it gave none.
 - The buttons of the question before Restore via Steam stay in place when the free space it needs is known.
@@ -140,7 +144,8 @@
 - While VNPM works, a thin line moves above the bottom bar. A problem shows in a yellow strip across the window, with a button that opens Settings or dismisses it. A long message is no longer cut off.
 - Steam Deck: text and round corners are smooth. The Python that VNPM brings along could only draw a coarse bitmap font. It is replaced when you run the installer, or `./start.sh`, again.
 - The empty search box says "Search titles".
-- Gamepad: "Choose folder" on the first-run page, an open game page beside the library and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.
+- A search opened in the first half second after the start keeps the focus.
+- Gamepad: "Choose folder" on the first-run page and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.
 - Gamepad: when L1 or R1 leads to a filter without games, only that filter is marked. The button that had the focus before stayed marked as well.
 - Gamepad: buttons, triggers and sticks are recognised on more pads (PlayStation, Nintendo, Bluetooth). Stick noise, a second pad or a change of the system clock no longer interrupts a held direction.
 - Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu, or pad presses made while the system file picker is open, no longer act on the library.

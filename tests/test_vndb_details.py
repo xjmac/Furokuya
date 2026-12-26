@@ -14,7 +14,6 @@ from vnpatchmanager import steam_guard
 from vnpatchmanager.controller_manager import ACTION_DOWN
 from vnpatchmanager.gui import dialogs
 from vnpatchmanager.gui.views import game_detail_view
-from vnpatchmanager.gui.theme import MIN_TOUCH_TARGET
 from vnpatchmanager.ipc_service import VNPMService
 from vnpatchmanager.vndb_details import plain_text, read_details
 from vnpatchmanager.vndb_scanner import VNDBScanner
@@ -282,7 +281,10 @@ def test_the_page_opens_at_once_and_fills_in(app, tmp_path):
     app.go_on.set()
     pump(app, page.details_asked.is_set)
     shown = texts(page)
-    assert set(DETAILS.values()) <= set(shown) and {"Developer", "Release", "Length"} <= set(shown)
+    assert set(DETAILS.values()) - {"A town."} <= set(shown) and {"Developer", "Release", "Length"} <= set(shown)
+    page._toggle_details()
+    shown += texts(page)
+    assert "A town." in shown and "Sample Studio, Second Studio, 2020. About 12 hours length." in shown
     assert "It burns." not in " ".join(shown)
     # Opened again it has them from the start.
     page = open_page(app, tmp_path)
@@ -315,20 +317,21 @@ def test_offline_shows_what_is_stored(app, tmp_path):
     page = open_page(app, tmp_path)
     page._toggle_details()
     pump(app, page.details_asked.is_set)
-    assert {"Old Studio", "Old text."} <= set(texts(page)) and "Unknown" not in texts(page)
+    assert "Old Studio" in texts(page) and "Unknown" not in texts(page)
+    page._toggle_details()
+    assert "Old text." in texts(page)
 
 
 @pytest.mark.parametrize("geometry", ["1280x800", "800x520"])
-@pytest.mark.parametrize("before", ["", "Old text. " * 40], ids=["none", "old"])
-def test_a_synopsis_that_arrives_later_moves_no_focus(app, tmp_path, monkeypatch, geometry, before):
-    monkeypatch.setattr(game_detail_view, "screen_is_short", lambda _widget: True)
+@pytest.mark.parametrize("before", ["", "Old text. " * 100], ids=["none", "old"])
+def test_a_synopsis_that_arrives_later_moves_no_focus(app, tmp_path, geometry, before):
     app.geometry(geometry)
     app.update()
     app.go_on.clear()
     app.asked.side_effect = None
     app.asked.return_value.status_code = 200
     app.asked.return_value.json.side_effect = lambda: app.go_on.wait(10) and {
-        "results": [{**NOVEL, "description": "New text. " * 40}]
+        "results": [{**NOVEL, "description": "New text. " * 100}]
     }
     if before:
         app.vndb_scanner.cache[APP_ID].update(description=before, details_at=time.time() - 9 * DAY)
@@ -348,17 +351,10 @@ def test_a_synopsis_that_arrives_later_moves_no_focus(app, tmp_path, monkeypatch
     assert [item._action_name for item in app._game_page._action_buttons] == names
 
 
-@pytest.mark.parametrize("before, after", [("", 40), ("Old text. " * 40, 3), ("Old text. ", 40)], ids=["new", "shorter", "longer"])
-@pytest.mark.parametrize(
-    "geometry, short, scrolled",
-    [("1280x800", True, False), ("1280x800", True, True), ("1280x800", False, False), ("1280x1000", False, False),
-     ("800x520", True, True)],
-)
-def test_a_synopsis_that_arrives_later_moves_no_button(
-    app, tmp_path, monkeypatch, geometry, short, before, after, scrolled
-):
+@pytest.mark.parametrize("before, after", [("", 100), ("Old text. " * 100, 3), ("Old text. ", 100)], ids=["new", "shorter", "longer"])
+@pytest.mark.parametrize("geometry, scrolled", [("1280x800", False), ("1000x610", False), ("800x520", False), ("800x520", True)])
+def test_a_synopsis_that_arrives_later_moves_no_button(app, tmp_path, geometry, before, after, scrolled):
     """A finger or the pointer may be on its way to one. Nobody used the pad, so no focus says where."""
-    monkeypatch.setattr(game_detail_view, "screen_is_short", lambda _widget: short)
     app.geometry(geometry)
     app.update()
     app.go_on.clear()
@@ -371,28 +367,20 @@ def test_a_synopsis_that_arrives_later_moves_no_button(
         app.vndb_scanner.cache[APP_ID].update(description=before, details_at=time.time() - 9 * DAY)
     page = open_page(app, tmp_path)
     pump(app, page.storage_looked_up.is_set)
-    canvas = page._scroll._parent_canvas
     settle(app)
     if scrolled:
-        canvas.yview_moveto(1.0)
+        page._scroll._parent_canvas.yview_moveto(1.0)
         settle(app)
 
     def places():
-        top, bottom = canvas.winfo_rooty(), canvas.winfo_rooty() + canvas.winfo_height()
-        found = {item._action_name: item.winfo_rooty() for item in page._action_buttons if item._action_name != "synopsis"}
-        return {name: y for name, y in found.items() if top <= y < bottom - MIN_TOUCH_TARGET}
+        return {name: place for name, place in page._places().items() if name != "synopsis"}
 
     shown = places()
-    assert shown, "no button is in sight, so the test would check nothing"
     app.go_on.set()
     pump(app, page.details_asked.is_set)
     settle(app)
     assert any(text.startswith("New text.") for text in texts(page))
-    now = places()
-    assert {name: now.get(name) for name in shown} == shown
-    if after > 3:  # no more room is left empty below the text than one step of the view
-        spare = page._scroll.grid_bbox(0, game_detail_view.SYNOPSIS_ROW)[3] - page._synopsis_box.winfo_reqheight()
-        assert 0 <= spare <= 16 + int(canvas.cget("yscrollincrement"))
+    assert places() == shown
 
 
 def settle(app):
@@ -400,17 +388,16 @@ def settle(app):
         app.update()
 
 
-def test_the_focus_on_more_goes_to_the_new_one(app, tmp_path, monkeypatch):
-    monkeypatch.setattr(game_detail_view, "screen_is_short", lambda _widget: True)
-    app.vndb_scanner.cache[APP_ID].update(description="Old text. " * 40, details_at=time.time() - 9 * DAY)
+def test_the_focus_on_the_full_synopsis_goes_to_the_new_button(app, tmp_path):
+    app.vndb_scanner.cache[APP_ID].update(description="Old text. " * 100, details_at=time.time() - 9 * DAY)
     app.asked.side_effect = None
-    app.asked.return_value.json.return_value = {"results": [{**NOVEL, "description": "New text. " * 40}]}
+    app.asked.return_value.json.return_value = {"results": [{**NOVEL, "description": "New text. " * 100}]}
     app.asked.return_value.status_code = 200
     page = open_page(app, tmp_path)
-    page._focused_btn_idx = page._action_buttons.index(button(page, "More"))
+    page._focused_btn_idx = page._action_buttons.index(button(page, game_detail_view.MORE))
     pump(app, page.details_asked.is_set)
     focused = page._action_buttons[page._focused_btn_idx]
-    assert focused.cget("text") == "More" and focused.winfo_exists() and focused.cget("border_width") == 3
+    assert focused.cget("text") == game_detail_view.MORE and focused.winfo_exists() and focused.cget("border_width") == 3
 
 
 def test_an_open_question_stays(app, tmp_path):

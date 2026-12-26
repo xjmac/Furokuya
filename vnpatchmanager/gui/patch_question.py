@@ -11,7 +11,7 @@ from typing import Any, Container, List, Optional, Tuple
 from ..archive_types import later_volume
 from ..scan_status import ScanStatus
 from ..types import PatchQuestion
-from . import closing, dialogs
+from . import closing
 from .action_state import SCAN_BUSY_MESSAGE, game_action_blocked, show_busy
 from .theme import COLOR_SUCCESS, COLOR_WARNING
 
@@ -30,22 +30,32 @@ def _game_names(question: PatchQuestion) -> List[Tuple[str, str]]:
     ]
 
 
-def describe(question: PatchQuestion) -> str:
-    """The line on the game page."""
-    names = _game_names(question)
-    if question["answer"]:
-        chosen = next(name for name, app_id in names if app_id == question["answer"])
-        return f"You chose {chosen} for the patch {question['name']}."
-    if question["answer"] == "":
-        return f"You said that the patch {question['name']} is not for this game."
-    if later_volume(question["name"])[1]:
+def ask_lines(question: PatchQuestion) -> Tuple[str, str]:
+    """What the page says about an open question: which patch, and why VNPM does not know."""
+    name, others = question["name"], len(question["candidates"]) - 1
+    if later_volume(name)[1]:
         return (
-            f"The patch {question['name']} may be for {' or '.join(name for name, _id in names)}. "
-            "It may also be a piece of a split archive whose first piece is missing."
+            f"{name} may be for this game.",
+            "It may also be a piece of a split archive whose first piece is missing.",
         )
-    if len(names) == 1:
-        return f"The patch {question['name']} may be for this game, but the part number in its name is not in the title."
-    return f"The patch {question['name']} may be for this game. It fits " + " and ".join(name for name, _id in names) + "."
+    if not others:
+        return f"{name} may be for this game.", "The part number in its name is not in the title of the game."
+    more = "one more" if others == 1 else f"{others} more"
+    return f"{name} fits this game and {more}.", "Choose once, and VNPM remembers it."
+
+
+def _so_far(question: PatchQuestion) -> str:
+    """What the user chose before."""
+    if question["answer"] is None:
+        return "You can change this later on the game's page."
+    chosen = next((name for name, app_id in _game_names(question) if app_id == question["answer"]), "")
+    return f"Now it is for {chosen}." if chosen else "Now VNPM does not use it for this game."
+
+
+def options(question: PatchQuestion) -> List[Tuple[str, str]]:
+    """The games and what stands for none of them, each with its answer."""
+    games = _game_names(question)
+    return games + [(NONE_OF_THESE if len(games) > 1 else NOT_THIS_GAME, "")]
 
 
 def scan_note(repo: Any, games: Optional[Container[str]] = None) -> str:
@@ -81,24 +91,19 @@ def scan_note(repo: Any, games: Optional[Container[str]] = None) -> str:
 
 
 def ask(app: Any, question: PatchQuestion) -> None:
-    """Show the question. The answer is stored and used at once."""
-    if game_action_blocked(app):
+    """Show the question on the open game page. The answer is stored and used at once."""
+    page = app._game_page
+    if page is None or game_action_blocked(app):
         return
     if app._scan_running:
         show_busy(app, SCAN_BUSY_MESSAGE)
         return
-    options: List[Tuple[str, Optional[str]]] = list(_game_names(question))
-    none = NONE_OF_THESE if len(options) > 1 else NOT_THIS_GAME
-    options += [(none, ""), ("Cancel", None)]
-    current = next((i for i, (_name, value) in enumerate(options) if value == question["answer"]), 0)
-    dialogs.choose(
-        app,
+    page.choose_by_cover(
         "Which game is this patch for?",
-        f"{question['name']}\n\nVNPM remembers your answer. You can change it on the game's page.",
-        options,
+        (question["name"], _so_far(question)),
+        options(question),
+        page.app_id if question["answer"] is None else question["answer"],
         lambda choice: _store(app, question, choice),
-        focus_index=current if question["answer"] is not None else 0,
-        stacked=True,
     )
 
 

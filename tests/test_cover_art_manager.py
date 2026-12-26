@@ -1,4 +1,5 @@
 import io
+import os
 import zlib
 from unittest.mock import patch, MagicMock
 import pytest
@@ -534,26 +535,63 @@ def test_download_hero_steamgriddb(tmp_path):
         assert (cache_dir / "999_hero.jpg").read_bytes() == _picture("sgdb hero bytes")
 
 
-def test_get_hero_image_cached_and_fallback(tmp_path):
-    cache_dir = tmp_path / "cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    mgr = CoverArtManager(cache_dir=cache_dir)
+# The colours of the pictures below: none of them is in the theme.
+BLUE, RED = (0, 0, 255), (255, 0, 0)
+BANNER = (1280, 382)
 
-    # 1. Fallback when not cached
-    fallback_hero = mgr.get_hero_image("111111", title="Cyber Novel", size=(640, 220))
-    assert isinstance(fallback_hero, ctk.CTkImage)
-    assert fallback_hero._size == (640, 220)
 
-    # Memory cache hit
-    assert mgr.get_hero_image("111111", title="Cyber Novel", size=(640, 220)) is fallback_hero
+@pytest.fixture
+def banners(tmp_path):
+    """A manager, and ``store(name, size, color)`` that puts a picture into its cache."""
+    manager = CoverArtManager(cache_dir=tmp_path)
 
-    # 2. Disk cache load
-    im = Image.new("RGB", (1920, 620), color="blue")
-    im.save(cache_dir / "222222_hero.jpg")
+    def store(name, size, color):
+        Image.new("RGB", size, color).save(tmp_path / name, format="PNG")
 
-    cached_hero = mgr.get_hero_image("222222", size=(640, 220))
-    assert isinstance(cached_hero, ctk.CTkImage)
-    assert cached_hero._size == (640, 220)
+    return manager, store
+
+
+def _near(color, wanted):
+    return all(abs(one - other) < 12 for one, other in zip(color, wanted))
+
+
+def test_the_banner_is_the_wide_picture_of_the_game(banners):
+    manager, store = banners
+    store("900001_hero.jpg", (1920, 620), BLUE)
+    store("900001.jpg", (600, 900), RED)
+    picture = manager.banner_picture("900001", size=BANNER)
+    assert picture.size == BANNER
+    assert all(_near(picture.getpixel(spot), BLUE) for spot in ((0, 0), (640, 190), (1279, 381)))
+    assert manager.banner_picture("900001", size=BANNER) is picture  # a page is built again after each scan
+
+
+@pytest.mark.parametrize("name, size", [("900001.jpg", (600, 900)), ("900001_hero.jpg", (400, 130))], ids=["cover", "small"])
+def test_a_picture_that_does_not_fill_the_banner_is_shown_whole(banners, name, size):
+    manager, store = banners
+    store(name, size, RED)
+    picture = manager.banner_picture("900001", size=BANNER)
+    row = [picture.getpixel((x, 190)) for x in range(BANNER[0])]
+    whole = [x for x, color in enumerate(row) if _near(color, RED)]
+    assert whole and whole[0] > 500 and whole[-1] < 1279, "it stands at the right end, with room beside it"
+    assert not _near(row[0], RED) and row[0][0] > row[0][1]  # behind it the same picture, blurred and darker
+
+
+def test_the_banner_without_any_picture_shows_the_first_letter(banners):
+    from vnpatchmanager.gui.look import letter_cover
+
+    manager, store = banners
+    assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() == letter_cover("Sample VN", BANNER).tobytes()
+    store("900001.jpg", (600, 900), RED)  # it was found in the meantime
+    assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() != letter_cover("Sample VN", BANNER).tobytes()
+
+
+def test_a_new_picture_takes_the_place_of_the_last_banner(banners, tmp_path):
+    manager, store = banners
+    store("900001_hero.jpg", (1920, 620), BLUE)
+    manager.banner_picture("900001", size=BANNER)
+    store("900001_hero.jpg", (1920, 620), RED)
+    os.utime(tmp_path / "900001_hero.jpg", (1, 1))
+    assert _near(manager.banner_picture("900001", size=BANNER).getpixel((640, 190)), RED)
 
 
 def _fake_steam_grid(tmp_path):
@@ -578,23 +616,6 @@ def test_set_specific_grid_asset_hero_updates_cache(tmp_path):
     assert mgr.set_specific_grid_asset("900001", "hero", raw_bytes, steam_root=steam_root) is True
     assert (cache_dir / "900001_hero.jpg").exists()
     assert sorted(p.name for p in grid.iterdir()) == ["900001_hero.jpg"]
-
-
-def test_get_hero_image_local_steam_discovery(tmp_path):
-    cache_dir = tmp_path / "cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    mgr = CoverArtManager(cache_dir=cache_dir)
-
-    def mock_check(app_id):
-        hero_p = mgr.get_cached_hero_path(app_id)
-        im = Image.new("RGB", (1920, 620), color="cyan")
-        im.save(hero_p)
-        return True
-
-    with patch.object(mgr, "check_steam_library_hero", side_effect=mock_check):
-        hero_img = mgr.get_hero_image("444444", size=(640, 220))
-        assert isinstance(hero_img, ctk.CTkImage)
-        assert hero_img._size == (640, 220)
 
 
 def test_download_hero_non_steam_matched_app_id(tmp_path):

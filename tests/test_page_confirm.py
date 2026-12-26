@@ -42,7 +42,7 @@ def widget_at(app, widget):
 
 def test_nothing_behind_the_question_can_be_clicked(app, tmp_path):
     page = open_page(app, tmp_path)
-    behind = [app.btn_settings, app.btn_refresh, page._action_buttons[0]]
+    behind = [page._back, page._action_buttons[0], page._action_buttons[-1]]
     assert all(widget_at(app, widget).startswith(str(widget)) for widget in behind)
     page._reapply()
     app.update()

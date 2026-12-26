@@ -24,7 +24,6 @@ from vnpatchmanager.gui.theme import (
     COLOR_BORDER_2,
     COLOR_BORDER_FOCUSED,
     POSTER_CARD_SIZE,
-    HERO_BANNER_SIZE,
     MIN_TOUCH_TARGET,
 )
 from vnpatchmanager.gui.library_layout import layout_for
@@ -46,7 +45,6 @@ def test_theme_system_tokens():
     assert COLOR_BORDER_2.startswith("#")
     assert COLOR_BORDER_FOCUSED.startswith("#")
     assert POSTER_CARD_SIZE == (180, 270)
-    assert HERO_BANNER_SIZE == (640, 220)
     assert MIN_TOUCH_TARGET >= 44
 
 
@@ -930,39 +928,6 @@ def test_scan_games_reloads_local_path(temp_config_dir, tmp_path):
         service.scan_games()
     assert "42" in service.repo.available_patches
     assert service.get_status()["local_path"] == str(folder)
-
-
-def test_game_detail_modal_uses_get_hero_image(tmp_path):
-    """Verifies that GameDetailModal calls get_hero_image for its landscape banner."""
-    root = ctk.CTk()
-    root.withdraw()
-
-    cover_mgr = MagicMock()
-    pil_dummy = Image.new("RGB", (640, 220), color="purple")
-    ctk_img = ctk.CTkImage(light_image=pil_dummy, dark_image=pil_dummy, size=(640, 220))
-    cover_mgr.get_hero_image.return_value = ctk_img
-    root.cover_manager = cover_mgr
-    root.repo = MagicMock()
-    root.repo.available_patches = {}
-
-    game_data = {"name": "Synthetic Photon Novel", "path": str(tmp_path)}
-    status_info = {"is_patched": False, "vn_info": {}}
-
-    modal = show_game_detail_modal(
-        parent=root,
-        app_id="9889700",
-        game_data=game_data,
-        status_info=status_info,
-    )
-
-    assert modal is not None
-    cover_mgr.get_hero_image.assert_called_once()
-    call_args, call_kwargs = cover_mgr.get_hero_image.call_args
-    assert call_args[0] == "9889700"
-    assert call_kwargs.get("title") == "Synthetic Photon Novel"
-    assert call_kwargs.get("size") == (640, 220)
-
-    root.destroy()
 
 
 def test_wait_job_times_out_while_the_job_is_still_running(tmp_path):

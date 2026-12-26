@@ -64,7 +64,8 @@ class NavigationMixin(MixinHost):
         """Forces window focus for the SteamOS Game Mode compositor."""
         try:
             self.lift()
-            self.focus_force()
+            # The user may have opened the search in the meantime. That keeps the focus.
+            (self.focus_lastfor() or self).focus_force()
         except Exception:
             pass
 
@@ -408,7 +409,7 @@ class NavigationMixin(MixinHost):
             return
         if action in (ACTION_PREV_TAB, ACTION_NEXT_TAB, ACTION_SEARCH):
             # The filter chips and the search box belong to the library view.
-            # With Settings or a full-window game page open they are hidden
+            # With Settings or a game page open they are hidden
             # (or covered), so these presses do nothing there.
             if view != "LIBRARY" or self._empty_folder:
                 logger.debug("Ignored %s: the library header is not shown", action)
@@ -432,14 +433,10 @@ class NavigationMixin(MixinHost):
         self._handle_library_action(action)
 
     def _visible_view(self) -> str:
-        """The view the pad drives: SETTINGS, a full-window game page (DETAIL), or LIBRARY.
-
-        In the wide desktop layout the game page sits beside the library and the
-        header stays visible, so that still counts as LIBRARY.
-        """
+        """The view the pad drives: SETTINGS, the game page (DETAIL), or LIBRARY."""
         if getattr(self, "_settings_open", False):
             return "SETTINGS"
-        if getattr(self, "_game_page", None) is not None and self._use_full_page():
+        if getattr(self, "_game_page", None) is not None:
             return "DETAIL"
         return "LIBRARY"
 
@@ -461,9 +458,8 @@ class NavigationMixin(MixinHost):
         view = self._visible_view()
         if view == "SETTINGS":
             return getattr(self, "_settings_body", None)
-        page = getattr(self, "_game_page", None)
-        if page is not None and (view == "DETAIL" or self._focused_zone in ("DETAIL", "CONFIRM")):
-            return getattr(page, "_scroll", None)
+        if view == "DETAIL":
+            return getattr(self._game_page, "_scroll", None)
         return getattr(self, "scrollable_games", None)
 
     def _scroll_visible_area(self, steps: int):
@@ -547,14 +543,12 @@ class NavigationMixin(MixinHost):
         self._show_moved_focus()
 
     def _leave_section(self, section: Section) -> None:
-        """B clears the search first. After that it leads back to the games, and from them to an open game page."""
+        """B clears the search first. After that it leads back to the games."""
         first_run = section.zone == "LIBRARY" and self._empty_folder
         searched = bool(self.search_var.get()) and section.zone != "NOTICE" and not first_run
         if searched:
             self.search_var.set("")
-        elif section.zone == "LIBRARY" and self._enter_game_page():
-            return
-        if not searched:
+        else:
             self._focused_zone = "LIBRARY"
         self._show_moved_focus()
 
@@ -576,14 +570,6 @@ class NavigationMixin(MixinHost):
 
     def _notice_shown(self) -> bool:
         return bool(self._notice_controls())
-
-    def _enter_game_page(self) -> bool:
-        """Give the pad to the game page that is open beside the library."""
-        if self._game_page is None:
-            return False
-        self._focused_zone = "DETAIL"
-        self._apply_focus_visuals()
-        return True
 
     def _handle_settings_action(self, action: str):
         targets = self._settings_targets()

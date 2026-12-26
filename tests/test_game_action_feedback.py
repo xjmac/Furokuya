@@ -161,7 +161,7 @@ def test_successful_apply_shows_a_message_and_rebuilds_the_page(app, tmp_path):
     old_page = app.open_game_detail(APP_ID, ready)
     assert _primary_text(old_page) == "Apply patch"
 
-    def sync_thread(target, daemon=None):
+    def sync_thread(target, daemon=None, **_named):
         target()
         return MagicMock()
 

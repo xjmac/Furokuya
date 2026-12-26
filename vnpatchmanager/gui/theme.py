@@ -28,6 +28,7 @@ COLOR_SELECTED = "#F6EFFA"             # The chosen one of several, such as a fi
 COLOR_SELECTED_HOVER = "#FFFFFF"
 COLOR_ON_SELECTED = "#241A2E"
 COLOR_TRACK = "#75618A"                # A switch that is off, and the chosen tab where all tabs share a text colour
+COLOR_PROGRESS_TRACK = "#FFDCE9"       # What is left to do, on the pink strip
 COLOR_DANGER = "#B8324F"
 COLOR_DANGER_HOVER = "#9C2841"
 
@@ -83,7 +84,25 @@ STRIP_BUTTON: Dict[str, Any] = {
     "text_color_disabled": COLOR_TEXT_DISABLED,
 }
 
-_LIGHT = (COLOR_PRIMARY, COLOR_SELECTED)
+_LIGHT = (COLOR_PRIMARY, COLOR_SELECTED, STRIP_PATCHED[0], STRIP_NOTICE[0])
+
+
+def mixed(color: str, other: str, share: float) -> str:
+    """``color`` with this share of ``other`` in it, from 0 to 1."""
+    pairs = ((int(color[at : at + 2], 16), int(other[at : at + 2], 16)) for at in (1, 3, 5))
+    return "#" + "".join(f"{round(one + (two - one) * share):02X}" for one, two in pairs)
+
+
+def outline_button(ground: str, ink: str) -> Dict[str, Any]:
+    """A button that is only a line, on a strip of the colour ``ground``."""
+    return {
+        "fg_color": ground,
+        "hover_color": mixed(ground, ink, 0.12),
+        "border_width": 2,
+        "border_color": ink,
+        "text_color": ink,
+        "text_color_disabled": mixed(ink, ground, 0.4),
+    }
 
 
 def focus_color(widget: Any) -> str:
@@ -94,5 +113,4 @@ def focus_color(widget: Any) -> str:
 # Dimensions & Responsive Layout
 POSTER_CARD_SIZE: Tuple[int, int] = (180, 270)      # 2:3 Visual Novel Portrait Poster
 GRID_CARD_BANNER_SIZE: Tuple[int, int] = (180, 270) # 2:3 Portrait Capsule Poster
-HERO_BANNER_SIZE: Tuple[int, int] = (640, 220)      # Detail view hero header
 MIN_TOUCH_TARGET: int = 44                          # Handheld touch target minimum height

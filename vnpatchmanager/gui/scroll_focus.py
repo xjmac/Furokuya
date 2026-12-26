@@ -1,9 +1,7 @@
 """Keeps the pad-focused widget inside the visible part of a CTkScrollableFrame."""
 
 import logging
-import math
-from contextlib import contextmanager
-from typing import Any, Iterable, Iterator, Optional
+from typing import Any, Optional
 
 import customtkinter as ctk
 
@@ -11,7 +9,6 @@ logger = logging.getLogger(__name__)
 
 _PADDING = 20
 _BAR_DELAY_MS = 20
-_ROOM_ROW = 99  # below everything in a frame of ``held_in_place``
 
 
 def _offset_in(frame: Any, widget: Any) -> Optional[int]:
@@ -24,16 +21,6 @@ def _offset_in(frame: Any, widget: Any) -> Optional[int]:
     if current is None:
         return None
     return y
-
-
-def place_in_view(frame: Any, widget: Any) -> Optional[int]:
-    """Y position of widget below the top of the visible part of frame. None when nothing of it is in sight."""
-    canvas = frame._parent_canvas
-    y = _offset_in(frame, widget)
-    if y is None or not widget.winfo_ismapped():
-        return None
-    place = y - int(canvas.canvasy(0))
-    return place if -widget.winfo_height() < place < canvas.winfo_height() else None
 
 
 def is_in_view(frame: Any, widget: Any) -> bool:
@@ -85,50 +72,6 @@ def scroll_into_view(frame: Any, widget: Any, padding: int = _PADDING) -> bool:
     except Exception as ex:
         logger.debug("Could not scroll the focused widget into view: %s", ex)
         return False
-
-
-def place_at(frame: Any, row: int, widget: Any, place: int) -> None:
-    """Scrolls frame until widget is where ``place_in_view`` gave ``place``.
-
-    ``frame`` is a CTkScrollableFrame laid out with ``grid``, and widget is below that row. The row
-    gets empty room where the content above widget is too low, and for the rest of a step: the view
-    moves in steps.
-    """
-    canvas = frame._parent_canvas
-    frame.grid_rowconfigure(row, minsize=0)
-    canvas.update_idletasks()
-    offset = _offset_in(frame, widget)
-    if offset is None:
-        return
-    step = max(int(float(canvas.cget("yscrollincrement") or 1)), 1)
-    top = max(0, math.ceil((offset - place) / step)) * step
-    frame.grid_rowconfigure(row, minsize=frame.grid_bbox(0, row)[3] + top - (offset - place))
-    canvas.update_idletasks()
-    # A page that is too short for this needs an empty part below everything to be able to scroll.
-    content = frame.winfo_reqheight() - int(frame.grid_rowconfigure(_ROOM_ROW)["minsize"])
-    frame.grid_rowconfigure(_ROOM_ROW, minsize=max(0, top + canvas.winfo_height() - content))
-    canvas.update_idletasks()
-    left, first, right, last = canvas.bbox("all")
-    canvas.configure(scrollregion=(left, first, right, last))
-    canvas.yview_moveto(top / max(last - first, 1))
-    canvas.update_idletasks()
-
-
-@contextmanager
-def held_in_place(frame: Any, row: int, widgets: Iterable[Any]) -> Iterator[None]:
-    """New content in ``row`` moves none of ``widgets`` under a finger or pointer while one is in sight.
-
-    ``frame`` is a CTkScrollableFrame laid out with ``grid``, and the widgets are below that row.
-    What is above them goes up instead.
-    """
-    frame._parent_canvas.update_idletasks()
-    places = [(widget, place_in_view(frame, widget)) for widget in widgets]
-    yield
-    for widget, place in places:
-        if place is not None:
-            place_at(frame, row, widget, place)
-            return
-    frame.grid_rowconfigure(row, minsize=0)
 
 
 class FittedScrollFrame(ctk.CTkScrollableFrame):

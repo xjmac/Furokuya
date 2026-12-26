@@ -117,7 +117,7 @@ def test_a_piece_in_the_folder_of_a_game_is_asked_about(root, name):
     assert repo.available_patches == {}
     question, = repo.questions
     assert [candidate["app_id"] for candidate in question["candidates"]] == [VN]
-    assert "first piece is missing" in patch_question.describe(question)
+    assert "first piece is missing" in patch_question.ask_lines(question)[1]
     assert repo.choose_patch_game(question["patch"], VN)
     assert sources(repo) == {VN: name.rpartition("/")[2]}
 

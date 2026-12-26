@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Tuple, cast
 from PIL import Image, ImageTk
 
-from ..types import GameData, LibraryGame, LibraryStatusInfo, PatchData, VNInfo
+from ..types import GameData, LibraryGame, LibraryStatusInfo, PatchData, Progress, VNInfo
 
 if TYPE_CHECKING:
     import customtkinter as ctk
@@ -82,6 +82,7 @@ from .theme import (
     COLOR_WARNING,
     MIN_TOUCH_TARGET,
 )
+from .patch_run import PatchRun
 from .views.game_detail_view import GamePage
 from .game_card import GameCardMixin
 from .games_tab import GamesTabMixin
@@ -102,9 +103,8 @@ from .steam_gate import (
 
 logger = logging.getLogger(__name__)
 
-# From this window width on, the game page and Settings sit beside the library.
+# From this window width on, Settings sits beside what it was opened from.
 WIDE_LAYOUT_MIN = 1100
-DETAIL_WIDTH = 420
 SETTINGS_WIDTH = 480
 _COUNTS_FROM = 880  # in a narrower window the filters go without their numbers
 
@@ -244,6 +244,7 @@ class VNPatchManagerApp(
         self._settings_index = 0
         self._settings_open = False
         self._game_page: Optional[GamePage] = None
+        self._patch_run: Optional[PatchRun] = None
         self._selected_app_id: Optional[str] = None
         self._selected_game: Optional[LibraryGame] = None
         self._selected_status: Optional[LibraryStatusInfo] = None
@@ -339,14 +340,12 @@ class VNPatchManagerApp(
         self.body.grid(row=2, column=0, sticky="nsew")
         self.body.grid_rowconfigure(0, weight=1)
         self.body.grid_columnconfigure(0, weight=1)
-        self.body.grid_columnconfigure(1, weight=0)
 
         self.library_host = ctk.CTkFrame(self.body, fg_color=COLOR_BG_BLACK, corner_radius=0)
         self.library_host.grid(row=0, column=0, sticky="nsew")
-        self.detail_host = ctk.CTkFrame(self.body, fg_color=COLOR_ELEVATION_1, corner_radius=0, width=DETAIL_WIDTH)
+        self.detail_host = ctk.CTkFrame(self.body, fg_color=COLOR_BG_BLACK, corner_radius=0)
         self.settings_host = ctk.CTkFrame(self, fg_color=COLOR_ELEVATION_1, corner_radius=0, width=SETTINGS_WIDTH)
-        # Beside the library they keep that width instead of shrinking to what is in them (Settings: _sync_layout).
-        self.detail_host.pack_propagate(False)
+        self.detail_host.pack_propagate(False)  # the page gets the size of the window, not the other way round
 
         self._build_footer()
         self._fit_header()
@@ -536,7 +535,7 @@ class VNPatchManagerApp(
             strip.set_margin(margin)
         self._sync_hint_bar()
 
-    def _use_full_page(self) -> bool:
+    def _settings_fill_window(self) -> bool:
         if SteamOSHelper.is_game_mode():
             return True
         width = self.winfo_width()
@@ -565,21 +564,16 @@ class VNPatchManagerApp(
         if event.widget is not self:
             return
         self._fit_header()
-        full = self._use_full_page()
-        if full == self._last_full:
-            return
-        self._last_full = full
-        if self._game_page is not None and self._selected_app_id:
-            self._remount_game_page()
-        self._sync_layout()
+        if self._settings_fill_window() != self._last_full:
+            self._sync_layout()
 
     def _sync_layout(self):
         """Places the library, game page, settings, and hint row for the current width."""
-        full = self._use_full_page()
+        full = self._settings_fill_window()
         self._last_full = full
         show_detail = self._game_page is not None
         show_settings = self._settings_open
-        cover_chrome = full and (show_detail or show_settings)
+        cover_chrome = show_detail or (full and show_settings)
         self._library_bar_shown = not cover_chrome and not self._empty_folder
         if self._library_bar_shown:
             self.header.grid()
@@ -587,12 +581,8 @@ class VNPatchManagerApp(
             self.header.grid_remove()
         self._show_search_row()
         if show_detail and not (show_settings and full):
-            if full:
-                self.library_host.grid_remove()
-                self.detail_host.grid(row=0, column=0, columnspan=2, sticky="nsew")
-            else:
-                self.library_host.grid(row=0, column=0, sticky="nsew")
-                self.detail_host.grid(row=0, column=1, columnspan=1, sticky="nsew")
+            self.library_host.grid_remove()
+            self.detail_host.grid(row=0, column=0, sticky="nsew")
         else:
             self.detail_host.grid_remove()
             self.library_host.grid(row=0, column=0, sticky="nsew")
@@ -626,9 +616,9 @@ class VNPatchManagerApp(
         if self._settings_open and self._settings_has_unsaved_edits():
             self._ask_about_unsaved_settings(lambda: self._open_game_page(app_id, game_data, status_info))
             return None
-        # Only a page that replaces the library must bring its place in the list back.
         canvas = getattr(self.scrollable_games, "_parent_canvas", None)
-        self._library_scroll = canvas.yview() if canvas and self._use_full_page() else None
+        if canvas and self._game_page is None:
+            self._library_scroll = canvas.yview()
         # Back leads to this card, also when it was opened with the mouse.
         self._focus_card_of(str(app_id))
         self._selected_app_id = str(app_id)
@@ -656,7 +646,6 @@ class VNPatchManagerApp(
             game_data,
             status_info,
             on_back=self._close_game_page,
-            pinned=self._use_full_page(),
             host=self,
         )
         page.pack(fill="both", expand=True)
@@ -728,7 +717,10 @@ class VNPatchManagerApp(
         """Updates the hint row for the focused zone."""
         if not hasattr(self, "lbl_prompt_hints") or not self.lbl_prompt_hints.winfo_exists():
             return
-        if active_zone in ("DETAIL", "SETTINGS", "CONFIRM"):
+        page = self._game_page
+        if active_zone in ("DETAIL", "CONFIRM") and page is not None and not self._settings_open:
+            hints = page.hints()
+        elif active_zone in ("DETAIL", "SETTINGS", "CONFIRM"):
             hints = [("A", "Select"), ("B", "Back"), ("R-stick/L2/R2", "Scroll")]
         elif active_zone == "HEADER":
             press = "Settings" if self._focused_name(active_zone) == "settings" else "Select"
@@ -742,8 +734,6 @@ class VNPatchManagerApp(
             hints = [("A", {"choose folder": "Choose folder", "settings": "Settings"}.get(name, "Select"))]
         else:
             hints = [("A", "Open"), ("X", "Apply patch"), ("Y", "Search"), ("L1 R1", "Filter"), ("Menu", "Scan")]
-            if self._game_page is not None:
-                hints.insert(0, ("B", "Game page"))
         self.lbl_prompt_hints.show(hints)
         self.lbl_status.show()  # there may be more or less room beside them
 
@@ -1122,6 +1112,61 @@ class VNPatchManagerApp(
 
         self.run_on_main_thread(_show)
 
+    # ------------------------------------------------------------ how far the running patch is
+
+    def _patch_log(self, message: str) -> None:
+        """Worker thread: a log line of the patch. Those with numbers go to the page of the game."""
+        if isinstance(message, Progress):
+            self.run_on_main_thread(lambda: self._patch_moved_on(message))
+        else:
+            self._status_log(message)
+
+    def _patch_moved_on(self, line: Progress) -> None:
+        run = self._patch_run
+        if run is None:
+            return
+        run.hear(line)
+        page = self._game_page
+        if page is not None:
+            page.patch_moved_on()
+        self._tell_run()
+
+    def _tell_run(self) -> None:
+        """The line at the bottom of the window follows the patch, and the footer names it while its page is closed."""
+        run = self._patch_run
+        if run is None or run.ended:
+            return
+        text = "" if self._game_page is not None and self._game_page.run is run else run.in_one_line()
+        if jobs.closing(self):
+            text = f"{jobs.CLOSING_MESSAGE} {text}".rstrip()
+        self.lbl_status.configure(text=text, text_color=COLOR_TEXT_MUTED)
+        known = run.share >= 0
+        if known != (self.progress_bar.cget("mode") == "determinate"):
+            self.progress_bar.stop()
+            self.progress_bar.configure(mode="determinate" if known else "indeterminate")
+            if not known:
+                self.progress_bar.start()
+        if known:
+            self.progress_bar.set(run.share)
+
+    def _show_run(self, run: Optional[PatchRun]) -> None:
+        """Main thread: a patch starts, or there is none any more. The page of its game follows."""
+        before, self._patch_run = self._patch_run, run
+        page = self._game_page
+        if page is not None and (page.run is not None or (run is not None and run.app_id == page.app_id)) and before is not run:
+            self._remount_game_page()
+
+    def _run_over(self, run: PatchRun) -> None:
+        """Main thread, after the result was shown. With a refresh on its way the page waits for that."""
+        if self._patch_run is not run:
+            return
+        if not self._rescan_pending:
+            self._show_run(None)
+            return
+        run.ended = True
+        if self._game_page is not None:
+            self._game_page.patch_moved_on()
+
     def _stdout_is_tty(self) -> bool:
         stdout = sys.stdout
         isatty = getattr(stdout, "isatty", None)
@@ -1160,6 +1205,7 @@ class VNPatchManagerApp(
         """
         closing.keep_open(self)
         self._stop_progress()
+        self._show_run(None)
         text = self._mutation_failure_text(title, detail)
         self.lbl_status.configure(text=text, text_color=COLOR_ERROR)
         dialogs.notify(self, title, detail.strip() or text, level="error")
@@ -1248,6 +1294,8 @@ class VNPatchManagerApp(
         if not self._began_before_change(generation):
             self._rescan_pending = False
             self._pending_success_message = None
+            if self._patch_run is not None and self._patch_run.ended:
+                self._show_run(None)
         if refreshed:
             self._refresh_open_game_page()
         if pending and show_message:
@@ -1343,6 +1391,8 @@ class VNPatchManagerApp(
 
         app_id = str((patch_data or {}).get("steam_app_id") or game_data.get("steam_app_id") or "")
         self._action_app_id = app_id or None
+        actions = (patch_data or {}).get("actions") or []
+        run = PatchRun(app_id, name, any(action.get("type") == "run_proton_executable" for action in actions))
 
         def _patch_task():
             try:
@@ -1350,7 +1400,7 @@ class VNPatchManagerApp(
                     app_id,
                     game_data=cast(GameData, game_data),
                     patch_data=patch_data,
-                    log_callback=self._status_log,
+                    log_callback=self._patch_log,
                     **confirmed,
                 )
                 if handle_refusal(
@@ -1369,7 +1419,10 @@ class VNPatchManagerApp(
                 logger.error("Patch task failed", exc_info=True)
                 detail = str(exc)
                 self.run_on_main_thread(lambda message=detail: self._show_mutation_failure("Patch Failed", message))
+            finally:
+                self.run_on_main_thread(lambda: self._run_over(run))
 
+        self._show_run(run)
         self._start_mutation(_patch_task)
 
     def run_rollback(self, game_data: LibraryGame, allow_build_mismatch: bool = False, **confirmed: bool):

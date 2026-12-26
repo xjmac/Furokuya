@@ -32,6 +32,7 @@ FLOORS = {
     "vnpatchmanager/file_lock.py": FLOOR,
     "vnpatchmanager/install_lock.py": FLOOR,
     "vnpatchmanager/launch_notice.py": FLOOR,
+    "vnpatchmanager/left_copies.py": FLOOR,
     # These sit about 1.5 points below what the suite reached when they were set, because
     # another Python version can differ a little. With more than 91.5% the floor is FLOOR.
     "vnpatchmanager/safe_write.py": 89.0,
@@ -50,7 +51,11 @@ FLOORS = {
     "vnpatchmanager/gui/navigation.py": 88.0,
     "vnpatchmanager/gui/outcomes.py": FLOOR,
     "vnpatchmanager/gui/outside_changes.py": 88.0,
+    "vnpatchmanager/gui/page_layout.py": FLOOR,
+    "vnpatchmanager/gui/page_parts.py": FLOOR,
+    "vnpatchmanager/gui/page_questions.py": FLOOR,
     "vnpatchmanager/gui/patch_question.py": 84.0,
+    "vnpatchmanager/gui/patch_run.py": FLOOR,
     "vnpatchmanager/gui/scroll_focus.py": FLOOR,
     "vnpatchmanager/gui/settings_tab.py": FLOOR,
     "vnpatchmanager/gui/status.py": FLOOR,
@@ -58,7 +63,7 @@ FLOORS = {
     "vnpatchmanager/gui/touch.py": 86.0,
     "vnpatchmanager/gui/modals/artwork_browser.py": 85.0,
     "vnpatchmanager/gui/modals/non_steam_modal.py": 89.0,
-    "vnpatchmanager/gui/views/game_detail_view.py": 89.0,
+    "vnpatchmanager/gui/views/game_detail_view.py": FLOOR,
     "vnpatchmanager/gui/views/poster_card.py": FLOOR,
 }
 REQUIRED = tuple(FLOORS)
