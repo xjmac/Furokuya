@@ -20,19 +20,24 @@ from ...controller_manager import (
 )
 from ...shortcuts_vdf import ShortcutRef
 from ...steamos_helper import SteamOSHelper
-from ..constants import (
-    COLOR_SURFACE_DARK,
-    COLOR_SURFACE_BORDER,
-    COLOR_BORDER_FOCUSED,
-    COLOR_ACCENT_GREEN,
-    COLOR_TEXT_WHITE,
-    COLOR_TEXT_MUTED,
-)
+from ..constants import COLOR_SURFACE_DARK, COLOR_SURFACE_BORDER, COLOR_TEXT_WHITE
 from .. import closing, dialogs, jobs
 from ..outcomes import tell
 from ..scroll_focus import FittedScrollFrame, scroll_into_view
 from ..steam_gate import finish_steam_change, gate_steam_write, queued_message, write_in_order
-from ..theme import COLOR_STATUS_PATCHED, MIN_TOUCH_TARGET
+from ..theme import (
+    COLOR_BORDER_FOCUSED,
+    COLOR_ELEVATION_2,
+    COLOR_ELEVATION_3,
+    COLOR_ERROR,
+    COLOR_PRIMARY,
+    COLOR_SUCCESS,
+    COLOR_TEXT_MUTED,
+    COLOR_TEXT_PRIMARY,
+    MIN_TOUCH_TARGET,
+    PRIMARY_BUTTON,
+    focus_color,
+)
 from ..touch import open_keyboard_on_tap
 
 logger = logging.getLogger(__name__)
@@ -82,7 +87,7 @@ def show_add_non_steam_modal(app: Any):
     path_label.pack(anchor="w", padx=20, pady=(0, 2))
 
     path_frame = ctk.CTkFrame(
-        fields, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        fields, fg_color=COLOR_ELEVATION_2, border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     path_frame.pack(fill="x", padx=20, pady=(0, 10))
     path_frame.grid_columnconfigure(0, weight=1)
@@ -105,7 +110,7 @@ def show_add_non_steam_modal(app: Any):
     title_label.pack(anchor="w", padx=20, pady=(0, 2))
 
     title_frame = ctk.CTkFrame(
-        fields, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        fields, fg_color=COLOR_ELEVATION_2, border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     title_frame.pack(fill="x", padx=20, pady=(0, 10))
     title_frame.grid_columnconfigure(0, weight=1)
@@ -123,7 +128,7 @@ def show_add_non_steam_modal(app: Any):
 
     # 3. Match Info Card
     preview_card = ctk.CTkFrame(
-        fields, fg_color="#18181b", border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
+        fields, fg_color=COLOR_ELEVATION_2, border_width=1, border_color=COLOR_SURFACE_BORDER, corner_radius=8
     )
     preview_card.pack(fill="both", expand=True, padx=20, pady=(0, 12))
     preview_card.grid_columnconfigure(0, weight=1)
@@ -153,7 +158,7 @@ def show_add_non_steam_modal(app: Any):
             rating_str = f"★ {meta['rating']:.1f}" if meta.get("rating") else "No rating"
             lbl_matched_meta.configure(
                 text=f"✅ Matched: {meta['title']}\nVNDB ID: {meta['vndb_id']} ({rating_str})\nArtwork & metadata will be configured automatically.",
-                text_color="#34d399",
+                text_color=COLOR_SUCCESS,
             )
         else:
             lbl_matched_meta.configure(
@@ -196,7 +201,7 @@ def show_add_non_steam_modal(app: Any):
         height=MIN_TOUCH_TARGET,
         font=ctk.CTkFont(size=MODAL_FONT),
         fg_color=COLOR_SURFACE_BORDER,
-        hover_color="#3f3f46",
+        hover_color=COLOR_ELEVATION_3,
         command=_on_browse,
     )
     btn_browse.grid(row=0, column=1, padx=6, pady=6)
@@ -207,7 +212,7 @@ def show_add_non_steam_modal(app: Any):
         if not chosen:
             lbl_matched_meta.configure(
                 text="Nothing was added: several files could start this game, and none was chosen.",
-                text_color="#f87171",
+                text_color=COLOR_ERROR,
             )
             return
         entry_path.delete(0, "end")
@@ -226,31 +231,31 @@ def show_add_non_steam_modal(app: Any):
         path_str = entry_path.get().strip()
         title_str = entry_title.get().strip()
         if not path_str or not title_str:
-            lbl_matched_meta.configure(text="❌ Error: Please provide both a game path and title.", text_color="#f87171")
+            lbl_matched_meta.configure(text="❌ Error: Please provide both a game path and title.", text_color=COLOR_ERROR)
             return
 
         game_path = Path(path_str)
         if not game_path.exists():
-            lbl_matched_meta.configure(text=f"❌ Error: Path does not exist:\n{path_str}", text_color="#f87171")
+            lbl_matched_meta.configure(text=f"❌ Error: Path does not exist:\n{path_str}", text_color=COLOR_ERROR)
             return
 
         # Said now: in the queue the game would only be dropped later.
         try:
             executable = app.non_steam_manager.find_game_executable(game_path)
         except OSError as exc:
-            lbl_matched_meta.configure(text=f"❌ Error: VNPM cannot read {path_str}: {exc.strerror}", text_color="#f87171")
+            lbl_matched_meta.configure(text=f"❌ Error: VNPM cannot read {path_str}: {exc.strerror}", text_color=COLOR_ERROR)
             return
         if executable is None:
             lbl_matched_meta.configure(
                 text=f"❌ Error: VNPM found nothing that starts a game in:\n{path_str}\n"
                 "Choose the game's own folder or its executable (.exe or .sh).",
-                text_color="#f87171",
+                text_color=COLOR_ERROR,
             )
             return
 
         if jobs.busy(app) or jobs.closing(app) or getattr(app, "_rescan_pending", False):
             lbl_matched_meta.configure(
-                text="Another change is still running. Try again when it has finished.", text_color="#f87171"
+                text="Another change is still running. Try again when it has finished.", text_color=COLOR_ERROR
             )
             return
 
@@ -258,7 +263,7 @@ def show_add_non_steam_modal(app: Any):
         equals = app.non_steam_manager.equal_executables(game_path)
         if equals:
             lbl_matched_meta.configure(
-                text="Several files could start this game. Choose the right one.", text_color="#60a5fa"
+                text="Several files could start this game. Choose the right one.", text_color=COLOR_TEXT_PRIMARY
             )
             dialogs.pick_path(
                 app,
@@ -287,7 +292,7 @@ def show_add_non_steam_modal(app: Any):
             if not replace:
                 lbl_matched_meta.configure(
                     text=f"Nothing changed: a different shortcut is already named '{title_str}'.",
-                    text_color="#f87171",
+                    text_color=COLOR_ERROR,
                 )
                 return
             _register(game_path, title_str, replaces=shown["ref"])
@@ -345,7 +350,7 @@ def show_add_non_steam_modal(app: Any):
                     tell(app, lbl_matched_meta, "Add to Steam", msg, worked=True)
                     _close_add_modal()
                     # Game actions wait for the rescan that shows the new shortcut.
-                    jobs.expect_rescan(app, (f"✅ {msg}", COLOR_STATUS_PATCHED))
+                    jobs.expect_rescan(app, (f"✅ {msg}", COLOR_SUCCESS))
                     app.refresh_data()
                 else:
                     closing.keep_open(app)
@@ -359,10 +364,10 @@ def show_add_non_steam_modal(app: Any):
                 return
             if jobs.busy(app) or getattr(app, "_rescan_pending", False):
                 lbl_matched_meta.configure(
-                    text="Another change is still running. Try again when it has finished.", text_color="#f87171"
+                    text="Another change is still running. Try again when it has finished.", text_color=COLOR_ERROR
                 )
                 return
-            lbl_matched_meta.configure(text="Registering shortcut and deploying artwork...", text_color="#60a5fa")
+            lbl_matched_meta.configure(text="Registering shortcut and deploying artwork...", text_color=COLOR_TEXT_PRIMARY)
             modal.update_idletasks()
             # Through the app's mutation guard: one Steam write at a time, a second click is ignored.
             app._job_text = f"Adding '{title_str}' to Steam…"
@@ -371,7 +376,7 @@ def show_add_non_steam_modal(app: Any):
         def _queued(entry):
             if modal.winfo_exists():
                 _close_add_modal()
-            app.lbl_status.configure(text=queued_message(entry), text_color=COLOR_STATUS_PATCHED)
+            app.lbl_status.configure(text=queued_message(entry), text_color=COLOR_SUCCESS)
 
         gate_steam_write(
             app,
@@ -385,7 +390,7 @@ def show_add_non_steam_modal(app: Any):
 
     def _not_added():
         if modal.winfo_exists():
-            lbl_matched_meta.configure(text="Steam is running, so the shortcut was not added.", text_color="#f87171")
+            lbl_matched_meta.configure(text="Steam is running, so the shortcut was not added.", text_color=COLOR_ERROR)
 
     # 4. Action Buttons (their frame is made above)
 
@@ -394,8 +399,7 @@ def show_add_non_steam_modal(app: Any):
         text="✨ Add to Steam",
         font=ctk.CTkFont(size=15, weight="bold"),
         height=MIN_TOUCH_TARGET,
-        fg_color=COLOR_ACCENT_GREEN,
-        hover_color="#059669",
+        **PRIMARY_BUTTON,
         command=_on_register,
     )
     btn_create.pack(side="left", fill="x", expand=True, padx=(0, 6))
@@ -406,7 +410,7 @@ def show_add_non_steam_modal(app: Any):
         font=ctk.CTkFont(size=15, weight="bold"),
         height=MIN_TOUCH_TARGET,
         fg_color=COLOR_SURFACE_BORDER,
-        hover_color="#3f3f46",
+        hover_color=COLOR_ELEVATION_3,
         command=lambda: _close_add_modal(),
     )
     btn_cancel.pack(side="right", fill="x", expand=True, padx=(6, 0))
@@ -434,7 +438,7 @@ def show_add_non_steam_modal(app: Any):
             border_width=2 if idx == FOCUS_TITLE else 1,
         )
         btn_create.configure(
-            border_color=COLOR_BORDER_FOCUSED if idx == FOCUS_CREATE else "#059669",
+            border_color=focus_color(btn_create) if idx == FOCUS_CREATE else COLOR_PRIMARY,
             border_width=2 if idx == FOCUS_CREATE else 0,
         )
         btn_cancel.configure(

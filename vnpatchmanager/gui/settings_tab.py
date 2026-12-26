@@ -13,7 +13,7 @@ from ..utils import user_folder
 from ..version import APP_NAME, get_version
 from . import dialogs
 from .action_state import game_action_blocked
-from .constants import COLOR_STATUS_RED, MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
+from .constants import MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
 from .links import open_link
 from .mixin_host import MixinHost
 from .scroll_focus import scroll_into_view
@@ -21,12 +21,15 @@ from .theme import (
     COLOR_BORDER_2,
     COLOR_ELEVATION_1,
     COLOR_ELEVATION_2,
-    COLOR_PRIMARY_BLUE,
-    COLOR_PRIMARY_HOVER,
+    COLOR_ERROR,
+    COLOR_PRIMARY,
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
     MIN_TOUCH_TARGET,
+    PLAIN_BUTTON,
+    PRIMARY_BUTTON,
+    SELECTED_BUTTON,
 )
 from .touch import open_keyboard_on_tap
 
@@ -215,7 +218,7 @@ class SettingsTabMixin(MixinHost):
         )
         self._btn_browse.grid(row=0, column=1)
         self.lbl_folder_error = ctk.CTkLabel(
-            self.frame_local, text="", font=ctk.CTkFont(size=13), text_color=COLOR_STATUS_RED,
+            self.frame_local, text="", font=ctk.CTkFont(size=13), text_color=COLOR_ERROR,
             anchor="w", justify="left", wraplength=420,
         )
         self.lbl_folder_error.grid(row=4, column=0, sticky="ew", pady=(4, 0))
@@ -234,7 +237,7 @@ class SettingsTabMixin(MixinHost):
             anchor="w",
         ).grid(row=1, column=0, sticky="w", pady=(2, 8))
         self.lbl_share_error = ctk.CTkLabel(
-            self.frame_smb, text="", font=ctk.CTkFont(size=13), text_color=COLOR_STATUS_RED,
+            self.frame_smb, text="", font=ctk.CTkFont(size=13), text_color=COLOR_ERROR,
             anchor="w", justify="left", wraplength=420,
         )
         self.lbl_share_error.grid(row=2, column=0, sticky="ew")
@@ -271,7 +274,6 @@ class SettingsTabMixin(MixinHost):
             text="Guest login",
             font=ctk.CTkFont(size=15),
             text_color=COLOR_TEXT_PRIMARY,
-            progress_color=COLOR_PRIMARY_BLUE,
         )
         if self.config_manager.config.get("smb_guest"):
             self.switch_smb_guest.select()
@@ -324,7 +326,7 @@ class SettingsTabMixin(MixinHost):
             height=MIN_TOUCH_TARGET,
             width=90,
             fg_color="transparent",
-            text_color=COLOR_PRIMARY_BLUE,
+            text_color=COLOR_PRIMARY,
             hover_color=COLOR_ELEVATION_2,
             command=lambda: open_link(self, SGDB_KEY_URL),
         )
@@ -335,7 +337,6 @@ class SettingsTabMixin(MixinHost):
             text="Include adult artwork",
             font=ctk.CTkFont(size=15),
             text_color=COLOR_TEXT_PRIMARY,
-            progress_color=COLOR_PRIMARY_BLUE,
         )
         if self.config_manager.config.get("steamgriddb_nsfw", True):
             self.switch_sgdb_nsfw.select()
@@ -350,7 +351,6 @@ class SettingsTabMixin(MixinHost):
             text="Include animated artwork",
             font=ctk.CTkFont(size=15),
             text_color=COLOR_TEXT_PRIMARY,
-            progress_color=COLOR_PRIMARY_BLUE,
         )
         if self.config_manager.config.get("steamgriddb_animated", True):
             self.switch_sgdb_animated.select()
@@ -401,8 +401,7 @@ class SettingsTabMixin(MixinHost):
             text="Install",
             height=MIN_TOUCH_TARGET,
             width=100,
-            fg_color=COLOR_PRIMARY_BLUE,
-            hover_color=COLOR_PRIMARY_HOVER,
+            **PRIMARY_BUTTON,
             command=self._luna_install_clicked,
         )
         self._btn_luna_install.pack(side="left", padx=(0, 8))
@@ -435,7 +434,7 @@ class SettingsTabMixin(MixinHost):
             text="Official project (GPLv3)",
             height=MIN_TOUCH_TARGET,
             fg_color="transparent",
-            text_color=COLOR_PRIMARY_BLUE,
+            text_color=COLOR_PRIMARY,
             hover_color=COLOR_ELEVATION_2,
             command=lambda: open_link(self, LUNA_PROJECT_URL),
         )
@@ -469,8 +468,7 @@ class SettingsTabMixin(MixinHost):
             text="Save",
             height=48,
             font=ctk.CTkFont(size=15, weight="bold"),
-            fg_color=COLOR_PRIMARY_BLUE,
-            hover_color=COLOR_PRIMARY_HOVER,
+            **PRIMARY_BUTTON,
             command=self.save_settings,
         )
         self.btn_save.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 12))
@@ -484,14 +482,8 @@ class SettingsTabMixin(MixinHost):
 
     def _paint_connection_chips(self):
         smb = self.var_mode.get() in ("smb", MODE_SMB_DISPLAY, "Network")
-        self._chip_local.configure(
-            fg_color=COLOR_ELEVATION_2 if smb else COLOR_PRIMARY_BLUE,
-            text_color=COLOR_TEXT_PRIMARY,
-        )
-        self._chip_network.configure(
-            fg_color=COLOR_PRIMARY_BLUE if smb else COLOR_ELEVATION_2,
-            text_color=COLOR_TEXT_PRIMARY,
-        )
+        self._chip_local.configure(**(PLAIN_BUTTON if smb else SELECTED_BUTTON))
+        self._chip_network.configure(**(SELECTED_BUTTON if smb else PLAIN_BUTTON))
 
     def _toggle_settings_fields(self, mode):
         """Show the folder fields or the share fields."""
@@ -769,7 +761,7 @@ class SettingsTabMixin(MixinHost):
             if key_problem:
                 # Kept so the rescan below does not overwrite it.
                 self._settings_save_error = f"The API key was not saved. {key_problem}"
-                self.lbl_status.configure(text=self._settings_save_error, text_color=COLOR_STATUS_RED)
+                self.lbl_status.configure(text=self._settings_save_error, text_color=COLOR_ERROR)
                 dialogs.notify(self, "Settings", self._settings_save_error, level="error")
         else:
             self._settings_not_on_disk = True
@@ -779,7 +771,7 @@ class SettingsTabMixin(MixinHost):
             )
             # Kept so the rescan below does not overwrite it.
             self._settings_save_error = message
-            self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
+            self.lbl_status.configure(text=message, text_color=COLOR_ERROR)
             dialogs.notify(self, "Settings", message, level="error")
         self.refresh_data()
         problem = f"The patch folder does not exist: {local_path}" if folder_problem else ""
@@ -790,5 +782,5 @@ class SettingsTabMixin(MixinHost):
             problem = f"The network share is not complete. {share_problem}"
         if problem and not self._settings_save_error:
             # Saved as typed, but say why the scan will find nothing.
-            self.lbl_status.configure(text=problem, text_color=COLOR_STATUS_RED)
+            self.lbl_status.configure(text=problem, text_color=COLOR_ERROR)
         return not self._settings_not_on_disk and not key_problem

@@ -26,8 +26,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 from .. import steam_guard, steam_launch_options  # noqa: F401
 from . import dialogs, jobs
 from .action_state import WAITING_FOR_STEAM_MESSAGE
-from .constants import COLOR_STATUS_RED
-from .theme import COLOR_STATUS_PATCHED
+from .theme import COLOR_ERROR, COLOR_SUCCESS, COLOR_TEXT_MUTED
 
 logger = logging.getLogger(__name__)
 
@@ -141,13 +140,13 @@ def show_steam_failures(app: Any) -> bool:
     try:
         failures = steam_guard.load_failures()
     except OSError as exc:
-        _status(app, str(exc), COLOR_STATUS_RED)
+        _status(app, str(exc), COLOR_ERROR)
         dialogs.notify(app, "Pending Steam changes", str(exc), level="error")
         return True
     if not failures:
         return False
     text = f"{len(failures)} pending Steam change(s) failed."
-    _status(app, text, COLOR_STATUS_RED)
+    _status(app, text, COLOR_ERROR)
     lines = [f"{item['change']}: {item['error']}" for item in failures]
     dialogs.notify(app, "Pending Steam changes", text + "\n\n" + "\n".join(lines), level="error")
     try:
@@ -200,7 +199,7 @@ def gate_steam_write(
             on_cancel()
 
     if steam_wait_active(app):
-        _status(app, WAITING_FOR_STEAM_MESSAGE, COLOR_STATUS_RED)
+        _status(app, WAITING_FOR_STEAM_MESSAGE, COLOR_ERROR)
         _cancelled()
         return BUSY
 
@@ -214,14 +213,14 @@ def gate_steam_write(
             entry = steam_guard.queue_change(change, steam_root=steam_root)
         except (OSError, ValueError) as exc:
             logger.error("Could not queue the Steam change: %s", exc, exc_info=True)
-            _status(app, f"Steam is running and the change could not be queued: {exc}", COLOR_STATUS_RED)
+            _status(app, f"Steam is running and the change could not be queued: {exc}", COLOR_ERROR)
             _cancelled()
             return CANCELLED
         app._seen_waiting = None  # see outside_changes.forget_waiting
         if on_queued is not None:
             on_queued(entry)
         else:
-            _status(app, queued_message(entry), COLOR_STATUS_PATCHED)
+            _status(app, queued_message(entry), COLOR_SUCCESS)
         return QUEUED
 
     def _release() -> None:
@@ -239,12 +238,12 @@ def gate_steam_write(
 
     def _wait_for_steam() -> None:
         stop = threading.Event()
-        _status(app, "Waiting for Steam to exit…", "gray")
+        _status(app, "Waiting for Steam to exit…", COLOR_TEXT_MUTED)
 
         def _stop() -> None:
             stop.set()
             _release()
-            _status(app, steam_guard.STOPPED_WAITING_MESSAGE, COLOR_STATUS_RED)
+            _status(app, steam_guard.STOPPED_WAITING_MESSAGE, COLOR_ERROR)
             _cancelled()
 
         waiting = show_waiting(app, _stop, host=host)
@@ -267,7 +266,7 @@ def gate_steam_write(
                 if stopped:
                     apply()
                     return
-                _status(app, message, COLOR_STATUS_RED)
+                _status(app, message, COLOR_ERROR)
                 dialogs.notify(app, "Steam is still running", message, level="error", host=host)
                 _cancelled()
 
@@ -278,7 +277,7 @@ def gate_steam_write(
     def _answered(exit_steam: bool) -> None:
         if not exit_steam:
             _release()
-            _status(app, "Steam is running, so nothing was changed.", COLOR_STATUS_RED)
+            _status(app, "Steam is running, so nothing was changed.", COLOR_ERROR)
             _cancelled()
             return
         _wait_for_steam()

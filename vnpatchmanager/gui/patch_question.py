@@ -13,7 +13,7 @@ from ..scan_status import ScanStatus
 from ..types import PatchQuestion
 from . import closing, dialogs
 from .action_state import SCAN_BUSY_MESSAGE, game_action_blocked, show_busy
-from .theme import COLOR_STATUS_PATCHED, COLOR_STATUS_READY
+from .theme import COLOR_SUCCESS, COLOR_WARNING
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ def _store(app: Any, question: PatchQuestion, choice: Optional[str]) -> None:
             )
 
             def _show() -> None:
-                app._pending_success_message = (message, COLOR_STATUS_PATCHED if saved else COLOR_STATUS_READY)
+                app._pending_success_message = (message, COLOR_SUCCESS if saved else COLOR_WARNING)
                 app._apply_status_refresh(games, updated, generation)
 
             app.run_on_main_thread(_show)

@@ -15,7 +15,7 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
 )
 from vnpatchmanager.gui.action_state import BUSY_MESSAGE, RESCAN_BUSY_MESSAGE
-from vnpatchmanager.gui.theme import COLOR_STATUS_PATCHED, COLOR_STATUS_READY
+from vnpatchmanager.gui.theme import COLOR_SUCCESS, COLOR_WARNING
 from vnpatchmanager.gui.views.game_detail_view import GamePage
 from vnpatchmanager.patch_execution import STEAM_VALIDATE_STARTED_MESSAGE
 
@@ -173,7 +173,7 @@ def test_successful_apply_shows_a_message_and_rebuilds_the_page(app, tmp_path):
 
     after.assert_any_call(2000, app._refresh_after_action)
     assert app.lbl_status.cget("text") == "Patched Sample VN."
-    assert app.lbl_status.cget("text_color") == COLOR_STATUS_PATCHED
+    assert app.lbl_status.cget("text_color") == COLOR_SUCCESS
 
     # Until the rescan lands, the old page cannot start another action.
     with patch.object(app.service, "apply_patch") as apply_again:
@@ -203,7 +203,7 @@ def test_rescan_keeps_an_open_confirm(app, tmp_path):
 
 def test_failed_rescan_unblocks_game_actions(app):
     app._rescan_pending = True
-    app._pending_success_message = ("Patched Sample VN.", COLOR_STATUS_PATCHED)
+    app._pending_success_message = ("Patched Sample VN.", COLOR_SUCCESS)
     app._rescan_finished(refreshed=False, show_message=False)
     assert app._rescan_pending is False
     assert app._pending_success_message is None
@@ -263,7 +263,7 @@ def test_steam_restore_that_never_reached_steam_is_a_failure(tmp_path):
 def test_warning_message_uses_the_warning_colour(app):
     with patch.object(app, "after"):
         app._mutation_succeeded("Steam is restoring Sample VN, with a warning: x", warning=True)
-    assert app.lbl_status.cget("text_color") == COLOR_STATUS_READY
+    assert app.lbl_status.cget("text_color") == COLOR_WARNING
     assert app._rescan_pending is True
     app._rescan_finished(refreshed=False)
     assert app._rescan_pending is False

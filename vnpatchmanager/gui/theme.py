@@ -1,47 +1,86 @@
+"""The look of the window: colours, button styles and sizes.
+
+Plum surfaces, light text, and one pink that marks what can be done now. No other
+module of the window names a colour of its own.
 """
-SteamOS-inspired Visual Design System & Theme Engine for Visual Novel Patch Manager.
-Defines layered surface elevations, high-contrast OLED/SteamOS color tokens,
-typography scales, and touch-target dimensions.
-"""
 
-from typing import Tuple
+from typing import Any, Dict, Tuple
 
-# Surface Elevation Palette (SteamOS Dark Slate)
-COLOR_CANVAS = "#0b0e14"               # Deep slate navy window canvas
-COLOR_ELEVATION_1 = "#141a24"          # Toolbars, containers, tab bar
-COLOR_BORDER_1 = "#1f2937"             # Elevation 1 subtle border
-COLOR_ELEVATION_2 = "#1a2232"          # Cards, panels, inputs
-COLOR_BORDER_2 = "#283548"             # Elevation 2 card border
-COLOR_ELEVATION_3 = "#223048"          # Active / hover surface
-COLOR_BORDER_FOCUSED = "#38bdf8"       # Focused card highlight (electric sky blue, 2px)
-COLOR_BORDER_HOVER = "#475569"         # Subtle hover border
+# Surfaces, from the back to the front
+COLOR_HINT_BAR = "#1B1323"             # Row of button hints at the bottom
+COLOR_CANVAS = "#241A2E"               # Behind the library
+COLOR_ELEVATION_1 = "#2D213A"          # Panels, dialogs, toolbars
+COLOR_BORDER_1 = "#3A2C48"             # Border of a panel
+COLOR_ELEVATION_2 = "#3A2C48"          # Cards, buttons, fields
+COLOR_BORDER_2 = "#4B3A5C"             # Border of a card
+COLOR_ELEVATION_3 = "#4B3A5C"          # Under the pointer or the focus
 
-# Brand & Action Accents
-COLOR_ACCENT_BLUE = "#38bdf8"          # Luminous electric sky blue
-COLOR_PRIMARY_BLUE = "#0284c7"         # Primary interactive buttons
-COLOR_PRIMARY_HOVER = "#0369a1"        # Primary button hover
-COLOR_ACCENT_GREEN = "#10b981"         # Success / Add / Verified
-COLOR_ACCENT_GREEN_HOVER = "#059669"   # Green button hover
-COLOR_DANGER_RED = "#ef4444"           # Rollback / Remove
-COLOR_DANGER_HOVER = "#dc2626"         # Danger button hover
+# The focus ring: light on the surfaces above, violet on a light button, where white would not show
+COLOR_BORDER_FOCUSED = "#FFFFFF"
+COLOR_BORDER_FOCUSED_ON_LIGHT = "#8A3FD1"
 
-# Status Pill & Badge Colors
-COLOR_STATUS_PATCHED = "#10b981"       # Emerald green
-COLOR_STATUS_READY = "#f59e0b"         # Amber
-COLOR_STATUS_MISSING = "#ec4899"       # Sakura pink (Missing 18+ VNDB)
-COLOR_STATUS_BACKUP = "#0ea5e9"        # Sky blue (Backed up)
-COLOR_STATUS_MUTED = "#64748b"         # Slate gray
+# Buttons
+COLOR_PRIMARY = "#FFA9C9"              # The main action
+COLOR_PRIMARY_HOVER = "#FFC4DA"
+COLOR_ON_PRIMARY = "#2B1230"
+COLOR_ON_PRIMARY_DISABLED = "#74425F"
+COLOR_SELECTED = "#F6EFFA"             # The chosen one of several, such as a filter
+COLOR_SELECTED_HOVER = "#FFFFFF"
+COLOR_ON_SELECTED = "#241A2E"
+COLOR_TRACK = "#75618A"                # A switch that is off, and the chosen tab where all tabs share a text colour
+COLOR_DANGER = "#B8324F"
+COLOR_DANGER_HOVER = "#9C2841"
 
-# Typography Colors
-COLOR_TEXT_PRIMARY = "#f8fafc"         # Crisp readable white
-COLOR_TEXT_SECONDARY = "#94a3b8"       # Slate light
-COLOR_TEXT_MUTED = "#8190a5"           # Slate muted (>= 4.5:1 on the elevation surfaces)
-COLOR_TEXT_DARK = "#475569"            # Slate dark
+# Status strips: (strip, text on it)
+STRIP_READY = (COLOR_PRIMARY, COLOR_ON_PRIMARY)
+STRIP_PATCHED = ("#EDE4F5", "#241A2E")
+STRIP_MISSING = ("#58466B", "#FFFFFF")
+STRIP_OTHER = ("#31243E", "#D3C5DE")
 
-# Gamepad Prompt Pill Colors
-COLOR_PAD_BTN_BG = "#2a3447"
-COLOR_PAD_BTN_FG = "#38bdf8"
-COLOR_PAD_BTN_BORDER = "#3b82f6"
+# Text
+COLOR_TEXT_PRIMARY = "#F6EFFA"
+COLOR_TEXT_SECONDARY = "#D3C5DE"
+COLOR_TEXT_MUTED = "#B9A9C7"
+COLOR_TEXT_DISABLED = "#A594B4"
+
+# Messages
+COLOR_SUCCESS = "#9CE5C3"
+COLOR_WARNING = "#FFD58A"
+COLOR_ERROR = "#FFA3A3"
+
+# Button styles, for CTkButton(**PRIMARY_BUTTON) and button.configure(**PRIMARY_BUTTON)
+PRIMARY_BUTTON: Dict[str, Any] = {
+    "fg_color": COLOR_PRIMARY,
+    "hover_color": COLOR_PRIMARY_HOVER,
+    "text_color": COLOR_ON_PRIMARY,
+    "text_color_disabled": COLOR_ON_PRIMARY_DISABLED,
+}
+PLAIN_BUTTON: Dict[str, Any] = {
+    "fg_color": COLOR_ELEVATION_2,
+    "hover_color": COLOR_ELEVATION_3,
+    "text_color": COLOR_TEXT_PRIMARY,
+    "text_color_disabled": COLOR_TEXT_DISABLED,
+}
+SELECTED_BUTTON: Dict[str, Any] = {
+    "fg_color": COLOR_SELECTED,
+    "hover_color": COLOR_SELECTED_HOVER,
+    "text_color": COLOR_ON_SELECTED,
+    "text_color_disabled": COLOR_ON_PRIMARY_DISABLED,
+}
+DANGER_BUTTON: Dict[str, Any] = {
+    "fg_color": COLOR_DANGER,
+    "hover_color": COLOR_DANGER_HOVER,
+    "text_color": COLOR_BORDER_FOCUSED,
+    "text_color_disabled": COLOR_TEXT_SECONDARY,
+}
+
+_LIGHT = (COLOR_PRIMARY, COLOR_SELECTED)
+
+
+def focus_color(widget: Any) -> str:
+    """The colour of the focus ring that shows on ``widget`` as it is painted now."""
+    return COLOR_BORDER_FOCUSED_ON_LIGHT if widget.cget("fg_color") in _LIGHT else COLOR_BORDER_FOCUSED
+
 
 # Dimensions & Responsive Layout
 POSTER_CARD_SIZE: Tuple[int, int] = (180, 270)      # 2:3 Visual Novel Portrait Poster
@@ -49,6 +88,6 @@ GRID_CARD_BANNER_SIZE: Tuple[int, int] = (180, 270) # 2:3 Portrait Capsule Poste
 LIST_ROW_BANNER_SIZE: Tuple[int, int] = (150, 70)   # Compact list thumbnail
 HERO_BANNER_SIZE: Tuple[int, int] = (640, 220)      # Detail view hero header
 MIN_TOUCH_TARGET: int = 44                          # Handheld touch target minimum height
-CARD_RADIUS: int = 10                               # Rounded corners for cards
+CARD_RADIUS: int = 4                                # Corners of cards
 POSTER_COLUMNS_MIN: int = 3                         # Minimum poster columns on handheld
 POSTER_COL_WIDTH: int = 210                         # Target width per column for responsive math

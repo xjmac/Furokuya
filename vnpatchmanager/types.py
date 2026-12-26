@@ -172,7 +172,6 @@ class LibraryStatusInfo(TypedDict, total=False):
     search_haystack: str
     status_word: str
     status_text: str
-    status_color: str
     show_backup_mark: bool
     status_priority: int
 

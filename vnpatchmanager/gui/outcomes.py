@@ -18,7 +18,7 @@ from ..ipc_service import (
     STEAM_UPDATING_ERROR_CODE,
 )
 from . import closing, dialogs, jobs
-from .theme import COLOR_DANGER_RED, COLOR_STATUS_PATCHED, COLOR_STATUS_READY
+from .theme import COLOR_ERROR, COLOR_SUCCESS, COLOR_WARNING
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ def _show_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[.
     if code == FOLDER_UNCONFIRMED_ERROR_CODE:
         _ask_folder(app, str(result.get("folder") or ""), name, retry)
         return
-    app.lbl_status.configure(text=f"{name}: nothing was changed.", text_color=COLOR_STATUS_READY)
+    app.lbl_status.configure(text=f"{name}: nothing was changed.", text_color=COLOR_WARNING)
     title = _TITLES[str(code)]
     error = "\n\n".join([str(result.get("error") or ""), *_notes(result)])
     actions = result.get("actions")
@@ -73,12 +73,12 @@ def _show_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[.
 
 
 def _ask_folder(app: Any, folder: str, name: str, retry: Callable[[], None]) -> None:
-    app.lbl_status.configure(text=f"Is this the folder of {name}?", text_color=COLOR_STATUS_READY)
+    app.lbl_status.configure(text=f"Is this the folder of {name}?", text_color=COLOR_WARNING)
 
     def _answer(confirmed: bool) -> None:
         if not confirmed:
             app.lbl_status.configure(
-                text=f"{name}: folder not confirmed, nothing was changed.", text_color=COLOR_STATUS_READY
+                text=f"{name}: folder not confirmed, nothing was changed.", text_color=COLOR_WARNING
             )
             return
         if not install_folder.remember_confirmed(app.config_manager, folder):
@@ -113,7 +113,7 @@ def tell(app: Any, label: Any, title: str, text: str, *, worked: bool) -> None:
     ``label`` is the message line of that window. The footer always says it too.
     When the window is gone, a failure also gets a dialog, called ``title``.
     """
-    color = COLOR_STATUS_PATCHED if worked else COLOR_DANGER_RED
+    color = COLOR_SUCCESS if worked else COLOR_ERROR
     text = f"{'✅' if worked else '❌'} {text}"
     app.lbl_status.configure(text=text, text_color=color)
     if label.winfo_exists():

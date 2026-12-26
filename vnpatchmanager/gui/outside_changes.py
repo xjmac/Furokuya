@@ -16,7 +16,7 @@ from .. import steam_guard
 from ..backup_manager import BackupManager
 from . import jobs
 from .steam_gate import show_steam_failures, steam_wait_active
-from .theme import COLOR_STATUS_PATCHED
+from .theme import COLOR_SUCCESS
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ def _read_again(app: Any, applied: bool, changed: List[str]) -> None:
         message = f"{app._all_supported_games[changed[0]].get('name', 'A game')} was changed in the background."
     else:
         message = f"{len(changed)} games were changed in the background."
-    jobs.expect_rescan(app, (message, COLOR_STATUS_PATCHED) if message else None)
+    jobs.expect_rescan(app, (message, COLOR_SUCCESS) if message else None)
     if applied:
         app.refresh_data()
     else:

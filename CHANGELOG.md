@@ -133,6 +133,7 @@
 - Settings says above the share fields what is missing or wrong. It stays open when saving fails, and Browse no longer fails on a `~name` that does not exist.
 - Closing VNPM, or opening a game beside Settings, with unsaved settings asks whether to save them.
 - In Game Mode, a tap on a field in Settings or in the Add window opens the on-screen keyboard.
+- The window has a new look: plum surfaces, a pink main button and the font Zen Kaku Gothic New. Every game shows its status on a coloured strip (pink for Ready, light for Patched, violet for Missing), with "Backup" and the rating beside it, and the button hints are drawn as buttons.
 - Steam Deck: text and round corners are smooth. The Python that VNPM brings along could only draw a coarse bitmap font. It is replaced when you run the installer, or `./start.sh`, again.
 - The empty search box says "Search titles".
 - Gamepad: "Choose folder" on the first-run page, an open game page beside the library and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.

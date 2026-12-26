@@ -5,7 +5,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 import customtkinter as ctk
 from vnpatchmanager import VNPatchManagerApp, PatchExecutionEngine, BackupManager
-from vnpatchmanager.gui import dialogs, jobs
+from vnpatchmanager.gui import dialogs, jobs, theme
 
 from tests._window import pump
 
@@ -1081,8 +1081,8 @@ def test_ui_button_presence_all_vn_states(app_instance, mock_steam_structure, mo
     assert len(app_instance.scrollable_games.winfo_children()) == 3
 
 
-def test_oled_pure_black_theming_and_card_styling(app_instance, mock_steam_structure):
-    """Verifies that all GUI containers use the dark canvas (#0b0e14) and the raised surface (#223048)."""
+def test_the_library_and_its_cards_use_the_theme(app_instance, mock_steam_structure):
+    """The library has the canvas colour; a card is raised, and more so with the focus."""
     games = {
         "900001": {
             "name": "Synthetic VN Alpha",
@@ -1095,20 +1095,19 @@ def test_oled_pure_black_theming_and_card_styling(app_instance, mock_steam_struc
     app_instance._populate_game_list(games)
     app_instance.update()
 
-    # The library has the dark canvas behind it
-    assert app_instance.scrollable_games.cget("fg_color") == "#0b0e14"
+    assert app_instance.scrollable_games.cget("fg_color") == theme.COLOR_CANVAS
 
     cards = app_instance.scrollable_games.winfo_children()
     assert len(cards) == 1
     card = cards[0]
-    assert card.cget("fg_color") == "#223048"
-    assert card.cget("border_color") == "#38bdf8"
+    assert card.cget("fg_color") == theme.COLOR_ELEVATION_3
+    assert card.cget("border_color") == theme.COLOR_BORDER_FOCUSED
     assert card.cget("border_width") == 2
 
     app_instance._focused_zone = "CHIPS"
     app_instance._apply_focus_visuals()
-    assert card.cget("fg_color") == "#1a2232"
-    assert card.cget("border_color") == "#283548"
+    assert card.cget("fg_color") == theme.COLOR_ELEVATION_2
+    assert card.cget("border_color") == theme.COLOR_BORDER_2
     assert card.cget("border_width") == 1
 
 
@@ -1197,19 +1196,19 @@ def test_controller_card_navigation_and_visual_focus(app_instance, mock_steam_st
     card1 = app_instance._card_entries[1]["card"]
 
     assert card0.cget("border_width") == 2
-    assert card0.cget("border_color") == "#38bdf8"
-    assert card0.cget("fg_color") == "#223048"
+    assert card0.cget("border_color") == theme.COLOR_BORDER_FOCUSED
+    assert card0.cget("fg_color") == theme.COLOR_ELEVATION_3
 
     assert card1.cget("border_width") == 1
-    assert card1.cget("border_color") == "#283548"
-    assert card1.cget("fg_color") == "#1a2232"
+    assert card1.cget("border_color") == theme.COLOR_BORDER_2
+    assert card1.cget("fg_color") == theme.COLOR_ELEVATION_2
 
     # Move Right -> Focus moves to card 1
     from vnpatchmanager.controller_manager import ACTION_RIGHT, ACTION_LEFT, ACTION_UP
     app_instance._handle_controller_action(ACTION_RIGHT)
     assert app_instance._focused_card_idx == 1
     assert card1.cget("border_width") == 2
-    assert card1.cget("border_color") == "#38bdf8"
+    assert card1.cget("border_color") == theme.COLOR_BORDER_FOCUSED
 
     app_instance._handle_controller_action(ACTION_LEFT)
     assert app_instance._focused_card_idx == 0
@@ -1217,7 +1216,7 @@ def test_controller_card_navigation_and_visual_focus(app_instance, mock_steam_st
     app_instance._handle_controller_action(ACTION_UP)
     assert app_instance._focused_zone == "CHIPS"
     assert app_instance._chip_buttons[0].cget("border_width") == 2
-    assert app_instance._chip_buttons[0].cget("border_color") == "#38bdf8"
+    assert app_instance._chip_buttons[0].cget("border_color") == theme.COLOR_BORDER_FOCUSED_ON_LIGHT
 
 
 def test_controller_search_bar_osk_trigger(app_instance, mock_steam_structure):
@@ -1549,7 +1548,7 @@ def test_gui_controller_filter_and_sort_selection(app_instance, mock_steam_struc
     app_instance._focused_chip_idx = 1
     app_instance._apply_focus_visuals()
     assert app_instance._chip_buttons[1].cget("border_width") == 2
-    assert app_instance._chip_buttons[1].cget("border_color") == "#38bdf8"
+    assert app_instance._chip_buttons[1].cget("border_color") == theme.COLOR_BORDER_FOCUSED
 
     app_instance._handle_controller_action(ACTION_SELECT)
     assert app_instance.filter_var.get() == "ready"
@@ -1592,7 +1591,7 @@ def test_gui_controller_tab_bar_spatial_navigation(app_instance, mock_steam_stru
     app_instance._handle_controller_action(ACTION_UP)
     assert app_instance._focused_zone == "HEADER"
     assert app_instance._focused_header_idx == 1
-    assert app_instance.btn_refresh.cget("border_color") == "#38bdf8"
+    assert app_instance.btn_refresh.cget("border_color") == theme.COLOR_BORDER_FOCUSED
 
     app_instance._handle_controller_action(ACTION_RIGHT)
     app_instance._handle_controller_action(ACTION_RIGHT)
@@ -1629,7 +1628,7 @@ def test_gui_controller_header_scan_button_navigation(app_instance):
     assert app_instance._focused_zone == "HEADER"
     assert app_instance._focused_header_idx == 1
     assert app_instance.btn_refresh.cget("border_width") == 2
-    assert app_instance.btn_refresh.cget("border_color") == "#38bdf8"
+    assert app_instance.btn_refresh.cget("border_color") == theme.COLOR_BORDER_FOCUSED
 
     with patch.object(app_instance, "refresh_data") as mock_refresh:
         app_instance._handle_controller_action(ACTION_SELECT)

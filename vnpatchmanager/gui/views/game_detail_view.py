@@ -26,21 +26,20 @@ from ..dialogs import wrap_to_parent
 from .. import dialogs, patch_question
 from ..links import open_link
 from ..scroll_focus import held_in_place, is_in_view, place_at, place_in_view, scroll_into_view
-from ..status import show_backup_mark, status_color, status_word
+from ..parts import StatusStrip
+from ..status import status_word
 from ..theme import (
     COLOR_BORDER_2,
-    COLOR_BORDER_FOCUSED,
     COLOR_ELEVATION_1,
     COLOR_ELEVATION_2,
     COLOR_ELEVATION_3,
-    COLOR_PRIMARY_BLUE,
-    COLOR_PRIMARY_HOVER,
-    COLOR_STATUS_BACKUP,
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
     HERO_BANNER_SIZE,
     MIN_TOUCH_TARGET,
+    PRIMARY_BUTTON,
+    focus_color,
 )
 
 logger = logging.getLogger(__name__)
@@ -371,30 +370,8 @@ class GamePage(ctk.CTkFrame):
         label._keep_image = image
 
     def _build_status(self, parent):
-        row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.grid(row=1, column=0, sticky="ew", padx=16, pady=(8, 0))
-        word = status_word(self.status_info)
-        ctk.CTkLabel(
-            row,
-            text=word,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=status_color(self.status_info),
-        ).pack(side="left")
-        if show_backup_mark(self.status_info):
-            ctk.CTkLabel(
-                row,
-                text="Backup",
-                font=ctk.CTkFont(size=12),
-                text_color=COLOR_STATUS_BACKUP,
-            ).pack(side="left", padx=(8, 0))
         rating = (self.status_info.get("vn_info") or {}).get("rating") or self.status_info.get("rating")
-        if rating:
-            ctk.CTkLabel(
-                row,
-                text=f"{float(rating):.1f}",
-                font=ctk.CTkFont(size=13),
-                text_color=COLOR_TEXT_MUTED,
-            ).pack(side="right")
+        StatusStrip(parent, self.status_info, rating=rating, size=16).grid(row=1, column=0, sticky="ew", pady=(0, 4))
 
     def _patch_note(self) -> str:
         """What the user should know about the patch before applying it."""
@@ -571,8 +548,7 @@ class GamePage(ctk.CTkFrame):
             text=text,
             height=48,
             font=ctk.CTkFont(size=15, weight="bold"),
-            fg_color=COLOR_PRIMARY_BLUE,
-            hover_color=COLOR_PRIMARY_HOVER,
+            **PRIMARY_BUTTON,
             command=command,
         )
         button._action_name = text
@@ -586,6 +562,7 @@ class GamePage(ctk.CTkFrame):
             text=text,
             height=MIN_TOUCH_TARGET,
             anchor="w",
+            border_spacing=10,
             font=ctk.CTkFont(size=15),
             fg_color=COLOR_ELEVATION_2,
             hover_color=COLOR_ELEVATION_3,
@@ -736,7 +713,6 @@ class GamePage(ctk.CTkFrame):
             text=LUNA_SWITCH_CHECKING,
             font=ctk.CTkFont(size=15),
             text_color=COLOR_TEXT_PRIMARY,
-            progress_color=COLOR_PRIMARY_BLUE,
             command=self._on_luna_option_toggle,
         )
         self.switch_luna_steam.deselect()
@@ -1190,8 +1166,8 @@ class GamePage(ctk.CTkFrame):
                 if idx == self._focused_btn_idx:
                     focused = button
                 button.configure(
-                    border_width=2 if idx == self._focused_btn_idx else 1,
-                    border_color=COLOR_BORDER_FOCUSED if idx == self._focused_btn_idx else COLOR_BORDER_2,
+                    border_width=3 if idx == self._focused_btn_idx else 1,
+                    border_color=focus_color(button) if idx == self._focused_btn_idx else COLOR_BORDER_2,
                 )
             except Exception:
                 pass

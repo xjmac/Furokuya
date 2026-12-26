@@ -465,6 +465,13 @@ echo "Removing desktop shortcuts..."
 remove_path "${APPS_DIR}/vnpm.desktop"
 remove_path "${DESKTOP_DIR}/vnpm.desktop"
 
+# 4b. Remove the window's font, which VNPM put with the user's fonts
+for font in "${HOME}"/.fonts/vnpm-*.ttf; do
+    if [ -e "${font}" ]; then
+        remove_path "${font}"
+    fi
+done
+
 # 5. Optional cleanup of config and cache
 if [ "$PURGE_DATA" = true ]; then
     echo "Purging configuration directory ${CONFIG_DIR}..."

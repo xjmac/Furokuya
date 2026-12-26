@@ -430,6 +430,10 @@ Later work that is not in the current release:
 
 This project is licensed under the [MIT License](LICENSE) — see the LICENSE file for details.
 
+The window's font, Zen Kaku Gothic New, is under the
+[SIL Open Font License 1.1](vnpatchmanager/gui/fonts/OFL.txt). VNPM copies it to `~/.fonts`,
+and the uninstaller removes it from there.
+
 Optional LunaTranslator support downloads the official binaries from
 [HIllya51/LunaTranslator](https://github.com/HIllya51/LunaTranslator), which is GPLv3.
 VNPM does not vendor that project. The copy under `~/.local/share/vnpm/lunatranslator/`

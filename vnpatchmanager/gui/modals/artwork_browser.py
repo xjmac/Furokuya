@@ -32,17 +32,26 @@ from ..constants import (
     COLOR_MODAL_CANVAS,
     COLOR_SURFACE_DARK,
     COLOR_SURFACE_BORDER,
-    COLOR_BORDER_FOCUSED,
-    COLOR_PRIMARY_BLUE,
-    COLOR_PRIMARY_HOVER,
-    COLOR_STATUS_GREEN,
     COLOR_TEXT_WHITE,
-    COLOR_TEXT_MUTED,
 )
 
 from .. import closing, dialogs, jobs
 from ..outcomes import tell
-from ..theme import MIN_TOUCH_TARGET
+from ..theme import (
+    COLOR_BORDER_FOCUSED,
+    COLOR_CANVAS,
+    COLOR_ELEVATION_1,
+    COLOR_ELEVATION_2,
+    COLOR_ELEVATION_3,
+    COLOR_PRIMARY,
+    COLOR_SUCCESS,
+    COLOR_TEXT_MUTED,
+    COLOR_WARNING,
+    MIN_TOUCH_TARGET,
+    PLAIN_BUTTON,
+    PRIMARY_BUTTON,
+    focus_color,
+)
 from .non_steam_modal import MODAL_FONT
 
 logger = logging.getLogger(__name__)
@@ -175,7 +184,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         height=MIN_TOUCH_TARGET,
         font=ctk.CTkFont(size=MODAL_FONT),
         fg_color=COLOR_SURFACE_BORDER,
-        hover_color="#3f3f46",
+        hover_color=COLOR_ELEVATION_3,
         command=lambda: _close_modal(),
     )
     btn_close.pack(side="right", padx=16, pady=8)
@@ -202,7 +211,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
     seg_frame = ctk.CTkFrame(
         control_frame,
-        fg_color="#18181b",
+        fg_color=COLOR_ELEVATION_2,
         border_color=COLOR_BORDER_FOCUSED,
         border_width=2,
         corner_radius=8,
@@ -214,10 +223,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         height=MIN_TOUCH_TARGET - 8,
         font=ctk.CTkFont(size=MODAL_FONT),
         command=lambda v: _on_category_changed(v),
-        fg_color="#18181b",
-        selected_color=COLOR_PRIMARY_BLUE,
-        selected_hover_color=COLOR_PRIMARY_HOVER,
-        unselected_hover_color=COLOR_SURFACE_BORDER,
+        fg_color=COLOR_ELEVATION_2,
         text_color=COLOR_TEXT_WHITE,
     )
     seg_type.set("Capsule (600x900)")
@@ -229,7 +235,6 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         text="🔞 18+ Art",
         font=ctk.CTkFont(size=MODAL_FONT),
         text_color=COLOR_TEXT_WHITE,
-        progress_color="#ec4899",
         command=lambda: _fetch_and_render_assets(),
     )
     if app.config_manager.config.get("steamgriddb_nsfw", True):
@@ -243,7 +248,6 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         text="✨ Animated",
         font=ctk.CTkFont(size=MODAL_FONT),
         text_color=COLOR_TEXT_WHITE,
-        progress_color="#a855f7",
         command=lambda: _fetch_and_render_assets(),
     )
     if app.config_manager.config.get("steamgriddb_animated", True):
@@ -259,14 +263,14 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         height=MIN_TOUCH_TARGET,
         font=ctk.CTkFont(size=MODAL_FONT),
         fg_color=COLOR_SURFACE_BORDER,
-        hover_color="#3f3f46",
+        hover_color=COLOR_ELEVATION_3,
         command=lambda: _on_local_file_upload(),
     )
     _wrap_row(control_frame, [seg_frame, switch_modal_nsfw, switch_modal_animated], last=btn_local_file)
 
     # Scrollable Thumbnail Grid
     scroll_grid = ctk.CTkScrollableFrame(
-        body, fg_color="#000000", corner_radius=8, border_width=1, border_color=COLOR_SURFACE_BORDER
+        body, fg_color=COLOR_CANVAS, corner_radius=8, border_width=1, border_color=COLOR_SURFACE_BORDER
     )
     scroll_grid.pack(fill="both", expand=True, padx=16, pady=(0, 10))
     scroll_grid.grid_columnconfigure((0, 1, 2, 3), weight=1)
@@ -421,7 +425,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
         zone = modal_focus_state["zone"]
         if _empty_button_alive():
             empty_state["btn"].configure(
-                border_width=3 if zone == "EMPTY" else 0, border_color=COLOR_BORDER_FOCUSED
+                border_width=3 if zone == "EMPTY" else 0, border_color=focus_color(empty_state["btn"])
             )
         c_idx = modal_focus_state["card_idx"]
         ctrl_idx = modal_focus_state["control_idx"]
@@ -435,30 +439,30 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
         if zone == "CONTROLS":
             switch_modal_nsfw.configure(
-                progress_color=COLOR_BORDER_FOCUSED if ctrl_idx == 0 else "#ec4899",
-                text_color="#60a5fa" if ctrl_idx == 0 else COLOR_TEXT_WHITE,
+                border_color=COLOR_BORDER_FOCUSED if ctrl_idx == 0 else "transparent",
+                text_color=COLOR_PRIMARY if ctrl_idx == 0 else COLOR_TEXT_WHITE,
             )
             switch_modal_animated.configure(
-                progress_color=COLOR_BORDER_FOCUSED if ctrl_idx == 1 else "#a855f7",
-                text_color="#60a5fa" if ctrl_idx == 1 else COLOR_TEXT_WHITE,
+                border_color=COLOR_BORDER_FOCUSED if ctrl_idx == 1 else "transparent",
+                text_color=COLOR_PRIMARY if ctrl_idx == 1 else COLOR_TEXT_WHITE,
             )
             btn_local_file.configure(
-                border_color=COLOR_BORDER_FOCUSED if ctrl_idx == 2 else "#3f3f46",
+                border_color=COLOR_BORDER_FOCUSED if ctrl_idx == 2 else COLOR_ELEVATION_3,
                 border_width=2 if ctrl_idx == 2 else 0,
-                text_color="#60a5fa" if ctrl_idx == 2 else COLOR_TEXT_WHITE,
+                text_color=COLOR_PRIMARY if ctrl_idx == 2 else COLOR_TEXT_WHITE,
             )
         else:
-            switch_modal_nsfw.configure(progress_color="#ec4899", text_color=COLOR_TEXT_WHITE)
-            switch_modal_animated.configure(progress_color="#a855f7", text_color=COLOR_TEXT_WHITE)
-            btn_local_file.configure(border_color="#3f3f46", border_width=0, text_color=COLOR_TEXT_WHITE)
+            switch_modal_nsfw.configure(border_color="transparent", text_color=COLOR_TEXT_WHITE)
+            switch_modal_animated.configure(border_color="transparent", text_color=COLOR_TEXT_WHITE)
+            btn_local_file.configure(border_color=COLOR_ELEVATION_3, border_width=0, text_color=COLOR_TEXT_WHITE)
 
         for idx, item_w in enumerate(modal_card_widgets):
             card = item_w["card"]
             btn = item_w["btn"]
             if card.winfo_exists():
                 if zone == "GRID" and idx == c_idx:
-                    card.configure(border_color=COLOR_BORDER_FOCUSED, border_width=2, fg_color="#18181b")
-                    btn.configure(fg_color=COLOR_PRIMARY_BLUE, hover_color=COLOR_PRIMARY_HOVER)
+                    card.configure(border_color=COLOR_BORDER_FOCUSED, border_width=2, fg_color=COLOR_ELEVATION_2)
+                    btn.configure(**PRIMARY_BUTTON)
                     try:
                         card_y = card.winfo_y()
                         frame_h = scroll_grid.winfo_height()
@@ -469,8 +473,8 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                     except Exception:
                         pass
                 else:
-                    card.configure(border_color=COLOR_SURFACE_BORDER, border_width=1, fg_color="#121212")
-                    btn.configure(fg_color=COLOR_SURFACE_BORDER, hover_color="#3f3f46")
+                    card.configure(border_color=COLOR_SURFACE_BORDER, border_width=1, fg_color=COLOR_ELEVATION_1)
+                    btn.configure(**PLAIN_BUTTON)
         _sync_card_animation()
 
     def _handle_modal_controller(action: str):
@@ -708,7 +712,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
     def _pick(asset_type: str, start: Callable[[Callable[[], None]], None]):
         """Apply a picture when its turn comes. ``start`` calls what it is given, on the main thread, when it is over."""
         if jobs.closing(app):
-            lbl_modal_status.configure(text=jobs.CLOSING_MESSAGE, text_color="#fbbf24")
+            lbl_modal_status.configure(text=jobs.CLOSING_MESSAGE, text_color=COLOR_WARNING)
             return
         picks = _Picks.of(app)
         done = closing.start_side_job(app, f"Applying {asset_type} artwork for {game_name}…")
@@ -719,13 +723,13 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
         if not picks.add((str(app_id), asset_type), lambda: start(_over), done):
             lbl_modal_status.configure(
-                text=f"Another picture is still being applied. This {asset_type} is next.", text_color="#fbbf24"
+                text=f"Another picture is still being applied. This {asset_type} is next.", text_color=COLOR_WARNING
             )
 
     def _apply_selected_asset(asset_url: str, asset_type: str):
         def _start(over: Callable[[], None]):
             if lbl_modal_status.winfo_exists():
-                lbl_modal_status.configure(text=f"Downloading and applying {asset_type}...", text_color="#fbbf24")
+                lbl_modal_status.configure(text=f"Downloading and applying {asset_type}...", text_color=COLOR_WARNING)
 
             def _apply_thread():
                 try:
@@ -902,8 +906,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                             text="Open settings",
                             height=MIN_TOUCH_TARGET,
                             font=ctk.CTkFont(size=15, weight="bold"),
-                            fg_color=COLOR_PRIMARY_BLUE,
-                            hover_color=COLOR_PRIMARY_HOVER,
+                            **PRIMARY_BUTTON,
                             command=lambda: (_close_modal(), app._open_settings()),
                         )
                         btn_open_settings.pack()
@@ -916,7 +919,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                             text_color=COLOR_TEXT_MUTED,
                         ).pack(pady=40)
                     if problem:
-                        lbl_modal_status.configure(text=problem.text, text_color="#fbbf24")
+                        lbl_modal_status.configure(text=problem.text, text_color=COLOR_WARNING)
                     else:
                         lbl_modal_status.configure(text="No items found.", text_color=COLOR_TEXT_MUTED)
                     _apply_modal_focus_visuals()
@@ -932,7 +935,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
                     card = ctk.CTkFrame(
                         scroll_grid,
-                        fg_color="#121212",
+                        fg_color=COLOR_ELEVATION_1,
                         border_width=1,
                         border_color=COLOR_SURFACE_BORDER,
                         corner_radius=8,
@@ -944,7 +947,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
 
                     badge = " ✨ ANIMATED" if asset_data.get("is_animated") else ""
                     source_text = f"{asset_data.get('source', 'Community')} • {asset_data.get('author', 'Artist')}{badge}"
-                    text_color = "#c084fc" if asset_data.get("is_animated") else "#71717a"
+                    text_color = COLOR_PRIMARY if asset_data.get("is_animated") else COLOR_TEXT_MUTED
                     ctk.CTkLabel(card, text=source_text, font=ctk.CTkFont(size=MODAL_FONT - 1), text_color=text_color).pack(
                         padx=6, pady=(0, 4)
                     )
@@ -954,8 +957,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                         text="Apply This Art",
                         font=ctk.CTkFont(size=MODAL_FONT, weight="bold"),
                         height=MIN_TOUCH_TARGET,
-                        fg_color=COLOR_PRIMARY_BLUE,
-                        hover_color=COLOR_PRIMARY_HOVER,
+                        **PRIMARY_BUTTON,
                         command=lambda u=asset_data["url"], t=curr_type: _apply_selected_asset(u, t),
                     )
                     btn_pick.pack(fill="x", padx=8, pady=(0, 8))
@@ -976,13 +978,13 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 modal_focus_state["card_idx"] = max(0, min(modal_focus_state["card_idx"], len(modal_card_widgets) - 1))
                 if problem:
                     lbl_modal_status.configure(
-                        text=f"{problem.text} These are from Steam and VNDB.", text_color="#fbbf24"
+                        text=f"{problem.text} These are from Steam and VNDB.", text_color=COLOR_WARNING
                     )
                     _apply_modal_focus_visuals()
                     return
                 lbl_modal_status.configure(
                     text=f"Found {len(rendered_cards)} artwork choices. Click 'Apply This Art' or press (A) to select.",
-                    text_color=COLOR_STATUS_GREEN,
+                    text_color=COLOR_SUCCESS,
                 )
                 _apply_modal_focus_visuals()
 

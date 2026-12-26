@@ -17,22 +17,23 @@ from . import jobs, patch_question
 from .action_state import game_action_blocked
 from .links import open_link
 from .mixin_host import MixinHost
-from .status import show_backup_mark, status_color, status_word
+from .status import show_backup_mark, status_word
 from .theme import (
     COLOR_BORDER_2,
-    COLOR_BORDER_FOCUSED,
     COLOR_CANVAS,
     COLOR_ELEVATION_2,
     COLOR_ELEVATION_3,
-    COLOR_PRIMARY_BLUE,
-    COLOR_PRIMARY_HOVER,
-    COLOR_STATUS_READY,
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
+    COLOR_WARNING,
     MIN_TOUCH_TARGET,
+    PLAIN_BUTTON,
     POSTER_CARD_SIZE,
     POSTER_COLUMNS_MIN,
     POSTER_COL_WIDTH,
+    PRIMARY_BUTTON,
+    SELECTED_BUTTON,
+    focus_color,
 )
 from .views import create_poster_card
 
@@ -129,8 +130,7 @@ class GamesTabMixin(MixinHost):
             text="Posters",
             width=80,
             height=MIN_TOUCH_TARGET,
-            fg_color=COLOR_PRIMARY_BLUE,
-            hover_color=COLOR_PRIMARY_HOVER,
+            **PRIMARY_BUTTON,
             command=lambda: self._select_view("Posters"),
         )
         self._btn_view_posters.pack(side="left", padx=2, pady=2)
@@ -170,8 +170,7 @@ class GamesTabMixin(MixinHost):
             text="Choose folder",
             height=48,
             font=ctk.CTkFont(size=15, weight="bold"),
-            fg_color=COLOR_PRIMARY_BLUE,
-            hover_color=COLOR_PRIMARY_HOVER,
+            **PRIMARY_BUTTON,
             command=self._choose_patch_folder,
         )
         self.btn_choose_folder.pack()
@@ -203,22 +202,16 @@ class GamesTabMixin(MixinHost):
             button = self._chip_buttons[idx]
             selected = fid == current
             is_focus = focused and chip_idx == idx
+            button.configure(**(SELECTED_BUTTON if selected else PLAIN_BUTTON))
             button.configure(
-                fg_color=COLOR_PRIMARY_BLUE if selected else COLOR_ELEVATION_2,
                 border_width=2 if is_focus else 1,
-                border_color=COLOR_BORDER_FOCUSED if is_focus else COLOR_BORDER_2,
+                border_color=focus_color(button) if is_focus else COLOR_BORDER_2,
             )
 
     def _paint_view_toggle(self):
         posters = "List" not in self.view_var.get()
-        self._btn_view_posters.configure(
-            fg_color=COLOR_PRIMARY_BLUE if posters else "transparent",
-            text_color=COLOR_TEXT_PRIMARY,
-        )
-        self._btn_view_list.configure(
-            fg_color=COLOR_PRIMARY_BLUE if not posters else "transparent",
-            text_color=COLOR_TEXT_PRIMARY,
-        )
+        self._btn_view_posters.configure(**(SELECTED_BUTTON if posters else PLAIN_BUTTON))
+        self._btn_view_list.configure(**(PLAIN_BUTTON if posters else SELECTED_BUTTON))
 
     def _show_empty_folder(self):
         self._empty_folder = True
@@ -228,7 +221,7 @@ class GamesTabMixin(MixinHost):
         self._empty_frame.grid()
         if hasattr(self, "chip_bar"):
             self.chip_bar.grid_remove()
-        jobs.library_status(self, "The patch folder has not been chosen.", "gray")
+        jobs.library_status(self, "The patch folder has not been chosen.", COLOR_TEXT_MUTED)
         self.lbl_stats.configure(text="")
         self._apply_focus_visuals()
 
@@ -424,7 +417,7 @@ class GamesTabMixin(MixinHost):
                 font=ctk.CTkFont(size=15),
                 text_color=COLOR_TEXT_MUTED,
             ).pack(pady=40)
-            jobs.library_status(self, "Scan complete. No patchable visual novels found.", "gray")
+            jobs.library_status(self, "Scan complete. No patchable visual novels found.", COLOR_TEXT_MUTED)
             self.lbl_stats.configure(text="0 Patchable VNs Found")
             self._card_order = []
             self._sync_card_pool({})
@@ -467,7 +460,7 @@ class GamesTabMixin(MixinHost):
                 font=ctk.CTkFont(size=15),
                 text_color=COLOR_TEXT_MUTED,
             ).pack(pady=40)
-            jobs.library_status(self, "Filter active: 0 matches.", "gray")
+            jobs.library_status(self, "Filter active: 0 matches.", COLOR_TEXT_MUTED)
             self._card_order = []
             self._sync_card_pool({})
             return
@@ -521,9 +514,9 @@ class GamesTabMixin(MixinHost):
             gone = (self._all_supported_games.get(moved_from) or {}).get("name") or moved_from
             status += f" {gone} is no longer in this view; focus moved to the next game."
         elif note:  # stays while the user looks around; the count is above the list as well
-            jobs.library_status(self, note, COLOR_STATUS_READY)
+            jobs.library_status(self, note, COLOR_WARNING)
             return
-        jobs.library_status(self, status, "gray")
+        jobs.library_status(self, status, COLOR_TEXT_MUTED)
 
     def _card_signature(self, view: str, game_data: LibraryGame, status_info: LibraryStatusInfo) -> tuple:
         """Everything a card draws; a card is reused only while this stays equal."""
@@ -532,7 +525,6 @@ class GamesTabMixin(MixinHost):
             id(game_data),
             game_data.get("name", ""),
             status_info.get("status_word") or status_word(status_info),
-            status_info.get("status_color") or status_color(status_info),
             bool(status_info.get("show_backup_mark") or show_backup_mark(status_info)),
             status_info.get("rating"),
             bool(status_info.get("is_installed", True)),

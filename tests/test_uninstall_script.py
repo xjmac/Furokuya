@@ -170,6 +170,15 @@ def test_uninstall_cleans_every_profile_and_leaves_a_working_stub(machine):
     ]
 
 
+def test_the_font_goes_and_other_fonts_stay(machine):
+    fonts = machine.home / ".fonts"
+    fonts.mkdir()
+    for name in ("vnpm-ZenKakuGothicNew-Bold.ttf", "vnpm-ZenKakuGothicNew-Medium.ttf", "ZenKakuGothicNew-Bold.ttf"):
+        (fonts / name).write_text("font", encoding="utf-8")
+    assert machine.run().returncode == 0
+    assert [path.name for path in fonts.iterdir()] == ["ZenKakuGothicNew-Bold.ttf"]
+
+
 def test_purge_also_deletes_luna_settings_and_config(machine):
     machine.add_luna()
     machine.add_profile("10001", machine.option())

@@ -43,18 +43,19 @@ from .theme import (
     COLOR_BORDER_1,
     COLOR_BORDER_2,
     COLOR_BORDER_FOCUSED,
-    COLOR_DANGER_HOVER,
-    COLOR_DANGER_RED,
     COLOR_ELEVATION_1,
     COLOR_ELEVATION_2,
     COLOR_ELEVATION_3,
-    COLOR_PRIMARY_BLUE,
-    COLOR_PRIMARY_HOVER,
-    COLOR_STATUS_READY,
+    COLOR_ERROR,
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
+    COLOR_WARNING,
+    DANGER_BUTTON,
     MIN_TOUCH_TARGET,
+    PLAIN_BUTTON,
+    PRIMARY_BUTTON,
+    focus_color,
 )
 from .touch import bind_tap_recursive
 
@@ -85,14 +86,14 @@ _TEXT_PAGE = 8
 
 _TITLE_COLORS = {
     "info": COLOR_TEXT_PRIMARY,
-    "warning": COLOR_STATUS_READY,
-    "error": COLOR_DANGER_RED,
+    "warning": COLOR_WARNING,
+    "error": COLOR_ERROR,
 }
 
-_BUTTON_COLORS = {
-    STYLE_NORMAL: (COLOR_ELEVATION_2, COLOR_ELEVATION_3),
-    STYLE_PRIMARY: (COLOR_PRIMARY_BLUE, COLOR_PRIMARY_HOVER),
-    STYLE_DANGER: (COLOR_DANGER_RED, COLOR_DANGER_HOVER),
+_BUTTON_STYLES = {
+    STYLE_NORMAL: PLAIN_BUTTON,
+    STYLE_PRIMARY: PRIMARY_BUTTON,
+    STYLE_DANGER: DANGER_BUTTON,
 }
 
 
@@ -161,15 +162,12 @@ def dialog_card(parent: Any, title: str, body: str, *, level: str = "info", wrap
 
 
 def dialog_button(row: Any, text: str, command: Callable[[], None], style: str = STYLE_NORMAL) -> Any:
-    fg, hover = _BUTTON_COLORS.get(style, _BUTTON_COLORS[STYLE_NORMAL])
     button = ctk.CTkButton(
         row,
         text=text,
         height=MIN_TOUCH_TARGET,
         font=ctk.CTkFont(size=15),
-        fg_color=fg,
-        hover_color=hover,
-        text_color=COLOR_TEXT_PRIMARY,
+        **_BUTTON_STYLES.get(style, PLAIN_BUTTON),
         border_width=0,
         border_color=COLOR_BORDER_FOCUSED,
         command=command,
@@ -182,7 +180,7 @@ def paint_focus(buttons: Sequence[Any], index: int) -> None:
     for idx, button in enumerate(buttons):
         try:
             if button.winfo_exists():
-                button.configure(border_width=3 if idx == index else 0, border_color=COLOR_BORDER_FOCUSED)
+                button.configure(border_width=3 if idx == index else 0, border_color=focus_color(button))
         except Exception:
             pass
 

@@ -1,6 +1,6 @@
 """
 Portrait poster card for the library.
-The cover is the card. One title line and one status word sit underneath.
+The cover is the card. The strip with the status sits right under it, the title below that.
 """
 
 import logging
@@ -12,13 +12,12 @@ from ...types import LibraryGame, LibraryStatusInfo
 from ..theme import (
     COLOR_BORDER_2,
     COLOR_ELEVATION_2,
-    COLOR_STATUS_BACKUP,
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     POSTER_CARD_SIZE,
     CARD_RADIUS,
 )
-from ..status import show_backup_mark, status_color, status_word
+from ..parts import StatusStrip
 from ..touch import bind_tap_recursive
 
 logger = logging.getLogger(__name__)
@@ -49,7 +48,9 @@ def create_poster_card(
         app_id, title=game_data.get("name", ""), size=POSTER_CARD_SIZE
     )
     lbl_banner = ctk.CTkLabel(card, text="", image=cover_img, corner_radius=8)
-    lbl_banner.grid(row=0, column=0, padx=8, pady=(8, 4), sticky="nsew")
+    lbl_banner.grid(row=0, column=0, padx=8, pady=(8, 0), sticky="nsew")
+
+    StatusStrip(card, status_info, rating=status_info.get("rating")).grid(row=1, column=0, padx=1, sticky="ew")
 
     installed = status_info.get("is_installed", True)
     title = ctk.CTkLabel(
@@ -61,32 +62,7 @@ def create_poster_card(
         justify="left",
         anchor="w",
     )
-    title.grid(row=1, column=0, padx=10, pady=(2, 0), sticky="ew")
-
-    meta = ctk.CTkFrame(card, fg_color="transparent")
-    meta.grid(row=2, column=0, padx=10, pady=(2, 8), sticky="ew")
-    word = status_info.get("status_word") or status_word(status_info)
-    ctk.CTkLabel(
-        meta,
-        text=word,
-        font=ctk.CTkFont(size=12, weight="bold"),
-        text_color=status_color(status_info),
-    ).pack(side="left")
-    if status_info.get("show_backup_mark") or show_backup_mark(status_info):
-        ctk.CTkLabel(
-            meta,
-            text="●",
-            font=ctk.CTkFont(size=12),
-            text_color=COLOR_STATUS_BACKUP,
-        ).pack(side="left", padx=(6, 0))
-    rating = status_info.get("rating")
-    if rating:
-        ctk.CTkLabel(
-            meta,
-            text=f"{float(rating):.1f}",
-            font=ctk.CTkFont(size=12),
-            text_color=COLOR_TEXT_MUTED,
-        ).pack(side="right")
+    title.grid(row=2, column=0, padx=10, pady=(6, 8), sticky="ew")
 
     def _handle_click(event=None):
         on_select(app_id, game_data)

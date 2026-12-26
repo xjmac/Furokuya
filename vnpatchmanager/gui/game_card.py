@@ -11,15 +11,12 @@ from ..backup_manager import BackupManager, BackupStatus
 from ..patch_execution import PatchExecutionEngine
 from ..types import LibraryGame, LibraryStatusInfo, PatchData, VNInfo
 from . import outside_changes
-from .constants import (
-    COLOR_SURFACE_BORDER,
-    COLOR_TEXT_MUTED,
-    COLOR_TEXT_WHITE,
-)
+from .constants import COLOR_SURFACE_BORDER, COLOR_TEXT_WHITE
 from .mixin_host import MixinHost
-from .status import show_backup_mark, status_color, status_word
+from .parts import StatusStrip
+from .status import show_backup_mark, status_word
 from .touch import bind_tap_recursive
-from .theme import COLOR_ELEVATION_2, COLOR_STATUS_BACKUP
+from .theme import COLOR_ELEVATION_2, COLOR_TEXT_MUTED
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +75,6 @@ class GameCardMixin(MixinHost):
         word = status_word(info)
         info["status_word"] = word
         info["status_text"] = word
-        info["status_color"] = status_color(info)
         info["show_backup_mark"] = show_backup_mark(info)
         if word == "Ready":
             info["status_priority"] = 0 if is_installed else 3
@@ -134,31 +130,7 @@ class GameCardMixin(MixinHost):
             anchor="w",
         ).grid(row=0, column=1, sticky="w")
 
-        rating = status_info.get("rating")
-        rating_text = f"{float(rating):.1f}" if rating else ""
-        ctk.CTkLabel(
-            card,
-            text=rating_text,
-            font=ctk.CTkFont(size=12),
-            text_color=COLOR_TEXT_MUTED,
-        ).grid(row=0, column=2, padx=(8, 4))
-
-        word = status_info.get("status_word") or status_word(status_info)
-        ctk.CTkLabel(
-            card,
-            text=word,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=status_info.get("status_color") or status_color(status_info),
-        ).grid(row=0, column=3, padx=(4, 4))
-        if status_info.get("show_backup_mark"):
-            ctk.CTkLabel(
-                card,
-                text="●",
-                font=ctk.CTkFont(size=12),
-                text_color=COLOR_STATUS_BACKUP,
-            ).grid(row=0, column=4, padx=(0, 12))
-        else:
-            ctk.CTkLabel(card, text="", width=8).grid(row=0, column=4, padx=(0, 8))
+        StatusStrip(card, status_info, rating=status_info.get("rating")).grid(row=0, column=2, padx=(8, 12))
 
         def _open(event=None, aid=app_id, data=game_data):
             self.press_card(aid, data)

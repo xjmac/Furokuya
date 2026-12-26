@@ -410,7 +410,7 @@ def test_the_focus_on_more_goes_to_the_new_one(app, tmp_path, monkeypatch):
     page._focused_btn_idx = page._action_buttons.index(button(page, "More"))
     pump(app, page.details_asked.is_set)
     focused = page._action_buttons[page._focused_btn_idx]
-    assert focused.cget("text") == "More" and focused.winfo_exists() and focused.cget("border_width") == 2
+    assert focused.cget("text") == "More" and focused.winfo_exists() and focused.cget("border_width") == 3
 
 
 def test_an_open_question_stays(app, tmp_path):

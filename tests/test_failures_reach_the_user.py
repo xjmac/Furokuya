@@ -9,7 +9,7 @@ from tests._window import APP_ID, body, footer, make_game, only_dialog, open_win
 from vnpatchmanager import luna, steam_guard, steam_launch_options
 from vnpatchmanager.gui import dialogs, jobs
 from vnpatchmanager.gui.app_window import CONFIG_NOT_SAVED_NOTE
-from vnpatchmanager.gui.theme import COLOR_STATUS_PATCHED
+from vnpatchmanager.gui.theme import COLOR_SUCCESS
 
 CLEAR = {"kind": "clear_luna", "wrapper_path": "/w/luna-launch"}
 
@@ -50,7 +50,7 @@ def test_an_install_that_works_but_is_not_remembered(app, monkeypatch):
     app.run_luna_install()
     _finished(app)
     assert footer(app) == "LunaTranslator v9 installed." + CONFIG_NOT_SAVED_NOTE
-    assert app.lbl_status.cget("text_color") != COLOR_STATUS_PATCHED
+    assert app.lbl_status.cget("text_color") != COLOR_SUCCESS
 
 
 def test_a_removal_that_fails(app, monkeypatch):
@@ -128,7 +128,7 @@ def test_a_shortcut_that_cannot_be_removed(app, tmp_path, how):
     app.run_remove_non_steam("3000000001", {**make_game(tmp_path), "is_non_steam": True})
     _finished(app)
     assert only_dialog(app).title == "Could not remove the shortcut" and problem in body(only_dialog(app))
-    assert problem in footer(app) and app.lbl_status.cget("text_color") != COLOR_STATUS_PATCHED
+    assert problem in footer(app) and app.lbl_status.cget("text_color") != COLOR_SUCCESS
     app.refresh_data.assert_not_called()  # the library is the same
     assert not app._rescan_pending
 

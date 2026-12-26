@@ -67,6 +67,14 @@ class CTkTextbox(_Widget): ...
 class CTkSegmentedButton(_Widget): ...
 
 
+class ThemeManager:
+    theme: dict[str, dict[str, Any]]
+
+
+class FontManager:
+    linux_font_path: str
+
+
 class CTkImage:
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
     def __getattr__(self, name: str) -> Any: ...

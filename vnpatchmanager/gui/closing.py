@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from . import dialogs, jobs
 from .steam_gate import steam_wait_active
-from .theme import COLOR_STATUS_READY
+from .theme import COLOR_TEXT_MUTED, COLOR_WARNING
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ def plan_close(app: Any) -> None:
     """Close as soon as nothing runs any more, and start nothing new until then."""
     app._close_requested = True
     if jobs.running(app):
-        app.lbl_status.configure(text=jobs.CLOSING_MESSAGE, text_color=COLOR_STATUS_READY)
+        app.lbl_status.configure(text=jobs.CLOSING_MESSAGE, text_color=COLOR_WARNING)
     close_if_done(app)
 
 
@@ -106,7 +106,7 @@ def keep_open(app: Any) -> None:
     if jobs.closing(app):
         app._close_requested = False
         app._close_signal_at = None  # the next signal is a first one again
-        app.lbl_status.configure(text="VNPM stays open.", text_color="gray")
+        app.lbl_status.configure(text="VNPM stays open.", text_color=COLOR_TEXT_MUTED)
 
 
 def close_if_done(app: Any) -> None:

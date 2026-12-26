@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 from ..patch_execution import STEAM_VALIDATE_STARTED_MESSAGE
 from . import jobs
-from .theme import COLOR_STATUS_READY
+from .theme import COLOR_WARNING
 
 BUSY_MESSAGE = "Another job is still running. Try again when it finishes."
 RESCAN_BUSY_MESSAGE = "Updating the library after the last change. Try again in a moment."
@@ -24,7 +24,7 @@ def show_busy(app: Any, message: str) -> None:
     if label is None:
         return
     try:
-        label.configure(text=message, text_color=COLOR_STATUS_READY)
+        label.configure(text=message, text_color=COLOR_WARNING)
     except Exception:
         pass
 

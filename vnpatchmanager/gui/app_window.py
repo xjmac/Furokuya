@@ -45,11 +45,7 @@ from ..version import APP_NAME
 
 from .constants import (
     COLOR_BG_BLACK,
-    COLOR_PRIMARY_BLUE,
-    COLOR_PRIMARY_HOVER,
-    COLOR_TEXT_MUTED,
     COLOR_TEXT_WHITE,
-    COLOR_STATUS_RED,
     MIN_WIDTH_DEFAULT,
     MIN_HEIGHT_DEFAULT,
     MIN_WIDTH_COMPACT,
@@ -58,7 +54,7 @@ from .constants import (
     COMPACT_GEOMETRY,
     DEFAULT_GEOMETRY,
 )
-from . import closing, dialogs, jobs, outside_changes, patch_question
+from . import closing, dialogs, jobs, look, outside_changes, patch_question
 from .action_state import (
     BUSY_MESSAGE,
     LAUNCHING_MESSAGE,
@@ -70,13 +66,19 @@ from .action_state import (
 )
 from .icons import icon
 from .outcomes import handle_refusal, show_notes
+from .parts import ButtonHints
 from .theme import (
     COLOR_BORDER_2,
     COLOR_ELEVATION_1,
     COLOR_ELEVATION_2,
-    COLOR_STATUS_PATCHED,
-    COLOR_STATUS_READY,
+    COLOR_ERROR,
+    COLOR_HINT_BAR,
+    COLOR_PRIMARY,
+    COLOR_SUCCESS,
+    COLOR_TEXT_MUTED,
+    COLOR_WARNING,
     MIN_TOUCH_TARGET,
+    PLAIN_BUTTON,
 )
 from .views.game_detail_view import GamePage
 from .game_card import GameCardMixin
@@ -85,7 +87,7 @@ from .modals.artwork_browser import show_artwork_browser_modal
 from .modals.non_steam_modal import show_add_non_steam_modal
 from .navigation import NavigationMixin
 from .settings_tab import SettingsTabMixin, share_error, show_folder_error, show_share_error
-from .status import status_color, status_word
+from .status import status_word
 from .steam_gate import (
     finish_steam_change,
     gate_steam_write,
@@ -138,7 +140,9 @@ class VNPatchManagerApp(
     """
 
     def __init__(self):
+        look.set_defaults()
         super().__init__(className="VNPatchManager")
+        look.use_font(self)
 
         self.title(f"{APP_NAME} - Steam Deck & Linux Native")
         self.protocol("WM_DELETE_WINDOW", lambda: closing.request_close(self))
@@ -383,10 +387,9 @@ class VNPatchManagerApp(
             height=MIN_TOUCH_TARGET,
             width=88,
             font=ctk.CTkFont(size=15, weight="bold"),
-            fg_color=COLOR_PRIMARY_BLUE,
-            hover_color=COLOR_PRIMARY_HOVER,
+            **PLAIN_BUTTON,
             border_width=1,
-            border_color=COLOR_PRIMARY_BLUE,
+            border_color=COLOR_BORDER_2,
             command=self.manual_scan,
         )
         self.btn_refresh.pack(side="left", padx=(0, 8))
@@ -439,10 +442,10 @@ class VNPatchManagerApp(
         self.status_row = ctk.CTkFrame(self, fg_color="transparent")
         self.status_row.grid(row=3, column=0, sticky="ew", padx=16, pady=(4, 0))
         self.status_row.grid_columnconfigure(0, weight=1)
-        self.lbl_status = ctk.CTkLabel(self.status_row, text="Ready", font=ctk.CTkFont(size=13), text_color="gray")
+        self.lbl_status = ctk.CTkLabel(self.status_row, text="Ready", font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_MUTED)
         self.lbl_status.grid(row=0, column=0, sticky="w")
         self.progress_bar = ctk.CTkProgressBar(
-            self.status_row, width=160, height=8, mode="indeterminate", progress_color=COLOR_PRIMARY_BLUE
+            self.status_row, width=160, height=8, mode="indeterminate", progress_color=COLOR_PRIMARY
         )
         self.progress_bar.grid(row=0, column=1, sticky="e")
         self.progress_bar.set(0)
@@ -453,7 +456,7 @@ class VNPatchManagerApp(
             self.config_banner,
             text="",
             font=ctk.CTkFont(size=13),
-            text_color=COLOR_STATUS_RED,
+            text_color=COLOR_ERROR,
             wraplength=900,
             justify="left",
         )
@@ -468,15 +471,10 @@ class VNPatchManagerApp(
         )
         self.btn_dismiss_config_warning.grid(row=0, column=1, padx=(0, 8), pady=6)
 
-        self.hint_bar = ctk.CTkFrame(self, fg_color=COLOR_ELEVATION_1, height=48, corner_radius=0)
+        self.hint_bar = ctk.CTkFrame(self, fg_color=COLOR_HINT_BAR, height=48, corner_radius=0)
         self.hint_bar.grid(row=4, column=0, sticky="ew")
-        self.lbl_prompt_hints = ctk.CTkLabel(
-            self.hint_bar,
-            text="A  View     X  Apply     Y  Search     Start  Scan",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color="#38bdf8",
-        )
-        self.lbl_prompt_hints.pack(pady=12)
+        self.lbl_prompt_hints = ButtonHints(self.hint_bar)
+        self.lbl_prompt_hints.pack(side="left", padx=16, pady=10)
         self._apply_header_compact()
 
     def _apply_header_compact(self):
@@ -686,26 +684,26 @@ class VNPatchManagerApp(
         if not hasattr(self, "lbl_prompt_hints") or not self.lbl_prompt_hints.winfo_exists():
             return
         if active_zone == "CHIPS":
-            hints = "A  Select     B  Back     Y  Search     L1/R1  Filter     R-stick/L2/R2  Scroll"
+            hints = [("A", "Select"), ("B", "Back"), ("Y", "Search"), ("L1/R1", "Filter"), ("R-stick/L2/R2", "Scroll")]
         elif active_zone in ("DETAIL", "SETTINGS", "CONFIRM"):
-            hints = "A  Select     B  Back     R-stick/L2/R2  Scroll"
+            hints = [("A", "Select"), ("B", "Back"), ("R-stick/L2/R2", "Scroll")]
         elif active_zone == "HEADER":
             if getattr(self, "_focused_header_idx", 0) == 3:
-                hints = "A  Settings     B  Back"
+                hints = [("A", "Settings"), ("B", "Back")]
             else:
-                hints = "A  Select     B  Back"
+                hints = [("A", "Select"), ("B", "Back")]
         elif active_zone == "NOTICE":
-            hints = "A  Dismiss     B  Back"
+            hints = [("A", "Dismiss"), ("B", "Back")]
         elif self._empty_folder:
-            hints = "A  Choose folder     Start  Scan"
+            hints = [("A", "Choose folder"), ("Start", "Scan")]
         else:
-            hints = (
-                "A  View     X  Apply     Y  Search     L1/R1  Filter     "
-                "R-stick/L2/R2  Scroll     Start  Scan"
-            )
+            hints = [
+                ("A", "View"), ("X", "Apply"), ("Y", "Search"), ("L1/R1", "Filter"),
+                ("R-stick/L2/R2", "Scroll"), ("Start", "Scan"),
+            ]
             if self._game_page is not None:
-                hints = "B  Game page     " + hints
-        self.lbl_prompt_hints.configure(text=hints)
+                hints.insert(0, ("B", "Game page"))
+        self.lbl_prompt_hints.show(hints)
 
     def destroy(self):
         """Tear the window down at once. The user's ways to close it go through ``closing.request_close``."""
@@ -818,7 +816,7 @@ class VNPatchManagerApp(
             return
         self._hide_empty_folder()
         self._sync_layout()
-        jobs.library_status(self, "Scanning Steam library & patch repository...", "gray")
+        jobs.library_status(self, "Scanning Steam library & patch repository...", COLOR_TEXT_MUTED)
         generation = self._begin_scan()
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
@@ -875,7 +873,7 @@ class VNPatchManagerApp(
                 logger.error(f"Error during refresh: {err_msg}", exc_info=True)
                 self.run_on_main_thread(self._clear_checking)
                 self.run_on_main_thread(lambda: self._rescan_finished(False, show_message=False, generation=generation))
-                self.run_on_main_thread(lambda: jobs.library_status(self, f"Error: {err_msg}", COLOR_STATUS_RED))
+                self.run_on_main_thread(lambda: jobs.library_status(self, f"Error: {err_msg}", COLOR_ERROR))
             finally:
                 self.run_on_main_thread(lambda: self._scan_worker_done(generation))
 
@@ -1005,7 +1003,6 @@ class VNPatchManagerApp(
                 continue
             info["checking"] = True
             info["status_word"] = info["status_text"] = status_word(info)
-            info["status_color"] = status_color(info)
             info["show_backup_mark"] = False
             info["status_priority"] = 3
 
@@ -1029,7 +1026,7 @@ class VNPatchManagerApp(
         if self._all_supported_games:
             return
         self._populate_game_list(saved, final=False)
-        jobs.library_status(self, "Showing the saved library while the patch share and VNDB are checked...", "gray")
+        jobs.library_status(self, "Showing the saved library while the patch share and VNDB are checked...", COLOR_TEXT_MUTED)
 
     def _is_offline(self) -> bool:
         return getattr(self.repo, "smb_offline", False) is True or self.vndb_scanner.is_offline() is True
@@ -1047,7 +1044,7 @@ class VNPatchManagerApp(
         if not text and self._is_offline():
             text = "Offline: showing saved data (patch share or VNDB not reachable)."
         if text:
-            jobs.library_status(self, text, COLOR_STATUS_READY)
+            jobs.library_status(self, text, COLOR_WARNING)
 
     def _scan_worker_done(self, generation: Optional[int] = None) -> None:
         """Main thread: the scan worker ended. Run one queued rescan, or unblock actions."""
@@ -1122,10 +1119,10 @@ class VNPatchManagerApp(
         closing.keep_open(self)
         self._stop_progress()
         text = self._mutation_failure_text(title, detail)
-        self.lbl_status.configure(text=text, text_color=COLOR_STATUS_RED)
+        self.lbl_status.configure(text=text, text_color=COLOR_ERROR)
         dialogs.notify(self, title, detail.strip() or text, level="error")
         if self._all_supported_games:
-            jobs.expect_rescan(self, (text, COLOR_STATUS_RED))
+            jobs.expect_rescan(self, (text, COLOR_ERROR))
             self._refresh_after_action()
 
     def _mutation_succeeded(self, message: str, warning: bool = False, app_id: Optional[str] = None) -> None:
@@ -1139,7 +1136,7 @@ class VNPatchManagerApp(
         self._stop_progress()
         if warning:
             closing.keep_open(self)
-        color = COLOR_STATUS_READY if warning else COLOR_STATUS_PATCHED
+        color = COLOR_WARNING if warning else COLOR_SUCCESS
         self.lbl_status.configure(text=message, text_color=color)
         jobs.expect_rescan(self, (message, color))
         self._action_app_id = str(app_id or getattr(self, "_selected_app_id", None) or "") or None
@@ -1215,7 +1212,7 @@ class VNPatchManagerApp(
             jobs.library_status(self, *pending)
         # A failed Settings save stays visible until a save works.
         if self._settings_save_error and show_message:
-            jobs.library_status(self, self._settings_save_error, COLOR_STATUS_RED)
+            jobs.library_status(self, self._settings_save_error, COLOR_ERROR)
 
     def _refresh_open_game_page(self) -> None:
         """Rebuild the open game page from the latest scan so it shows the new state."""
@@ -1249,7 +1246,7 @@ class VNPatchManagerApp(
             return
         name = page.game_data.get("name", "The game")
         self._close_game_page()
-        jobs.library_status(self, f"{name} is no longer in the library.", COLOR_STATUS_READY)
+        jobs.library_status(self, f"{name} is no longer in the library.", COLOR_WARNING)
 
     def _start_mutation(self, task: Callable[[], None]) -> None:
         """Run one install mutation. A second click while it runs is refused with a note.
@@ -1297,7 +1294,7 @@ class VNPatchManagerApp(
                 f"'{name}' is not currently installed on this device.\n\nInstall the game in Steam before applying the patch.",
                 level="warning",
             )
-            self.lbl_status.configure(text=f"Cannot patch '{name}': Game not installed.", text_color="#f87171")
+            self.lbl_status.configure(text=f"Cannot patch '{name}': Game not installed.", text_color=COLOR_ERROR)
             return
 
         jobs.announce(self, f"Patching {name}...")
@@ -1410,7 +1407,7 @@ class VNPatchManagerApp(
         installed_build = result.get("installed_build") or "?"
         self.lbl_status.configure(
             text=f"Restore of {name} stopped: the backup is from an older Steam build.",
-            text_color=COLOR_STATUS_RED,
+            text_color=COLOR_ERROR,
         )
         def _restore_anyway(confirmed: bool) -> None:
             if confirmed:
@@ -1554,7 +1551,7 @@ class VNPatchManagerApp(
                 msg = result.get("message") or ""
                 self.run_on_main_thread(self._stop_progress)
                 self.run_on_main_thread(
-                    lambda m=msg: self.lbl_status.configure(text=f"✅ {m}", text_color=COLOR_STATUS_PATCHED)
+                    lambda m=msg: self.lbl_status.configure(text=f"✅ {m}", text_color=COLOR_SUCCESS)
                 )
             except Exception as e:
                 err_msg = str(e)
@@ -1564,7 +1561,7 @@ class VNPatchManagerApp(
                     closing.keep_open(self)
                     self._stop_progress()
                     self.lbl_status.configure(
-                        text=f"Failed to apply video fixes: {err_msg}", text_color=COLOR_STATUS_RED
+                        text=f"Failed to apply video fixes: {err_msg}", text_color=COLOR_ERROR
                     )
                     dialogs.notify(self, "Video fix failed", err_msg, level="error")
 
@@ -1586,16 +1583,16 @@ class VNPatchManagerApp(
             return
         data = dict(game_data)
         self._luna_launching = True
-        self.lbl_status.configure(text=f"Starting {name} with LunaTranslator…", text_color="gray")
+        self.lbl_status.configure(text=f"Starting {name} with LunaTranslator…", text_color=COLOR_TEXT_MUTED)
 
         def _show(problem: str) -> None:
             self._luna_launching = False
             if problem:
-                self.lbl_status.configure(text=problem, text_color=COLOR_STATUS_RED)
+                self.lbl_status.configure(text=problem, text_color=COLOR_ERROR)
                 dialogs.notify(self, "LunaTranslator", problem, level="error")
             else:
                 self.lbl_status.configure(
-                    text=f"Launching {name} with LunaTranslator…", text_color=COLOR_STATUS_PATCHED
+                    text=f"Launching {name} with LunaTranslator…", text_color=COLOR_SUCCESS
                 )
 
         def _launch() -> None:
@@ -1620,7 +1617,7 @@ class VNPatchManagerApp(
             if jobs.busy(self) or self._luna_launching:  # the footer is about something else by now
                 logger.warning("%s", text)
             else:
-                self.lbl_status.configure(text=text, text_color=COLOR_STATUS_RED)
+                self.lbl_status.configure(text=text, text_color=COLOR_ERROR)
             dialogs.notify(self, "LunaTranslator", text, level="error")
 
         threading.Thread(target=_launch, name="VNPMLunaLaunch", daemon=True).start()
@@ -1638,7 +1635,7 @@ class VNPatchManagerApp(
         if jobs.busy(self):
             self.lbl_status.configure(
                 text="Another task is running. Try the launch option again when it finishes.",
-                text_color=COLOR_STATUS_RED,
+                text_color=COLOR_ERROR,
             )
             return
         if jobs.closing(self) or getattr(self, "_rescan_pending", False):
@@ -1659,7 +1656,7 @@ class VNPatchManagerApp(
                 dialogs.notify(self, "LunaTranslator", reason, level="error")
                 self.lbl_status.configure(
                     text="LunaTranslator launch options do not work with Flatpak Steam. Nothing was changed.",
-                    text_color=COLOR_STATUS_RED,
+                    text_color=COLOR_ERROR,
                 )
                 return
         wrapper = luna_wrapper_path()
@@ -1670,7 +1667,7 @@ class VNPatchManagerApp(
                 ensure_wrapper_for_option(wrapper)
             except LunaError as exc:
                 dialogs.notify(self, "LunaTranslator", str(exc), level="error")
-                self.lbl_status.configure(text=str(exc), text_color=COLOR_STATUS_RED)
+                self.lbl_status.configure(text=str(exc), text_color=COLOR_ERROR)
                 return
         is_non_steam = bool(game_data.get("is_non_steam"))
         change = {
@@ -1683,7 +1680,7 @@ class VNPatchManagerApp(
 
         def _report(result: Dict[str, Any]) -> None:
             if result.get("success"):
-                self.lbl_status.configure(text=str(result.get("message") or "Launch option updated."), text_color=COLOR_STATUS_PATCHED)
+                self.lbl_status.configure(text=str(result.get("message") or "Launch option updated."), text_color=COLOR_SUCCESS)
                 if hasattr(self, "_remount_game_page"):
                     self._remount_game_page()
                 return
@@ -1694,7 +1691,7 @@ class VNPatchManagerApp(
                 str(result.get("message") or "Launch option was not changed."),
                 level="error",
             )
-            self.lbl_status.configure(text=str(result.get("message") or "Launch option was not changed."), text_color=COLOR_STATUS_RED)
+            self.lbl_status.configure(text=str(result.get("message") or "Launch option was not changed."), text_color=COLOR_ERROR)
 
         def _write() -> None:
             # localconfig.vdf is re-read, parsed and written in full: a worker
@@ -1730,7 +1727,7 @@ class VNPatchManagerApp(
             self._start_mutation(_write)
 
         def _queued(entry) -> None:
-            self.lbl_status.configure(text=queued_message(entry), text_color=COLOR_STATUS_PATCHED)
+            self.lbl_status.configure(text=queued_message(entry), text_color=COLOR_SUCCESS)
             if hasattr(self, "_remount_game_page"):
                 self._remount_game_page()
 
@@ -1775,7 +1772,7 @@ class VNPatchManagerApp(
                         closing.keep_open(self)
                         label += CONFIG_NOT_SAVED_NOTE
                     self.lbl_status.configure(
-                        text=label, text_color=COLOR_STATUS_PATCHED if saved else COLOR_STATUS_RED
+                        text=label, text_color=COLOR_SUCCESS if saved else COLOR_ERROR
                     )
                     _show_luna_notes(self, info.get("notes"))
 
@@ -1788,7 +1785,7 @@ class VNPatchManagerApp(
                     closing.keep_open(self)
                     self._stop_progress()
                     self._refresh_luna_settings()
-                    self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
+                    self.lbl_status.configure(text=message, text_color=COLOR_ERROR)
                     dialogs.notify(self, "LunaTranslator", message, level="error")
 
                 self.run_on_main_thread(_fail)
@@ -1812,7 +1809,7 @@ class VNPatchManagerApp(
             # Checked before the Steam step: a refused removal must not leave
             # a queued "clear every game" behind, or ask Steam to exit.
             message = "LunaTranslator is running. Close it before removing it."
-            self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
+            self.lbl_status.configure(text=message, text_color=COLOR_ERROR)
             dialogs.notify(self, "LunaTranslator", message, level="error")
             return
         steam_root = self.steam_scanner.get_steam_root() if hasattr(self, "steam_scanner") else None
@@ -1859,7 +1856,7 @@ class VNPatchManagerApp(
                             f"LunaTranslator removed, but {len(errors)} Steam file(s) could not be cleared. "
                             "A passthrough stub keeps those games launching."
                         )
-                        self.lbl_status.configure(text=summary, text_color=COLOR_STATUS_RED)
+                        self.lbl_status.configure(text=summary, text_color=COLOR_ERROR)
                         dialogs.notify(
                             self,
                             "Steam launch options",
@@ -1869,18 +1866,18 @@ class VNPatchManagerApp(
                     elif "entry" in queued:
                         self.lbl_status.configure(
                             text="LunaTranslator removed. " + queued_message(queued["entry"]),
-                            text_color=COLOR_STATUS_PATCHED,
+                            text_color=COLOR_SUCCESS,
                         )
                     else:
                         files = f"{changed} Steam file(s)" if changed else "no Steam files"
                         self.lbl_status.configure(
                             text=f"LunaTranslator removed. Cleared its launch option from {files}.",
-                            text_color=COLOR_STATUS_PATCHED,
+                            text_color=COLOR_SUCCESS,
                         )
                     if not saved:
                         self.lbl_status.configure(
                             text="LunaTranslator removed." + CONFIG_NOT_SAVED_NOTE,
-                            text_color=COLOR_STATUS_RED,
+                            text_color=COLOR_ERROR,
                         )
                     _show_luna_notes(self, removed.get("notes"))
                     if hasattr(self, "_remount_game_page"):
@@ -1901,7 +1898,7 @@ class VNPatchManagerApp(
                     closing.keep_open(self)
                     self._stop_progress()
                     self._refresh_luna_settings()
-                    self.lbl_status.configure(text=message, text_color=COLOR_STATUS_RED)
+                    self.lbl_status.configure(text=message, text_color=COLOR_ERROR)
                     dialogs.notify(self, "LunaTranslator", message, level="error")
 
                 self.run_on_main_thread(_fail)
@@ -1949,7 +1946,7 @@ class VNPatchManagerApp(
                     closing.keep_open(self)
                 text = problem or "LunaTranslator settings deleted." + ("" if saved else CONFIG_NOT_SAVED_NOTE)
                 self.lbl_status.configure(
-                    text=text, text_color=COLOR_STATUS_PATCHED if saved and not problem else COLOR_STATUS_RED
+                    text=text, text_color=COLOR_SUCCESS if saved and not problem else COLOR_ERROR
                 )
                 if problem:
                     dialogs.notify(self, "LunaTranslator", problem, level="error")
@@ -1979,7 +1976,7 @@ class VNPatchManagerApp(
         if steam_guard.is_steam_running(steam_root=steam_root):
             self.lbl_status.configure(
                 text=f"{len(pending)} Steam change(s) {steam_guard.PENDING_LABEL}.",
-                text_color="gray",
+                text_color=COLOR_TEXT_MUTED,
             )
             show_steam_failures(self)
             return
@@ -2002,12 +1999,12 @@ class VNPatchManagerApp(
                     lines.append(f"{len(waiting)} Steam change(s) still wait. {waiting[0]['reason']}")
                 if lines:
                     self.lbl_status.configure(
-                        text=" ".join(lines), text_color=COLOR_STATUS_PATCHED if applied else "gray"
+                        text=" ".join(lines), text_color=COLOR_SUCCESS if applied else COLOR_TEXT_MUTED
                     )
                 if error:
                     closing.keep_open(self)
                 if not show_steam_failures(self) and error:
-                    self.lbl_status.configure(text=error, text_color=COLOR_STATUS_RED)
+                    self.lbl_status.configure(text=error, text_color=COLOR_ERROR)
                     dialogs.notify(self, "Pending Steam changes", error, level="error")
                 if applied and hasattr(self, "_remount_game_page"):
                     self._remount_game_page()
@@ -2050,13 +2047,13 @@ class VNPatchManagerApp(
                 def _done():
                     self._stop_progress()
                     if success:
-                        self.lbl_status.configure(text=f"✅ {msg}", text_color=COLOR_STATUS_PATCHED)
+                        self.lbl_status.configure(text=f"✅ {msg}", text_color=COLOR_SUCCESS)
                         # Game actions wait for the rescan that shows the new library.
-                        jobs.expect_rescan(self, (f"✅ {msg}", COLOR_STATUS_PATCHED))
+                        jobs.expect_rescan(self, (f"✅ {msg}", COLOR_SUCCESS))
                         self.refresh_data()
                     else:
                         closing.keep_open(self)
-                        self.lbl_status.configure(text=f"❌ {msg}", text_color=COLOR_STATUS_RED)
+                        self.lbl_status.configure(text=f"❌ {msg}", text_color=COLOR_ERROR)
                         dialogs.notify(self, "Could not remove the shortcut", msg, level="error")
                     finish_steam_change(self)
                 self.run_on_main_thread(_done)
@@ -2065,7 +2062,7 @@ class VNPatchManagerApp(
                 def _fail(err=e):
                     closing.keep_open(self)
                     self._stop_progress()
-                    self.lbl_status.configure(text=f"❌ Failed to remove game: {err}", text_color=COLOR_STATUS_RED)
+                    self.lbl_status.configure(text=f"❌ Failed to remove game: {err}", text_color=COLOR_ERROR)
                     dialogs.notify(self, "Could not remove the shortcut", str(err), level="error")
                     finish_steam_change(self)
                 self.run_on_main_thread(_fail)

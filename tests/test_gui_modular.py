@@ -22,7 +22,7 @@ from vnpatchmanager.gui import jobs
 from vnpatchmanager.gui.constants import (
     COLOR_BG_BLACK,
     COLOR_SURFACE_DARK,
-    COLOR_PRIMARY_BLUE,
+    COLOR_PRIMARY,
     THUMB_SIZE_CAPSULE,
     GRID_CARD_BANNER_SIZE,
 )
@@ -52,7 +52,7 @@ def test_gui_constants():
     """Verifies constant values in constants.py."""
     assert COLOR_BG_BLACK.startswith("#")
     assert COLOR_SURFACE_DARK.startswith("#")
-    assert COLOR_PRIMARY_BLUE.startswith("#")
+    assert COLOR_PRIMARY.startswith("#")
     assert THUMB_SIZE_CAPSULE == (180, 270)
     assert GRID_CARD_BANNER_SIZE == (180, 270)
 

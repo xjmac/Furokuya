@@ -118,9 +118,8 @@ def test_a_card_is_rebuilt_when_what_it_shows_changes(app, tmp_path):
     _settle(app)
     before = _card_ids(app)
     games["900002"]["status_info"] = dict(
-        games["900002"]["status_info"], has_local_patch=True, status_word="Ready", status_color=None
+        games["900002"]["status_info"], has_local_patch=True, status_word="Ready"
     )
-    games["900002"]["status_info"].pop("status_color")
     app._apply_filters_and_render()
     _settle(app)
     after = _card_ids(app)

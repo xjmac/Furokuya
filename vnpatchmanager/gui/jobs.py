@@ -10,6 +10,7 @@ they also work on the small stand-in objects the tests use.
 
 import threading
 from typing import Any, List, Optional, Tuple
+from .theme import COLOR_TEXT_MUTED
 
 CLOSING_MESSAGE = "VNPM closes when the running job is done."
 
@@ -66,7 +67,7 @@ def closing(app: Any) -> bool:
 def announce(app: Any, text: str) -> None:
     """Main thread: say in the footer what is about to run, and start the progress bar."""
     app._job_text = text
-    app.lbl_status.configure(text=text, text_color="gray")
+    app.lbl_status.configure(text=text, text_color=COLOR_TEXT_MUTED)
     bar = getattr(app, "progress_bar", None)
     if bar is not None:
         bar.configure(mode="indeterminate")

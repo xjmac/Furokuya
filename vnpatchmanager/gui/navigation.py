@@ -25,17 +25,17 @@ from ..controller_manager import (
 )
 from ..steamos_helper import SteamOSHelper
 from . import outside_changes
-from .constants import (
-    FILTER_ORDER,
-    SORT_ORDER,
-    COLOR_BORDER_FOCUSED,
-    COLOR_BORDER_2,
-    COLOR_ELEVATION_2,
-    COLOR_ELEVATION_3,
-)
+from .constants import FILTER_ORDER, SORT_ORDER
 from .dialogs import native_dialog_active
 from .mixin_host import MixinHost
 from .scroll_focus import scroll_into_view
+from .theme import (
+    COLOR_BORDER_2,
+    COLOR_BORDER_FOCUSED,
+    COLOR_ELEVATION_2,
+    COLOR_ELEVATION_3,
+    focus_color,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -687,20 +687,20 @@ class NavigationMixin(MixinHost):
             on = focused and self._focused_header_idx == index
             widget.configure(
                 border_width=2 if on else 1,
-                border_color=COLOR_BORDER_FOCUSED if on else COLOR_BORDER_2,
+                border_color=focus_color(widget) if on else COLOR_BORDER_2,
             )
 
     def _paint_empty_folder_focus(self):
         button = getattr(self, "btn_choose_folder", None)
         if button is not None:
             on = self._empty_folder and self._focused_zone == "LIBRARY"
-            button.configure(border_width=3 if on else 0, border_color=COLOR_BORDER_FOCUSED)
+            button.configure(border_width=3 if on else 0, border_color=focus_color(button))
 
     def _paint_notice_focus(self):
         button = getattr(self, "btn_dismiss_config_warning", None)
         if button is not None:
             on = self._focused_zone == "NOTICE"
-            button.configure(border_width=3 if on else 0, border_color=COLOR_BORDER_FOCUSED)
+            button.configure(border_width=3 if on else 0, border_color=focus_color(button))
 
     def _paint_chip_focus(self):
         if hasattr(self, "_paint_filter_chips"):
@@ -714,7 +714,7 @@ class NavigationMixin(MixinHost):
                 continue
             widget.configure(
                 border_width=2 if on else 1,
-                border_color=COLOR_BORDER_FOCUSED if on else COLOR_BORDER_2,
+                border_color=focus_color(widget) if on else COLOR_BORDER_2,
             )
 
     def _paint_card_focus(self, force_all: bool):
@@ -761,7 +761,7 @@ class NavigationMixin(MixinHost):
             try:
                 widget.configure(
                     border_width=2 if on else 1,
-                    border_color=COLOR_BORDER_FOCUSED if on else COLOR_BORDER_2,
+                    border_color=focus_color(widget) if on else COLOR_BORDER_2,
                 )
             except Exception:
                 pass

@@ -1,23 +1,14 @@
 """Shared library status words for cards, filters, and the game page."""
 
-from typing import Dict
+from typing import Dict, Tuple
 
 from ..types import LibraryStatusInfo
-from .theme import (
-    COLOR_STATUS_BACKUP,
-    COLOR_STATUS_MISSING,
-    COLOR_STATUS_MUTED,
-    COLOR_STATUS_PATCHED,
-    COLOR_STATUS_READY,
-)
+from .theme import STRIP_MISSING, STRIP_OTHER, STRIP_PATCHED, STRIP_READY
 
-_COLORS: Dict[str, str] = {
-    "Patched": COLOR_STATUS_PATCHED,
-    "Ready": COLOR_STATUS_READY,
-    "Missing": COLOR_STATUS_MISSING,
-    "Backup": COLOR_STATUS_BACKUP,
-    "Clean": COLOR_STATUS_MUTED,
-    "Checking": COLOR_STATUS_MUTED,
+_STRIPS: Dict[str, Tuple[str, str]] = {
+    "Patched": STRIP_PATCHED,
+    "Ready": STRIP_READY,
+    "Missing": STRIP_MISSING,
 }
 
 
@@ -42,8 +33,9 @@ def status_word(status_info: LibraryStatusInfo) -> str:
     return "Clean"
 
 
-def status_color(status_info: LibraryStatusInfo) -> str:
-    return _COLORS[status_word(status_info)]
+def strip_colors(word: str) -> Tuple[str, str]:
+    """The colours of the strip that shows this status word, and of the text on it."""
+    return _STRIPS.get(word, STRIP_OTHER)
 
 
 def show_backup_mark(status_info: LibraryStatusInfo) -> bool:
