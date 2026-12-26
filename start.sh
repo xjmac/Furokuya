@@ -14,6 +14,7 @@ MAIN_SCRIPT="$APP_DIR/vnpatchmanager.py"
 # The pinned lock is the same list the installed launcher uses.
 LOCK_FILE="$APP_DIR/vnpatchmanager/requirements-lock.txt"
 STAMP_NAME=".vnpm-stamp"
+PY_DIR=".python-20261215"  # change it together with PY_URL, or the old runtime stays in use
 LIST_NAME=".vnpm-packages"  # in the environment: the list it was built from
 
 say() {
@@ -22,8 +23,8 @@ say() {
 
 fetch_runtime() {
     local PY_TAR="$APP_DIR/python_runtime.tar.gz" PY_TMP="$APP_DIR/.python_tmp"
-    local PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20240415/cpython-3.11.9+20240415-x86_64-unknown-linux-gnu-install_only.tar.gz"
-    local PY_SHA256="78b1c16a9fd032997ba92a60f46a64f795cd18ff335659dfdf6096df277b24d5"
+    local PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.11.18+20261215-x86_64-unknown-linux-gnu-install_only.tar.gz"
+    local PY_SHA256="ef9f5f57239a37e2b2cb0d8b46224e0d42726a6cf052eb66031674138bc35388"
     if ! curl -fL -o "$PY_TAR" "$PY_URL"; then
         rm -f "$PY_TAR"
         say "ERROR: Failed to download standalone Python runtime."
@@ -36,7 +37,7 @@ fetch_runtime() {
     fi
     rm -rf "$PY_TMP"
     if ! mkdir -p "$PY_TMP" || ! tar -xzf "$PY_TAR" -C "$PY_TMP" || [ ! -x "$PY_TMP/python/bin/python3" ] \
-        || ! rm -rf "$APP_DIR/.python" || ! mv "$PY_TMP/python" "$APP_DIR/.python"; then
+        || ! rm -rf "${APP_DIR:?}/$PY_DIR" || ! mv "$PY_TMP/python" "$APP_DIR/$PY_DIR"; then
         rm -rf "$PY_TMP" "$PY_TAR"
         say "ERROR: The standalone Python runtime could not be unpacked."
         return 1
@@ -47,12 +48,12 @@ fetch_runtime() {
 
 # A Python with Tkinter: the runtime of this folder, the system's, or a download.
 pick_base_python() {
-    BASE_PY="$APP_DIR/.python/bin/python3"
+    BASE_PY="$APP_DIR/$PY_DIR/bin/python3"
     [ -x "$BASE_PY" ] && "$BASE_PY" -I -c "import tkinter" &>/dev/null && return 0
     BASE_PY="python3"
     command -v python3 >/dev/null 2>&1 && python3 -I -c "import tkinter" &>/dev/null && return 0
     say "ℹ️  System Python lacks Tkinter (standard on SteamOS). Downloading user-space Python runtime..."
-    BASE_PY="$APP_DIR/.python/bin/python3"
+    BASE_PY="$APP_DIR/$PY_DIR/bin/python3"
     fetch_runtime
 }
 
@@ -68,8 +69,27 @@ stamp_text() {
     printf 'base=%s\nlock=%s\n' "$base" "${sum%% *}"
 }
 
+# True when the environment uses a runtime that an older start.sh downloaded. The Tk
+# of the first one draws text in a bitmap font.
+on_old_runtime() {
+    local base root
+    base="$(readlink -f "$1/bin/python")" && root="$(readlink -f "$APP_DIR")" || return 1
+    case "$base" in
+        "$root/$PY_DIR/"*) return 1 ;;
+        "$root/.python/"*|"$root/.python-"*) return 0 ;;
+    esac
+    return 1
+}
+
+remove_old_runtimes() {
+    local dir
+    for dir in "$APP_DIR"/.python "$APP_DIR"/.python-*; do
+        [ "${dir##*/}" = "$PY_DIR" ] || rm -rf "$dir"
+    done
+}
+
 is_current() {
-    [ -f "$1/$STAMP_NAME" ] && [ "$(cat "$1/$STAMP_NAME")" = "$(stamp_text "$1")" ]
+    ! on_old_runtime "$1" && [ -f "$1/$STAMP_NAME" ] && [ "$(cat "$1/$STAMP_NAME")" = "$(stamp_text "$1")" ]
 }
 
 # True when every package of the list is there in its version. Needs no internet.
@@ -138,7 +158,7 @@ ready_environment() {
     fi
     if works "$VENV_DIR"; then
         is_current "$VENV_DIR" && return 0
-        if has_all_packages "$VENV_DIR"; then
+        if ! on_old_runtime "$VENV_DIR" && has_all_packages "$VENV_DIR"; then
             stamp_text "$VENV_DIR" > "$VENV_DIR/$STAMP_NAME"  # nothing to change
             return 0
         fi
@@ -150,6 +170,7 @@ ready_environment() {
             say "   Install them again if you need them. The old one is kept in $OLD_VENV until the next change."
         else
             rm -rf "$OLD_VENV"
+            remove_old_runtimes
         fi
         return 0
     fi

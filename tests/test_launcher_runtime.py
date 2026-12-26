@@ -84,7 +84,8 @@ def _launcher_text() -> str:
     return (
         "#!/usr/bin/env bash\n"
         'PY_URL="https://example.invalid/python.tar.gz"\n'
-        'PY_SHA256="0000"\n' + body + "\n"
+        'PY_SHA256="0000"\n'
+        'PY_DIR="python-2"\n' + body + "\n"
     )
 
 
@@ -108,7 +109,7 @@ class Install:
         (pkg / "launch_notice.py").write_text("# stub\n", encoding="utf-8")
         self.stub_log = tmp_path / "calls.log"
         self.stub_log.write_text("", encoding="utf-8")
-        self.runtime = self.dir / "python" / "bin" / "python3"
+        self.runtime = self.dir / "python-2" / "bin" / "python3"
         if runtime:
             _stub(self.runtime, STUB_PYTHON)
         self.tools = tmp_path / "tools"
@@ -288,9 +289,34 @@ def test_interrupted_runtime_extract_leaves_no_broken_runtime(tmp_path):
 
     inst.run(offline=True)
     # Nothing half-written is left where the launcher looks for the runtime.
-    assert not (inst.dir / "python").exists()
+    assert not (inst.dir / "python-2").exists()
     assert not (inst.dir / ".python_tmp").exists()
     assert "the Python runtime could not be downloaded" in inst.log_text()
+
+
+@pytest.mark.parametrize("steamos", [True, False])
+@pytest.mark.parametrize("name", ["python", "python-1"])
+def test_an_older_runtime_is_replaced_by_the_new_one(tmp_path, name, steamos):
+    inst = Install(tmp_path, runtime=False, steamos=steamos)
+    old = _stub(inst.dir / name / "bin" / "python3", STUB_PYTHON)
+    inst.old_working_venv(old)
+    lock = subprocess.run(["sha256sum", str(inst.dir / "vnpatchmanager/requirements-lock.txt")], capture_output=True, text=True)
+    (inst.venv / ".vnpm-stamp").write_text(f"base={old.resolve()}\nlock={lock.stdout.split()[0]}\n", encoding="utf-8")
+
+    # Without internet VNPM goes on with what is there.
+    result = inst.run("--list", offline=True)
+    assert result.returncode == 0 and "APP-RAN --list" in inst.calls(), result.stderr
+    assert old.exists() and (inst.venv / "keep-me").exists()
+
+    _serve_runtime_archive(inst, tmp_path)
+    result = inst.run("--list")
+    assert result.returncode == 0, result.stdout + result.stderr + inst.log_text()
+    assert (inst.venv / "bin" / "python3").resolve() == inst.runtime.resolve()
+    assert not (inst.dir / name).exists()
+
+    inst.stub_log.write_text("", encoding="utf-8")
+    assert inst.run().returncode == 0
+    assert "-m venv" not in inst.calls()
 
 
 def test_start_script_installs_the_pinned_lock():
@@ -303,10 +329,10 @@ def test_steamos_rebuilds_a_venv_made_on_the_system_python(tmp_path):
     inst = Install(tmp_path, steamos=False)
     sysbin = inst.add_system_python()
     # Off SteamOS without a runtime, the system python3 with Tkinter is used.
-    (inst.dir / "python").rename(tmp_path / "runtime-aside")
+    (inst.dir / "python-2").rename(tmp_path / "runtime-aside")
     assert inst.run(path_extra=sysbin.parent).returncode == 0
     assert (inst.venv / ".vnpm-stamp").read_text(encoding="utf-8").startswith(f"base={sysbin.resolve()}\n")
-    (tmp_path / "runtime-aside").rename(inst.dir / "python")
+    (tmp_path / "runtime-aside").rename(inst.dir / "python-2")
 
     inst.os_release.write_text(STEAMOS_RELEASE, encoding="utf-8")
     inst.stub_log.write_text("", encoding="utf-8")
@@ -318,10 +344,10 @@ def test_steamos_rebuilds_a_venv_made_on_the_system_python(tmp_path):
 def test_missing_base_python_after_an_os_update_triggers_a_rebuild(tmp_path):
     inst = Install(tmp_path, steamos=False)
     sysbin = inst.add_system_python()
-    (inst.dir / "python").rename(tmp_path / "runtime-aside")
+    (inst.dir / "python-2").rename(tmp_path / "runtime-aside")
     assert inst.run(path_extra=sysbin.parent).returncode == 0
     sysbin.unlink()
-    (tmp_path / "runtime-aside").rename(inst.dir / "python")
+    (tmp_path / "runtime-aside").rename(inst.dir / "python-2")
 
     inst.stub_log.write_text("", encoding="utf-8")
     result = inst.run("--list")

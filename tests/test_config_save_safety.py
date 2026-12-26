@@ -135,7 +135,7 @@ def test_concurrent_mutation_during_save_does_not_lose_the_save(temp_config_dir,
                 cm.config.pop(f"top{j - 50}", None)
             n += 1
             if n % 1000 == 0:
-                time.sleep(0)
+                time.sleep(0.001)  # with 0, Python 3.10 hardly lets the save run, which took 45 minutes
 
     worker = threading.Thread(target=mutate, daemon=True)
     worker.start()

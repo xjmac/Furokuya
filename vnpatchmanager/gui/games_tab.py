@@ -346,8 +346,16 @@ class GamesTabMixin(MixinHost):
         if page is not None:
             page.opened_by_press()
 
+    def _show_search_hint(self):
+        """The hint is in the empty search box, right of the cursor."""
+        if self.search_var.get():
+            self._search_hint.place_forget()
+        else:
+            self._search_hint.place(in_=self.entry_search, x=10, rely=0.5, anchor="w")
+
     def _on_search_changed(self, *args):
         """Debounces search input."""
+        self._show_search_hint()
         if self._search_debounce_job:
             try:
                 self.after_cancel(self._search_debounce_job)

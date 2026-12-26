@@ -40,9 +40,13 @@ SEVEN_ZIP_VERSION="26.04"
 SEVEN_ZIP_URL="https://github.com/ip7z/7zip/releases/download/${SEVEN_ZIP_VERSION}/7z2604-linux-x64.tar.xz"
 SEVEN_ZIP_SHA256="fc0327ba27e89bd086cf426dff17d77de582953cdbbc10a6576540a06853ffcd"
 
-# python-build-standalone release 20240415, install_only, from that release's SHA256SUMS.
-PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20240415/cpython-3.11.9+20240415-x86_64-unknown-linux-gnu-install_only.tar.gz"
-PY_SHA256="78b1c16a9fd032997ba92a60f46a64f795cd18ff335659dfdf6096df277b24d5"
+# python-build-standalone release 20261215, install_only, from that release's SHA256SUMS.
+# Releases before 20261208 have a Tk without Xft: it draws every text, and the round
+# corners of CustomTkinter, in a bitmap font. A new release needs a new PY_DIR as well,
+# or the runtime that is installed already stays in use.
+PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.11.18+20261215-x86_64-unknown-linux-gnu-install_only.tar.gz"
+PY_SHA256="ef9f5f57239a37e2b2cb0d8b46224e0d42726a6cf052eb66031674138bc35388"
+PY_DIR="python-20261215"
 
 # --- fetch_checked ---
 fetch_checked() {
@@ -493,8 +497,8 @@ trap finish_or_undo EXIT  # also when it is interrupted
 # 1. Check Python and Tkinter availability. On SteamOS the bundled runtime is
 #    always used, even when the system python3 has Tkinter.
 BASE_PY=""
-if [ -x "${INSTALL_DIR}/python/bin/python3" ] && "${INSTALL_DIR}/python/bin/python3" -c "import tkinter" &>/dev/null; then
-    BASE_PY="${INSTALL_DIR}/python/bin/python3"
+if [ -x "${INSTALL_DIR}/${PY_DIR}/bin/python3" ] && "${INSTALL_DIR}/${PY_DIR}/bin/python3" -c "import tkinter" &>/dev/null; then
+    BASE_PY="${INSTALL_DIR}/${PY_DIR}/bin/python3"
     echo "✓ Found existing standalone Python runtime"
 elif ! is_steamos && command -v python3 >/dev/null 2>&1 && python3 -c "import tkinter" &>/dev/null; then
     BASE_PY="python3"
@@ -515,11 +519,11 @@ else
         echo "❌ Error: Failed to unpack the standalone Python runtime."
         exit 1
     fi
-    rm -rf "${INSTALL_DIR}/python"
-    mv "${PY_TMP}/python" "${INSTALL_DIR}/python"
+    rm -rf "${INSTALL_DIR:?}/${PY_DIR}"
+    mv "${PY_TMP}/python" "${INSTALL_DIR}/${PY_DIR}"
     rm -rf "${PY_TMP}"
     rm -f "${PY_TAR}"
-    BASE_PY="${INSTALL_DIR}/python/bin/python3"
+    BASE_PY="${INSTALL_DIR}/${PY_DIR}/bin/python3"
     echo "✓ Provisioned standalone Python runtime"
 fi
 
@@ -570,6 +574,7 @@ cat > "${LAUNCHER}" << EOF || return 1
 #!/usr/bin/env bash
 PY_URL="${PY_URL}"
 PY_SHA256="${PY_SHA256}"
+PY_DIR="${PY_DIR}"
 EOF
 cat >> "${LAUNCHER}" << 'EOF'
 # --- vnpm_launcher ---
@@ -594,7 +599,7 @@ fi
 
 LOG_FILE="${SCRIPT_DIR}/vnpm.log"
 VENV_DIR="${SCRIPT_DIR}/venv"
-RUNTIME_PY="${SCRIPT_DIR}/python/bin/python3"
+RUNTIME_PY="${SCRIPT_DIR}/${PY_DIR}/bin/python3"
 UPDATE_MARKER="${SCRIPT_DIR}/.vnpm-update"
 NOTICE_SCRIPT="${SCRIPT_DIR}/vnpatchmanager/launch_notice.py"
 STAMP_NAME=".vnpm-stamp"
@@ -650,19 +655,17 @@ stamp_text() {
 }
 
 venv_is_current() {
-    local venv="$1" want runtime_dir
+    local venv="$1" want root
     [ -x "${venv}/bin/python3" ] || return 1
     [ -f "${venv}/${STAMP_NAME}" ] || return 1
     want="$(stamp_text "${venv}")" || return 1
     [ "$(cat "${venv}/${STAMP_NAME}")" = "${want}" ] || return 1
-    if is_steamos; then
-        runtime_dir="$(readlink -f "${SCRIPT_DIR}/python")" || return 1
-        case "${want}" in
-            "base=${runtime_dir}/"*) ;;
-            *) return 1 ;;
-        esac
-    fi
-    return 0
+    root="$(readlink -f "${SCRIPT_DIR}")" || return 1
+    case "${want}" in
+        "base=${root}/${PY_DIR}/"*) return 0 ;;
+        "base=${root}/python/"*|"base=${root}/python-"*) return 1 ;;  # an older runtime of VNPM
+    esac
+    ! is_steamos
 }
 
 venv_imports() {
@@ -680,8 +683,8 @@ fetch_runtime() {
         rm -rf "${PY_TMP}"
         mkdir -p "${PY_TMP}"
         if tar -xzf "${PY_TAR}" -C "${PY_TMP}" && [ -x "${PY_TMP}/python/bin/python3" ]; then
-            rm -rf "${SCRIPT_DIR}/python"
-            mv "${PY_TMP}/python" "${SCRIPT_DIR}/python"
+            rm -rf "${SCRIPT_DIR:?}/${PY_DIR}"
+            mv "${PY_TMP}/python" "${SCRIPT_DIR}/${PY_DIR}"
             rm -rf "${PY_TMP}"
             rm -f "${PY_TAR}"
             [ -x "${RUNTIME_PY}" ]
@@ -728,6 +731,14 @@ lock_setup() {
 
 unlock_setup() {
     exec 9>&-
+}
+
+# The runtimes of older versions, once no environment uses them any more.
+remove_old_runtimes() {
+    local dir
+    for dir in "${SCRIPT_DIR}"/python "${SCRIPT_DIR}"/python-*; do
+        [ "${dir##*/}" = "${PY_DIR}" ] || rm -rf "${dir}"
+    done
 }
 
 # Build the new venv next to the old one and swap only once it works, so a
@@ -783,6 +794,7 @@ build_venv() {
         return 1
     fi
     rm -rf "${old}"
+    remove_old_runtimes
     return 0
 }
 

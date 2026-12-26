@@ -47,6 +47,7 @@ from .constants import (
     COLOR_BG_BLACK,
     COLOR_PRIMARY_BLUE,
     COLOR_PRIMARY_HOVER,
+    COLOR_TEXT_MUTED,
     COLOR_TEXT_WHITE,
     COLOR_STATUS_RED,
     MIN_WIDTH_DEFAULT,
@@ -355,7 +356,6 @@ class VNPatchManagerApp(
         ctk.CTkLabel(self._search_frame, text="", image=icon("search")).grid(row=0, column=0, padx=(10, 4), pady=6)
         self.entry_search = ctk.CTkEntry(
             self._search_frame,
-            placeholder_text="Search titles",
             textvariable=self.search_var,
             fg_color="transparent",
             border_width=0,
@@ -364,6 +364,12 @@ class VNPatchManagerApp(
             height=36,
         )
         self.entry_search.grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=4)
+        # CTkEntry shows no placeholder_text while it has a textvariable.
+        self._search_hint = ctk.CTkLabel(
+            self._search_frame, text="Search titles", text_color=COLOR_TEXT_MUTED, font=ctk.CTkFont(size=15), height=28
+        )
+        self._search_hint.bind("<Button-1>", self._on_search_hint_clicked)
+        self._show_search_hint()
         self.entry_search.bind("<FocusIn>", self._on_search_focused)
         self.entry_search.bind("<FocusOut>", self._on_search_unfocused)
         # A tap opens the keyboard also when the box has the focus already.

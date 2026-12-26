@@ -23,7 +23,7 @@ find_helper_python() {
     for site in "${INSTALL_DIR}"/venv/lib/python3*/site-packages; do
         [ -d "${site}" ] && HELPER_PATH="${HELPER_PATH}:${site}"
     done
-    for python in "${INSTALL_DIR}/venv/bin/python3" "${INSTALL_DIR}/python/bin/python3" python3; do
+    for python in "${INSTALL_DIR}/venv/bin/python3" "${INSTALL_DIR}"/python*/bin/python3 python3; do
         command -v "${python}" >/dev/null 2>&1 || continue
         HELPER_PYTHON="${python}"
         if run_helper -c "import vdf, vnpatchmanager.steam_guard, vnpatchmanager.shortcuts_vdf, vnpatchmanager.steam_launch_options" \

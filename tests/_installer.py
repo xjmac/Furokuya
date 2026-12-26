@@ -207,7 +207,7 @@ exit 0
             assert time.monotonic() < end, f"timed out: {what}"
             time.sleep(0.02)
 
-    def installed(self, skip: tuple = ("venv", "vnpm.log", ".vnpm-install.lock", ".vnpm-setup.lock", "python")) -> dict:
+    def installed(self, skip: tuple = ("venv", "vnpm.log", ".vnpm-install.lock", ".vnpm-setup.lock", script_value("PY_DIR"))) -> dict:
         return {
             str(path.relative_to(self.install_dir)): path.read_bytes()
             for path in sorted(self.install_dir.rglob("*"))

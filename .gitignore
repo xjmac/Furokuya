@@ -22,6 +22,7 @@ htmlcov/
 
 # Standalone Runtimes & Archives
 .python/
+.python-*/
 python/
 python_runtime.tar.gz
 .python_tmp/

@@ -12,7 +12,7 @@ INSTALL = (ROOT / "install.sh").read_text(encoding="utf-8")
 
 def launcher_text() -> str:
     body = INSTALL.split("cat >> \"${LAUNCHER}\" << 'EOF'\n", 1)[1].split("\nEOF\n", 1)[0]
-    return f'#!/usr/bin/env bash\nPY_URL="https://example.invalid/python.tar.gz"\nPY_SHA256="0000"\n{body}\n'
+    return f'#!/usr/bin/env bash\nPY_URL="https://example.invalid/python.tar.gz"\nPY_SHA256="0000"\nPY_DIR="python-2"\n{body}\n'
 
 
 def write_script(path: Path, text: str) -> Path:

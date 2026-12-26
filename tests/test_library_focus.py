@@ -311,3 +311,17 @@ def test_keys_and_the_pad_leave_the_library_alone_while_the_sort_menu_is_open(ap
     pump(app, lambda: not menu.winfo_ismapped())
     app._handle_pad_action(ACTION_DOWN)
     assert app._focused_card_idx == 1
+
+
+def test_the_empty_search_box_has_a_hint(app, keyboard):
+    app.focus_force()
+    app.update()
+    assert app._search_hint.winfo_ismapped() and app._search_hint.cget("text") == "Search titles"
+    app.search_var.set("Sample")
+    app.update()
+    assert not app._search_hint.winfo_ismapped()
+    app.search_var.set("")
+    app.update()
+    assert app._search_hint.winfo_ismapped()
+    app._search_hint._label.event_generate("<Button-1>")
+    pump(app, lambda: in_search(app))

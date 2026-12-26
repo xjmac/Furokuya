@@ -12,9 +12,9 @@ START = (ROOT / "start.sh").read_text(encoding="utf-8")
 
 PY_URL = (
     "https://github.com/astral-sh/python-build-standalone/releases/download/"
-    "20240415/cpython-3.11.9+20240415-x86_64-unknown-linux-gnu-install_only.tar.gz"
+    "20261215/cpython-3.11.18+20261215-x86_64-unknown-linux-gnu-install_only.tar.gz"
 )
-PY_SHA256 = "78b1c16a9fd032997ba92a60f46a64f795cd18ff335659dfdf6096df277b24d5"
+PY_SHA256 = "ef9f5f57239a37e2b2cb0d8b46224e0d42726a6cf052eb66031674138bc35388"
 
 
 def _between(text: str, start: str, end: str) -> str:
@@ -30,6 +30,10 @@ def test_cpython_download_is_checked_before_extract():
     assert PY_SHA256 in START
     assert 'PY_URL="${PY_URL}"' in INSTALL
     assert 'PY_SHA256="${PY_SHA256}"' in INSTALL
+    # The folder is named after the release, so a new one replaces an installed runtime.
+    release = PY_URL.split("/")[-2]
+    assert f'PY_DIR="python-{release}"' in INSTALL and f'PY_DIR=".python-{release}"' in START
+    assert 'PY_DIR="${PY_DIR}"' in INSTALL
 
     extract = 'tar -xzf "${PY_TAR}" -C "${PY_TMP}"'
     installer_tar = INSTALL.index(extract)

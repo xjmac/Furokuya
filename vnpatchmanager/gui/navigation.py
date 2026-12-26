@@ -275,6 +275,10 @@ class NavigationMixin(MixinHost):
             return
         self._on_search_focused()
 
+    def _on_search_hint_clicked(self, event=None):
+        self._focus_search()
+        return "break"  # customtkinter would give the clicked label the focus
+
     def _on_search_submit(self):
         """Leaves search and returns to the posters."""
         SteamOSHelper.hide_onscreen_keyboard()

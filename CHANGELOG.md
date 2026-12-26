@@ -133,6 +133,8 @@
 - Settings says above the share fields what is missing or wrong. It stays open when saving fails, and Browse no longer fails on a `~name` that does not exist.
 - Closing VNPM, or opening a game beside Settings, with unsaved settings asks whether to save them.
 - In Game Mode, a tap on a field in Settings or in the Add window opens the on-screen keyboard.
+- Steam Deck: text and round corners are smooth. The Python that VNPM brings along could only draw a coarse bitmap font. It is replaced when you run the installer, or `./start.sh`, again.
+- The empty search box says "Search titles".
 - Gamepad: "Choose folder" on the first-run page, an open game page beside the library and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.
 - Gamepad: buttons, triggers and sticks are recognised on more pads (PlayStation, Nintendo, Bluetooth). Stick noise, a second pad or a change of the system clock no longer interrupts a held direction.
 - Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu, or pad presses made while the system file picker is open, no longer act on the library.

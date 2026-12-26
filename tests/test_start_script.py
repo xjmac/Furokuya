@@ -234,11 +234,44 @@ def _serve_runtime(source: Source, *, good: bool = True) -> None:
     write_script(source.tools / "curl", f'#!/bin/bash\n[ "$2" = -o ] && cat "{archive}" > "$3"\n')
 
 
+def _runtime(source: Source) -> Path:
+    return source.dir / (source.dir / "start.sh").read_text(encoding="utf-8").split('PY_DIR="', 1)[1].split('"', 1)[0]
+
+
+@pytest.mark.parametrize("extra", [False, True])
+def test_an_older_runtime_is_replaced_by_the_new_one(tmp_path, extra):
+    source = Source(tmp_path, tkinter=False)
+    _serve_runtime(source)
+    source.run()
+    old = source.dir / ".python"
+    _runtime(source).rename(old)  # as an older start.sh left it
+    for link in ("python", "python3"):
+        (source.venv / "bin" / link).unlink(missing_ok=True)
+        (source.venv / "bin" / link).symlink_to(old / "bin/python3")
+    stamp = source.venv / ".vnpm-stamp"
+    stamp.write_text(stamp.read_text().replace(str(_runtime(source)), str(old)), encoding="utf-8")
+    if extra:
+        (source.venv / "extra").write_text("pytest==1\n", encoding="utf-8")
+    curl = (source.tools / "curl").read_text()
+
+    write_script(source.tools / "curl", "#!/bin/sh\nexit 6\n")
+    _assert_app_ran(source.run())  # without internet it goes on with what is there
+    assert old.exists() and not source.built()
+
+    write_script(source.tools / "curl", curl)
+    _assert_app_ran(source.run())
+    assert source.built() and (source.venv / "bin/python").resolve() == (_runtime(source) / "bin/python3").resolve()
+    # A kept .venv.old still needs its Python.
+    assert old.exists() is extra and (source.dir / ".venv.old").exists() is extra
+    _assert_app_ran(source.run())
+    assert not source.built()
+
+
 def test_the_runtime_is_downloaded_when_the_system_has_no_tkinter(tmp_path):
     source = Source(tmp_path, tkinter=False)
     _serve_runtime(source)
     _assert_app_ran(source.run())
-    assert (source.dir / ".python/bin/python3").is_file() and source.leftovers() == []
+    assert (_runtime(source) / "bin/python3").is_file() and source.leftovers() == []
 
 
 @pytest.mark.parametrize("problem", ["wrong checksum", "tar fails", "mv fails", "no internet"])
@@ -252,7 +285,7 @@ def test_a_runtime_that_did_not_arrive_is_not_said_to_be_there(tmp_path, problem
         write_script(tool, f"#!/bin/bash\n[ {problem[0]} = t ] && mkdir -p \"$4/python/bin\"\nexit 1\n")
     result = source.run()
     assert result.returncode == 1 and "ERROR" in result.stderr and "✓" not in result.stderr
-    assert not (source.dir / ".python").exists() and source.leftovers() == [] and not source.venv.exists()
+    assert not _runtime(source).exists() and source.leftovers() == [] and not source.venv.exists()
 
 
 # ------------------------------------------------------------------ the question it asks pip
