@@ -108,14 +108,24 @@ def test_the_page_is_not_replaced_while_tk_draws_it(window, tmp_path):
         pump(app, lambda: app._game_page is not page)
 
 
+def test_the_page_does_not_wait_for_its_own_replacement(window, tmp_path):
+    """tkinter deletes the command of a call that has run. The name of a dead page's could be the new page's."""
+    app = window("1280x800")
+    page = open_page(app, tmp_path)
+    with patch.object(page, "_measure", return_value=page_layout(1000, 566)), patch.object(page, "after") as after:
+        page._resized(SimpleNamespace(width=1000, height=566))
+        pump(app, lambda: app._game_page is not page)
+    after.assert_not_called()
+
+
 @pytest.mark.parametrize("geometry, scaling", [("1280x800", 1.0), ("1700x900", 1.5)])
-def test_settings_open_beside_the_page_in_a_wide_window(window, tmp_path, geometry, scaling):
+def test_settings_cover_the_page_they_were_opened_from(window, tmp_path, geometry, scaling):
     app = window(geometry, scaling=scaling)
     open_page(app, tmp_path)
     app._open_settings()
     settle(app)
-    assert app.settings_host.winfo_width() == 480 * scaling
-    assert all(inside(widget, app.settings_host) for widget in app._settings_targets() if widget.winfo_ismapped())
+    assert app.settings_host.winfo_width() == app.winfo_width()
+    assert all(inside(item.widget, app.settings_host) for item in app._settings_page.items)
 
 
 # ------------------------------------------------------------ full-window Settings
@@ -132,48 +142,9 @@ def test_the_footer_stays_visible_in_full_window_settings(window, geometry, game
     for widget in (app.lbl_status, app.progress_bar):
         assert widget.winfo_ismapped()
         assert widget.winfo_rooty() - app.winfo_rooty() >= bottom
-    assert app.btn_save.winfo_rooty() + app.btn_save.winfo_height() <= app.winfo_rooty() + bottom
     app._close_settings()
     settle(app)
     assert not host.winfo_ismapped() and app.header.winfo_ismapped()
-
-
-def test_settings_follow_a_change_of_the_window_width(window):
-    app = window("1280x800")
-    app._open_settings()
-    settle(app)
-    for geometry, width in (("1000x700", 1000), ("1280x800", 480)):
-        app.geometry(geometry)
-        settle(app)
-        assert app.settings_host.winfo_width() == width
-
-
-def test_a_missing_folder_is_named_next_to_its_field(window, tmp_path):
-    app = window("1060x680")
-    app._open_settings()
-    settle(app)
-    assert not app.lbl_folder_error.winfo_ismapped()
-    app.entry_local_path.insert(0, str(tmp_path / "missing"))
-    app.save_settings()
-    settle(app)
-    label = app.lbl_folder_error
-    assert "does not exist" in label.cget("text") and label.winfo_ismapped()
-    assert label.winfo_rooty() > app.entry_local_path.winfo_rooty()
-
-    app.entry_local_path.delete(0, "end")
-    app.entry_local_path.insert(0, str(tmp_path))
-    app.save_settings()
-    settle(app)
-    assert not label.winfo_ismapped()
-
-
-def test_settings_name_the_folder_the_last_scan_could_not_read(window):
-    from vnpatchmanager.scan_status import FAILED, ScanStatus
-
-    app = window("1060x680")
-    app.repo.scan_status = ScanStatus(state=FAILED, message="VNPM may not read the patch folder.")
-    app._open_settings()
-    assert app.lbl_folder_error.cget("text") == "VNPM may not read the patch folder."
 
 
 # ------------------------------------------------------------ list rows

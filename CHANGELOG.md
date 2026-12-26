@@ -121,7 +121,7 @@
 - "Remove from Steam?" is asked on the page itself, with "Keep it" chosen at first.
 - Questions on the game page cover the whole window, and no longer vanish or start something else when the window is resized or the library is read again. The focus stays on the same action, and never lands on "Apply patch" by itself.
 - The page of a game that is gone from the library closes and says so.
-- Layout: in a wide window Settings keeps its width, also with a larger display scale. The footer stays in sight in full-window Settings. List rows fill the window after a change from posters.
+- List rows fill the window after a change from posters.
 - The library stays where you scrolled it when a page closes or the list is rebuilt, and the game you opened has the focus.
 - The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page and sends only the VNDB id. `developer` and `released` in the daemon's `scan_games` come from there, too.
 - The buttons of the game page stay where they are when the synopsis from VNDB arrives. When the line about older copies or the end of a scan does move a button, it takes no tap for the first 0.6 seconds, so a tap meant for another one does nothing.
@@ -130,13 +130,18 @@
 - When a new save stops a patch or a Restore via Steam, the message says that nothing was changed and what to do. The daemon's `restore_via_steam` gives it as `error`; it gave none.
 - The buttons of the question before Restore via Steam stay in place when the free space it needs is known.
 - "Open on VNDB" and "Get the patch" appear only when there is an address. On a desktop without a browser the link is shown instead of nothing.
-- Dialogs, the Add window and the artwork browser fit small windows: long texts scroll, with the wheel, a finger or the pad, and the buttons stay in sight.
-- The Add window and the artwork browser can be closed at any time. What was started goes on, and the result is said in the footer, or in a dialog when it failed. Closing one used to leave the pad without effect in some cases.
-- The artwork browser has a Close button, looks for art when it opens, and applies one picture at a time. The last pick for a slot counts, and picks for other slots are no longer lost.
-- The Add window says at once when a folder has no program that starts the game, before it asks to close Steam.
-- Settings says above the share fields what is missing or wrong. It stays open when saving fails, and Browse no longer fails on a `~name` that does not exist.
-- Closing VNPM, or opening a game beside Settings, with unsaved settings asks whether to save them.
-- In Game Mode, a tap on a field in Settings or in the Add window opens the on-screen keyboard.
+- Dialogs are a band across the window: yellow for a question, red when something went wrong. Behind one on a game's page stands the game's picture.
+- Dialogs, the page that adds a game and the artwork browser fit small windows: long texts scroll, with the wheel, a finger or the pad, and the buttons stay in sight.
+- Adding a game starts with the file picker. One page then shows the cover, the title in Steam, what VNDB knows about it and the file that starts the game, and all of it can be changed there. A title taken from the name of a folder keeps its capitals ("VN" became "Vn").
+- The page that adds a game and the artwork browser can be closed at any time. What was started goes on, and the result is said in the footer, or in a dialog when it failed. Closing one used to leave the pad without effect in some cases.
+- The artwork browser fills the window. The kinds of pictures are on the left (L1 and R1 change between them), each picture is shown whole and as soon as it is there, a press puts it in place, and the one you chose is marked "In use". A search that ends later no longer hides what became of that picture.
+- The artwork browser looks for art when it opens, shows up to 60 pictures instead of 36, and applies one at a time. The last pick for a slot counts, and picks for other slots are no longer lost.
+- Adding a game says at once when a folder has no program that starts the game, before it asks to close Steam.
+- A new file picker fills the window and works the same with the pad, a finger and the mouse. The places are on the left (L1 and R1 change between them), "Use this folder" is always the first row, and B goes back to the folder you came from. It replaces the system's picker in Desktop Mode too.
+- The file picker suggests folders with archives in them, or folders that look like games, so that two presses of A are often enough. It shows the archives of a folder before you choose it, and pictures as pictures, the newest first.
+- Patches on a network share: enter the server, the share and the login once, then pick the folder on the share like any other. Settings leads there too, and can change the login.
+- Settings is a page that fills the window, with the sections Patches, Artwork and LunaTranslator (L1 and R1 change between them). Every change is saved at once, so there is no Save button to forget. The patch folder is chosen in the new picker instead of typed, and the page says how many patches are in it or why it cannot be read.
+- In Game Mode, a tap on a field in Settings or on the page that adds a game opens the on-screen keyboard.
 - The window has a new look: plum surfaces, a pink main button and the font Zen Kaku Gothic New. Every game shows its status on a coloured strip (pink for Ready, light for Patched, violet for Missing), with "Backup" and the rating beside it, and the button hints are drawn as buttons.
 - The library is new. One bar at the top has the filters with their numbers, search, the order, the view, Scan, Add and Settings, so a second row of covers fits on a Steam Deck. The covers are larger and carry the status on a strip, a game without art shows its first letter, and the list shows a slice of each cover.
 - Games that can be patched now come first. The other orders are A-Z, Z-A and Rating.
@@ -148,7 +153,7 @@
 - Gamepad: "Choose folder" on the first-run page and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.
 - Gamepad: when L1 or R1 leads to a filter without games, only that filter is marked. The button that had the focus before stayed marked as well.
 - Gamepad: buttons, triggers and sticks are recognised on more pads (PlayStation, Nintendo, Bluetooth). Stick noise, a second pad or a change of the system clock no longer interrupts a held direction.
-- Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu, or pad presses made while the system file picker is open, no longer act on the library.
+- Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu no longer act on the library.
 
 ### Settings file
 

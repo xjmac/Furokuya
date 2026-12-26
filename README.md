@@ -22,7 +22,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - Automatically downloads and caches high-quality cover art and game information locally.
   - Steam grid art is written only to the active Steam account (the most recently logged-in one). When Steam does not say which one that is, nothing is written and the artwork browser says so. Automatic art fills empty slots only. Art you pick yourself replaces the existing grid file in place, with no backup: the new file is written to a temporary file in the same folder and renamed over the old one. Old `grid-backups` folders from earlier versions are left on disk for you to delete.
 
-  - The settings "Include adult artwork" and "Include animated artwork" count for automatic downloads as well, from the moment they are saved. With adult art off, SteamGridDB is asked for safe pictures only, and VNDB covers rated above 1.3 of 2 for sexual content are left out; a cover without a rating is shown. Pictures VNPM already has stay.
+  - The settings "Adult pictures" and "Animated pictures" count for automatic downloads as well, from the moment they are changed. With adult art off, SteamGridDB is asked for safe pictures only, and VNDB covers rated above 1.3 of 2 for sexual content are left out; a cover without a rating is shown. Pictures VNPM already has stay.
   - Art that is found by name belongs to a game of exactly that title. Capitals, punctuation, full-width letters and the name of an edition do not matter. Without such a title there is no automatic picture.
 
 - **📁 Flexible Patch Sources (Local & SMB / Network Shares)**
@@ -60,7 +60,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - The app can also register a visual novel in Steam's `shortcuts.vdf`. The update is written to a temporary file and moved into place with `os.replace`. Steam rewrites `shortcuts.vdf` when it exits, so VNPM writes it only while Steam is closed.
   - Steam names a game's Proton prefix (with its saves), art and settings after the id stored in the shortcut. VNPM uses that id and keeps it when it updates or replaces a shortcut, also under a new title.
   - A shortcut is recognised by the path of its executable. If a different one has the same name or id, VNPM shows it and asks before it replaces it, and it replaces only the one it showed.
-  - When several files in a game folder could start the game, the Add window asks which one. A title from the catalogue is filled in only when the folder's name clearly fits one visual novel.
+  - "Add a game" asks for the game's folder first. The page after it shows the title, what VNDB knows about it, the cover and the file that starts the game, and each of them can be changed before the shortcut is made. When several files could start the game, VNPM asks which one. A title from the catalogue is filled in only when the folder's name clearly fits one visual novel.
   - Removing a shortcut deletes its Steam art in every format. Adding the game again puts back the art VNPM has in its cache.
   - Shortcuts and their art (VNPM's own and the ones added from the app) go only to the active Steam account's profile, never to every profile under the Steam folder. Removing a shortcut also changes only that profile. If several profiles exist and Steam has not recorded which one logged in last, nothing is written and VNPM asks you to log in to Steam with the account you play on and try again.
 
@@ -224,7 +224,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - "No patches found in …" also appears when a memory card or drive is missing but its empty folder is still there. VNPM cannot tell the two apart.
 - A scan stops after 20,000 folders (5,000 on a share) and says so. `lost+found`, `#recycle`, `@eaDir`, `$RECYCLE.BIN` and `System Volume Information` are left out.
 - A scan gives up when a share does not answer for 30 seconds, and leaves it alone for two minutes. "Scan" tries it again at once.
-- An SMB share needs a username. For a share without accounts, turn on "Guest login" in Settings. A guest login is not protected: nothing on that connection is signed, so another device on the network could change the files on their way. The server may be typed as `nas`, `\\nas` or `smb://nas`.
+- An SMB share needs a username. For a share without accounts, turn on "Guest login" where you enter the share. A guest login is not protected: nothing on that connection is signed, so another device on the network could change the files on their way. The server may be typed as `nas`, `\\nas` or `smb://nas`.
 - A new SMB login is used at once, except while a patch is still copied with the old one; then VNPM asks to try again in a moment.
 - A patch or a step that brings no files is an error, and the game is not marked as patched.
 - When an SMB share sends nothing for 60 seconds while a patch is copied, the job fails and the game is left untouched. Wake the NAS and try again.
@@ -241,17 +241,18 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 
 - The GUI queue polls every 50 ms. A 500 ms poll broke GUI tests timed at 100 ms.
 - Closing the window while a job runs asks first: "Keep open" or "Close when finished". The window then closes by itself, unless the job failed or VNPM has a question or a note for you. There is no button that cuts a job off. SIGTERM, SIGINT (Ctrl-C) and SIGHUP also wait for the job. While VNPM waits, a second SIGTERM or SIGINT ends it at once, if it comes at least a second after the first: a logout sends several signals together. SIGHUP never ends it at once.
-- Closing the window, or opening a game beside Settings, with unsaved settings asks about those first: save, discard or stay. When they cannot be saved, the window stays open. A signal such as SIGTERM does not ask, and unsaved settings are lost then.
+- Every change in Settings is saved at once. The SteamGridDB key is saved when its field is left, also by closing the window. When a change cannot be saved, the window stays open and says so; the change counts until VNPM closes.
 - "Launch with LunaTranslator" does not count as a job: the window can be closed while the game runs.
 - Closing the window while a change waits for Steam to exit names that change. Closing then drops it.
 - A question on the game page ("Re-apply patch", "Restore backup" and so on) covers the whole window until you answer it. "Remove from Steam?" and "Which game is this patch for?" are asked on the page itself.
-- The folder picker shows at most 400 entries, has no type-to-filter and offers no other mounts such as `/mnt` as roots (see Roadmap below).
+- The file picker shows at most 400 folders and 400 files of a folder, and only the newest 120 pictures. It has no type-to-filter (see Roadmap below). Its suggestions come from your home folder and the drives, three folders deep at most, and never from a network share.
+- The name of a network share has to be typed: the SMB library VNPM uses cannot ask a server for its shares.
 - The Luna launch is blocked while VNPM waits for Steam. With a link overlay open, the Luna project link and Get key are not reachable from the pad; B or A closes the overlay first.
 - The Game Mode link QR uses a fixed mask (valid, no penalty scoring) and holds links up to about 270 bytes. The overlay still shows the address if a link is too long.
 - The artwork browser gives Steam one picture at a time. Of several picks for the same slot the last one counts. Picks that wait are still applied after the browser is closed, but not after VNPM is closed.
-- The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page, sends only the VNDB id, and keeps the answer for 7 days. Spoilers in the synopsis are left out, and so is a line VNDB knows nothing about.
+- The game page shows developer, release date, length and synopsis from VNDB. VNPM asks for them when you open the page, or when you add a game whose title VNDB knows, sends only the VNDB id, and keeps the answer for 7 days. Spoilers in the synopsis are left out, and so is a line VNDB knows nothing about.
 - On a desktop where no browser can be opened, a link is shown in a dialog so that you can copy it.
-- A share setting that is incomplete is saved, and Settings says above the share fields what is missing.
+- When the settings of a network share are incomplete, Settings says below the folder what is missing.
 - A picture may have up to 50 million pixels, and a download 25 MiB and one minute. Larger ones are refused.
 - Animated SteamGridDB art has a video as its preview, which VNPM cannot show. Its card has a placeholder until it has the focus.
 - Two windows, or a window and the daemon, can save settings side by side: each save changes only what was changed in that process. When both change the same setting, the last one counts. A process that hangs with the settings locked is waited for three seconds.
@@ -259,7 +260,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
 - The button hints show in Game Mode, and otherwise while a pad is connected.
 - The meaning of a pad's buttons is read from the kernel. X and Y go by the letter on the pad, but by the place of the button on Sony and Nintendo pads: the left one is X. A pad that the kernel does not describe as a gamepad gets the numbers of an Xbox pad.
-- Deck limits: View/Select is unmapped (no pad quit), drag scrolling covers the library lists and long dialog texts only, and icons in the artwork browser stay in 4 columns at any width.
+- Deck limits: View/Select is unmapped (no pad quit), and drag scrolling covers the library lists, long dialog texts and the pages with a column only.
 - Still on the Tk thread: image decode and resize, finding Steam and checking whether it runs, when the window starts and before a change of Steam's files, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
 - When every source says that it has no hero or no portrait cover for a game, VNPM does not look again for 7 days. A new SteamGridDB key, a changed art setting or new Steam art is picked up only then, or when the marker (`*.hero-miss`, `*.header-only` in `~/.cache/vnpatchmanager/covers`) is deleted. A source that could not be reached or refused the key leaves no marker. A server that fails twice in a row is left alone for two minutes or until the next scan. The game page's own Steam hero search still runs.
 - The Luna result file is plain on disk by design, readable only by its owner.
@@ -274,8 +275,8 @@ Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, susp
 - In Game Mode, X opens the game page with its confirm.
 - What "Exit game" in the Steam menu sends to VNPM while a job runs, and how long Steam waits before it ends the program.
 - X, Y, the triggers and the D-pad on PlayStation, Nintendo and Bluetooth pads, and on the Deck's own controls without Steam Input.
-- The on-screen keyboard: it opens when you tap a field in Settings or in the Add window and does not cover that field, it closes when the pad leaves the search box, and stays closed after the Steam menu was open.
-- Dialogs, the Add window and the artwork browser at the Deck's size: every button in sight, and long texts scroll with a finger and with the pad.
+- The on-screen keyboard: it opens when you tap a field in Settings or on the page that adds a game and does not cover that field, it closes when the pad leaves the search box, and stays closed after the Steam menu was open.
+- Dialogs, the page that adds a game and the artwork browser at the Deck's size: every button in sight, and long texts scroll with a finger and with the pad.
 - The button hints when a pad is plugged in or its Bluetooth connection drops.
 
 ---
@@ -311,7 +312,7 @@ The Quick Access plugin that uses it lives in the standalone local project `deck
 ```text
 Visual-Novel-Patch-Manager/
 ├── vnpatchmanager/           # Core application package
-│   ├── gui/                  # CustomTkinter window, gamepad navigation, modals
+│   ├── gui/                  # CustomTkinter window, gamepad navigation, pages and dialogs
 │   ├── controller_manager.py # Gamepad listener and button layouts
 │   ├── cli.py                # vnpm entry: GUI, --list, --daemon, VNDB, licenses
 │   ├── ipc_service.py        # JSON-RPC daemon and job queue
@@ -336,6 +337,7 @@ Visual-Novel-Patch-Manager/
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
 │   ├── vndb_details.py       # Developer, release, length and synopsis for the game page
 │   ├── patch_repository.py   # Local and SMB patch discovery
+│   ├── places.py             # Where the file picker looks, and the folders it suggests
 │   ├── patch_titles.py       # Which game the name of a patch means
 │   ├── patch_manifest.py     # Reads and checks patch.json
 │   ├── scan_status.py        # How a scan ended, in words for the user
@@ -424,9 +426,9 @@ CI on Ubuntu 24.04 runs all of this for Python 3.10 through 3.14 with the locked
 
 Later work that is not in the current release:
 
-- **Folder picker:** raise the 400-entry limit, add type-to-filter, and list other mounts such as `/mnt` as roots.
+- **File picker:** raise the limits of 400 entries and 120 pictures, and add type-to-filter.
 - **Luna on a real Deck:** detect the game exiting so LunaTranslator can be closed automatically in `--steam-appid` mode.
-- **Deck input:** map View/Select to quit, extend drag scrolling beyond the library lists, and make the artwork browser's columns follow the window width.
+- **Deck input:** map View/Select to quit, and extend drag scrolling beyond the library lists.
 
 ---
 

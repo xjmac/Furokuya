@@ -117,6 +117,8 @@ class FittedScrollFrame(ctk.CTkScrollableFrame):
         """Also call this when the content asks for another height: the frame itself does not notice."""
         height = max(self._parent_canvas.winfo_height(), self.winfo_reqheight())
         self._parent_canvas.itemconfigure(self._create_window_id, height=height)
+        # Now, and not with the next event: something may be scrolled into view before that.
+        self._parent_canvas.configure(scrollregion=self._parent_canvas.bbox("all"))
 
     def scroll(self, steps: int) -> bool:
         """Returns False when there is nothing more that way."""

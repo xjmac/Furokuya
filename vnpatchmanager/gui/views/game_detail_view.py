@@ -329,8 +329,10 @@ class GamePage(ctk.CTkFrame):
             return
         if layout.compact != self.layout.compact and self._confirm is None and hasattr(self.parent, "_remount_game_page"):
             # Other text sizes everywhere. Not with after_idle: customtkinter runs the idle calls while
-            # it draws, and Tk crashes when the widget it is laying out is destroyed then.
-            self.after(0, lambda: self._destroyed or self.parent._remount_game_page())
+            # it draws, and Tk crashes when the widget it is laying out is destroyed then. And not with this
+            # page's own after: when a call has run, tkinter deletes its command by name, and the new page
+            # may have got that name once the old one was gone.
+            self.parent.after(0, lambda: self._destroyed or self.parent._remount_game_page())
             return
         self.layout = layout
         if self._picture_job is None:

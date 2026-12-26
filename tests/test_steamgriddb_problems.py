@@ -3,7 +3,6 @@
 import io
 import json
 import logging
-import time
 import tkinter
 from unittest.mock import patch
 
@@ -11,13 +10,10 @@ import pytest
 import requests
 from PIL import Image
 
+from tests._window import artwork_page, searched, texts
 from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.config_manager import ConfigManager
 from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.gui import settings_tab
-from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
 from vnpatchmanager.steamgriddb_client import SteamGridDBClient
-from tests.test_config_save_safety import _settings_host
 
 APP_ID = "900001"
 KEY = "placeholder-key"
@@ -109,23 +105,6 @@ def test_the_key_is_removed_from_an_error(caplog):
     assert "bad value" in caplog.text and KEY not in caplog.text
 
 
-def test_settings_say_that_a_key_is_refused_and_keep_the_stored_one(temp_config_dir, monkeypatch):
-    _, cfg_file = temp_config_dir
-    said = []
-    monkeypatch.setattr(settings_tab.dialogs, "notify", lambda app, title, body, **k: said.append(body))
-    config = ConfigManager()
-    config.config["steamgriddb_api_key"] = KEY
-    config.save_config()
-    host = _settings_host(config)
-    host.entry_sgdb_key.get = lambda: "placeholder key 2"
-    host.save_settings()
-    saved = json.loads(cfg_file.read_text())
-    assert saved["steamgriddb_api_key"] == KEY and saved["local_path"] == "/home/user/patches"
-    host.steamgriddb_client.set_api_key.assert_not_called()
-    assert len(said) == 1 and "not saved" in said[0] and "spaces" in said[0]
-    assert host._settings_save_error == said[0]  # the rescan does not write over it
-
-
 # ------------------------------------------------------------ automatic art
 
 
@@ -168,17 +147,6 @@ def app(temp_config_dir):
     instance.destroy()
 
 
-def _texts(widget):
-    found = []
-    for child in widget.winfo_children():
-        try:
-            found.append(str(child.cget("text")))
-        except (ValueError, tkinter.TclError):
-            pass
-        found += _texts(child)
-    return found
-
-
 @pytest.mark.parametrize("fallbacks", [1, 0])
 def test_the_browser_says_what_is_wrong_and_shows_the_other_pictures(app, fallbacks):
     picture = io.BytesIO()
@@ -189,16 +157,11 @@ def test_the_browser_says_what_is_wrong_and_shows_the_other_pictures(app, fallba
     asset = {"url": "https://art.invalid/1.png", "source": "Steam CDN", "author": "Steam"}
     with patch.object(client, "get_fallback_assets", side_effect=lambda **_k: [dict(asset)] * fallbacks), \
          patch.object(client, "download_image_bytes", return_value=picture.getvalue()):
-        modal = show_artwork_browser_modal(app, APP_ID, {"name": "Sample VN"})
-        for asked in (1, 2):  # an answer with a problem is not kept for the next look at the tab
-            modal._fetch_and_render_assets()
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline and not any("refused the API key" in text for text in _texts(modal._body)):
-                app.update()
-                time.sleep(0.01)
-            texts = _texts(modal._body)
-            assert any("SteamGridDB refused the API key. Check it in Settings." in text for text in texts)
-            assert not any("No artwork found" in text for text in texts)
-            assert len(modal._card_widgets) == fallbacks
+        page = artwork_page(app)
+        for asked in (1, 2):  # an answer with a problem is not kept for the next look at the same kind
+            page.search()
+            assert len(searched(app, page)) == fallbacks
+            assert any("SteamGridDB refused the API key. Check it in Settings." in text for text in texts(page.strip))
+            assert ("Open Settings" in texts(page.list)) is not fallbacks
             assert client._session.asked == asked
-        modal._close_modal()
+        page.close()

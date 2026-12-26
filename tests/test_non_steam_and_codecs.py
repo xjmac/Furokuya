@@ -390,9 +390,9 @@ def test_gui_header_navigation_and_modal_flow(tmp_path):
             app.run_fix_video("123456", mock_game)
 
         # Test run_custom_artwork method dispatch
-        with patch.object(app, "open_artwork_browser_modal") as mock_modal:
+        with patch("vnpatchmanager.gui.app_window.ArtworkPage") as page:
             app.run_custom_artwork("123456", mock_game)
-            mock_modal.assert_called_once_with("123456", mock_game)
+            page.assert_called_once_with(app, "123456", mock_game)
 
         # Test run_remove_non_steam
         with patch("tkinter.messagebox.askyesno", return_value=True), \

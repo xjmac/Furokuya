@@ -94,3 +94,19 @@ def test_a_stopped_wait_does_not_ask_another_steam_to_exit(monkeypatch, steam):
 def test_giving_up_after_a_minute_says_steam_may_still_close(steam):
     stopped, message = steam_guard.shutdown_steam(timeout=0)
     assert not stopped and "Nothing was changed" in message and "may still close" in message
+
+
+@pytest.mark.parametrize("answer, reason", [
+    (lambda **_kw: (False, "Steam did not close in time."), "Steam did not close in time."),
+    (lambda **_kw: (_ for _ in ()).throw(OSError("no steam command")), "no steam command"),
+], ids=["steam stays open", "steam cannot be asked"])
+def test_a_steam_that_stays_open_changes_nothing_and_gives_the_reason(monkeypatch, steam, app, answer, reason):
+    given_up = []
+    monkeypatch.setattr(steam_guard, "shutdown_steam", answer)
+    steam_gate.gate_steam_write(
+        app, CHANGE, lambda: app.applied.append("first"), action="Removing", on_cancel=lambda: given_up.append(True)
+    )
+    app.answer(True)
+    assert _wait_for(lambda: given_up)
+    assert app.applied == [] and app.status[-1] == app.texts[-1] == reason
+    assert not steam_gate.steam_wait_active(app)

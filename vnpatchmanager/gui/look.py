@@ -154,6 +154,21 @@ def first_lines(font: Any, text: str, width: int, count: int) -> str:
     return shown.rstrip(" ,.;:") + "…"
 
 
+def shortened(font: Any, text: str, width: float) -> str:
+    """The text, or its two ends when it is wider. The end of a file name says what kind of file it is."""
+    if text_width(font, text) <= width:
+        return text
+    end = text[-min(10, len(text) // 3) :]
+    fits, least = len(text), 1
+    while least < fits:
+        middle = (least + fits + 1) // 2
+        if text_width(font, f"{text[:middle]}…{end}") <= width:
+            least = middle
+        else:
+            fits = middle - 1
+    return f"{text[:least].rstrip()}…{end}"
+
+
 def letter_cover(title: str, size: Tuple[int, int]) -> Image.Image:
     """Stands in for missing art: the first letter of the title, large on plum."""
     width, height = (max(side, 10) for side in size)
@@ -179,6 +194,6 @@ def in_front_of_itself(picture: Image.Image, size: Tuple[int, int]) -> Image.Ima
     return ground
 
 
-def dimmed(picture: Image.Image) -> Image.Image:
+def dimmed(picture: Image.Image, share: float = 0.62) -> Image.Image:
     """The picture while something in front of it asks a question."""
-    return Image.blend(picture, Image.new("RGB", picture.size, COLOR_CANVAS), 0.62)
+    return Image.blend(picture, Image.new("RGB", picture.size, COLOR_CANVAS), share)

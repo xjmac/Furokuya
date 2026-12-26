@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._games import APP_ID, make_game, make_patch
+from tests._window import body
 from vnpatchmanager import VNPatchManagerApp, install_folder
 from vnpatchmanager.backup_manager import BackupManager
 from vnpatchmanager.config_manager import ConfigManager
@@ -52,12 +53,6 @@ def _only_dialog(app):
     return dialog
 
 
-def _body(dialog):
-    return " ".join(
-        str(child.cget("text")) for child in dialog.card.winfo_children() if hasattr(child, "_label")
-    )
-
-
 def _fits(app, dialog):
     return (
         dialog.card.winfo_reqwidth() <= app.winfo_width() and dialog.card.winfo_reqheight() <= app.winfo_height()
@@ -74,7 +69,7 @@ def test_the_window_asks_for_the_folder_once_and_then_patches(app, tmp_path):
     app.run_patch(_non_steam(game), patch_data)
 
     dialog = _only_dialog(app)
-    assert str(game) in _body(dialog) and "Sample VN" in _body(dialog)
+    assert str(game) in body(dialog) and "Sample VN" in body(dialog)
     assert _fits(app, dialog)
     assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"
     # Cancel has the focus, so a hasty A press agrees to nothing.
@@ -108,7 +103,7 @@ def test_the_window_refuses_a_shared_folder_without_a_question(app, vnpm_isolati
     app.run_patch(_non_steam(downloads), make_patch(tmp_path, {"game.exe": b"PATCHED"}))
     dialog = _only_dialog(app)
     assert dialog.button_texts() == ["OK"]
-    assert "Downloads" in _body(dialog) and _fits(app, dialog)
+    assert "Downloads" in body(dialog) and _fits(app, dialog)
     assert (downloads / "game.exe").read_bytes() == b"ORIGINAL-EXE"
 
 
@@ -132,7 +127,7 @@ def test_the_window_says_that_the_game_is_running(app, tmp_path, action):
         process.kill()
         process.wait()
     assert dialog.title == "Close the game first"
-    assert "running" in _body(dialog) and _fits(app, dialog)
+    assert "running" in body(dialog) and _fits(app, dialog)
     assert app._mutation_in_flight is False
     app._handle_controller_action(ACTION_BACK)
     assert dialogs.open_dialogs(app) == []
@@ -154,7 +149,7 @@ def test_the_window_names_the_files_a_restore_moved(app, tmp_path):
     app.run_rollback(_steam(game))
 
     dialog = _only_dialog(app)
-    assert "config.ini" in _body(dialog) and ".vnpm-moved-aside/" in _body(dialog)
+    assert "config.ini" in body(dialog) and ".vnpm-moved-aside/" in body(dialog)
     assert _fits(app, dialog)
     assert app.lbl_status.cget("text").startswith("Restored the original files")
     app._handle_controller_action(ACTION_SELECT)
@@ -170,4 +165,4 @@ def test_the_window_names_the_files_a_steam_restore_moved(app, tmp_path):
     with patch.object(PatchExecutionEngine, "_spawn_steam_validate", return_value=True):
         app.run_steam_restore(_steam(game), app_id=APP_ID)
     dialog = _only_dialog(app)
-    assert "notes.txt" in _body(dialog) and ".vnpm-moved-aside/" in _body(dialog)
+    assert "notes.txt" in body(dialog) and ".vnpm-moved-aside/" in body(dialog)

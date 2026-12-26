@@ -1,0 +1,335 @@
+"""The page with the settings. It fills the window, and every change on it is saved at once."""
+
+import functools
+from pathlib import Path
+from typing import Any, List, Optional, Sequence
+
+import customtkinter as ctk
+
+from .. import places
+from ..patch_repository import share_settings
+from ..scan_status import COMPLETE, PARTIAL, ScanStatus
+from ..steamgriddb_client import api_key_problem
+from ..utils import user_folder
+from ..version import get_version
+from .column_page import ITEMS, ColumnPage, Item
+from .links import open_link
+from .page_parts import OUTLINE, StripButton
+from .parts import Hint
+from .picker_parts import RING_SPACE, Field, PageButton, Row, ToggleRow, share_error
+from .scroll_focus import FittedScrollFrame
+from .theme import COLOR_CANVAS, COLOR_ERROR, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_PATCHED
+from .touch import open_keyboard_on_tap
+
+SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
+LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
+
+PATCHES, ARTWORK, LUNA = "patches", "artwork", "luna"
+_SECTIONS = ((PATCHES, "archive", "Patches"), (ARTWORK, "picture", "Artwork"), (LUNA, "chat", "LunaTranslator"))
+_LINE = 660  # wider lines are hard to read
+
+
+class SettingsPage(ColumnPage):
+    """Stands in ``settings_host`` of the main window, so the notices and the bar at the bottom stay in sight."""
+
+    changes = "Change section"
+
+    def __init__(self, app: Any, section: str = PATCHES):
+        self.frame = ctk.CTkFrame(app.settings_host, fg_color=COLOR_CANVAS, corner_radius=0)
+        self.frame.pack(fill="both", expand=True)
+        self.section = section
+        self.entry_key: Any = None
+        self.lbl_problem: Any = None
+        self.key_problem = ""
+        self._typed_key: Optional[str] = None  # that could not be saved, or not yet
+        self._start_page(app, self.frame)
+        self._build()
+        self.open_section(section)
+
+    def alive(self) -> bool:
+        return bool(self.frame.winfo_exists())
+
+    def destroy(self) -> None:
+        self._forget_all()
+        self.frame.destroy()
+
+    # -- the parts of the page
+
+    def _build(self) -> None:
+        self._keep_key()
+        self.entry_key = None
+        self._lay_out()
+        self._show_strip(
+            STRIP_PATCHED, "Settings", ("Every change is saved at once.", f"VNPM {get_version()}"),
+            StripButton("done", "Done", self.go_back, OUTLINE),
+        )
+        self._list_sections()
+
+    def _list_sections(self) -> None:
+        self._fill_column(
+            [(symbol, name, functools.partial(self.open_section, section)) for section, symbol, name in _SECTIONS],
+            self._chosen(),
+        )
+
+    def _chosen(self) -> int:
+        return [section for section, _symbol, _name in _SECTIONS].index(self.section)
+
+    def open_section(self, section: str) -> None:
+        if self.section == ARTWORK != section:
+            self.save_key()
+        self.section = section
+        self._list_sections()
+        self._draw()
+        self._focus(ITEMS)
+
+    def refresh(self, section: str) -> None:
+        """Something in this section has changed. The focus stays where it is."""
+        if self.section != section:
+            return
+        zone, before = self.zone, self.focused()
+        self._draw()
+        index = next((at for at, item in enumerate(self.items) if before and item.name == before.name), None)
+        self._focus(zone, index if zone == ITEMS else self.focus_index)
+
+    def _draw(self) -> None:
+        self._keep_key()
+        self.entry_key = None
+        for child in self._side.winfo_children():
+            child.destroy()
+        self.items, self._item_rows = [], []
+        self.list = FittedScrollFrame(self._side)
+        self.list.grid(row=0, column=0, rowspan=2, sticky="nsew")
+        {PATCHES: self._draw_patches, ARTWORK: self._draw_artwork, LUNA: self._draw_luna}[self.section]()
+        self._stretch()
+
+    def _rows(self) -> List[Sequence[Any]]:
+        return self._item_rows
+
+    def _heading(self, text: str) -> None:
+        sized = self.layout.sized
+        ctk.CTkLabel(self.list, text=text, font=ctk.CTkFont(size=sized(24, 20), weight="bold"), height=sized(50, 46)).pack(
+            anchor="w", padx=RING_SPACE, pady=(RING_SPACE, sized(8, 0))
+        )
+
+    def _text(self, text: str, color: str = COLOR_TEXT_SECONDARY, above: int = 0) -> Any:
+        label = ctk.CTkLabel(
+            self.list, text=text, font=ctk.CTkFont(size=self.layout.sized(16, 15)), text_color=color, justify="left",
+            wraplength=min(self.width, _LINE),
+        )
+        label.pack(anchor="w", padx=RING_SPACE, pady=(above or self.layout.sized(14, 8), 0))
+        return label
+
+    def _card(self, symbol: str, name: str, below: str, note: str = "") -> None:
+        sized = self.layout.sized
+        self.card = Row(
+            self.list, symbol, name, width=self.width, height=sized(86, 74), size=sized(21, 19), below=below, note=note
+        )
+        self.card.pack(anchor="w")
+
+    def _buttons(self, *buttons: Any) -> None:
+        """A row of ``(text, press)``. The first one is the main one."""
+        sized = self.layout.sized
+        row = ctk.CTkFrame(self.list, fg_color="transparent")
+        row.pack(anchor="w", pady=(sized(8, 4), 0))
+        items = []
+        for text, press in buttons:
+            button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=not items)
+            button.pack(side="left", padx=(0, 4))
+            items.append(Item(text, press, text, widget=button))
+        self._add_row(*items)
+
+    def _add_row(self, *items: Item) -> None:
+        self.items.extend(items)
+        self._item_rows.append(items)
+
+    # -- patches
+
+    def _draw_patches(self) -> None:
+        config = self.app.config_manager.config
+        on_share = config.get("mode", "local") == "smb"
+        typed = str(config.get("local_path") or "").strip()
+        choose = self.app._choose_patch_folder
+        if not on_share and not typed:
+            self._heading("Where are your patches?")
+            self._text(
+                "Choose the folder with your zip, 7z and rar files. It can be on this device, a memory card or a network share."
+            ).pack(pady=(0, 8))
+            self._buttons(("Choose a folder", choose), ("Use a network share", self.app._set_up_share))
+            return
+        self._heading("Your patches are here")
+        if on_share:
+            share = share_settings(config)
+            way = [part for part in (share["smb_server"], share["smb_share"], *share["smb_path"].split("/")) if part]
+        else:
+            folder = user_folder(typed) or Path(typed)
+            way = places.way_to(folder, places.device_places())
+        *above, name = way or ["Network share"]
+        problem = self._patch_problem(on_share)
+        self._card("share" if on_share else "folder", name, " / ".join(above), "" if problem else self._patch_note())
+        self.lbl_problem = self._text(problem, COLOR_ERROR) if problem else None
+        again = ("Scan again", self.app.manual_scan)
+        if not on_share:
+            self._buttons(("Choose another folder", choose), again)
+            self._text(
+                "A folder on this device, a memory card or a network share. VNPM compares your games with the patches in it "
+                "and never changes the patches."
+            )
+            return
+        self._buttons(("Choose another folder", choose), ("Change login", functools.partial(choose, login=True)), again)
+        who = "a guest" if share.get("smb_guest") else share["smb_username"]
+        signed_in = f"Signed in as {who}. " if who else ""
+        self._text(f"{signed_in}VNPM compares your games with the patches on the share and never changes the patches.")
+
+    def _patch_note(self) -> str:
+        if self.app._scan_running:
+            return "Looking for patches…"
+        status = self.app.repo.scan_status
+        if not isinstance(status, ScanStatus) or status.state not in (COMPLETE, PARTIAL):
+            return ""
+        count = len(self.app.repo.available_patches)
+        return "1 patch found" if count == 1 else f"{count or 'No'} patches found"
+
+    def _patch_problem(self, on_share: bool) -> str:
+        config = self.app.config_manager.config
+        missing = share_error(config) if on_share else ""
+        if missing:
+            return f"The network share is not complete. {missing}"
+        status = self.app.repo.scan_status
+        return status.message if isinstance(status, ScanStatus) and status.failed and not self.app._scan_running else ""
+
+    # -- artwork
+
+    def _draw_artwork(self) -> None:
+        sized, config = self.layout.sized, self.app.config_manager.config
+        self._heading("Pictures for your games")
+        self._text(
+            "With a free key from SteamGridDB you can choose from many more covers and banners. Without one, VNPM uses the "
+            "pictures of Steam and VNDB.",
+            above=1,
+        )
+        self._text("SteamGridDB key", above=sized(20, 10))
+        row = ctk.CTkFrame(self.list, fg_color="transparent")
+        row.pack(anchor="w")
+        get = PageButton(
+            row, "Get a free key", self._get_key, height=sized(56, 50), size=sized(17, 16)
+        )
+        get.pack(side="right")
+        stored = str(config.get("steamgriddb_api_key") or "")
+        text = stored if self._typed_key is None else self._typed_key
+        self.entry_key = Field(
+            row, text, width=self.width - int(get.button.cget("width")) - RING_SPACE - 8, height=sized(56, 50),
+            size=sized(18, 17), hint="Paste a key",
+        )
+        self.entry_key.pack(side="left", padx=(RING_SPACE, 8))
+        open_keyboard_on_tap(self.entry_key, lambda: self._focus(ITEMS, 0))
+        self.entry_key.bind("<FocusOut>", lambda _event: self.save_key(), add="+")
+        self._add_row(
+            Item("key", lambda: self._type_into(self.entry_key), "Type", widget=self.entry_key),
+            Item("Get a free key", self._get_key, "Get a free key", widget=get),
+        )
+        self.lbl_problem = ctk.CTkLabel(
+            self.list, text="", font=ctk.CTkFont(size=sized(16, 15)), text_color=COLOR_ERROR, justify="left",
+            wraplength=min(self.width, _LINE),
+        )
+        self._key_row = row
+        self._show_key_problem()
+        for name, below, key in (
+            ("Adult pictures", "Show pictures that SteamGridDB marks as adult", "steamgriddb_nsfw"),
+            ("Animated pictures", "Show moving covers and banners too", "steamgriddb_animated"),
+        ):
+            toggle = ToggleRow(
+                self.list, name, bool(config.get(key, True)), functools.partial(self._switched, key), below=below,
+                width=self.width, height=sized(76, 66), size=sized(18, 17), canvas=self.list._parent_canvas,
+            )
+            toggle.pack(anchor="w", pady=(sized(4, 0), 0))
+            self._add_row(Item(name, toggle.toggle, "Turn on or off", widget=toggle))
+
+    def _get_key(self) -> None:
+        open_link(self.app, SGDB_KEY_URL)
+
+    def _switched(self, key: str, on: bool) -> None:
+        self.app._save_settings({key: on})
+        self.app._art_settings_changed = True
+
+    def _fields(self) -> Sequence[Any]:
+        return (self.entry_key,) if self.entry_key is not None else ()
+
+    def _keep_key(self) -> None:
+        """The field goes; what was typed in it does not."""
+        if self.entry_key is not None:
+            typed = self.entry_key.get()
+            stored = str(self.app.config_manager.config.get("steamgriddb_api_key") or "")
+            self._typed_key = typed if typed.strip() != stored else None
+
+    def save_key(self) -> bool:
+        """The key is saved when its field is left. False when it was not saved, which is then told."""
+        if self.entry_key is None or not self.entry_key.winfo_exists():
+            return not self.key_problem
+        key = self.entry_key.get().strip()
+        self.key_problem = api_key_problem(key)
+        self._show_key_problem()
+        if self.key_problem:
+            return False
+        if key != str(self.app.config_manager.config.get("steamgriddb_api_key") or ""):
+            self.app.steamgriddb_client.set_api_key(key)
+            self.app._art_settings_changed = True
+            return self.app._save_settings({"steamgriddb_api_key": key})
+        return True
+
+    def _show_key_problem(self) -> None:
+        self.lbl_problem.configure(text=f"This key was not saved. {self.key_problem}" if self.key_problem else "")
+        if self.key_problem:
+            self.lbl_problem.pack(anchor="w", padx=RING_SPACE, after=self._key_row)
+        else:
+            self.lbl_problem.pack_forget()
+
+    # -- LunaTranslator
+
+    def _draw_luna(self) -> None:
+        from ..luna import has_kept_settings, luna_is_installed, remember_protontricks_command
+
+        app = self.app
+        self._heading("Translate a game while you play")
+        installed = luna_is_installed()
+        # Stored for the luna-launch wrapper, which Steam starts with its own PATH.
+        found = remember_protontricks_command() if installed else None
+        project = ("Official project", functools.partial(open_link, app, LUNA_PROJECT_URL))
+        if installed:
+            record = app.config_manager.config.get("luna")
+            version = str(record.get("version") or record.get("tag") or "") if isinstance(record, dict) else ""
+            self._card("chat", "Installed", "The official release, from GitHub", f"Version {version}" if version else "")
+            self._buttons(("Update", app._luna_update_clicked), ("Remove", app._luna_remove_clicked), project)
+        else:
+            kept = has_kept_settings()
+            self._card("chat", "Not installed", "The official release, from GitHub")
+            more = [("Delete settings", app._luna_remove_clicked)] if kept else []
+            self._buttons(("Install", app._luna_install_clicked), *more, project)
+            if kept:
+                self._text("Its settings and the translation history from before are still kept.", COLOR_TEXT_PRIMARY)
+        self._text(
+            "LunaTranslator reads the text of a running game and shows a translation. It is free software (GPLv3) by other "
+            "people and not a part of VNPM. VNPM checks the download and keeps it apart from your games."
+        )
+        if not installed:
+            self._text(
+                "Starting a game with it also needs protontricks, which you install from Discover in Desktop Mode."
+            )
+        elif found is None:
+            self._text(
+                "VNPM did not find protontricks-launch, so it cannot start a game with LunaTranslator yet. "
+                "Install protontricks from Discover in Desktop Mode.",
+                COLOR_ERROR,
+            )
+        else:
+            self._text(f"Games start with it through protontricks-launch ({found[0]}).")
+
+    # -- leaving, and what shows the buttons of the pad
+
+    def go_back(self) -> None:
+        self.app._request_close_settings()
+
+    def hints(self) -> List[Hint]:
+        return self._common_hints("Back to the game" if self.app._game_page is not None else "Back to the library")
+
+    def sync_hints(self) -> None:
+        self.app.update_controller_prompts("SETTINGS")

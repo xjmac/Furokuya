@@ -20,12 +20,9 @@ from ..controller_manager import (
 )
 from ..version import APP_NAME, get_version
 from .app_window import VNPatchManagerApp
-from .constants import MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
 
 __all__ = [
     "VNPatchManagerApp",
-    "MODE_LOCAL_DISPLAY",
-    "MODE_SMB_DISPLAY",
     "APP_NAME",
     "APP_VERSION",
     "ACTION_UP",

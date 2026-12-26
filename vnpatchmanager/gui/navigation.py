@@ -27,11 +27,9 @@ from ..controller_manager import (
 from ..steamos_helper import SteamOSHelper
 from . import outside_changes
 from .constants import FILTER_ORDER, SORT_ORDER
-from .dialogs import native_dialog_active
 from .focus import MOVES, Control, Section, ends_row, step
 from .library_layout import RING_WIDTH, is_compact
 from .mixin_host import MixinHost
-from .scroll_focus import scroll_into_view
 from .theme import (
     COLOR_BORDER_2,
     COLOR_BORDER_FOCUSED,
@@ -126,26 +124,16 @@ class NavigationMixin(MixinHost):
     def _handle_pad_action(self, action: str):
         """Entry point for gamepad actions: dropped unless VNPM has focus.
 
-        Also dropped while a native Tk dialog (the optional system file picker)
-        or the sort menu is open: the pad cannot drive them and must not act on
-        the window behind.
+        Also dropped while the sort menu is open: the pad cannot drive it and
+        must not act on the window behind.
         """
         if not getattr(self, "_app_focused", True):
             logger.debug("Dropped gamepad action %s: VNPM window not focused", action)
-            return
-        if native_dialog_active(self):
-            logger.debug("Dropped gamepad action %s: a system dialog is open", action)
             return
         if isinstance(self.grab_current(), tkinter.Menu):
             logger.debug("Dropped gamepad action %s: a menu is open", action)
             return
         self._handle_controller_action(action)
-
-    @staticmethod
-    def _event_from_native_dialog(event) -> bool:
-        """True for key events inside Tk's own dialog windows (.__tk_*)."""
-        widget = getattr(event, "widget", None)
-        return widget is not None and str(widget).startswith(".__tk")
 
     def _is_entry_widget(self, widget) -> bool:
         """Determines if a widget (or its master) is a text entry."""
@@ -198,10 +186,8 @@ class NavigationMixin(MixinHost):
     def _on_key_event(self, action: str, event=None):
         """Lets an entry keep typed characters, and leaves it on Escape, Enter, or vertical arrows.
 
-        Keys typed into a native Tk dialog or the sort menu belong to it only.
+        Keys typed into the sort menu belong to it only.
         """
-        if native_dialog_active(self) or self._event_from_native_dialog(event):
-            return None
         if isinstance(getattr(event, "widget", None), tkinter.Menu):
             return None
         focused_widget = self.focus_get()
@@ -222,10 +208,9 @@ class NavigationMixin(MixinHost):
                     self._on_search_submit()
                     return "break"
                 if not getattr(self, "_modal_controller_stack", None) and (
-                    self._focused_zone == "SETTINGS" or getattr(self, "_settings_open", False)
+                    getattr(self, "_settings_page", None) is not None
                 ):
-                    # Enter finishes typing in a Settings field; it never presses
-                    # the item the controller focus is on (that may be Save).
+                    # Enter finishes typing in a Settings field, which saves it.
                     SteamOSHelper.hide_onscreen_keyboard()
                     self.focus_set()
                     return "break"
@@ -336,41 +321,6 @@ class NavigationMixin(MixinHost):
     def _switch_view(self):
         self._select_view("List" if "List" not in self.view_var.get() else "Posters")
 
-    def _activate_settings(self):
-        targets = self._settings_targets()
-        if not targets:
-            return
-        index = min(self._settings_index, len(targets) - 1)
-        widget = targets[index]
-        if widget is self._chip_local:
-            self._set_connection("local")
-        elif widget is self._chip_network:
-            self._set_connection("smb")
-        elif widget is self.btn_save:
-            self.save_settings()
-        elif widget is self._btn_browse:
-            self._browse_local_path()
-        elif widget is self._btn_get_key:
-            command = getattr(widget, "_command", None)
-            if command:
-                command()
-        elif widget in (self.switch_smb_guest, self.switch_sgdb_nsfw, self.switch_sgdb_animated):
-            if widget.get():
-                widget.deselect()
-            else:
-                widget.select()
-        elif isinstance(widget, ctk.CTkButton):
-            # Luna Install/Update/Remove and the project link: A presses an
-            # enabled button (a disabled one does nothing).
-            command = getattr(widget, "_command", None)
-            if command and widget.cget("state") != "disabled":
-                command()
-        else:
-            # A text field: type into it, with Steam's keyboard in Game Mode.
-            widget.focus_set()
-            if self._is_entry_widget(widget):
-                SteamOSHelper.show_onscreen_keyboard()
-
     def _handle_controller_action(self, action: str):
         """Processes gamepad and keyboard navigation."""
         self._dispatch_action(action)
@@ -407,10 +357,13 @@ class NavigationMixin(MixinHost):
         if action == ACTION_SCAN:
             self.manual_scan()
             return
+        if view == "SETTINGS":
+            self._zone_for_view(view)
+            self._settings_page.on_action(action)
+            return
         if action in (ACTION_PREV_TAB, ACTION_NEXT_TAB, ACTION_SEARCH):
             # The filter chips and the search box belong to the library view.
-            # With Settings or a game page open they are hidden
-            # (or covered), so these presses do nothing there.
+            # With a game page open they are hidden, so these presses do nothing there.
             if view != "LIBRARY" or self._empty_folder:
                 logger.debug("Ignored %s: the library header is not shown", action)
                 return
@@ -427,14 +380,11 @@ class NavigationMixin(MixinHost):
         if zone in ("DETAIL", "CONFIRM") and page is not None:
             page._handle_controller_input(action)
             return
-        if zone == "SETTINGS":
-            self._handle_settings_action(action)
-            return
         self._handle_library_action(action)
 
     def _visible_view(self) -> str:
         """The view the pad drives: SETTINGS, the game page (DETAIL), or LIBRARY."""
-        if getattr(self, "_settings_open", False):
+        if getattr(self, "_settings_page", None) is not None:
             return "SETTINGS"
         if getattr(self, "_game_page", None) is not None:
             return "DETAIL"
@@ -454,11 +404,8 @@ class NavigationMixin(MixinHost):
         return zone
 
     def _visible_scroll_frame(self):
-        """The scrollable frame the user is looking at: Settings, the game page, or the library."""
-        view = self._visible_view()
-        if view == "SETTINGS":
-            return getattr(self, "_settings_body", None)
-        if view == "DETAIL":
+        """The scrollable frame the user is looking at: the game page or the library. Settings moves its own."""
+        if self._visible_view() == "DETAIL":
             return getattr(self._game_page, "_scroll", None)
         return getattr(self, "scrollable_games", None)
 
@@ -571,33 +518,6 @@ class NavigationMixin(MixinHost):
     def _notice_shown(self) -> bool:
         return bool(self._notice_controls())
 
-    def _handle_settings_action(self, action: str):
-        targets = self._settings_targets()
-        if not targets:
-            if action == ACTION_BACK:
-                self._request_close_settings()
-            return
-        index = min(self._settings_index, len(targets) - 1)
-        self._settings_index = index
-        if action in (ACTION_UP, ACTION_DOWN, ACTION_BACK):
-            # Leaving a field closes the keyboard VNPM opened for it.
-            SteamOSHelper.hide_onscreen_keyboard()
-        on_connection = targets[index] in (self._chip_local, self._chip_network)
-        if action in (ACTION_UP, ACTION_DOWN):
-            target = step(self._settings_rows(), index, action)
-            self._settings_index = index if target is None else target
-        elif action in (ACTION_LEFT, ACTION_RIGHT) and on_connection:
-            self._set_connection("local" if action == ACTION_LEFT else "smb")
-            chip = self._chip_local if action == ACTION_LEFT else self._chip_network
-            self._settings_index = targets.index(chip)
-        elif action == ACTION_SELECT:
-            self._activate_settings()
-            return
-        elif action == ACTION_BACK:
-            self._request_close_settings()
-            return
-        self._apply_focus_visuals()
-
     def _show_moved_focus(self) -> None:
         """Paint the focus after a pad or key press moved it, and scroll the list to it.
 
@@ -623,7 +543,6 @@ class NavigationMixin(MixinHost):
         self._paint_filter_chips()
         self._paint_section_focus()
         self._paint_card_focus(force_all)
-        self._paint_settings_focus()
 
     def _paint_section_focus(self):
         """The ring on the controls around the games. The games are painted on their own: there can be hundreds."""
@@ -664,30 +583,6 @@ class NavigationMixin(MixinHost):
         ring.configure(border_color=COLOR_BORDER_FOCUSED, border_width=RING_WIDTH if is_focused else 0)
         if is_focused and self._scroll_to_focus:
             self._scroll_card_into_view(card)
-
-    def _paint_settings_focus(self):
-        if not hasattr(self, "btn_save"):
-            return
-        targets = self._settings_targets() if self._settings_open else []
-        index = self._settings_index
-        focused_widget = None
-        for pos, widget in enumerate(targets):
-            if not widget.winfo_exists():
-                continue
-            on = self._focused_zone == "SETTINGS" and pos == index
-            if on:
-                focused_widget = widget
-            try:
-                widget.configure(
-                    border_width=2 if on else 1,
-                    border_color=focus_color(widget) if on else COLOR_BORDER_2,
-                )
-            except Exception:
-                pass
-        if focused_widget is not None:
-            # The Settings list is taller than the window on a Deck: keep the
-            # focused item on screen (Save sits in the footer and never scrolls).
-            scroll_into_view(getattr(self, "_settings_body", None), focused_widget)
 
     def _scroll_card_into_view(self, card_widget):
         """Scrolls the library so the focused card stays visible."""

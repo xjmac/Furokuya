@@ -9,7 +9,6 @@ Seam stubbed: the SteamGridDB client (no network).
 
 from __future__ import annotations
 
-import io
 import time
 import tkinter
 from types import SimpleNamespace
@@ -17,25 +16,20 @@ from unittest.mock import patch
 
 import customtkinter as ctk
 import pytest
-from PIL import Image
 
+from tests._window import add_page
 from vnpatchmanager import VNPatchManagerApp
 from vnpatchmanager import controller_manager as cm
 from vnpatchmanager.controller_manager import (
-    ACTION_BACK,
-    ACTION_DOWN,
     ACTION_SCROLL_DOWN,
     ACTION_SCROLL_UP,
     ACTION_SELECT,
-    ACTION_UP,
     JS_EVENT_AXIS,
     JS_EVENT_BUTTON,
     GamepadControllerManager,
 )
 from vnpatchmanager.gui import dialogs
 from vnpatchmanager.gui import theme
-from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
-from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
 from vnpatchmanager.gui.library_layout import layout_for
 from vnpatchmanager.gui.touch import TapDrag, bind_tap_recursive
 from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
@@ -217,8 +211,6 @@ def test_bind_tap_recursive_reaches_children(app):
     [
         ("LIBRARY", ["Open", "Apply patch", "L1 R1  Filter", "Menu  Scan"]),
         ("HEADER", ["Back", "L1 R1  Filter"]),
-        ("DETAIL", ["Back", "Scroll"]),
-        ("SETTINGS", ["Back", "Scroll"]),
     ],
 )
 def test_the_hints_name_what_the_buttons_do(app, zone, named):
@@ -227,138 +219,25 @@ def test_the_hints_name_what_the_buttons_do(app, zone, named):
     assert [name for name in named if name not in text] == []
 
 
-# ---------------------------------------------------------------- Add modal
+# ---------------------------------------------------------------- the pages over the window
 
 
-def test_add_modal_is_an_in_window_overlay_with_touch_sized_controls(app):
-    toplevels_before = [w for w in app.winfo_children() if isinstance(w, ctk.CTkToplevel)]
-    modal = show_add_non_steam_modal(app)
-    try:
-        assert not isinstance(modal, ctk.CTkToplevel)
-        assert modal.master is app
-        assert modal in dialogs.open_panels(app)
-        assert [w for w in app.winfo_children() if isinstance(w, ctk.CTkToplevel)] == toplevels_before
-        for button in (modal._btn_browse, modal._btn_create, modal._btn_cancel):
-            assert button.cget("height") >= theme.MIN_TOUCH_TARGET
-        assert modal._entry_path.cget("height") >= theme.MIN_TOUCH_TARGET
-        assert modal._entry_title.cget("height") >= theme.MIN_TOUCH_TARGET
-        # Pad actions go to the overlay and B closes it.
-        app._handle_controller_action(ACTION_BACK)
-        assert not modal.winfo_exists()
-        assert dialogs.open_panels(app) == []
-    finally:
-        if modal.winfo_exists():
-            modal._close_add_modal()
+def test_the_add_page_is_in_the_window_and_has_big_targets(app, tmp_path):
+    page = add_page(app, tmp_path)
+    assert not any(isinstance(child, ctk.CTkToplevel) for child in app.winfo_children())
+    assert page.scrim.master is app and dialogs.open_pages(app) == [page]
+    for control in (page.entry_title, *page.strip.buttons, *(item.widget.surface for item in page.items[1:])):
+        assert control.cget("height") >= theme.MIN_TOUCH_TARGET
+    page.close()
 
 
-def test_dialogs_over_the_add_modal_stay_above_it(app):
-    modal = show_add_non_steam_modal(app)
-    try:
-        dialog = dialogs.notify(app, "Note", "text", host=modal)
-        dialogs.raise_open(app)
-        assert dialog.alive()
-        assert dialog.host is modal
-        dialog.close()
-    finally:
-        modal._close_add_modal()
-
-
-# ---------------------------------------------------------------- artwork browser
-
-
-def _png() -> bytes:
-    buf = io.BytesIO()
-    Image.new("RGB", (10, 10), color="blue").save(buf, format="PNG")
-    return buf.getvalue()
-
-
-def _open_artwork(app, *, has_key, assets=()):
-    client = app.steamgriddb_client
-    patches = [
-        patch.object(client, "has_api_key", return_value=has_key),
-        patch.object(client, "get_game_by_steam_appid", return_value=100),
-        patch.object(client, "get_assets", side_effect=lambda *a, **k: list(assets)),
-        patch.object(client, "get_fallback_assets", return_value=[]),
-        patch.object(client, "download_image_bytes", side_effect=lambda *a, **k: _png()),
-    ]
-    for p in patches:
-        p.start()
-    modal = show_artwork_browser_modal(app, APP_ID, {"name": "Sample VN", "is_non_steam": False})
-    modal._fetch_and_render_assets()
-    return modal, patches
-
-
-def _close_artwork(modal, patches):
-    for p in patches:
-        p.stop()
-    if modal.winfo_exists():
-        modal._close_modal()
-
-
-def test_artwork_browser_is_an_overlay_with_big_targets(app):
-    modal, patches = _open_artwork(app, has_key=False)
-    try:
-        assert not isinstance(modal, ctk.CTkToplevel)
-        assert modal in dialogs.open_panels(app)
-        assert _until(app, lambda: modal._empty_state["btn"] is not None)
-        assert modal._empty_state["btn"].cget("height") >= theme.MIN_TOUCH_TARGET
-        assert modal._btn_local_file.cget("height") >= theme.MIN_TOUCH_TARGET
-    finally:
-        _close_artwork(modal, patches)
-    assert dialogs.open_panels(app) == []
-
-
-def test_no_key_button_is_reachable_by_pad_and_opens_settings(app):
-    modal, patches = _open_artwork(app, has_key=False)
-    try:
-        modal._fetch_and_render_assets()
-        assert _until(app, lambda: modal._empty_state["btn"] is not None)
-        handler = modal._controller_handler
-        modal._focus_state["zone"] = "TABS"
-        handler(ACTION_DOWN)
-        assert modal._focus_state["zone"] == "EMPTY"
-        assert int(modal._empty_state["btn"].cget("border_width")) == 3
-        with patch.object(app, "_open_settings") as open_settings:
-            handler(ACTION_SELECT)
-        open_settings.assert_called_once()
-        assert not modal.winfo_exists()
-    finally:
-        _close_artwork(modal, patches)
-
-
-def test_empty_zone_goes_back_up(app):
-    modal, patches = _open_artwork(app, has_key=False)
-    try:
-        assert _until(app, lambda: modal._empty_state["btn"] is not None)
-        modal._focus_state["zone"] = "EMPTY"
-        modal._controller_handler(ACTION_UP)
-        assert modal._focus_state["zone"] == "CONTROLS"
-    finally:
-        _close_artwork(modal, patches)
-
-
-def test_icon_grid_moves_by_the_rendered_column_count(app):
-    assets = [{"id": n, "url": f"https://example.com/i{n}.png", "thumb": f"https://example.com/t{n}.png"} for n in range(10)]
-    modal, patches = _open_artwork(app, has_key=True, assets=assets)
-    try:
-        assert _until(app, lambda: len(modal._card_widgets) == 10)
-        modal._set_tab("Icon")
-        assert _until(app, lambda: modal._grid_state["cols"] == 4 and len(modal._card_widgets) == 10)
-        modal._focus_state["zone"] = "GRID"
-        modal._focus_state["card_idx"] = 1
-        modal._controller_handler(ACTION_DOWN)
-        assert modal._focus_state["card_idx"] == 5
-        modal._controller_handler(ACTION_UP)
-        assert modal._focus_state["card_idx"] == 1
-        modal._set_tab("Capsule (600x900)")
-        assert _until(app, lambda: modal._grid_state["cols"] == 3 and len(modal._card_widgets) == 10)
-        modal._focus_state["card_idx"] = 1
-        modal._controller_handler(ACTION_DOWN)
-        assert modal._focus_state["card_idx"] == 4
-        # Apply buttons are touch-sized.
-        assert modal._card_widgets[0]["btn"].cget("height") >= theme.MIN_TOUCH_TARGET
-    finally:
-        _close_artwork(modal, patches)
+def test_dialogs_over_a_page_stay_above_it(app, tmp_path):
+    page = add_page(app, tmp_path)
+    dialog = dialogs.notify(app, "Note", "text", host=page.scrim)
+    dialogs.raise_open(app)
+    assert dialog.alive() and dialog.host is page.scrim
+    dialog.close()
+    page.close()
 
 
 # ---------------------------------------------------------------- game page

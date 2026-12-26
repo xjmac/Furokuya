@@ -11,13 +11,23 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._isolation import has_display
-from tests._window import APP_ID, body, footer, is_open, make_game, only_dialog, open_window, pump, show_library
+from tests._window import (
+    APP_ID,
+    add_page,
+    artwork_page,
+    body,
+    footer,
+    is_open,
+    make_game,
+    only_dialog,
+    open_window,
+    pump,
+    show_library,
+)
 from vnpatchmanager import luna, steam_guard, steam_launch_options
 from vnpatchmanager.config_manager import ConfigManager
 from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
 from vnpatchmanager.gui import closing, dialogs, jobs, steam_gate
-from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
-from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
 from vnpatchmanager.ipc_service import GAME_RUNNING_ERROR_CODE
 
 DONE = {"success": True, "logs": [], "message": "Done."}
@@ -88,15 +98,12 @@ def start(app, tmp_path, monkeypatch, kind, result=None):
         app.non_steam_manager.register_non_steam_game = held
         app.non_steam_manager.equal_executables = lambda _path: []
         app.non_steam_manager.find_same_name_shortcuts = lambda *_a: []
-        modal = show_add_non_steam_modal(app)
-        modal._entry_path.insert(0, game["path"])
-        modal._entry_title.insert(0, "Sample VN")
-        modal._on_register()
+        add_page(app, game["path"]).add()
     else:
         assert kind == "artwork"
         app.cover_manager.download_and_set_specific_asset = held
         app._banner_widgets = {}
-        show_artwork_browser_modal(app, APP_ID, game)._apply_selected_asset("https://art.example/a.png", "hero")
+        artwork_page(app, "hero", game).use("https://art.example/a.png")
     pump(app, held.started.is_set)
     return held
 
@@ -385,127 +392,64 @@ def test_the_library_can_be_used_while_closing_is_planned(app, tmp_path, monkeyp
     pump(app, lambda: not is_open(app))
 
 
-# ------------------------------------------------------------ unsaved settings
+# ------------------------------------------------------------ a key that is still typed
 
 
 @pytest.fixture
-def edited(app):
-    """Settings is open with an API key that is not saved."""
+def typing(app):
+    """The key for the pictures is typed, and its field was not left yet."""
     app.refresh_data = MagicMock()
-    app._open_settings()
-    app.entry_sgdb_key.insert(0, "abc")
+    app._open_settings("artwork")
+    app._settings_page.entry_key.insert(0, "abc")
     return app
 
 
-def stored_key(_app):
+def stored_key():
     return ConfigManager().config["steamgriddb_api_key"]
 
 
-@pytest.mark.parametrize("answer, key", [("Save", "abc"), ("Discard", "")])
-def test_closing_asks_about_unsaved_settings(edited, answer, key):
-    press_close(edited)
-    dialog = only_dialog(edited)
-    assert dialog.title == "Unsaved settings" and dialog.button_texts() == ["Save", "Discard", "Keep editing"]
-    dialog.press(answer)
-    assert not is_open(edited) and stored_key(edited) == key
+def test_settings_ask_nothing_when_vnpm_closes(typing):
+    press_close(typing)
+    assert not is_open(typing) and stored_key() == "abc"
 
 
-def test_keep_editing_keeps_the_window_and_the_text(edited):
-    press_close(edited)
-    press_close(edited)  # still one question
-    edited._handle_controller_action(ACTION_BACK)
-    assert is_open(edited) and edited._settings_open and edited.entry_sgdb_key.get() == "abc"
-    press_close(edited)
-    assert only_dialog(edited).title == "Unsaved settings"
+def test_a_key_that_cannot_be_one_does_not_keep_the_window(typing):
+    typing._settings_page.entry_key.insert(0, "two words ")
+    press_close(typing)
+    assert not is_open(typing) and stored_key() == ""
 
 
-def test_the_question_of_leaving_settings_is_taken_over(edited):
-    edited._request_close_settings()
-    press_close(edited)
-    only_dialog(edited).press("Discard")
-    assert not is_open(edited)
+def test_a_save_that_fails_keeps_the_window_open(typing):
+    with patch.object(typing.config_manager, "save_config", return_value=False):
+        press_close(typing)
+    assert is_open(typing) and "could not be saved" in body(only_dialog(typing))
+    only_dialog(typing).press("OK")
+    press_close(typing)
+    assert not is_open(typing)
 
 
-@pytest.mark.parametrize("answer, key, opens", [("Save", "abc", True), ("Discard", "", True), ("Keep editing", "", False)])
-@pytest.mark.parametrize("way", ["open_game_detail", "card button"])
-def test_a_game_beside_settings_asks_about_unsaved_settings(edited, tmp_path, way, answer, key, opens):
-    game = make_game(tmp_path)
-    if way == "open_game_detail":
-        edited.open_game_detail(APP_ID, game)
-    else:
-        edited._run_card_primary(APP_ID, game)
-    assert edited._settings_open and edited._game_page is None
-    only_dialog(edited).press(answer)
-    assert (edited._game_page is not None) is opens and edited._settings_open is not opens
-    assert stored_key(edited) == key and edited.entry_sgdb_key.get() == ("" if answer == "Discard" else "abc")
-
-
-def test_settings_without_edits_or_closed_ask_nothing(app):
-    app._open_settings()
-    press_close(app)
-    assert not is_open(app)
-
-
-def test_a_save_that_fails_keeps_the_window_open(edited):
-    press_close(edited)
-    with patch.object(edited.config_manager, "save_config", return_value=False):
-        only_dialog(edited).press("Save")
-    assert is_open(edited) and "could not be saved" in body(only_dialog(edited))
-
-
-def test_settings_come_before_the_running_job(edited, tmp_path, monkeypatch):
-    held = start(edited, tmp_path, monkeypatch, "patch", DONE)
-    press_close(edited)
-    only_dialog(edited).press("Save")
-    assert only_dialog(edited).title == "A job is still running"
-    only_dialog(edited).press("Close when finished")
-    held.release.set()
-    pump(edited, lambda: not is_open(edited))
-    assert stored_key(edited) == "abc"
-
-
-def test_settings_come_before_the_steam_change(app, waiting):
-    app._open_settings()
-    app.entry_sgdb_key.insert(0, "abc")
-    press_close(app)
-    dialogs.open_dialogs(app)[-1].press("Keep editing")
-    assert steam_gate.steam_wait_active(app) and waiting.cancelled == []
-    press_close(app)
-    dialogs.open_dialogs(app)[-1].press("Discard")
-    question = dialogs.open_dialogs(app)[-1]
-    assert question.title == "A Steam change is not done yet"
-    question.press("Close without it")
-    assert not is_open(app)
-
-
-@pytest.mark.parametrize("answer, stays", [("Save", False), ("Discard", False), ("Keep editing", True)])
-def test_edits_typed_while_a_close_is_planned_are_asked_about(app, tmp_path, monkeypatch, answer, stays):
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_key_typed_while_a_close_is_planned_is_saved(app, tmp_path, monkeypatch, fails):
     app.refresh_data = MagicMock()
     held = start(app, tmp_path, monkeypatch, "patch", DONE)
     closing.plan_close(app)
-    app._open_settings()
-    app.entry_sgdb_key.insert(0, "abc")
+    app._open_settings("artwork")
+    app._settings_page.entry_key.insert(0, "abc")
+    if fails:
+        monkeypatch.setattr(app.config_manager, "save_config", lambda **_kw: False)
     held.release.set()
-    pump(app, lambda: dialogs.open_dialogs(app))
-    only_dialog(app).press(answer)
-    assert is_open(app) is stays
-    if stays:
-        assert not jobs.closing(app) and app.entry_sgdb_key.get() == "abc"
+    pump(app, lambda: not is_open(app) or dialogs.open_dialogs(app))
+    assert is_open(app) is fails
+    if fails:
+        assert not jobs.closing(app) and "could not be saved" in body(only_dialog(app))
+    else:
+        assert stored_key() == "abc"
 
 
-def test_a_signal_does_not_ask_about_settings(edited, signals):
-    press_close(edited)  # not even when the question is open already
+def test_a_signal_does_not_wait_for_a_save_that_fails(typing, tmp_path, monkeypatch, signals):
+    held = start(typing, tmp_path, monkeypatch, "patch", DONE)
     os.kill(os.getpid(), signal.SIGTERM)
-    pump(edited, lambda: not is_open(edited))
-
-
-@pytest.mark.parametrize("asked", [False, True])
-def test_a_signal_waits_for_the_job_only(edited, tmp_path, monkeypatch, signals, asked):
-    held = start(edited, tmp_path, monkeypatch, "patch", DONE)
-    if asked:
-        press_close(edited)
-    os.kill(os.getpid(), signal.SIGTERM)
-    pump(edited, lambda: jobs.closing(edited))
-    edited._request_close_settings()
+    pump(typing, lambda: jobs.closing(typing))
+    monkeypatch.setattr(typing.config_manager, "save_config", lambda **_kw: False)
     held.release.set()
-    pump(edited, lambda: not is_open(edited))
+    pump(typing, lambda: not is_open(typing))

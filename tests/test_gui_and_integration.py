@@ -97,41 +97,6 @@ def test_the_window_size_follows_the_screen(temp_config_dir, game_mode, screen, 
         gc.collect()
 
 
-def test_toggle_settings_fields(app_instance):
-    from vnpatchmanager.gui import MODE_LOCAL_DISPLAY, MODE_SMB_DISPLAY
-    # Test local mode: frame_local is visible, frame_smb is hidden
-    def shown():
-        return [bool(frame.grid_info()) for frame in (app_instance.frame_local, app_instance.frame_smb)]
-
-    app_instance._toggle_settings_fields("local")
-    assert shown() == [True, False]
-    app_instance._toggle_settings_fields(MODE_SMB_DISPLAY)
-    assert shown() == [False, True]
-    app_instance._toggle_settings_fields(MODE_LOCAL_DISPLAY)
-    assert shown() == [True, False]
-
-
-def test_browse_local_path(app_instance):
-    from unittest.mock import patch
-    from vnpatchmanager.gui import dialogs
-
-    # Browse opens the pad picker; its desktop "System picker…" button opens the native one.
-    with patch("tkinter.filedialog.askdirectory", return_value="/selected/custom/path"):
-        app_instance._browse_local_path()
-        picker = dialogs.open_dialogs(app_instance)[-1]
-        picker.system_pick(dialogs.PICK_FOLDER)
-        assert app_instance.entry_local_path.get() == "/selected/custom/path"
-    assert dialogs.open_dialogs(app_instance) == []
-
-    # User cancels dialog -> path unchanged
-    with patch("tkinter.filedialog.askdirectory", return_value=""):
-        app_instance._browse_local_path()
-        picker = dialogs.open_dialogs(app_instance)[-1]
-        picker.system_pick(dialogs.PICK_FOLDER)
-        picker.cancel()
-        assert app_instance.entry_local_path.get() == "/selected/custom/path"
-
-
 def test_settings_button_opens_sheet_and_stays_in_header(app_instance):
     app_instance.deiconify()
     for geom in ("760x480", "1060x680"):
@@ -151,36 +116,10 @@ def test_settings_button_opens_sheet_and_stays_in_header(app_instance):
 
     app_instance.btn_settings.invoke()
     app_instance.update()
-    assert app_instance._settings_open is True
-    assert app_instance.entry_local_path.winfo_ismapped()
-    assert app_instance.entry_sgdb_key.winfo_ismapped()
-    assert app_instance.btn_save.winfo_ismapped()
-
-
-def test_save_settings(app_instance, temp_config_dir):
-    cfg_dir, cfg_file = temp_config_dir
-
-    app_instance.var_mode.set("smb")
-    app_instance.entry_local_path.delete(0, "end")
-    app_instance.entry_local_path.insert(0, "/custom/local/path")
-
-    app_instance.smb_entries["smb_server"].delete(0, "end")
-    app_instance.smb_entries["smb_server"].insert(0, "nas.example")
-
-    with patch.object(app_instance, "refresh_data") as mock_refresh:
-        app_instance.save_settings()
-        mock_refresh.assert_called_once()
-
-    assert app_instance.config_manager.config["mode"] == "smb"
-    assert app_instance.config_manager.config["local_path"] == "/custom/local/path"
-    assert app_instance.config_manager.config["smb_server"] == "nas.example"
-    import json
-    saved = json.loads(cfg_file.read_text(encoding="utf-8"))
-    assert saved["mode"] == "smb"
-    assert saved["local_path"] == "/custom/local/path"
-    assert saved["smb_server"] == "nas.example"
+    page = app_instance._settings_page
+    assert all(item.widget.winfo_ismapped() for item in [*page.items, *page.column, *page.buttons])
     from vnpatchmanager.version import __version__
-    assert f"v{__version__}" in app_instance.lbl_version.cget("text")
+    assert __version__ in page.strip.lines[1].cget("text")
 
 
 def test_refresh_data_filtering(app_instance, mock_steam_structure, mock_patch_repo):
@@ -845,7 +784,7 @@ def test_run_rollback_build_mismatch_offers_restore_via_steam(app_instance, mock
         app_instance.run_rollback(game_data)
         asked = dialogs.open_dialogs(app_instance)
         assert len(asked) == 1
-        body = asked[0].card.winfo_children()[1].cget("text")
+        body = asked[0].text.cget("text")
         asked[0].press("Restore via Steam")
 
     assert rollback.call_count == 1
@@ -1355,27 +1294,6 @@ def test_gui_run_steam_restore_uninstalled_and_execution_flows(app_instance, moc
         assert "See ~/.local/share/vnpm/vnpm.log." in status
 
 
-def test_gui_settings_tab_toggle_and_save(app_instance, tmp_path):
-    # Test toggling between local and smb modes
-    app_instance._toggle_settings_fields("smb")
-    app_instance.var_mode.set("smb")
-    app_instance.entry_local_path.delete(0, "end")
-    app_instance.entry_local_path.insert(0, str(tmp_path / "custom_patches"))
-    app_instance.smb_entries["smb_server"].delete(0, "end")
-    app_instance.smb_entries["smb_server"].insert(0, "192.168.1.200")
-
-    with patch.object(app_instance, "refresh_data"):
-        app_instance.save_settings()
-        assert app_instance.config_manager.config["mode"] == "smb"
-        assert app_instance.config_manager.config["smb_server"] == "192.168.1.200"
-
-    app_instance._toggle_settings_fields("local")
-    app_instance.var_mode.set("local")
-    with patch.object(app_instance, "refresh_data"):
-        app_instance.save_settings()
-        assert app_instance.config_manager.config["mode"] == "local"
-
-
 def test_gui_controller_toolbar_and_button_navigation(app_instance, mock_steam_structure, mock_patch_repo):
     from vnpatchmanager.controller_manager import (
         ACTION_LEFT,
@@ -1572,19 +1490,16 @@ def test_gui_controller_tab_bar_spatial_navigation(app_instance, mock_steam_stru
     app_instance._handle_controller_action(ACTION_RIGHT)
     assert app_instance._focused_name() == "settings"
     app_instance._handle_controller_action(ACTION_SELECT)
-    assert app_instance._settings_open is True
+    page = app_instance._settings_page
     assert app_instance._focused_zone == "SETTINGS"
 
-    from vnpatchmanager.gui import MODE_SMB_DISPLAY, MODE_LOCAL_DISPLAY
     app_instance._handle_controller_action(ACTION_RIGHT)
-    assert app_instance.var_mode.get() == "smb"
-    assert app_instance._chip_network.cget("text") == MODE_SMB_DISPLAY
+    assert page.focus_index == 1
     app_instance._handle_controller_action(ACTION_LEFT)
-    assert app_instance.var_mode.get() == "local"
-    assert app_instance._chip_local.cget("text") == MODE_LOCAL_DISPLAY
+    assert page.focus_index == 0
 
     app_instance._handle_controller_action(ACTION_BACK)
-    assert app_instance._settings_open is False
+    assert app_instance._settings_page is None
     assert app_instance._focused_zone == "LIBRARY"
 
 
@@ -1653,7 +1568,6 @@ def test_placeholder_steam_app_name_resolution(app_instance):
 
 def test_is_entry_widget(app_instance):
     assert app_instance._is_entry_widget(app_instance.entry_search) is True
-    assert app_instance._is_entry_widget(app_instance.entry_local_path) is True
     if hasattr(app_instance.entry_search, "_entry"):
         assert app_instance._is_entry_widget(app_instance.entry_search._entry) is True
     assert app_instance._is_entry_widget(app_instance.btn_refresh) is False
@@ -1722,11 +1636,3 @@ def test_sample_vn_uninstalled_name_resolution(app_instance):
     assert "sample vn part iii" in status_info["search_haystack"]
     # vn_title should still be present in the search haystack for easy searchability
     assert "sample vn original" in status_info["search_haystack"]
-
-
-
-
-
-
-
-

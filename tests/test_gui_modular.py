@@ -7,8 +7,6 @@ from unittest.mock import patch, MagicMock
 
 from vnpatchmanager.gui import (
     VNPatchManagerApp,
-    MODE_LOCAL_DISPLAY,
-    MODE_SMB_DISPLAY,
     APP_NAME,
     APP_VERSION,
     ACTION_UP,
@@ -36,8 +34,6 @@ from tests._window import pump
 def test_gui_package_exports():
     """Verifies that vnpatchmanager.gui re-exports all required classes, constants, and actions."""
     assert VNPatchManagerApp is not None
-    assert MODE_LOCAL_DISPLAY == "Local"
-    assert MODE_SMB_DISPLAY == "Network"
     assert APP_NAME == "VN Patch Manager"
     assert APP_VERSION is not None
     assert ACTION_UP == "UP"

@@ -60,7 +60,7 @@ def show_link_dialog(app: Any, url: str, *, host: Any = None) -> dialogs.ButtonD
             picture = ctk.CTkImage(light_image=image, dark_image=image, size=image.size)
             label = ctk.CTkLabel(dialog.content, text="", image=picture)
             label.image = picture  # keep a reference
-            label.pack(pady=(0, 8))
+            label.pack(anchor="w", pady=(10, 0))
             dialog.qr_label = label
         except Exception:
             logger.debug("Could not draw the QR code", exc_info=True)

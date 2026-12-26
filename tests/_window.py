@@ -3,6 +3,8 @@
 import contextlib
 import gc
 import time
+import tkinter
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from vnpatchmanager import VNPatchManagerApp
@@ -106,4 +108,47 @@ def only_dialog(app):
 
 
 def body(dialog):
-    return " ".join(str(child.cget("text")) for child in dialog.card.winfo_children() if hasattr(child, "_label"))
+    """What a dialog says, with its title."""
+    return f"{dialog.title} {dialog.text.cget('text') if dialog.text is not None else ''}"
+
+
+def texts(widget):
+    """Every text on this widget, from top to bottom."""
+    found = []
+    for child in widget.winfo_children():
+        with contextlib.suppress(ValueError, tkinter.TclError):  # not every widget has a text
+            found.append(str(child.cget("text")))
+        found.extend(texts(child))
+    return found
+
+
+def setting(app, name):
+    """The control with this name on the open settings page."""
+    return next(item for item in app._settings_page.items if item.name == name)
+
+
+def add_page(app, game, title="Sample VN"):
+    """The page that adds this game, as it is after the picker and after the title was typed."""
+    from vnpatchmanager.gui.add_page import AddPage
+
+    page = AddPage(app, Path(game))
+    page.entry_title.delete(0, "end")
+    page.entry_title.insert(0, title)
+    page._typed()  # what a key does; key events need the focus of a window manager
+    return page
+
+
+def artwork_page(app, kind=None, game=None):
+    """The artwork browser, on one kind of picture when it is given."""
+    from vnpatchmanager.gui.artwork_page import KINDS, ArtworkPage
+
+    page = ArtworkPage(app, APP_ID, game or {"name": "Sample VN"})
+    if kind is not None:
+        page.open_kind(next(entry for entry in KINDS if entry.key == kind))
+    return page
+
+
+def searched(app, page):
+    """Wait until all pictures there are are on the page."""
+    pump(app, lambda: page.found.whole)
+    return [picture["url"] for picture, _small in page.found.pictures]

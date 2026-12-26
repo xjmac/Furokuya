@@ -10,7 +10,7 @@ after the user confirmed it once.
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 CONFIG_KEY = "confirmed_game_folders"
 
@@ -29,15 +29,20 @@ _SHARED_NAMES = frozenset({
 _SHARED_HOME_NAMES = frozenset({"bin", "music", "pictures", "public", "templates", "videos"})
 
 
-def _user_dirs(home: Path) -> List[Path]:
-    """The desktop's own folders (Downloads, Desktop, ...), also under translated names."""
+def _user_dirs(home: Path) -> Dict[str, Path]:
+    """The desktop's own folders by their names for programs (``DOWNLOAD``), also when they are translated."""
     config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs"
     try:
         text = config.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return []
-    found = re.findall(r'^\s*XDG_\w+_DIR\s*=\s*"([^"]+)"', text, flags=re.MULTILINE)
-    return [Path(value.replace("$HOME", str(home))) for value in found]
+        return {}
+    found = re.findall(r'^\s*XDG_(\w+)_DIR\s*=\s*"([^"]+)"', text, flags=re.MULTILINE)
+    return {name: Path(value.replace("$HOME", str(home))) for name, value in found}
+
+
+def desktop_folder(name: str, home: Path, usual: str) -> Path:
+    """Such as ``DOWNLOAD``. Without an entry of the desktop it is the folder ``usual`` in the home folder."""
+    return _user_dirs(home).get(name, home / usual)
 
 
 def _shared_reason(folder: Path, given: Path) -> Optional[str]:
@@ -56,7 +61,7 @@ def _shared_reason(folder: Path, given: Path) -> Optional[str]:
         return f"'{given.name}' is a folder for many things, not for one game"
     if folder.parent == home and (folder.name.startswith(".") or folder.name.lower() in _SHARED_HOME_NAMES):
         return f"'{folder.name}' is a shared folder in your home folder"
-    if any(folder == path.resolve() for path in _user_dirs(home)):
+    if any(folder == path.resolve() for path in _user_dirs(home).values()):
         return f"'{folder.name}' is a shared folder in your home folder"
     if (folder / "steamapps").is_dir():
         return "it is a Steam library"

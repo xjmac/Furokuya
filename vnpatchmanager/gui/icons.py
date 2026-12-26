@@ -5,29 +5,60 @@ from typing import Dict, Tuple
 from PIL import Image, ImageDraw
 import customtkinter as ctk
 
-_pil_cache: Dict[Tuple[str, int], Image.Image] = {}
-_INK = (248, 250, 252, 255)
+from .theme import COLOR_TEXT_PRIMARY
+
+_pil_cache: Dict[Tuple[str, int, str], Image.Image] = {}
+# Lines through these points of a field of 24 by 24.
+_LINES = {
+    "folder": [[(3, 19.5), (3, 6), (9.5, 6), (11.5, 8.5), (21, 8.5), (21, 19.5), (3, 19.5), (3, 18)]],
+    "archive": [[(5, 21), (5, 3), (14, 3), (19, 8), (19, 21), (5, 21), (5, 20)], [(14, 3), (14, 8), (19, 8)], [(9.5, 11), (9.5, 17)]],
+    "play": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5), (4, 5)], [(10, 9), (15, 12), (10, 15), (10, 9), (11, 9.6)]],
+    "home": [[(4, 11), (12, 4), (20, 11), (20, 20), (4, 20), (4, 11), (5, 10.1)]],
+    "star": [[
+        (12, 3.5), (14.5, 9), (20.5, 9.7), (16.1, 13.8), (17.3, 19.8), (12, 16.8), (6.7, 19.8), (7.9, 13.8),
+        (3.5, 9.7), (9.5, 9), (12, 3.5), (12.5, 4.6),
+    ]],
+    "download": [[(12, 4), (12, 15.5)], [(7, 10.5), (12, 15.5), (17, 10.5)], [(5, 20), (19, 20)]],
+    "card": [[(6, 21), (6, 7), (9, 3), (18, 3), (18, 21), (6, 21), (6, 20)], [(11, 3), (11, 7)], [(14.5, 3), (14.5, 7)]],
+    "share": [
+        [(9, 3), (15, 3), (15, 9), (9, 9), (9, 3), (10, 3)], [(3, 15), (9, 15), (9, 21), (3, 21), (3, 15), (4, 15)],
+        [(15, 15), (21, 15), (21, 21), (15, 21), (15, 15), (16, 15)], [(12, 9), (12, 12)],
+        [(6, 15), (6, 12), (18, 12), (18, 15)],
+    ],
+    "chat": [
+        [(3, 4), (21, 4), (21, 17), (12, 17), (7.5, 21), (7.5, 17), (3, 17), (3, 4), (4, 4)],
+        [(8, 8.5), (16, 8.5)], [(8, 12.5), (13, 12.5)],
+    ],
+    "cover": [[(6, 3), (18, 3), (18, 21), (6, 21), (6, 3), (7, 3)]],
+    "wide": [[(2, 6.5), (22, 6.5), (22, 17.5), (2, 17.5), (2, 6.5), (3, 6.5)]],
+    "banner": [[(2, 8.5), (22, 8.5), (22, 15.5), (2, 15.5), (2, 8.5), (3, 8.5)]],
+    "logo": [[(4, 19), (4, 5), (12, 14), (20, 5), (20, 19)]],
+    "square": [[(4.5, 4.5), (19.5, 4.5), (19.5, 19.5), (4.5, 19.5), (4.5, 4.5), (5.5, 4.5)]],
+    "picture": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5), (4, 5)], [(4, 17), (9, 12), (13, 16), (16, 13), (20, 17)]],
+}
 _SMOOTH = 4  # drawn this much bigger, then shrunk
 
 
-def icon(name: str, size: int = 20) -> ctk.CTkImage:
+def icon(name: str, size: int = 20, ink: str = COLOR_TEXT_PRIMARY) -> ctk.CTkImage:
     """Return a CTkImage for the current Tk interpreter. PIL bitmaps are cached."""
-    key = (name, size)
+    key = (name, size, ink)
     image = _pil_cache.get(key)
     if image is None:
         big = size * _SMOOTH
-        image = Image.new("RGBA", (big, big), (*_INK[:3], 0))
-        _draw(ImageDraw.Draw(image), name, big)
+        image = Image.new("RGBA", (big, big), f"{ink}00")
+        _draw(ImageDraw.Draw(image), name, big, ink)
         image = image.resize((size, size), Image.Resampling.LANCZOS)
         _pil_cache[key] = image
     return ctk.CTkImage(light_image=image, dark_image=image, size=(size, size))
 
 
-def _draw(draw: ImageDraw.ImageDraw, name: str, size: int) -> None:
-    ink = _INK
+def _draw(draw: ImageDraw.ImageDraw, name: str, size: int, ink: str) -> None:
     stroke = max(2 * _SMOOTH, size // 10)
     pad = size * 0.18
-    if name == "search":
+    if name in _LINES:
+        for points in _LINES[name]:
+            draw.line([(x * size / 24, y * size / 24) for x, y in points], fill=ink, width=stroke, joint="curve")
+    elif name == "search":
         radius = size * 0.28
         draw.ellipse((pad, pad, pad + radius * 2, pad + radius * 2), outline=ink, width=stroke)
         draw.line((pad + radius * 1.7, pad + radius * 1.7, size - pad, size - pad), fill=ink, width=stroke)

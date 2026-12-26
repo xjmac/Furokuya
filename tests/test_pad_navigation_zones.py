@@ -203,9 +203,8 @@ def test_settings_keeps_the_pad_in_settings(app):
     app._focused_zone = "HEADER"  # stranded: the focus ring would vanish
     app._handle_controller_action(ACTION_DOWN)
     assert app._focused_zone == "SETTINGS"
-    assert app._settings_index == 1
     app._handle_controller_action(ACTION_BACK)
-    assert app._settings_open is False
+    assert app._settings_page is None
 
 
 def test_y_and_bumpers_still_work_on_the_library(app, tmp_path):
@@ -239,22 +238,6 @@ def test_scroll_actions_move_the_game_page_not_the_hidden_library(app, tmp_path,
     assert library.yview()[0] == 0.0
 
 
-def test_scroll_actions_move_settings_while_it_is_open(app):
-    app.var_mode.set("smb")
-    app._toggle_settings_fields("smb")
-    app._open_settings()
-    _settle(app)
-    body = app._settings_body._parent_canvas
-    body.yview_moveto(0.0)
-    library = app.scrollable_games._parent_canvas
-    library_before = library.yview()
-
-    app._handle_controller_action(ACTION_SCROLL_DOWN)
-    _settle(app)
-    assert body.yview()[0] > 0.0
-    assert library.yview() == library_before
-
-
 def test_every_game_page_button_is_on_screen_when_focused(app, tmp_path, game_mode):
     app.geometry("800x520")
     app.update()
@@ -283,36 +266,6 @@ def test_every_game_page_button_is_on_screen_when_focused(app, tmp_path, game_mo
         button = page._action_buttons[page._focused_btn_idx]
         if button in in_scroll:
             assert _is_visible(scroll, button), button.cget("text")
-
-
-@pytest.mark.parametrize("full_window", [False, True], ids=["side-panel", "game-mode"])
-def test_every_settings_item_is_on_screen_when_focused(app, full_window):
-    app.var_mode.set("smb")
-    app._toggle_settings_fields("smb")
-    with patch.object(SteamOSHelper, "is_game_mode", return_value=full_window):
-        app._open_settings()
-        _settle(app)
-        _walk_settings(app)
-
-
-def _walk_settings(app):
-    body = app._settings_body
-    targets = app._settings_targets()
-    in_body = [w for w in targets if _offset_in(body, w) is not None]
-    assert not _is_visible(body, in_body[-1]), "the SMB list should be taller than the window"
-
-    for _ in range(len(targets)):
-        app._handle_controller_action(ACTION_DOWN)
-        _settle(app, 2)
-        widget = targets[app._settings_index]
-        if widget in in_body:
-            assert _is_visible(body, widget), app._settings_index
-    for _ in range(len(targets)):
-        app._handle_controller_action(ACTION_UP)
-        _settle(app, 2)
-        widget = targets[app._settings_index]
-        if widget in in_body:
-            assert _is_visible(body, widget), app._settings_index
 
 
 # Card focus by app id ---------------------------------------------------------

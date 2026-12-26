@@ -9,7 +9,7 @@ they also work on the small stand-in objects the tests use.
 """
 
 import threading
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 from .theme import COLOR_TEXT_MUTED
 
 CLOSING_MESSAGE = "VNPM closes when the running job is done."
@@ -120,3 +120,18 @@ def finished(app: Any, job: Job) -> None:
     job.release(app)
     if current(app) is job:
         app._job = None
+
+
+def on_main_thread(app: Any, call: Callable[..., None]) -> Callable[..., None]:
+    """For the end of a worker: it calls the result once, and ``call`` runs on the main thread.
+
+    The worker itself does not keep ``call``. What that holds may belong to Tk, and freeing such a
+    thing in another thread calls into Tcl from there.
+    """
+    holder = [call]
+    del call
+
+    def run(*results: Any) -> None:
+        holder.pop()(*results)
+
+    return lambda *results: app.run_on_main_thread(run, *results)

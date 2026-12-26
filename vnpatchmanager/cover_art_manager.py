@@ -316,6 +316,15 @@ class CoverArtManager:
                 return self._vndb_picture(found[index], nsfw)
         return None
 
+    def preview_cover(self, vn_id: Optional[str], app_id: Optional[str]) -> Optional[bytes]:
+        """The cover of a visual novel that is not in the library yet: from VNDB, else the one of its Steam game.
+
+        Nothing is stored, and the servers learn only the ids.
+        """
+        found = self.download_image_bytes(self.fetch_vndb_cover(vn_id=vn_id) or "", timeout=6)
+        steam = self._portrait_urls(app_id) if app_id else []
+        return found or next(filter(None, (self.download_image_bytes(url, timeout=4) for url in steam)), None)
+
     def _ask_vndb(self, query: dict[str, Any], search: _Search) -> list[dict]:
         """The visual novels VNDB finds. ``search`` is told when it did not answer."""
         payload = {**query, "fields": "id, title, alttitle, aliases, titles.title, titles.latin, image.url, image.sexual"}

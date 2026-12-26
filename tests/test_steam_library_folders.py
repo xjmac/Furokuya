@@ -6,9 +6,8 @@ from types import SimpleNamespace
 import pytest
 import vdf
 
-from vnpatchmanager import steam_paths
+from vnpatchmanager import places, steam_paths
 from vnpatchmanager.codec_fixer import CodecFixer
-from vnpatchmanager.gui import dialogs
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 from vnpatchmanager.steam_scanner import SteamScanner
 
@@ -91,7 +90,7 @@ def test_the_root_is_always_a_library(home, content):
         (home.root / "steamapps" / "libraryfolders.vdf").write_text(content, encoding="utf-8")
     assert steam_paths.library_folders(home.root) == [home.root]
     assert CodecFixer.find_game_prefix("900001") == prefix
-    assert dialogs.steam_library_dirs(home.root) == [home.root]
+    assert places.steam_folders(home.root) == [home.root]
 
 
 # ------------------------------------------------------------------ Flatpak
@@ -115,7 +114,7 @@ def test_the_flatpaks_own_folder_is_never_the_native_one(flatpak, recorded):
     _list(flatpak.root, {"0": {"path": str(flatpak.home / recorded)}})
     assert _paths() == [game]
     assert CodecFixer.find_game_prefix("900001") == prefix
-    assert dialogs.steam_library_dirs(flatpak.root) == [flatpak.root / "steamapps" / "common"]
+    assert places.steam_folders(flatpak.root) == [flatpak.root / "steamapps" / "common"]
     assert PatchExecutionEngine._find_proton_executable() is None
 
 

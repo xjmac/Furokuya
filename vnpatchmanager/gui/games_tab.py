@@ -91,7 +91,7 @@ class GamesTabMixin(MixinHost):
             self.library_host,
             choose=self._choose_patch_folder,
             use_share=self._set_up_share,
-            add_game=self.open_add_non_steam_modal,
+            add_game=self.open_add_game,
             open_settings=self._open_settings,
         )
         self.first_run.grid(row=0, column=0, sticky="nsew")
@@ -160,7 +160,7 @@ class GamesTabMixin(MixinHost):
                     Control("sort", self._sort_frame, self._cycle_sort, ring),
                     Control("view", self.btn_view, self._switch_view, ring),
                     Control("scan", self.btn_refresh, self.manual_scan, ring),
-                    Control("add", self.btn_add_non_steam, self.open_add_non_steam_modal, ring),
+                    Control("add", self.btn_add_non_steam, self.open_add_game, ring),
                     Control("settings", self.btn_settings, self._open_settings, ring),
                 ]],
                 remembers="_focused_header_idx",

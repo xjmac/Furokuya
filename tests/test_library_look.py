@@ -2,7 +2,8 @@
 
 import pytest
 
-from tests._window import make_game, open_window, pump, show_library
+from tests._window import make_game, only_dialog, open_window, pump, show_library
+from vnpatchmanager import places
 from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SEARCH, ACTION_SELECT
 from vnpatchmanager.gui import theme
 from vnpatchmanager.gui.views.poster_card import in_two_lines
@@ -146,7 +147,7 @@ def test_a_folder_that_was_not_found_leads_to_the_settings(app, games):
     settle(app)
     assert app.status_strip.action_text == "Open Settings"
     app.status_strip.button.invoke()
-    assert app._settings_open
+    assert app._settings_page is not None
 
 
 @pytest.mark.parametrize("busy", [False, True])
@@ -181,4 +182,5 @@ def test_the_first_page_fits_and_offers_the_share(app, size):
         assert control.widget.winfo_rooty() + control.widget.winfo_height() <= app.hint_bar.winfo_rooty()
         assert right_edge(control.widget) <= right_edge(app)
     page.btn_share.invoke()
-    assert app._settings_open and app.var_mode.get() == "smb"
+    picker = only_dialog(app)
+    assert picker.place.kind == places.SHARE and picker._form is not None

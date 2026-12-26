@@ -69,6 +69,7 @@ SELECTED_BUTTON: Dict[str, Any] = {
     "text_color": COLOR_ON_SELECTED,
     "text_color_disabled": COLOR_ON_PRIMARY_DISABLED,
 }
+STRIP_PROBLEM = (COLOR_DANGER, COLOR_BORDER_FOCUSED)
 DANGER_BUTTON: Dict[str, Any] = {
     "fg_color": COLOR_DANGER,
     "hover_color": COLOR_DANGER_HOVER,

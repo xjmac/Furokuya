@@ -272,21 +272,8 @@ def test_save_uses_a_unique_temp_file(temp_config_dir, monkeypatch):
 def _settings_host(cm):
     from vnpatchmanager.gui.settings_tab import SettingsTabMixin
 
-    entry = lambda value: SimpleNamespace(get=lambda: value)  # noqa: E731
-    host = SimpleNamespace(
-        config_manager=cm,
-        var_mode=SimpleNamespace(get=lambda: "local"),
-        entry_local_path=entry("/home/user/patches"),
-        entry_sgdb_key=entry(""),
-        switch_smb_guest=SimpleNamespace(get=lambda: 0),
-        switch_sgdb_nsfw=SimpleNamespace(get=lambda: 1),
-        switch_sgdb_animated=SimpleNamespace(get=lambda: 1),
-        steamgriddb_client=MagicMock(),
-        smb_entries={},
-        refresh_data=MagicMock(),
-        lbl_status=MagicMock(),
-    )
-    host.save_settings = lambda: SettingsTabMixin.save_settings(host)
+    host = SimpleNamespace(config_manager=cm, lbl_status=MagicMock(), _settings_save_error=None)
+    host.save = lambda **changes: SettingsTabMixin._save_settings(host, changes)
     return host
 
 
@@ -297,10 +284,9 @@ def test_settings_save_writes_file(temp_config_dir, monkeypatch):
     errors = []
     monkeypatch.setattr(settings_tab.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
     host = _settings_host(ConfigManager())
-    host.save_settings()
+    host.save(local_path="/home/user/patches")
     assert not errors
     assert json.loads(cfg_file.read_text(encoding="utf-8"))["local_path"] == "/home/user/patches"
-    host.refresh_data.assert_called_once()
 
 
 def test_settings_save_failure_is_reported(temp_config_dir, monkeypatch):
@@ -311,7 +297,7 @@ def test_settings_save_failure_is_reported(temp_config_dir, monkeypatch):
     monkeypatch.setattr(settings_tab.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
     host = _settings_host(ConfigManager())
     with patch("vnpatchmanager.config_manager.os.fsync", side_effect=OSError("disk full")):
-        host.save_settings()
+        host.save(local_path="/home/user/patches")
     assert errors, "a failed Settings save must be shown"
     assert "could not be saved" in errors[0][1]
     assert not cfg_file.exists()
@@ -326,7 +312,7 @@ def test_settings_save_overrides_damaged_file_guard(temp_config_dir, monkeypatch
     errors = []
     monkeypatch.setattr(settings_tab.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
     host = _settings_host(ConfigManager())
-    host.save_settings()
+    host.save(local_path="/home/user/patches")
     assert not errors
     assert json.loads(cfg_file.read_text(encoding="utf-8"))["local_path"] == "/home/user/patches"
 

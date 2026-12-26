@@ -261,7 +261,9 @@ class NonSteamManager:
                     "matched_app_id": aid_str
                 }
 
-        fallback_title = (cleaned_folder or folder_name).replace("_", " ").replace("-", " ").title()
+        fallback_title = (cleaned_folder or folder_name).replace("_", " ").replace("-", " ")
+        if fallback_title.islower():  # else the capitals are meant, as in "VN"
+            fallback_title = fallback_title.title()
         return {
             "vndb_id": None,
             "title": fallback_title,
@@ -448,7 +450,7 @@ class NonSteamManager:
             return False, refusal, appid_32
         grid_dir.mkdir(parents=True, exist_ok=True)
 
-        # Deploy the art picked in the Add modal only after the shortcut file is in place.
+        # Deploy the art given only after the shortcut file is in place.
         # Existing files are replaced in place (atomically, no backup).
         if custom_artwork:
             for key, name in (

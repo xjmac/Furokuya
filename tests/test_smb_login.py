@@ -7,7 +7,6 @@ import pytest
 
 from tests._games import make_game, snapshot
 from vnpatchmanager import VNPatchManagerApp, patch_repository
-from vnpatchmanager.config_manager import ConfigManager
 from vnpatchmanager.exceptions import PatchSourceError
 from vnpatchmanager.patch_execution import PatchExecutionEngine
 from vnpatchmanager.patch_repository import PatchRepository, smb_session
@@ -165,25 +164,3 @@ def app(temp_config_dir):
     window.withdraw()
     yield window
     window.destroy()
-
-
-def test_the_guest_switch_in_settings(app, monkeypatch):
-    monkeypatch.setattr(app, "refresh_data", lambda *_a, **_k: None)
-    app._set_connection("smb")
-    assert ConfigManager().config["smb_guest"] is False
-    app._settings_index = app._settings_targets().index(app.switch_smb_guest)
-    app._activate_settings()  # the A button
-    assert app._settings_has_unsaved_edits()
-    app._reset_settings_form()
-    assert not app.switch_smb_guest.get()
-    app._set_connection("smb")  # Discard went back to the local folder
-    app._activate_settings()
-    app.save_settings()
-    assert ConfigManager().config["smb_guest"] is True
-    app._set_connection("local")
-    assert app.switch_smb_guest not in app._settings_targets()
-
-
-def test_empty_fields_say_what_they_are_for(app):
-    entry = app.smb_entries["smb_username"]
-    assert entry._entry.get() == "Required" and entry.get() == ""

@@ -7,12 +7,11 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager import VNPatchManagerApp, config_manager
+from vnpatchmanager import config_manager
 from vnpatchmanager.config_manager import ConfigManager
 from tests.test_config_save_safety import _settings_host
 
@@ -252,29 +251,13 @@ def test_damaged_files_that_are_set_aside_are_private(cfg_file, monkeypatch):
     assert len(aside) == 2 and all(path.stat().st_mode & 0o777 == 0o600 for path in aside)
 
 
-# ------------------------------------------------------------ the Settings form
+# ------------------------------------------------------------ the settings page
 
 
 def test_settings_saves_only_what_the_user_changed(cfg_file, two):
     window, other = two
     host = _settings_host(window)
     other.update_and_save({"steamgriddb_nsfw": False, "mode": "smb"})
-    host.entry_local_path.get = lambda: "/home/user/typed"
-    host.save_settings()
+    host.save(local_path="/home/user/typed")
     saved = _saved(cfg_file)
     assert (saved["local_path"], saved["steamgriddb_nsfw"], saved["mode"]) == ("/home/user/typed", False, "smb")
-
-
-def test_the_form_shows_what_another_process_saved_when_it_is_opened(cfg_file):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
-    try:
-        app.withdraw()
-        ConfigManager().update_and_save({"smb_server": "nas.example"})
-        app.config_manager.update_and_save({"smb_share": "Games"})
-        app._open_settings()
-        assert app.smb_entries["smb_server"].get() == "nas.example"
-        assert app._settings_has_unsaved_edits() is False
-    finally:
-        app.destroy()
-    assert Path(cfg_file).exists()

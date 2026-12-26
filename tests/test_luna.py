@@ -588,27 +588,6 @@ def test_game_detail_launch_button_enabled_when_ready(luna_share, tmp_path):
     root.destroy()
 
 
-def test_settings_shows_optional_luna_section(temp_config_dir, luna_share):
-    from vnpatchmanager import VNPatchManagerApp
-
-    orig_refresh = VNPatchManagerApp.refresh_data
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
-    app.refresh_data = orig_refresh.__get__(app, VNPatchManagerApp)
-    app.withdraw()
-    try:
-        app._refresh_luna_settings()
-        assert "Not installed" in app.lbl_luna_status.cget("text")
-        assert str(app._btn_luna_install.cget("state")) == "normal"
-        assert str(app._btn_luna_update.cget("state")) == "disabled"
-        assert str(app._btn_luna_remove.cget("state")) == "disabled"
-        with patch("vnpatchmanager.luna.requests.get") as mocked_get:
-            app._open_settings()
-            mocked_get.assert_not_called()
-    finally:
-        app.destroy()
-
-
 def test_launch_option_toggle_confirms_before_write(luna_share, tmp_path):
     import customtkinter as ctk
     from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal

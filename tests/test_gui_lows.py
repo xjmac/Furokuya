@@ -2,13 +2,10 @@
 label, damaged backup quarantine, locked config snapshots, and the post-action
 rescan wait for Luna and non-Steam actions."""
 
-import json
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-import vnpatchmanager
 from vnpatchmanager import VNPatchManagerApp
 from vnpatchmanager.config_manager import ConfigManager
 from vnpatchmanager.gui.action_state import RESCAN_BUSY_MESSAGE
@@ -39,59 +36,6 @@ def test_backup_filter_includes_patched_and_ready_games_with_a_clean_backup(app)
     assert app._filter_matches(patched, "backup")
     assert app._filter_matches(ready, "backup")
     assert not app._filter_matches(plain, "backup")
-
-
-# ------------------------------------------------------------------ Settings
-
-
-def _fill_settings(app, path_text):
-    app.var_mode.set("local")
-    app.entry_local_path.delete(0, "end")
-    app.entry_local_path.insert(0, path_text)
-
-
-def test_settings_save_trims_the_patch_path(app, tmp_path):
-    patches = tmp_path / "patches"
-    patches.mkdir()
-    _fill_settings(app, f"  {patches}  ")
-    with patch.object(app, "refresh_data"):
-        app.save_settings()
-    assert app.config_manager.config["local_path"] == str(patches)
-    assert app.entry_local_path.get() == str(patches)
-    saved = json.loads(Path(vnpatchmanager.CONFIG_FILE).read_text(encoding="utf-8"))
-    assert saved["local_path"] == str(patches)
-
-
-def test_settings_save_warns_about_a_missing_folder(app, tmp_path):
-    missing = tmp_path / "missing"
-    _fill_settings(app, f" {missing}\n")
-    with patch.object(app, "refresh_data"):
-        app.save_settings()
-    assert app.config_manager.config["local_path"] == str(missing)
-    assert "does not exist" in app.lbl_status.cget("text")
-
-
-def test_settings_save_failure_label_survives_the_rescan(app, tmp_path):
-    patches = tmp_path / "patches"
-    patches.mkdir()
-    _fill_settings(app, str(patches))
-    with patch.object(app, "refresh_data"), \
-         patch.object(app.config_manager, "update_and_save", return_value=False), \
-         patch("vnpatchmanager.gui.dialogs.notify"):
-        app.save_settings()
-    assert "could not be saved" in app.lbl_status.cget("text")
-
-    # The scan that follows writes its own footer line, then reports it is done.
-    app.lbl_status.configure(text="Showing 1 of 1 Visual Novel(s).", text_color="gray")
-    app._rescan_finished(refreshed=False)
-    assert "could not be saved" in app.lbl_status.cget("text")
-
-    # A later save that works clears it.
-    with patch.object(app, "refresh_data"):
-        app.save_settings()
-    app.lbl_status.configure(text="Showing 1 of 1 Visual Novel(s).", text_color="gray")
-    app._rescan_finished(refreshed=False)
-    assert "Showing" in app.lbl_status.cget("text")
 
 
 # ------------------------------------------------------------- config readers

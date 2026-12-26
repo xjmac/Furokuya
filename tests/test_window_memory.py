@@ -9,7 +9,7 @@ from tkinter import font
 
 import pytest
 
-from tests._window import APP_ID, forget_in_customtkinter, make_game, open_window, show_library
+from tests._window import APP_ID, add_page, forget_in_customtkinter, make_game, open_window, show_library
 
 
 def _open_everything(app, tmp_path):
@@ -18,8 +18,9 @@ def _open_everything(app, tmp_path):
     app._open_game_page(APP_ID, games[APP_ID], games[APP_ID]["status_info"])
     app._open_settings()
     app.search_var.set("sample")
-    app.open_add_non_steam_modal()
-    app.open_artwork_browser_modal(APP_ID, games[APP_ID])
+    app.open_add_game()  # the picker
+    add_page(app, games[APP_ID]["path"])
+    app.run_custom_artwork(APP_ID, games[APP_ID])
     app.update()
 
 

@@ -67,12 +67,12 @@ from .action_state import (
     show_busy,
     steam_validate_started,
 )
+from .dialogs import open_overlays
 from .icons import icon
 from .outcomes import handle_refusal, show_notes
 from .library_layout import is_compact
 from .parts import ButtonHints, NoticeStrip, StatusLine
 from .theme import (
-    COLOR_ELEVATION_1,
     COLOR_ELEVATION_2,
     COLOR_ERROR,
     COLOR_HINT_BAR,
@@ -86,10 +86,11 @@ from .patch_run import PatchRun
 from .views.game_detail_view import GamePage
 from .game_card import GameCardMixin
 from .games_tab import GamesTabMixin
-from .modals.artwork_browser import show_artwork_browser_modal
-from .modals.non_steam_modal import show_add_non_steam_modal
+from .add_page import add_game
+from .artwork_page import ArtworkPage
 from .navigation import NavigationMixin
-from .settings_tab import SettingsTabMixin, share_error, show_folder_error, show_share_error
+from .settings_page import SettingsPage
+from .settings_tab import SettingsTabMixin
 from .status import status_word
 from .steam_gate import (
     finish_steam_change,
@@ -104,8 +105,6 @@ from .steam_gate import (
 logger = logging.getLogger(__name__)
 
 # From this window width on, Settings sits beside what it was opened from.
-WIDE_LAYOUT_MIN = 1100
-SETTINGS_WIDTH = 480
 _COUNTS_FROM = 880  # in a narrower window the filters go without their numbers
 
 CONFIG_NOT_SAVED_NOTE = " VNPM's settings could not be saved; see ~/.local/share/vnpm/vnpm.log."
@@ -199,7 +198,8 @@ class VNPatchManagerApp(
         self._scan_requested = False
         self._scan_requested_manual = False
         self._settings_save_error: Optional[str] = None
-        self._settings_not_on_disk = False
+        self._settings_page: Optional[SettingsPage] = None
+        self._art_settings_changed = False
         self._pending_success_message: Optional[Tuple[str, str]] = None
         self.steam_scanner = self.service.steam_scanner
         self.repo = self.service.repo
@@ -241,8 +241,6 @@ class VNPatchManagerApp(
         self._counts_fit = True
         self._library_bar_shown = True
         self._window_left_in_search = False
-        self._settings_index = 0
-        self._settings_open = False
         self._game_page: Optional[GamePage] = None
         self._patch_run: Optional[PatchRun] = None
         self._selected_app_id: Optional[str] = None
@@ -251,7 +249,6 @@ class VNPatchManagerApp(
         self._library_scroll: Optional[Tuple[float, float]] = None
         self._scroll_to_focus = False
         self._empty_folder = False
-        self._last_full = None
 
         # Trace search input with debounce
         self._search_trace = self.search_var.trace_add("write", self._on_search_changed)
@@ -263,7 +260,7 @@ class VNPatchManagerApp(
         self.grid_rowconfigure(2, weight=1)
         self.grid_columnconfigure(0, weight=1)
         self._build_shell()
-        self._setup_settings_tab()
+        self._remember_protontricks()
         self._setup_games_tab()
         self._sync_layout()
         self.bind("<Configure>", self._on_root_configure, add="+")
@@ -344,8 +341,9 @@ class VNPatchManagerApp(
         self.library_host = ctk.CTkFrame(self.body, fg_color=COLOR_BG_BLACK, corner_radius=0)
         self.library_host.grid(row=0, column=0, sticky="nsew")
         self.detail_host = ctk.CTkFrame(self.body, fg_color=COLOR_BG_BLACK, corner_radius=0)
-        self.settings_host = ctk.CTkFrame(self, fg_color=COLOR_ELEVATION_1, corner_radius=0, width=SETTINGS_WIDTH)
-        self.detail_host.pack_propagate(False)  # the page gets the size of the window, not the other way round
+        self.settings_host = ctk.CTkFrame(self, fg_color=COLOR_BG_BLACK, corner_radius=0)
+        for host in (self.detail_host, self.settings_host):
+            host.pack_propagate(False)  # the page gets the size of the window, not the other way round
 
         self._build_footer()
         self._fit_header()
@@ -384,7 +382,7 @@ class VNPatchManagerApp(
         self.opt_sort.pack(padx=3, pady=3)  # the focus ring is on the frame
         self.btn_view = _button("list", self._switch_view)
         self.btn_refresh = _button("scan", self.manual_scan)
-        self.btn_add_non_steam = _button("plus", self.open_add_non_steam_modal)
+        self.btn_add_non_steam = _button("plus", self.open_add_game)
         self.btn_settings = _button("sliders", self._open_settings)
 
     def _build_search_row(self):
@@ -476,6 +474,8 @@ class VNPatchManagerApp(
     def _problem_action(self, text: str) -> Optional[Tuple[str, Callable[[], Any]]]:
         """The button beside a problem: Settings for one that is put right there."""
         status = getattr(self.repo, "scan_status", None)
+        if self._settings_page is not None:
+            return None
         unreadable = isinstance(status, ScanStatus) and status.failed and text.startswith(status.message)
         if unreadable or text == self._settings_save_error:
             return "Open Settings", self._open_settings
@@ -535,17 +535,6 @@ class VNPatchManagerApp(
             strip.set_margin(margin)
         self._sync_hint_bar()
 
-    def _settings_fill_window(self) -> bool:
-        if SteamOSHelper.is_game_mode():
-            return True
-        width = self.winfo_width()
-        if width <= 1:
-            try:
-                width = self.winfo_screenwidth()
-            except Exception:
-                width = 1280
-        return width / self.body._get_widget_scaling() < WIDE_LAYOUT_MIN
-
     def _should_show_hints(self) -> bool:
         if SteamOSHelper.is_game_mode():
             return True
@@ -559,49 +548,36 @@ class VNPatchManagerApp(
         else:
             self.lbl_prompt_hints.grid_remove()
         self.lbl_status.show()
+        for overlay in open_overlays(self):
+            overlay.sync_hints()
 
     def _on_root_configure(self, event):
         if event.widget is not self:
             return
         self._fit_header()
-        if self._settings_fill_window() != self._last_full:
-            self._sync_layout()
 
     def _sync_layout(self):
-        """Places the library, game page, settings, and hint row for the current width."""
-        full = self._settings_fill_window()
-        self._last_full = full
-        show_detail = self._game_page is not None
-        show_settings = self._settings_open
-        cover_chrome = show_detail or (full and show_settings)
-        self._library_bar_shown = not cover_chrome and not self._empty_folder
+        """Shows the library, the page of a game, or Settings over either of them."""
+        show_detail, show_settings = self._game_page is not None, self._settings_page is not None
+        self._library_bar_shown = not (show_detail or show_settings or self._empty_folder)
         if self._library_bar_shown:
             self.header.grid()
         else:
             self.header.grid_remove()
         self._show_search_row()
-        if show_detail and not (show_settings and full):
+        if show_detail:
             self.library_host.grid_remove()
             self.detail_host.grid(row=0, column=0, sticky="nsew")
         else:
             self.detail_host.grid_remove()
             self.library_host.grid(row=0, column=0, sticky="nsew")
         if show_settings:
-            if full:
-                # Everything but the status line and the hints.
-                self.settings_host.place_forget()
-                self.settings_host.grid(row=0, column=0, rowspan=3, sticky="nsew")
-            else:
-                self.settings_host.grid_forget()
-                self.settings_host.place(in_=self.body, relx=1, rely=0, anchor="ne", relheight=1)
-            # Tk forgets this for a frame that was itself in a grid. Setting the width asks for it again.
-            self.settings_host.grid_propagate(False)
-            self.settings_host.configure(width=SETTINGS_WIDTH)
+            # Everything but the notices, the status line and the hints.
+            self.settings_host.grid(row=0, column=0, rowspan=3, sticky="nsew")
             self.settings_host.lift()
         else:
-            self.settings_host.place_forget()
             self.settings_host.grid_forget()
-        # An open dialog stays above the Settings panel lifted just now.
+        # An open dialog stays above the Settings page lifted just now.
         dialogs.raise_open(self)
         self._sync_hint_bar()
 
@@ -612,10 +588,7 @@ class VNPatchManagerApp(
         return not str(config.get("local_path", "")).strip()
 
     def _open_game_page(self, app_id: str, game_data: LibraryGame, status_info: LibraryStatusInfo):
-        """Show the page of a game. None when unsaved settings are asked about first; the page follows the answer."""
-        if self._settings_open and self._settings_has_unsaved_edits():
-            self._ask_about_unsaved_settings(lambda: self._open_game_page(app_id, game_data, status_info))
-            return None
+        """Show the page of a game."""
         canvas = getattr(self.scrollable_games, "_parent_canvas", None)
         if canvas and self._game_page is None:
             self._library_scroll = canvas.yview()
@@ -626,7 +599,7 @@ class VNPatchManagerApp(
         self._selected_status = status_info
         self._mount_game_page()
         self._focused_zone = "DETAIL"
-        self._settings_open = False
+        self._leave_settings_page()
         self._sync_layout()
         self._apply_focus_visuals()
         return self._game_page
@@ -677,7 +650,7 @@ class VNPatchManagerApp(
             self._game_page = None
             page.destroy()
         self._selected_app_id = None
-        if not self._settings_open:
+        if self._settings_page is None:
             self._focused_zone = "LIBRARY"
         self._sync_layout()
         canvas = getattr(self.scrollable_games, "_parent_canvas", None)
@@ -688,40 +661,15 @@ class VNPatchManagerApp(
                 pass
         self._apply_focus_visuals()
 
-    def _open_settings(self):
-        if not self._settings_open:
-            self._reset_settings_form()  # a save may have brought in what another VNPM process changed
-        self._settings_open = True
-        self._settings_index = 0
-        self._focused_zone = "SETTINGS"
-        status = getattr(self.repo, "scan_status", None)
-        local = self.config_manager.config.get("mode", "local") != "smb"
-        failed = status.message if local and isinstance(status, ScanStatus) and status.failed else ""
-        show_folder_error(self, failed)
-        show_share_error(self, "" if local else share_error(self.config_manager.config))
-        if hasattr(self, "_refresh_luna_settings"):
-            self._refresh_luna_settings()
-        self._sync_layout()
-        self._apply_focus_visuals()
-
-    def _close_settings(self):
-        self._settings_open = False
-        if self._game_page is not None:
-            self._focused_zone = "DETAIL"
-        else:
-            self._focused_zone = "LIBRARY"
-        self._sync_layout()
-        self._apply_focus_visuals()
-
     def update_controller_prompts(self, active_zone: str = "LIBRARY"):
         """Updates the hint row for the focused zone."""
         if not hasattr(self, "lbl_prompt_hints") or not self.lbl_prompt_hints.winfo_exists():
             return
         page = self._game_page
-        if active_zone in ("DETAIL", "CONFIRM") and page is not None and not self._settings_open:
+        if self._settings_page is not None:
+            hints = self._settings_page.hints()
+        elif active_zone in ("DETAIL", "CONFIRM") and page is not None:
             hints = page.hints()
-        elif active_zone in ("DETAIL", "SETTINGS", "CONFIRM"):
-            hints = [("A", "Select"), ("B", "Back"), ("R-stick/L2/R2", "Scroll")]
         elif active_zone == "HEADER":
             press = "Settings" if self._focused_name(active_zone) == "settings" else "Select"
             hints = [("A", press), ("B", "Back"), ("Y", "Search"), ("L1 R1", "Filter")]
@@ -850,6 +798,7 @@ class VNPatchManagerApp(
         self._sync_layout()
         jobs.library_status(self, "Reading the Steam library and the patches", COLOR_TEXT_MUTED)
         generation = self._begin_scan()
+        self._refresh_settings("patches")
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
 
@@ -1088,6 +1037,7 @@ class VNPatchManagerApp(
             self._scan_requested_manual = False
             self.refresh_data(manual=manual)
             return
+        self._refresh_settings("patches")
         # Never leave game actions blocked if the scan result could not be shown.
         if not self._began_before_change(generation):
             self._rescan_pending = False
@@ -2176,13 +2126,9 @@ class VNPatchManagerApp(
         )
 
     def run_custom_artwork(self, app_id: str, game_data: LibraryGame):
-        """Opens the visual artwork browser modal for this game."""
-        self.open_artwork_browser_modal(app_id, game_data)
+        """Opens the artwork browser for this game."""
+        ArtworkPage(self, app_id, game_data)
 
-    def open_artwork_browser_modal(self, app_id: str, game_data: LibraryGame):
-        """Opens an interactive artwork browser modal."""
-        show_artwork_browser_modal(self, app_id, game_data)
-
-    def open_add_non_steam_modal(self):
-        """Opens modal dialog to register a non-Steam visual novel."""
-        show_add_non_steam_modal(self)
+    def open_add_game(self):
+        """Asks for a game that is not from Steam, and adds it there."""
+        add_game(self)

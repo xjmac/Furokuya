@@ -1,7 +1,6 @@
 """Art is only called applied when it is in Steam's folder."""
 
 import io
-import time
 import tkinter
 from unittest.mock import MagicMock, patch
 
@@ -10,7 +9,9 @@ from PIL import Image
 
 from vnpatchmanager import VNPatchManagerApp, steam_scanner
 from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
+from vnpatchmanager.gui import jobs
+from vnpatchmanager.gui.artwork_page import KINDS
+from tests._window import artwork_page, pump, searched, texts
 
 APP_ID = "900001"
 SLOTS = {"capsule": "p.jpg", "wide": ".jpg", "hero": "_hero.jpg", "logo": "_logo.png", "icon": "_icon.jpg"}
@@ -101,25 +102,15 @@ def test_the_browser_says_so_for_every_slot(app, tmp_path, steam, problem, sourc
     client = app.steamgriddb_client
     with patch.object(client, "get_fallback_assets", return_value=[]), \
          patch.object(client, "download_image_bytes", return_value=_picture()):
-        modal = show_artwork_browser_modal(app, APP_ID, {"name": "Sample VN"})
-        status = [child for child in modal._body.winfo_children()][-1].winfo_children()[-1]
-        for tab, slot in (("Capsule (600x900)", "capsule"), ("Wide Header", "wide"), ("Hero Banner", "hero"),
-                          ("Logo (PNG)", "logo"), ("Icon", "icon")):
-            modal._set_tab(tab)
-            _until(app, lambda: "No items" in status.cget("text"))
+        page = artwork_page(app)
+        for kind in KINDS:
+            page.open_kind(kind)
+            assert searched(app, page) == []
             if source == "download":
-                modal._apply_selected_asset("https://art.invalid/1.png", slot)
+                page.use("https://art.invalid/1.png")
             else:
-                modal._apply_local_file(str(chosen))
-            _until(app, lambda: status.cget("text")[:1] in "✅❌")
-            assert status.cget("text").startswith("✅" if problem is None else "❌"), (slot, status.cget("text"))
-            assert (grid / (APP_ID + SLOTS[slot])).exists() is (problem is None)
-        modal._close_modal()
-
-
-def _until(app, predicate):
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and not predicate():
-        app.update()
-        time.sleep(0.01)
-    assert predicate()
+                page.use_file(str(chosen))
+            pump(app, lambda: not jobs.running(app))
+            assert page.strip.word.cget("text") == (f"{kind.name} changed" if problem is None else "That did not work"), texts(page.strip)
+            assert (grid / (APP_ID + SLOTS[kind.key])).exists() is (problem is None)
+        page.close()

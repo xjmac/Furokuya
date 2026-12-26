@@ -1,16 +1,15 @@
 """Which pictures are called animated, and that an animated one reaches Steam as it is."""
 
 import io
-import time
 import tkinter
 from unittest.mock import MagicMock, patch
 
 import pytest
 from PIL import Image
 
+from tests._window import artwork_page, pump, searched
 from vnpatchmanager import VNPatchManagerApp
 from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
 from vnpatchmanager.steamgriddb_client import SteamGridDBClient
 
 APP_ID = "900001"
@@ -92,16 +91,12 @@ def test_the_browser_labels_what_moves(app, asset, thumb, animated, downloads):
 
     with patch.object(client, "get_fallback_assets", return_value=[{"url": "https://art.invalid/full", **asset}]), \
          patch.object(client, "download_image_bytes", side_effect=download):
-        modal = show_artwork_browser_modal(app, APP_ID, {"name": "Sample VN"})
-        modal._fetch_and_render_assets()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not (
-            modal._card_widgets and bool(modal._animation_timers) is animated
-        ):
-            app.update()
-            time.sleep(0.01)
-        assert [card["animated"] for card in modal._card_widgets] == [animated]
-        assert bool(modal._animation_timers) is animated
+        page = artwork_page(app)
+        searched(app, page)
+        if animated:
+            pump(app, lambda: page._moving and page._moving.frames)
+        assert ["moving" in item.widget.name for item in page.items] == [animated]
+        assert bool(page._moving) is animated
         assert "https://art.invalid/1.webm" not in asked
         assert [url.rsplit("/", 1)[1] for url in asked if url.endswith("full")] == downloads
-        modal._close_modal()
+        page.close()

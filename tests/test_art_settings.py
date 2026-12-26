@@ -1,16 +1,14 @@
 """The settings for adult and animated art count for every picture VNPM fetches by itself."""
 
-import re
-import time
 import tkinter
 from unittest.mock import patch
 
 import pytest
 
+from tests._window import artwork_page, searched
 from vnpatchmanager import VNPatchManagerApp
 from vnpatchmanager.config_manager import ConfigManager
 from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
 from vnpatchmanager.ipc_service import VNPMService
 from vnpatchmanager.steamgriddb_client import SteamGridDBClient
 
@@ -113,26 +111,10 @@ def test_the_browser_follows_its_own_switch(app):
     session = app.cover_manager._session = Session()
     app.steamgriddb_client._session = session
     app.config_manager.config["steamgriddb_nsfw"] = True
-    modal = show_artwork_browser_modal(app, "900001", {"name": "Sample VN", "vndb": {"vn_id": "v1"}})
-    switch = next(widget for widget in _all(modal._body) if re.search("18", _text(widget)) and hasattr(widget, "deselect"))
+    page = artwork_page(app, game={"name": "Sample VN", "vndb": {"vn_id": "v1"}})
     for wanted in (True, False):
-        session.asked.clear()
-        switch.select() if wanted else switch.deselect()
-        modal._fetch_and_render_assets()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and "No items" not in " ".join(map(_text, _all(modal._body))):
-            app.update()
-            time.sleep(0.01)
+        searched(app, page)
         assert (EXPLICIT in session.asked) is wanted
-    modal._close_modal()
-
-
-def _all(widget):
-    return [widget, *(inner for child in widget.winfo_children() for inner in _all(child))]
-
-
-def _text(widget):
-    try:
-        return str(widget.cget("text"))
-    except (ValueError, tkinter.TclError):
-        return ""
+        session.asked.clear()
+        next(item for item in page.column if item.name == "Adult").press()
+    page.close()

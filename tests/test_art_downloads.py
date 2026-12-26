@@ -16,10 +16,10 @@ import pytest
 import vdf
 from PIL import Image
 
+from tests._window import artwork_page, searched
 from vnpatchmanager import VNPatchManagerApp, cover_art_manager, steam_paths
 from vnpatchmanager.cover_art_manager import DOWNLOAD_POOL_SIZE, CoverArtManager
-from vnpatchmanager.gui.modals import artwork_browser
-from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
+from vnpatchmanager.gui import artwork_page as artwork_module
 
 APP_ID = "900001"
 USER_A = "10001"
@@ -337,20 +337,16 @@ def test_artwork_browser_passes_the_apps_cover_manager_to_the_fallback_lookup(ap
     ]
     for p in patches:
         p.start()
-    modal = show_artwork_browser_modal(app, APP_ID, {"name": "Sample VN", "is_non_steam": False})
+    page = artwork_page(app)
     try:
-        modal._fetch_and_render_assets()
-        end = time.time() + 5
-        while time.time() < end and not seen:
-            app.update()
-            time.sleep(0.02)
+        searched(app, page)
         assert seen, "the fallback lookup never ran"
         assert seen[0]["cover_manager"] is app.cover_manager
     finally:
         for p in patches:
             p.stop()
-        modal._close_modal()
+        page.close()
 
 
 def test_browser_and_prefetch_share_one_download_pool_size():
-    assert artwork_browser.DOWNLOAD_POOL_SIZE == DOWNLOAD_POOL_SIZE == 3
+    assert artwork_module.DOWNLOAD_POOL_SIZE == DOWNLOAD_POOL_SIZE == 3

@@ -1,13 +1,11 @@
 """Dialogs are in-window overlays the pad can drive, and pad input never reaches
 the window behind an open dialog.
 
-Covers the native message boxes and file dialogs that were replaced (Luna
-removal, build-mismatch restore, non-Steam add and remove, artwork local file,
-Settings folder), the "Exit Steam and apply" dialog with its waiting lock, the
-pad folder picker (home, /run/media drives, Steam libraries) and the folder
-picker no longer falling through to a file picker.
+Covers Luna removal, build-mismatch restore, non-Steam add and remove, the file
+picker over another window, and the "Exit Steam and apply" dialog with its
+waiting lock.
 
-Seams stubbed: the native tkinter.filedialog calls, Steam's process table and
+Seams stubbed: Steam's process table and
 ``steam -shutdown`` (steam_guard), window focus (``_app_has_focus``) and the
 SteamGridDB client.
 """
@@ -21,9 +19,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-import vdf
 
-from vnpatchmanager import VNPatchManagerApp, steam_guard
+from tests._window import add_page, artwork_page
+from vnpatchmanager import VNPatchManagerApp, luna, steam_guard
 from vnpatchmanager.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
@@ -35,6 +33,7 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
 )
 from vnpatchmanager.gui import dialogs, steam_gate
+from vnpatchmanager.gui.file_picker import PathPicker
 from vnpatchmanager.gui.action_state import WAITING_FOR_STEAM_MESSAGE, game_action_blocked
 
 APP_ID = "900001"
@@ -153,50 +152,21 @@ def test_only_the_top_handler_gets_a_press(app):
         library.assert_called_once_with(ACTION_DOWN)
 
 
-# ------------------------------------------------------------- native dialog guard
-
-
-def test_pad_and_keys_are_dropped_while_a_native_dialog_is_open(app):
-    with patch.object(app, "_handle_controller_action") as handle:
-        with dialogs.native_dialog(app):
-            app._handle_pad_action(ACTION_SELECT)
-            assert app._on_key_event(ACTION_SELECT, SimpleNamespace(keysym="Return", widget=app)) is None
-        handle.assert_not_called()
-        app._handle_pad_action(ACTION_SELECT)
-        handle.assert_called_once_with(ACTION_SELECT)
-
-
-def test_global_keys_ignore_events_from_tk_native_dialog_windows(app):
-    event = SimpleNamespace(keysym="Return", widget=".__tk__messagebox.yes")
-    with patch.object(app, "_handle_controller_action") as handle:
-        assert app._on_key_event(ACTION_SELECT, event) is None
-    handle.assert_not_called()
-
-
-def test_enter_in_a_settings_field_does_not_press_the_focused_item(app):
-    app._open_settings()
-    app._set_connection("smb")
-    targets = app._settings_targets()
-    app._settings_index = targets.index(app.btn_save)
-    entry = app.smb_entries["smb_server"]
-    with patch.object(app, "focus_get", return_value=entry), \
-         patch.object(app, "save_settings") as save:
-        result = app._on_key_event(ACTION_SELECT, SimpleNamespace(keysym="Return", widget=entry))
-    save.assert_not_called()
-    assert result == "break"
+# ------------------------------------------------------------------- Settings
 
 
 # ------------------------------------------------------------------ Luna removal
 
 
-def test_luna_remove_is_answered_by_the_pad_without_nesting(app):
+def test_luna_remove_is_answered_by_the_pad_without_nesting(app, monkeypatch):
     calls = []
-    app._open_settings()
-    app._btn_luna_remove.configure(state="normal")  # as when LunaTranslator is installed
-    app._settings_index = app._settings_targets().index(app._btn_luna_remove)
+    monkeypatch.setattr(luna, "luna_is_installed", lambda *_a: True)
+    app._open_settings("luna")
+    app._handle_pad_action(ACTION_RIGHT)
+    assert app._settings_page.focused().name == "Remove"
     with patch.object(app, "_luna_busy", return_value=False), \
          patch.object(app, "run_luna_remove", side_effect=lambda **kw: calls.append(kw)):
-        app._activate_settings()
+        app._handle_pad_action(ACTION_SELECT)
         first = _only_dialog(app)
         assert first.title == "Remove LunaTranslator?"
         # A answers the dialog (Cancel has focus); it does not press Remove again.
@@ -204,7 +174,7 @@ def test_luna_remove_is_answered_by_the_pad_without_nesting(app):
         assert dialogs.open_dialogs(app) == []
         assert calls == []
 
-        app._activate_settings()
+        app._handle_pad_action(ACTION_SELECT)
         app._handle_pad_action(ACTION_RIGHT)
         app._handle_pad_action(ACTION_SELECT)
         second = _only_dialog(app)
@@ -213,7 +183,7 @@ def test_luna_remove_is_answered_by_the_pad_without_nesting(app):
         app._handle_pad_action(ACTION_BACK)
         assert calls == []
 
-        app._activate_settings()
+        app._handle_pad_action(ACTION_SELECT)
         _only_dialog(app).press("Remove")
         _only_dialog(app).press("Keep settings")
     assert calls == [{"wipe_userconfig": False}]
@@ -229,7 +199,7 @@ def test_build_mismatch_choice_is_an_overlay(app):
          patch.object(app, "run_rollback") as rollback:
         app._offer_build_mismatch_choice(game, result)
         dialog = _only_dialog(app)
-        assert "backup build 111" in dialog.card.winfo_children()[1].cget("text")
+        assert "backup build 111" in dialog.text.cget("text")
         app._handle_pad_action(ACTION_SELECT)  # first button: Restore via Steam
         steam_restore.assert_called_once_with(game)
 
@@ -378,190 +348,35 @@ def _wait(predicate, timeout=30.0):
     return bool(predicate())
 
 
-# ------------------------------------------------------------------ path picker
+# ------------------------------------------------- the picker over a page
 
 
-def _library_vdf(steam_root: Path, *libraries: Path) -> None:
-    folders = {str(i): {"path": str(lib)} for i, lib in enumerate(libraries)}
-    target = steam_root / "steamapps" / "libraryfolders.vdf"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(vdf.dumps({"libraryfolders": folders}), encoding="utf-8")
+def test_choosing_twice_opens_one_picker(app, tmp_path):
+    page = add_page(app, tmp_path)
+    page.choose_game()
+    page.choose_game()
+    assert len([d for d in dialogs.open_dialogs(app) if isinstance(d, PathPicker)]) == 1
+    page.close()
 
 
-def test_picker_roots_are_home_drives_and_steam_libraries(tmp_path):
-    home = tmp_path / "home" / "deck"
-    home.mkdir(parents=True)
-    media = tmp_path / "media"
-    (media / "mmcblk0p1").mkdir(parents=True)
-    (media / "deck" / "SDCARD").mkdir(parents=True)
-    steam_root = tmp_path / "Steam"
-    sd_library = media / "mmcblk0p1"
-    (sd_library / "steamapps" / "common").mkdir(parents=True)
-    _library_vdf(steam_root, steam_root, sd_library)
-
-    roots = dialogs.picker_roots(steam_root, home=home, media_root=media, user="deck")
-    assert roots[0] == ("Home", home)
-    paths = [path for _label, path in roots]
-    assert media / "deck" / "SDCARD" in paths
-    assert media / "mmcblk0p1" in paths
-    assert sd_library / "steamapps" / "common" in paths
-    assert steam_root in paths
-    assert media / "deck" not in paths
-
-
-def test_picker_is_driven_by_the_pad(app, tmp_path):
-    base = tmp_path / "places"
-    (base / "Alpha").mkdir(parents=True)
-    (base / "Beta" / "Inner").mkdir(parents=True)
-    (base / ".hidden").mkdir()
-    (base / "notes.txt").write_text("x")
-    picked = []
-    picker = dialogs.PathPicker(
-        app, picked.append, title="Choose", roots=[("Places", base)], allow_system=False
-    )
-    assert [kind for _l, kind, _p in picker.entries()] == ["root"]
-    app._handle_pad_action(ACTION_SELECT)  # open "Places"
-    assert picker.cwd == base
-    labels = [label for label, _k, _p in picker.entries()]
-    assert labels[1:] == ["Alpha/", "Beta/"], "hidden folders and files are not listed in folder mode"
-    app._handle_pad_action(ACTION_DOWN)
-    app._handle_pad_action(ACTION_DOWN)
-    app._handle_pad_action(ACTION_SELECT)  # Beta
-    assert picker.cwd == base / "Beta"
-    app._handle_pad_action(ACTION_BACK)  # up to the root folder
-    assert picker.cwd == base
-    app._handle_pad_action(ACTION_BACK)  # back to the places list
-    assert picker.cwd is None
-    app._handle_pad_action(ACTION_SELECT)
-    app._handle_pad_action(ACTION_DOWN)
-    app._handle_pad_action(ACTION_SELECT)  # Alpha
-    app._handle_pad_action(ACTION_QUICK_ACTION)  # X: use this folder
-    assert picked == [base / "Alpha"]
-    assert dialogs.open_dialogs(app) == []
-
-
-def test_picker_b_on_places_cancels(app, tmp_path):
-    picked = []
-    dialogs.PathPicker(app, picked.append, title="Choose", roots=[("Places", tmp_path)], allow_system=False)
-    app._handle_pad_action(ACTION_BACK)
-    assert picked == [None]
-
-
-def test_picker_offers_system_picker_only_outside_game_mode(app, tmp_path):
-    with patch("vnpatchmanager.gui.dialogs.SteamOSHelper.is_game_mode", return_value=True):
-        game_mode = dialogs.PathPicker(app, lambda p: None, title="Choose", roots=[("Places", tmp_path)])
-    texts = [b.cget("text") for b in game_mode.buttons]
-    game_mode.close()
-    assert not any("System" in t for t in texts)
-    with patch("vnpatchmanager.gui.dialogs.SteamOSHelper.is_game_mode", return_value=False):
-        desktop = dialogs.PathPicker(app, lambda p: None, title="Choose", roots=[("Places", tmp_path)])
-    assert "System picker…" in [b.cget("text") for b in desktop.buttons]
-
-
-def test_settings_browse_uses_the_pad_picker(app, tmp_path):
-    folder = tmp_path / "patches"
-    folder.mkdir()
-    app.entry_local_path.delete(0, "end")
-    app.entry_local_path.insert(0, str(tmp_path))
-    with patch("tkinter.filedialog.askdirectory") as native:
-        app._browse_local_path()
-        picker = _only_dialog(app)
-        assert isinstance(picker, dialogs.PathPicker)
-        assert picker.cwd == tmp_path, "starts in the folder already typed"
-        picker.focus_index = picker.index_of(folder)
-        app._handle_pad_action(ACTION_SELECT)
-        app._handle_pad_action(ACTION_QUICK_ACTION)
-    native.assert_not_called()
-    assert app.entry_local_path.get() == str(folder)
-
-
-# --------------------------------------------- non-Steam modal browse (A1-L7)
-
-
-def _game_exe(tmp_path: Path) -> Path:
-    exe = tmp_path / "games" / "Sample VN" / "SampleVN.exe"
-    exe.parent.mkdir(parents=True)
-    exe.write_bytes(b"MZ")
-    return exe
-
-
-def test_cancelled_system_folder_picker_never_opens_a_file_picker(app, tmp_path):
-    from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
-
-    exe = _game_exe(tmp_path)
-    modal = show_add_non_steam_modal(app)
-    try:
-        seen = {}
-
-        def cancelled_folder_dialog(**kwargs):
-            seen["active"] = dialogs.native_dialog_active(app)
-            seen["parent"] = kwargs.get("parent")
-            # A pad press while the native dialog is up must not reach the picker.
-            app._handle_pad_action(ACTION_BACK)
-            return ""
-
-        with patch("vnpatchmanager.gui.dialogs.SteamOSHelper.is_game_mode", return_value=False), \
-             patch("tkinter.filedialog.askdirectory", side_effect=cancelled_folder_dialog), \
-             patch("tkinter.filedialog.askopenfilename") as file_dialog:
-            modal._on_browse()
-            picker = _only_dialog(app)
-            assert picker.host is modal
-            picker.system_pick(dialogs.PICK_FOLDER)
-            file_dialog.assert_not_called()
-        assert seen == {"active": True, "parent": modal}
-        assert picker.alive(), "cancelling the system picker returns to the pad picker"
-
-        picker.show(exe.parent)
-        picker.focus_index = picker.index_of(exe)
-        app._handle_pad_action(ACTION_SELECT)
-        assert modal._entry_path.get() == str(exe)
-        assert dialogs.open_dialogs(app) == []
-    finally:
-        modal._close_add_modal()
-
-
-def test_pressing_browse_twice_opens_one_picker(app):
-    from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
-
-    modal = show_add_non_steam_modal(app)
-    try:
-        app._handle_pad_action(ACTION_SELECT)  # Browse has focus
-        app._handle_pad_action(ACTION_SELECT)  # goes to the picker, not to Browse
-        modal._on_browse()
-        assert len([d for d in dialogs.open_dialogs(app) if isinstance(d, dialogs.PathPicker)]) == 1
-    finally:
-        for dialog in dialogs.open_dialogs(app):
-            dialog.close()
-        modal._close_add_modal()
-
-
-def test_modal_keys_go_to_its_open_dialog(app):
-    from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
-
-    modal = show_add_non_steam_modal(app)
-    try:
-        modal._on_browse()
-        picker = _only_dialog(app)
-        # The modal is an in-window overlay: Escape arrives through the app's
-        # own key binding (synthetic key events need real window focus, which
-        # Xvfb does not give reliably, so call its handler).
-        assert app.bind_all("<Escape>")
-        assert app._on_key_event(ACTION_BACK, None) == "break"
-        app.update()
-        # Escape went to the picker (B on the places list cancels it), the modal stays.
-        assert not picker.alive()
-        assert modal.winfo_exists()
-    finally:
-        modal._close_add_modal()
-
-
-def test_dialog_on_a_closed_modal_passes_the_press_on(app):
-    from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
-
-    modal = show_add_non_steam_modal(app)
-    modal._on_browse()
+def test_keys_go_to_the_picker_over_the_page(app, tmp_path):
+    page = add_page(app, tmp_path)
+    page.choose_game()
     picker = _only_dialog(app)
-    modal._close_add_modal()
+    # Escape arrives through the app's own key binding. Synthetic key events need the focus of a
+    # window manager, so its handler is called.
+    assert app.bind_all("<Escape>")
+    assert app._on_key_event(ACTION_BACK, None) == "break"
+    app.update()
+    assert not picker.alive() and page.alive()
+    page.close()
+
+
+def test_a_picker_whose_page_is_gone_passes_the_press_on(app, tmp_path):
+    page = add_page(app, tmp_path)
+    page.choose_game()
+    picker = _only_dialog(app)
+    page.close()
     with patch.object(app, "_handle_library_action") as library:
         app._handle_controller_action(ACTION_SELECT)
     assert not picker.alive()
@@ -571,44 +386,22 @@ def test_dialog_on_a_closed_modal_passes_the_press_on(app):
 # ------------------------------------------------------------- artwork browser
 
 
-def _open_artwork(app):
-    from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
-
-    client = app.steamgriddb_client
-    patches = [
-        patch.object(client, "has_api_key", return_value=False),
-        patch.object(client, "get_fallback_assets", return_value=[]),
-    ]
-    for p in patches:
-        p.start()
-    modal = show_artwork_browser_modal(app, APP_ID, {"name": "Sample VN"})
-    return modal, patches
-
-
-def test_artwork_y_opens_the_pad_file_picker_and_b_stays_in_it(app, tmp_path):
+def test_artwork_y_opens_the_file_picker_and_b_stays_in_it(app, tmp_path):
     image = tmp_path / "art" / "cover.png"
     image.parent.mkdir()
     image.write_bytes(b"\x89PNG")
     (image.parent / "readme.txt").write_text("x")
-    modal, patches = _open_artwork(app)
-    try:
-        with patch("tkinter.filedialog.askopenfilename") as native:
-            app._handle_pad_action(ACTION_SEARCH)
-            picker = _only_dialog(app)
-            assert picker.host is modal and picker.mode == dialogs.PICK_FILE
-            picker.show(image.parent)
-            assert [label for label, _k, _p in picker.entries()][1:] == ["cover.png"]
-            app._handle_pad_action(ACTION_BACK)  # up a folder, not "close the browser"
-            assert modal.winfo_exists()
-            picker.show(image.parent)
-            picker.focus_index = picker.index_of(image)
-            with patch.object(app.cover_manager, "set_specific_grid_asset", return_value=True) as apply:
-                app._handle_pad_action(ACTION_SELECT)
-            native.assert_not_called()
-        apply.assert_called_once()
-        assert apply.call_args.args[2] == b"\x89PNG"
-    finally:
-        for p in patches:
-            p.stop()
-        if modal.winfo_exists():
-            modal._close_modal()
+    page = artwork_page(app)
+    app._handle_pad_action(ACTION_SEARCH)
+    picker = _only_dialog(app)
+    assert picker.host is page.scrim and picker.title == "Which picture is the new cover?"
+    picker.open_folder(image.parent)
+    assert [item.name for item in picker.items] == ["cover.png"]
+    app._handle_pad_action(ACTION_BACK)  # up a folder, not "close the browser"
+    assert page.alive() and picker.folder == tmp_path
+    app._handle_pad_action(ACTION_SELECT)  # the focus is on the folder it came from
+    with patch.object(app.cover_manager, "set_specific_grid_asset", return_value=True) as apply:
+        app._handle_pad_action(ACTION_SELECT)
+    apply.assert_called_once()
+    assert apply.call_args.args[2] == b"\x89PNG"
+    page.close()

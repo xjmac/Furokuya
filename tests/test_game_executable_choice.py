@@ -7,8 +7,9 @@ from unittest.mock import patch
 import pytest
 import vdf
 
+from tests._window import add_page
 from vnpatchmanager import steam_guard
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SELECT
+from vnpatchmanager.controller_manager import ACTION_DOWN, ACTION_SELECT
 from vnpatchmanager.non_steam_manager import NonSteamManager
 
 
@@ -57,7 +58,6 @@ def test_an_uninstaller_in_a_subfolder_is_not_the_game(steam):
 @pytest.fixture
 def window(steam, temp_config_dir):
     from vnpatchmanager.gui import VNPatchManagerApp
-    from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
 
     with patch.object(VNPatchManagerApp, "refresh_data"):
         app = VNPatchManagerApp()
@@ -66,9 +66,7 @@ def window(steam, temp_config_dir):
         app._start_mutation = lambda task: task()
         app._app_has_focus = lambda: True
         app._app_focused = True
-        modal = show_add_non_steam_modal(app)
-        modal._entry_path.insert(0, str(steam.game))
-        modal._entry_title.insert(0, "Sample VN")
+        modal = add_page(app, steam.game)
         yield SimpleNamespace(app=app, modal=modal)
         app.destroy()
 
@@ -76,8 +74,12 @@ def window(steam, temp_config_dir):
 def _picker(window):
     from vnpatchmanager.gui import dialogs
 
-    window.modal._on_register()
+    window.modal.add()
     return dialogs.open_dialogs(window.app)[-1]
+
+
+def _choose(picker, name):
+    next(item for item in picker.items if item.name == name).press()
 
 
 def _exe(steam) -> str:
@@ -88,8 +90,8 @@ def _exe(steam) -> str:
 def test_the_pad_can_choose_between_files_that_fit_equally(steam, window):
     _files(steam.game, "Start.exe", "tool.exe")
     picker = _picker(window)
-    for _ in range(picker.index_of(steam.game / "tool.exe")):
-        window.app._handle_pad_action(ACTION_DOWN)
+    assert [item.name for item in picker.items] == ["Start.exe", "tool.exe"]
+    window.app._handle_pad_action(ACTION_DOWN)
     window.app._handle_pad_action(ACTION_SELECT)
     assert _exe(steam) == f'"{steam.game / "tool.exe"}"'
 
@@ -97,10 +99,9 @@ def test_the_pad_can_choose_between_files_that_fit_equally(steam, window):
 def test_no_choice_adds_nothing(steam, window):
     _files(steam.game, "Start.exe", "tool.exe")
     picker = _picker(window)
-    picker.show(None)
-    window.app._handle_pad_action(ACTION_BACK)
+    picker.cancel()
     assert not (steam.root / "userdata" / "10001" / "config" / "shortcuts.vdf").exists()
-    assert "none was chosen" in window.modal._lbl_matched_meta.cget("text")
+    assert "none was chosen" in window.modal.problem
 
 
 def test_the_choice_survives_the_queue(steam, window, monkeypatch):
@@ -108,7 +109,7 @@ def test_the_choice_survives_the_queue(steam, window, monkeypatch):
     picker = _picker(window)
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: True)
     monkeypatch.setattr(steam_guard, "is_game_mode", lambda: True)
-    picker.activate(picker.index_of(steam.game / "tool.exe"))
+    _choose(picker, "tool.exe")
     assert [change["game_path"] for change in steam_guard.load_pending()] == [str(steam.game / "tool.exe")]
 
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: False)

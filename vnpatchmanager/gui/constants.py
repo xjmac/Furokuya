@@ -4,7 +4,6 @@ and the names some modules use for the theme's colours.
 """
 
 from .theme import (
-    COLOR_BORDER_2,
     COLOR_CANVAS,
     COLOR_ELEVATION_1,
     COLOR_PRIMARY,
@@ -12,10 +11,6 @@ from .theme import (
     GRID_CARD_BANNER_SIZE,
     POSTER_CARD_SIZE,
 )
-
-# Display Modes
-MODE_LOCAL_DISPLAY = "Local"
-MODE_SMB_DISPLAY = "Network"
 
 FILTER_ORDER = ["all", "ready", "patched", "missing", "backup"]
 FILTER_LABELS: dict[str, str] = {
@@ -40,20 +35,12 @@ MIN_HEIGHT_COMPACT = 480
 # Palette & Surface Colors
 COLOR_BG_BLACK = COLOR_CANVAS
 COLOR_SURFACE_DARK = COLOR_ELEVATION_1
-COLOR_SURFACE_BORDER = COLOR_BORDER_2
-COLOR_MODAL_CANVAS = COLOR_CANVAS
 COLOR_TEXT_WHITE = COLOR_TEXT_PRIMARY
 
 # Artwork Thumbnail Dimensions
 THUMB_SIZE_CAPSULE = POSTER_CARD_SIZE
-THUMB_SIZE_HERO = (240, 78)
-THUMB_SIZE_LOGO = (200, 112)
-THUMB_SIZE_ICON = (80, 80)
-THUMB_SIZE_WIDE = (230, 108)
 
 __all__ = [
-    "MODE_LOCAL_DISPLAY",
-    "MODE_SMB_DISPLAY",
     "FILTER_ORDER",
     "FILTER_LABELS",
     "SORT_ORDER",
@@ -65,14 +52,8 @@ __all__ = [
     "MIN_WIDTH_COMPACT",
     "MIN_HEIGHT_COMPACT",
     "THUMB_SIZE_CAPSULE",
-    "THUMB_SIZE_HERO",
-    "THUMB_SIZE_LOGO",
-    "THUMB_SIZE_ICON",
-    "THUMB_SIZE_WIDE",
     "COLOR_BG_BLACK",
-    "COLOR_MODAL_CANVAS",
     "COLOR_PRIMARY",
-    "COLOR_SURFACE_BORDER",
     "COLOR_SURFACE_DARK",
     "COLOR_TEXT_WHITE",
     "GRID_CARD_BANNER_SIZE",

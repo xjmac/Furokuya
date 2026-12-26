@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests._window import add_page
 from vnpatchmanager import steam_guard
 from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
 from vnpatchmanager.shortcuts_vdf import (
@@ -433,17 +434,6 @@ def gui_app(temp_config_dir):
         pass
 
 
-def _fill_modal(app, game: Path):
-    from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
-
-    modal = show_add_non_steam_modal(app)
-    modal._entry_path.delete(0, "end")
-    modal._entry_path.insert(0, str(game))
-    modal._entry_title.delete(0, "end")
-    modal._entry_title.insert(0, "Sample VN")
-    return modal
-
-
 def _wait_until(app, condition, timeout=30.0):
     import time
 
@@ -465,28 +455,28 @@ def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
     gui_app.non_steam_manager.steam_root = steam_root
     game = _game(tmp_path)
 
-    modal = _fill_modal(gui_app, game)
+    modal = add_page(gui_app, game)
     gui_app._app_has_focus = lambda: True
     gui_app._app_focused = True
     # The replace question is an in-window dialog over the modal, answered by the pad.
     with patch.object(gui_app.non_steam_manager, "register_non_steam_game") as register:
-        modal._on_register()
+        modal.add()
         asked = dialogs.open_dialogs(gui_app)
-        assert len(asked) == 1 and asked[0].host is modal
+        assert len(asked) == 1 and asked[0].host is modal.scrim
         assert asked[0].title == "Replace existing shortcut?"
-        assert "/home/user/other/start.exe" in asked[0].card.winfo_children()[1].cget("text")
+        assert "/home/user/other/start.exe" in asked[0].text.cget("text")
         gui_app._handle_pad_action(ACTION_BACK)
         gui_app.update()
     assert dialogs.open_dialogs(gui_app) == []
     register.assert_not_called()
     assert path.read_bytes() == before
-    assert "Nothing changed" in modal._lbl_matched_meta.cget("text")
+    assert "Nothing changed" in modal.problem
     # Window focus belongs to the window manager (Xvfb has none); the app counts as focused.
     gui_app._app_focused = True
 
     with patch.object(gui_app.non_steam_manager, "register_non_steam_game", return_value=(True, "ok", 1)) as register, \
          patch.object(gui_app, "refresh_data"):
-        modal._on_register()
+        modal.add()
         gui_app._handle_pad_action(ACTION_RIGHT)
         gui_app._handle_pad_action(ACTION_SELECT)  # Replace
         _wait_until(gui_app, lambda: register.called)
@@ -498,22 +488,22 @@ def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
 
 def test_add_modal_runs_through_the_mutation_guard(gui_app, tmp_path):
     gui_app.non_steam_manager.steam_root = tmp_path / "Steam"
-    modal = _fill_modal(gui_app, _game(tmp_path))
+    modal = add_page(gui_app, _game(tmp_path))
     gui_app._mutation_in_flight = True
     try:
         with patch.object(gui_app.non_steam_manager, "register_non_steam_game") as register:
-            modal._on_register()
+            modal.add()
             gui_app.update()
         register.assert_not_called()
-        assert "still running" in modal._lbl_matched_meta.cget("text")
+        assert "still running" in modal.problem
     finally:
         gui_app._mutation_in_flight = False
 
     started = []
     with patch.object(gui_app, "_start_mutation", side_effect=lambda task: started.append(task)), \
          patch.object(gui_app.non_steam_manager, "register_non_steam_game") as register:
-        modal._on_register()
-        modal._on_register()
+        modal.add()
+        modal.add()
     assert len(started) == 2  # the guard itself drops the second; each click goes through it
     register.assert_not_called()
 

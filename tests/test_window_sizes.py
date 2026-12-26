@@ -1,9 +1,9 @@
-"""Dialogs, the Add window and the artwork browser fit the smallest windows VNPM allows."""
+"""Dialogs, the page that adds a game and the artwork browser fit the smallest windows VNPM allows."""
 
 import customtkinter as ctk
 import pytest
 
-from tests._window import APP_ID, body, open_window, pump
+from tests._window import add_page, artwork_page, body, open_window, pump
 from vnpatchmanager import VNPatchManagerApp
 from vnpatchmanager.controller_manager import (
     ACTION_DOWN,
@@ -14,9 +14,7 @@ from vnpatchmanager.controller_manager import (
     ACTION_UP,
 )
 from vnpatchmanager.gui import constants, dialogs, links
-from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
-from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
-from vnpatchmanager.gui.scroll_focus import FittedScrollFrame
+from vnpatchmanager.gui.column_page import COLUMN, ITEMS
 
 SMALL = f"{constants.MIN_WIDTH_COMPACT}x{constants.MIN_HEIGHT_COMPACT}"
 SIZES = [f"{constants.MIN_WIDTH_DEFAULT}x{constants.MIN_HEIGHT_DEFAULT}", SMALL, "1280x800"]
@@ -81,11 +79,6 @@ OPENERS = {
     "short": lambda app: dialogs.confirm(app, "Remove", "One line.", lambda _a: None),
     "long": lambda app: dialogs.confirm(app, "Files kept", LONG, lambda _a: None),
     "link": link,
-    "folder": lambda app: dialogs.pick_path(app, lambda _p: None, title="Choose the patch folder"),
-    "folder or file": lambda app: dialogs.pick_path(
-        app, lambda _p: None, title="Choose the game folder or its executable", mode=dialogs.PICK_FOLDER_OR_FILE,
-        initial="/",
-    ),
 }
 
 
@@ -153,29 +146,24 @@ def test_a_text_that_fits_has_no_scroll_bar(app):
 
 
 @pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("count", [2, 7, 12])
-def test_the_focused_button_of_a_list_is_in_sight(app, size, count):
+def test_three_buttons_leave_room_for_the_text(app, size):
     resize(app, size)
-    options = [(f"Sample VN {number}", number) for number in range(count)]
-    dialog = dialogs.choose(app, "Which game?", "Sample patch\n\nVNPM remembers it.", options, lambda _c: None, stacked=True)
+    options = [("Keep settings", 1), ("Delete settings", 2), ("Cancel", None)]
+    dialog = dialogs.choose(app, "Delete the settings?", "A sentence of the usual length. " * 4, options, lambda _c: None)
     draw(app)
-    for index in range(count):
-        assert dialog.focus_index == index
-        assert outside(app, [dialog.buttons[index]]) == []
-        assert not cut_off(dialog.buttons[index], dialog.button_list._parent_canvas)
-        app._handle_controller_action(ACTION_DOWN)
-        draw(app)
-    assert not cut_off(dialog.text, dialog.card)
+    assert outside(app, dialog.buttons) == [] and not dialog.text.scrolls()
+    beside = dialog.buttons[0].winfo_rootx() > dialog.text.winfo_rootx() + dialog.text.winfo_width()
+    assert beside is (size == "1280x800")  # else they stand below it
 
 
-@pytest.mark.parametrize("stacked", [False, True])
-def test_a_dialog_has_no_empty_space(app, stacked):
-    dialog = dialogs.choose(app, "Remove", "One line.", [("One", 1), ("Two", 2)], lambda _c: None, stacked=stacked)
+@pytest.mark.parametrize("buttons", [1, 3])
+def test_a_dialog_has_no_empty_space(app, buttons):
+    options = [(f"Button {number}", number) for number in range(buttons)]
+    dialog = dialogs.choose(app, "Remove", "One line.", options, lambda _c: None)
     draw(app)
-    gap = dialog.buttons[0].winfo_rooty() - (dialog.text.winfo_rooty() + dialog.text.winfo_height())
-    assert 0 <= gap < 40
     end = dialog.card.winfo_rooty() + dialog.card.winfo_height()
     assert end - (dialog.buttons[-1].winfo_rooty() + dialog.buttons[-1].winfo_height()) < 40
+    assert dialog.buttons[0].winfo_rooty() - (dialog.strip.winfo_rooty() + dialog.strip.winfo_height()) < 40
 
 
 def test_what_is_added_to_a_dialog_later_takes_its_space_from_the_text(app):
@@ -187,74 +175,45 @@ def test_what_is_added_to_a_dialog_later_takes_its_space_from_the_text(app):
     assert outside(app, dialog.buttons) == []
 
 
-# ------------------------------------------------------------ the Add window
+# ------------------------------------------------------------ the pages
 
 
-def add_window(app):
-    modal = show_add_non_steam_modal(app)
-    draw(app)
-    return modal, next(widget for widget in tree(modal) if isinstance(widget, FittedScrollFrame))._parent_canvas
-
-
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("while_open", [False, True])
-def test_the_add_window_fits(app, size, while_open):
-    if not while_open:
-        resize(app, size)
-    modal, _view = add_window(app)
-    resize(app, size)
-    assert outside(app, [modal._btn_create, modal._btn_cancel, modal._btn_browse]) == []
-
-
-def test_the_add_window_keeps_its_size_in_a_large_window(app):
-    modal, _view = add_window(app)
-    card = modal._btn_create.master.master
-    assert (card.winfo_width(), card.winfo_height()) == (640, 600)
-    resize(app, SMALL)
-    resize(app, "1280x800")
-    assert (card.winfo_width(), card.winfo_height()) == (640, 600)
-
-
-def test_the_add_window_scrolls_to_the_focus_and_to_its_message(app):
-    app.minsize(300, 300)
-    resize(app, "760x380")
-    modal, view = add_window(app)
-    assert view.yview()[1] < 1
-    app._handle_controller_action(ACTION_DOWN)  # the title
-    draw(app)
-    assert not cut_off(modal._entry_title, view)
-    app._handle_controller_action(ACTION_UP)
-    app._handle_controller_action(ACTION_UP)
-    draw(app)
-    assert not cut_off(modal._entry_path, view)
-    app._handle_controller_action(ACTION_SCROLL_DOWN)
-    assert view.yview()[0] > 0
-    view.yview_moveto(0)
-    modal._btn_create.invoke()  # a tap: the pad focus is still on the path
-    draw(app)
-    assert "provide both" in modal._lbl_matched_meta.cget("text") and not cut_off(modal._lbl_matched_meta, view)
-
-
-# ------------------------------------------------------------ the artwork browser
+def shown(item, frame):
+    return not cut_off(item.widget, frame._parent_canvas)
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("while_open", [False, True])
-def test_the_controls_of_the_artwork_browser_fit(app, size, while_open):
+def test_the_add_page_fits(app, tmp_path, size, while_open):
     if not while_open:
         resize(app, size)
-    browser = show_artwork_browser_modal(app, APP_ID, {"name": "Sample VN: A Title That Is Much Too Long For One Line " * 3})
+    page = add_page(app, tmp_path / "A folder with a name that is much too long for one line of the page" / "Sample VN")
     resize(app, size)
-    controls = [widget for widget in tree(browser) if isinstance(widget, (ctk.CTkButton, ctk.CTkSwitch)) and widget.cget("text")]
-    assert {"Close", "📁 Local File...", "🔞 18+ Art", "✨ Animated", "Icon"} <= {widget.cget("text") for widget in controls}
-    assert outside(app, controls) == []
-
-
-def test_the_controls_of_the_artwork_browser_go_back_to_one_line(app):
-    resize(app, SMALL)
-    browser = show_artwork_browser_modal(app, APP_ID, {"name": "Sample VN"})
+    pump(app, lambda: page._built == page._size())
     draw(app)
-    switches = [widget for widget in tree(browser) if isinstance(widget, ctk.CTkSwitch)]
-    assert browser._btn_local_file.winfo_rooty() > switches[0].winfo_rooty() + 20
-    resize(app, "1280x800")
-    assert abs(browser._btn_local_file.winfo_rooty() - switches[0].winfo_rooty()) < 20
+    assert page.problem and outside(app, page.strip.buttons) == []
+    for item in page.items:  # each comes into sight with the focus
+        page._focus(ITEMS, page.items.index(item))
+        draw(app)
+        assert shown(item, page.list), item.name
+        right = item.widget.winfo_rootx() + item.widget.winfo_width()
+        assert right <= app.winfo_rootx() + app.winfo_width()
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("while_open", [False, True])
+def test_the_artwork_browser_fits(app, size, while_open):
+    if not while_open:
+        resize(app, size)
+    page = artwork_page(app, game={"name": "Sample VN: A Title That Is Much Too Long For One Line " * 3})
+    resize(app, size)
+    pump(app, lambda: page._built == page._size() and page.found.whole)
+    draw(app)
+    assert outside(app, page.strip.buttons) == []
+    assert [item.name for item in page.column] == [
+        "Cover", "Wide cover", "Banner", "Logo", "Icon", "From a file", "Adult", "Animated"
+    ]
+    for index, item in enumerate(page.column):
+        page._focus(COLUMN, index)
+        draw(app)
+        assert shown(item, page._left), item.name

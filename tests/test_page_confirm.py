@@ -67,7 +67,7 @@ def test_with_settings_open_the_question_is_the_one_you_see(app, tmp_path):
     app._open_settings()
     app.update()
     # It used to take the presses while Settings covered it.
-    assert widget_at(app, app.btn_save).startswith(str(only_dialog(app).scrim))
+    assert widget_at(app, app._settings_page.strip.buttons[0]).startswith(str(only_dialog(app).scrim))
     app._handle_controller_action(ACTION_BACK)
     assert not page.confirming
     app._handle_controller_action(ACTION_RIGHT)
@@ -225,7 +225,7 @@ def test_settings_stay_in_front_when_the_page_behind_them_closes(app, tmp_path):
     app._open_settings()
     _rescan_without_it(app, tmp_path)
     assert app._game_page is None
-    assert app._settings_open and app._focused_zone == "SETTINGS"
+    assert app._settings_page is not None and app._focused_zone == "SETTINGS"
 
 
 def test_the_page_stays_when_the_game_is_only_not_shown(app, tmp_path):

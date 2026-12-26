@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 import vdf
 
+from tests._window import add_page
 from vnpatchmanager import steam_guard
 from vnpatchmanager.non_steam_manager import NonSteamManager
 from vnpatchmanager.shortcuts_vdf import ShortcutRef
@@ -115,16 +116,13 @@ def test_a_replace_queued_by_an_older_version_is_not_guessed(steam):
 @pytest.fixture
 def modal(steam, temp_config_dir):
     from vnpatchmanager.gui import VNPatchManagerApp
-    from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
 
     with patch.object(VNPatchManagerApp, "refresh_data"):
         app = VNPatchManagerApp()
         app.withdraw()
         app.non_steam_manager = steam.manager
         app._start_mutation = lambda task: task()
-        modal = show_add_non_steam_modal(app)
-        modal._entry_path.insert(0, str(steam.game))
-        modal._entry_title.insert(0, "Sample VN")
+        modal = add_page(app, steam.game)
         yield SimpleNamespace(app=app, modal=modal)
         app.destroy()
 
@@ -132,14 +130,14 @@ def modal(steam, temp_config_dir):
 def _ask(modal):
     from vnpatchmanager.gui import dialogs
 
-    modal.modal._on_register()
+    modal.modal.add()
     return dialogs.open_dialogs(modal.app)[-1]
 
 
 def test_the_question_shows_the_one_that_is_replaced(steam, modal):
     _write(steam, SHOWN, OTHER)
     asked = _ask(modal)
-    body = asked.card.winfo_children()[1].cget("text")
+    body = asked.text.cget("text")
     assert SHOWN[2] in body and OTHER[2] not in body and "Other shortcuts with this name stay" in body
     asked.press("Replace")
     assert _read(steam) == [_replaced(steam), OTHER]
@@ -151,7 +149,7 @@ def test_a_shortcut_that_appeared_after_the_question_is_not_replaced(steam, moda
     _write(steam, OTHER)
     asked.press("Replace")
     assert _read(steam) == [OTHER]
-    assert CHANGED in modal.modal._lbl_matched_meta.cget("text")
+    assert CHANGED in modal.modal.problem
 
 
 def test_game_mode_queues_the_one_that_was_shown(steam, modal, monkeypatch):

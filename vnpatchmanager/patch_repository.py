@@ -1008,6 +1008,36 @@ def smb_session(
                 _smb_failed.add(server)
 
 
+def list_share_folder(config) -> Tuple[List[str], List[Tuple[str, int]]]:
+    """The folders, and the files with their sizes, in the folder ``smb_path`` of a share.
+
+    Raises PatchSourceError with a sentence for the user.
+    """
+    if smbclient is None:
+        raise PatchSourceError(
+            "VNPM cannot use SMB shares: the Python package smbprotocol is missing.", "smb_support_missing"
+        )
+    share = share_settings(config)
+    server, folder = share["smb_server"], smb_base_unc(share)
+    connected = False
+    try:
+        with smb_session(share, connect_timeout=SMB_CONNECT_TIMEOUT, stall_limit=SMB_SCAN_STALL_TIMEOUT):
+            connected = True
+            entries = _SmbPatchSource(server).list_entries(folder)
+    except Exception as exc:
+        reason, message = smb_problem(exc, str(server), folder, connected)
+        if connected and isinstance(exc, OSError) and isinstance(exc, SMBOSError):
+            reason, message = folder_problem(exc, folder)
+        raise PatchSourceError(redact_secret(message, share.get("smb_password")), reason) from None
+    folders = [entry.name for entry in entries if entry.smb_info.file_attributes & _DIRECTORY]
+    files = [
+        (entry.name, int(entry.smb_info.end_of_file))
+        for entry in entries
+        if not entry.smb_info.file_attributes & _DIRECTORY
+    ]
+    return folders, files
+
+
 class _LocalPatchSource:
     """Directory reads for a local patch folder. Symlink directories are not walked."""
 
@@ -1094,23 +1124,32 @@ class _SmbPatchSource:
     def list_children(self, path: str):
         return self._call(self._list, path)
 
-    def _list(self, path: str):
+    def list_entries(self, path: str) -> List[Any]:
+        """What smbclient knows about each entry of a folder."""
+        return self._call(self._entries, path)
+
+    def _entries(self, path: str) -> List[Any]:
         assert smbclient is not None  # smb_session has looked
-        files: List[str] = []
-        subdirs: List[Tuple[str, Optional[str]]] = []
+        entries = []
         try:
-            # The type of each entry comes with the listing.
             for entry in smbclient.scandir(path):
                 self._seen += 1
-                info = entry.smb_info
-                if not info.file_attributes & _DIRECTORY:
-                    files.append(entry.name)
-                elif info.file_attributes & _REPARSE_POINT and info.ea_size & _LEADS_ELSEWHERE:
-                    subdirs.append((entry.name, None))  # a link; it may lead back up
-                else:
-                    subdirs.append((entry.name, rf"{path}\{entry.name}"))
+                entries.append(entry)
         except SMBResponseException as exc:
             raise SMBOSError(exc.status, path) from exc  # an answer about this folder only
+        return entries
+
+    def _list(self, path: str):
+        files: List[str] = []
+        subdirs: List[Tuple[str, Optional[str]]] = []
+        for entry in self._entries(path):
+            info = entry.smb_info  # comes with the listing
+            if not info.file_attributes & _DIRECTORY:
+                files.append(entry.name)
+            elif info.file_attributes & _REPARSE_POINT and info.ea_size & _LEADS_ELSEWHERE:
+                subdirs.append((entry.name, None))  # a link; it may lead back up
+            else:
+                subdirs.append((entry.name, rf"{path}\{entry.name}"))
         return files, subdirs
 
     def read_file(self, path: str, name: str, limit: int) -> bytes:
