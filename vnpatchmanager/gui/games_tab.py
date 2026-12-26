@@ -3,10 +3,12 @@ Library toolbar, filtering, sorting, and poster/list rendering.
 """
 
 import logging
+from functools import partial
 from typing import Dict, List, Optional
 
 import customtkinter as ctk
 
+from ..controller_manager import ACTION_DOWN, ACTION_UP
 from ..types import LibraryGame, LibraryStatusInfo
 from .constants import (
     FILTER_LABELS,
@@ -15,6 +17,7 @@ from .constants import (
 )
 from . import jobs, patch_question
 from .action_state import game_action_blocked
+from .focus import Control, Section, in_rows
 from .links import open_link
 from .mixin_host import MixinHost
 from .status import show_backup_mark, status_word
@@ -33,7 +36,6 @@ from .theme import (
     POSTER_COL_WIDTH,
     PRIMARY_BUTTON,
     SELECTED_BUTTON,
-    focus_color,
 )
 from .views import create_poster_card
 
@@ -187,6 +189,7 @@ class GamesTabMixin(MixinHost):
     def _select_filter(self, value: str):
         self.filter_var.set(value)
         self._paint_filter_chips()
+        self._paint_section_focus()  # its colour depends on the chip's
         self._apply_filters_and_render()
 
     def _select_view(self, value: str):
@@ -196,17 +199,61 @@ class GamesTabMixin(MixinHost):
 
     def _paint_filter_chips(self):
         current = self._canonical_filter()
-        focused = getattr(self, "_focused_zone", "") == "CHIPS"
-        chip_idx = getattr(self, "_focused_chip_idx", -1)
-        for idx, fid in enumerate(FILTER_ORDER):
-            button = self._chip_buttons[idx]
-            selected = fid == current
-            is_focus = focused and chip_idx == idx
-            button.configure(**(SELECTED_BUTTON if selected else PLAIN_BUTTON))
-            button.configure(
-                border_width=2 if is_focus else 1,
-                border_color=focus_color(button) if is_focus else COLOR_BORDER_2,
+        for fid, button in zip(FILTER_ORDER, self._chip_buttons):
+            button.configure(**(SELECTED_BUTTON if fid == current else PLAIN_BUTTON))
+
+    def _library_sections(self, games: bool = True) -> List[Section]:
+        """What the pad can reach in the library view, from top to bottom. ``games=False`` leaves the games out."""
+        filters = [
+            Control(f"filter {fid}", button, partial(self._select_filter, fid))
+            for fid, button in zip(FILTER_ORDER, self._chip_buttons)
+        ]
+        sections = [
+            Section(
+                "HEADER",
+                [[
+                    Control("search", self._search_frame, self._focus_search),
+                    Control("scan", self.btn_refresh, self.manual_scan),
+                    Control("add", self.btn_add_non_steam, self.open_add_non_steam_modal),
+                    Control("settings", self.btn_settings, self._open_settings),
+                ]],
+                remembers="_focused_header_idx",
+                lands_on={ACTION_UP: 1},
+                beside=self._enter_notice,
+            ),
+            Section(
+                "CHIPS",
+                [[
+                    *filters,
+                    Control("sort", self._sort_frame, self._cycle_sort),
+                    Control("view", self._view_frame, self._switch_view),
+                ]],
+                remembers="_focused_chip_idx",
+                shown=not self._empty_folder,
+            ),
+            # The first-run page has one button instead of the games.
+            Section(
+                "LIBRARY",
+                [[Control("choose folder", self.btn_choose_folder, self._choose_patch_folder, ring=(3, 0))]],
+                beside=self._enter_game_page,
+                shown=self._empty_folder,
+            ),
+        ]
+        if games:
+            cards = [Control(str(e["app_id"]), e["card"], e["open_detail"]) for e in self._card_entries]
+            sections.append(
+                Section(
+                    "LIBRARY",
+                    in_rows(cards, self._library_columns()),
+                    remembers="_focused_card_idx",
+                    lands_on={ACTION_DOWN: 0},
+                    beside=self._enter_game_page,
+                    shown=not self._empty_folder,
+                )
             )
+        dismiss = Control("dismiss", self.btn_dismiss_config_warning, self._dismiss_config_warning, ring=(3, 0))
+        sections.append(Section("NOTICE", [[dismiss]], shown=self._notice_shown()))
+        return sections
 
     def _paint_view_toggle(self):
         posters = "List" not in self.view_var.get()

@@ -14,16 +14,10 @@ from ...left_copies import describe_left_copies
 from ...types import LibraryGame, LibraryStatusInfo, PatchData, VNInfo
 from ...vndb_scanner import VNDBScanner
 
-from ...controller_manager import (
-    ACTION_BACK,
-    ACTION_DOWN,
-    ACTION_LEFT,
-    ACTION_RIGHT,
-    ACTION_SELECT,
-    ACTION_UP,
-)
+from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ..dialogs import wrap_to_parent
 from .. import dialogs, patch_question
+from ..focus import MOVES, step
 from ..links import open_link
 from ..scroll_focus import held_in_place, is_in_view, place_at, place_in_view, scroll_into_view
 from ..parts import StatusStrip
@@ -1137,19 +1131,22 @@ class GamePage(ctk.CTkFrame):
         if command:
             command()
 
+    def _focus_rows(self) -> List[List[Any]]:
+        """The rows the pad moves through: today every action has one of its own."""
+        return [[button] for button in self._action_buttons]
+
     def _handle_controller_input(self, action: str):
         if self._confirm is not None:
             self._confirm.handle_action(action)
             return
-        count = len(self._action_buttons)
-        if count == 0:
+        if not self._action_buttons:
             if action == ACTION_BACK:
                 self._go_back()
             return
-        if action in (ACTION_RIGHT, ACTION_DOWN):
-            self._focused_btn_idx = min(count - 1, self._focused_btn_idx + 1)
-        elif action in (ACTION_LEFT, ACTION_UP):
-            self._focused_btn_idx = max(0, self._focused_btn_idx - 1)
+        if action in MOVES:
+            target = step(self._focus_rows(), self._focused_btn_idx, action)
+            if target is not None:
+                self._focused_btn_idx = target
         elif action == ACTION_SELECT:
             self._invoke(self._focused_btn_idx)
         elif action == ACTION_BACK:

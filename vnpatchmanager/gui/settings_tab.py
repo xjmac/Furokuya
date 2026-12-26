@@ -516,6 +516,10 @@ class SettingsTabMixin(MixinHost):
         ])
         return items
 
+    def _settings_rows(self):
+        """The rows the pad moves through. Local and Network count as two, though they stand side by side."""
+        return [[widget] for widget in self._settings_targets()]
+
     def _refresh_luna_settings(self):
         """Update the optional LunaTranslator status and button states."""
         from ..luna import has_kept_settings, luna_is_installed, remember_protontricks_command

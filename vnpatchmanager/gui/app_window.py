@@ -227,14 +227,10 @@ class VNPatchManagerApp(
         self._card_entries: list = []
         self._modal_controller_stack: list = []
         self._focused_zone = "LIBRARY"
-        self._focus_band = "cards"
-        self._focused_tab_idx = 0
         self._focused_card_idx = 0
         # Card focus follows the game, not the slot, across list rebuilds.
         self._focused_app_id: Optional[str] = None
         self._card_order: list = []
-        self._focused_btn_idx = -1
-        self._focused_toolbar_idx = 0
         self._focused_chip_idx = 0
         self._focused_header_idx = 1
         self._settings_index = 0
@@ -643,7 +639,6 @@ class VNPatchManagerApp(
         self._selected_app_id = None
         if not self._settings_open:
             self._focused_zone = "LIBRARY"
-            self._focus_band = "cards"
         self._sync_layout()
         canvas = getattr(self.scrollable_games, "_parent_canvas", None)
         if canvas and self._library_scroll:
@@ -675,7 +670,6 @@ class VNPatchManagerApp(
             self._focused_zone = "DETAIL"
         else:
             self._focused_zone = "LIBRARY"
-            self._focus_band = "cards"
         self._sync_layout()
         self._apply_focus_visuals()
 
@@ -688,7 +682,7 @@ class VNPatchManagerApp(
         elif active_zone in ("DETAIL", "SETTINGS", "CONFIRM"):
             hints = [("A", "Select"), ("B", "Back"), ("R-stick/L2/R2", "Scroll")]
         elif active_zone == "HEADER":
-            if getattr(self, "_focused_header_idx", 0) == 3:
+            if self._focused_name(active_zone) == "settings":
                 hints = [("A", "Settings"), ("B", "Back")]
             else:
                 hints = [("A", "Select"), ("B", "Back")]

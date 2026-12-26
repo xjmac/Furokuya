@@ -5,6 +5,7 @@ Controller spatial navigation, keyboard binding, and focus management for VNPM.
 import logging
 import time
 import tkinter
+from typing import List
 
 import customtkinter as ctk
 
@@ -27,6 +28,7 @@ from ..steamos_helper import SteamOSHelper
 from . import outside_changes
 from .constants import FILTER_ORDER, SORT_ORDER
 from .dialogs import native_dialog_active
+from .focus import MOVES, Section, ends_row, step
 from .mixin_host import MixinHost
 from .scroll_focus import scroll_into_view
 from .theme import (
@@ -38,9 +40,6 @@ from .theme import (
 )
 
 logger = logging.getLogger(__name__)
-
-_HEADER_COUNT = 4
-_CHIP_COUNT = 7
 
 
 class NavigationMixin(MixinHost):
@@ -252,8 +251,7 @@ class NavigationMixin(MixinHost):
         self._window_left_in_search = False
         if returned and event is not None and event.type == tkinter.EventType.FocusIn:
             return  # The whole window got the focus back; nobody chose the search box.
-        self._focused_zone = "HEADER"
-        self._focused_header_idx = 0
+        self._focus_on("search")
         # Y focuses the entry and opens the keyboard itself; the FocusIn that
         # follows must not open it a second time.
         now = time.monotonic()
@@ -285,7 +283,6 @@ class NavigationMixin(MixinHost):
         self._search_osk_at = None
         self.focus_set()
         self._focused_zone = "LIBRARY"
-        self._focus_band = "cards"
         self._focused_card_idx = 0
         self._show_moved_focus()
 
@@ -298,8 +295,7 @@ class NavigationMixin(MixinHost):
         current = self._canonical_filter()
         index = FILTER_ORDER.index(current)
         nxt = FILTER_ORDER[(index + step) % len(FILTER_ORDER)]
-        self._focused_zone = "CHIPS"
-        self._focused_chip_idx = FILTER_ORDER.index(nxt)
+        self._focus_on(f"filter {nxt}")
         self._select_filter(nxt)
 
     def _cycle_sort(self):
@@ -308,25 +304,8 @@ class NavigationMixin(MixinHost):
         self.sort_var.set(SORT_ORDER[(index + 1) % len(SORT_ORDER)])
         self._apply_filters_and_render()
 
-    def _activate_header(self):
-        index = self._focused_header_idx
-        if index <= 0:
-            self._focus_search()
-        elif index == 1:
-            self.manual_scan()
-        elif index == 2:
-            self.open_add_non_steam_modal()
-        else:
-            self._open_settings()
-
-    def _activate_chip(self):
-        index = self._focused_chip_idx
-        if index < len(FILTER_ORDER):
-            self._select_filter(FILTER_ORDER[index])
-        elif index == len(FILTER_ORDER):
-            self._cycle_sort()
-        else:
-            self._select_view("List" if "List" not in self.view_var.get() else "Posters")
+    def _switch_view(self):
+        self._select_view("List" if "List" not in self.view_var.get() else "Posters")
 
     def _activate_settings(self):
         targets = self._settings_targets()
@@ -368,8 +347,7 @@ class NavigationMixin(MixinHost):
         self._dispatch_action(action)
         # The search box was left, or something opened over it: typing no longer belongs there.
         if self._search_has_keyboard() and (
-            self._focused_zone != "HEADER"
-            or self._focused_header_idx != 0
+            self._focused_name() != "search"
             or self._visible_view() != "LIBRARY"
             or getattr(self, "_modal_controller_stack", None)
         ):
@@ -423,15 +401,6 @@ class NavigationMixin(MixinHost):
         if zone == "SETTINGS":
             self._handle_settings_action(action)
             return
-        if zone == "HEADER":
-            self._handle_header_action(action)
-            return
-        if zone == "CHIPS":
-            self._handle_chip_action(action)
-            return
-        if zone == "NOTICE":
-            self._handle_notice_action(action)
-            return
         self._handle_library_action(action)
 
     def _visible_view(self) -> str:
@@ -480,75 +449,98 @@ class NavigationMixin(MixinHost):
         if canvas:
             canvas.yview_scroll(steps, "units")
 
-    def _handle_header_action(self, action: str):
-        if action == ACTION_LEFT:
-            self._focused_header_idx = max(0, self._focused_header_idx - 1)
-        elif action == ACTION_RIGHT:
-            if self._focused_header_idx == _HEADER_COUNT - 1 and self._enter_notice():
+    def _shown_sections(self) -> List[Section]:
+        return [section for section in self._library_sections() if section.shown]
+
+    def _index_in(self, section: Section) -> int:
+        return getattr(self, section.remembers) if section.remembers else 0
+
+    def _focused_name(self, zone: str = "") -> str:
+        """The control of the library view that has the focus, or would have it in ``zone``. Empty when none has it."""
+        for section in self._shown_sections():
+            index = self._index_in(section)
+            if section.zone == (zone or self._focused_zone) and 0 <= index < len(section.controls):
+                return section.controls[index].name
+        return ""
+
+    def _focus_on(self, name: str) -> None:
+        """Give the focus to a control of the library view, wherever it stands."""
+        for section in self._shown_sections():
+            for index, control in enumerate(section.controls):
+                if control.name == name:
+                    self._focused_zone = section.zone
+                    if section.remembers:
+                        setattr(self, section.remembers, index)
+                    return
+
+    def _handle_library_action(self, action: str):
+        """A press while the library is shown: on its bars, its games or the notice below them."""
+        sections = self._shown_sections()
+        section = next(
+            (one for one in sections if one.zone == self._focused_zone),
+            next(one for one in sections if one.zone == "LIBRARY"),
+        )
+        count = len(section.controls)
+        if section.zone == "LIBRARY" and count and not self._empty_folder:
+            if self._focused_card_idx >= count and getattr(self, "_active_render_job", None):
+                # The focused game's card is not drawn yet (rebuild in progress):
+                # never let a press land on whichever card is drawn last.
+                if action == ACTION_BACK and self.search_var.get():
+                    self.search_var.set("")
                 return
-            self._focused_header_idx = min(_HEADER_COUNT - 1, self._focused_header_idx + 1)
-        elif action == ACTION_DOWN:
-            self._focused_zone = "LIBRARY" if self._empty_folder else "CHIPS"
-        elif action == ACTION_UP:
-            return
-        elif action == ACTION_SELECT:
-            self._activate_header()
-            return
+            self._focused_card_idx = min(self._focused_card_idx, count - 1)
+        if action in MOVES:
+            self._move_focus(sections, section, action)
         elif action == ACTION_BACK:
-            if self.search_var.get():
-                self.search_var.set("")
-            else:
-                self._focused_zone = "LIBRARY"
+            self._leave_section(section)
+        elif count and action == ACTION_SELECT:
+            section.controls[self._index_in(section)].press()
+        elif count and action == ACTION_QUICK_ACTION and section.zone == "LIBRARY" and not self._empty_folder:
+            entry = self._card_entries[self._focused_card_idx]
+            self._run_card_primary(entry["app_id"], entry["game_data"])
+        else:
+            self._show_moved_focus()
+
+    def _move_focus(self, sections: List[Section], section: Section, action: str) -> None:
+        index = self._index_in(section)
+        if action == ACTION_RIGHT and section.beside and ends_row(section.rows, index) and section.beside():
+            return
+        target = step(section.rows, index, action)
+        if target is None and action in (ACTION_UP, ACTION_DOWN):
+            next_to_it = sections.index(section) + (1 if action == ACTION_DOWN else -1)
+            if 0 <= next_to_it < len(sections):
+                section = sections[next_to_it]
+                self._focused_zone = section.zone
+                target = section.lands_on.get(action)
+            elif action == ACTION_DOWN and section.controls:
+                target = len(section.controls) - 1
+        if target is not None and section.remembers:
+            setattr(self, section.remembers, target)
         self._show_moved_focus()
 
-    def _handle_chip_action(self, action: str):
-        if action == ACTION_LEFT:
-            self._focused_chip_idx = max(0, self._focused_chip_idx - 1)
-        elif action == ACTION_RIGHT:
-            self._focused_chip_idx = min(_CHIP_COUNT - 1, self._focused_chip_idx + 1)
-        elif action == ACTION_UP:
-            self._focused_zone = "HEADER"
-            self._focused_header_idx = 1
-        elif action == ACTION_DOWN:
-            self._focused_zone = "LIBRARY"
-            self._focused_card_idx = 0
-        elif action == ACTION_SELECT:
-            self._activate_chip()
+    def _leave_section(self, section: Section) -> None:
+        """B clears the search first. After that it leads back to the games, and from them to an open game page."""
+        first_run = section.zone == "LIBRARY" and self._empty_folder
+        searched = bool(self.search_var.get()) and section.zone != "NOTICE" and not first_run
+        if searched:
+            self.search_var.set("")
+        elif section.zone == "LIBRARY" and self._enter_game_page():
             return
-        elif action == ACTION_BACK:
-            if self.search_var.get():
-                self.search_var.set("")
+        if not searched or section.zone == "CHIPS":
             self._focused_zone = "LIBRARY"
         self._show_moved_focus()
-
-    def _handle_empty_folder_action(self, action: str):
-        """The first-run page has one button instead of the library."""
-        if action == ACTION_SELECT:
-            self._choose_patch_folder()
-        elif action == ACTION_UP:
-            self._focused_zone = "HEADER"
-            self._focused_header_idx = 1
-            self._apply_focus_visuals()
-        elif action == ACTION_DOWN:
-            self._enter_notice()
-        elif action in (ACTION_RIGHT, ACTION_BACK):
-            self._enter_game_page()
 
     def _enter_notice(self) -> bool:
         """Give the pad to "Dismiss" on the notice above the hints, when there is one."""
-        banner = getattr(self, "config_banner", None)
-        if banner is None or not banner.grid_info():
+        if not self._notice_shown():
             return False
         self._focused_zone = "NOTICE"
         self._apply_focus_visuals()
         return True
 
-    def _handle_notice_action(self, action: str):
-        if action == ACTION_SELECT:
-            self._dismiss_config_warning()
-        elif action in (ACTION_UP, ACTION_BACK):
-            self._focused_zone = "LIBRARY"
-            self._apply_focus_visuals()
+    def _notice_shown(self) -> bool:
+        banner = getattr(self, "config_banner", None)
+        return banner is not None and bool(banner.grid_info())
 
     def _enter_game_page(self) -> bool:
         """Give the pad to the game page that is open beside the library."""
@@ -557,63 +549,6 @@ class NavigationMixin(MixinHost):
         self._focused_zone = "DETAIL"
         self._apply_focus_visuals()
         return True
-
-    def _handle_library_action(self, action: str):
-        if self._empty_folder:
-            self._handle_empty_folder_action(action)
-            return
-        cards = self._card_entries
-        count = len(cards)
-        if count == 0:
-            if action == ACTION_UP:
-                self._focused_zone = "CHIPS"
-                self._apply_focus_visuals()
-            elif action == ACTION_BACK and self.search_var.get():
-                self.search_var.set("")
-            elif action == ACTION_DOWN:
-                self._enter_notice()
-            elif action in (ACTION_RIGHT, ACTION_BACK):
-                self._enter_game_page()
-            return
-        if self._focused_card_idx >= count and getattr(self, "_active_render_job", None):
-            # The focused game's card is not drawn yet (rebuild in progress):
-            # never let a press land on whichever card is drawn last.
-            if action == ACTION_BACK and self.search_var.get():
-                self.search_var.set("")
-            return
-        cols = self._library_columns()
-        index = min(self._focused_card_idx, count - 1)
-        self._focused_card_idx = index
-        row_end = index % cols == cols - 1 or index == count - 1
-        if action == ACTION_RIGHT and row_end and self._enter_game_page():
-            return
-        if action == ACTION_BACK and not self.search_var.get() and self._enter_game_page():
-            return
-        if action == ACTION_DOWN and index // cols == (count - 1) // cols and self._enter_notice():
-            return
-        if action == ACTION_LEFT and index > 0:
-            self._focused_card_idx = index - 1
-        elif action == ACTION_RIGHT and index < count - 1:
-            self._focused_card_idx = index + 1
-        elif action == ACTION_DOWN:
-            self._focused_card_idx = min(count - 1, index + cols)
-        elif action == ACTION_UP:
-            if index < cols:
-                self._focused_zone = "CHIPS"
-            else:
-                self._focused_card_idx = index - cols
-        elif action == ACTION_SELECT:
-            opener = cards[self._focused_card_idx].get("open_detail")
-            if opener:
-                opener()
-            return
-        elif action == ACTION_QUICK_ACTION:
-            entry = cards[self._focused_card_idx]
-            self._run_card_primary(entry["app_id"], entry["game_data"])
-            return
-        elif action == ACTION_BACK and self.search_var.get():
-            self.search_var.set("")
-        self._show_moved_focus()
 
     def _handle_settings_action(self, action: str):
         targets = self._settings_targets()
@@ -626,16 +561,14 @@ class NavigationMixin(MixinHost):
         if action in (ACTION_UP, ACTION_DOWN, ACTION_BACK):
             # Leaving a field closes the keyboard VNPM opened for it.
             SteamOSHelper.hide_onscreen_keyboard()
-        if action == ACTION_UP:
-            self._settings_index = max(0, index - 1)
-        elif action == ACTION_DOWN:
-            self._settings_index = min(len(targets) - 1, index + 1)
-        elif action == ACTION_LEFT and index <= 1:
-            self._set_connection("local")
-            self._settings_index = 0
-        elif action == ACTION_RIGHT and index <= 1:
-            self._set_connection("smb")
-            self._settings_index = 1
+        on_connection = targets[index] in (self._chip_local, self._chip_network)
+        if action in (ACTION_UP, ACTION_DOWN):
+            target = step(self._settings_rows(), index, action)
+            self._settings_index = index if target is None else target
+        elif action in (ACTION_LEFT, ACTION_RIGHT) and on_connection:
+            self._set_connection("local" if action == ACTION_LEFT else "smb")
+            chip = self._chip_local if action == ACTION_LEFT else self._chip_network
+            self._settings_index = targets.index(chip)
         elif action == ACTION_SELECT:
             self._activate_settings()
             return
@@ -666,56 +599,23 @@ class NavigationMixin(MixinHost):
         """Paints the focus ring for the active zone."""
         if hasattr(self, "update_controller_prompts"):
             self.update_controller_prompts(self._focused_zone)
-        self._paint_header_focus()
-        self._paint_chip_focus()
+        self._paint_filter_chips()
+        self._paint_section_focus()
         self._paint_card_focus(force_all)
         self._paint_settings_focus()
-        self._paint_empty_folder_focus()
-        self._paint_notice_focus()
 
-    def _paint_header_focus(self):
-        focused = self._focused_zone == "HEADER"
-        pairs = (
-            (getattr(self, "_search_frame", None), 0),
-            (getattr(self, "btn_refresh", None), 1),
-            (getattr(self, "btn_add_non_steam", None), 2),
-            (getattr(self, "btn_settings", None), 3),
-        )
-        for widget, index in pairs:
-            if widget is None or not widget.winfo_exists():
-                continue
-            on = focused and self._focused_header_idx == index
-            widget.configure(
-                border_width=2 if on else 1,
-                border_color=focus_color(widget) if on else COLOR_BORDER_2,
-            )
-
-    def _paint_empty_folder_focus(self):
-        button = getattr(self, "btn_choose_folder", None)
-        if button is not None:
-            on = self._empty_folder and self._focused_zone == "LIBRARY"
-            button.configure(border_width=3 if on else 0, border_color=focus_color(button))
-
-    def _paint_notice_focus(self):
-        button = getattr(self, "btn_dismiss_config_warning", None)
-        if button is not None:
-            on = self._focused_zone == "NOTICE"
-            button.configure(border_width=3 if on else 0, border_color=focus_color(button))
-
-    def _paint_chip_focus(self):
-        if hasattr(self, "_paint_filter_chips"):
-            self._paint_filter_chips()
-        focused = self._focused_zone == "CHIPS"
-        chip_idx = self._focused_chip_idx
-        sort_on = focused and chip_idx == len(FILTER_ORDER)
-        view_on = focused and chip_idx == len(FILTER_ORDER) + 1
-        for widget, on in ((getattr(self, "_sort_frame", None), sort_on), (getattr(self, "_view_frame", None), view_on)):
-            if widget is None or not widget.winfo_exists():
-                continue
-            widget.configure(
-                border_width=2 if on else 1,
-                border_color=focus_color(widget) if on else COLOR_BORDER_2,
-            )
+    def _paint_section_focus(self):
+        """The ring on the controls around the games. The games are painted on their own: there can be hundreds."""
+        for section in self._library_sections(games=False):
+            focused = self._index_in(section) if section.shown and section.zone == self._focused_zone else None
+            for index, control in enumerate(section.controls):
+                if control.widget is None or not control.widget.winfo_exists():
+                    continue
+                on = index == focused
+                control.widget.configure(
+                    border_width=control.ring[0] if on else control.ring[1],
+                    border_color=focus_color(control.widget) if on else COLOR_BORDER_2,
+                )
 
     def _paint_card_focus(self, force_all: bool):
         cards_live = self._focused_zone == "LIBRARY"
