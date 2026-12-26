@@ -2,7 +2,7 @@
 
 import subprocess
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -77,14 +77,21 @@ def test_back_returns_to_the_card_that_was_opened_with_the_mouse(small, tmp_path
     assert focused(small) == "900023"
 
 
-def test_closing_the_page_beside_the_library_leaves_the_list_alone(app, tmp_path):
-    games = library(app, tmp_path)
+@pytest.mark.parametrize("view", ["List", "Posters"])
+def test_closing_the_page_beside_the_library_leaves_the_list_alone(app, tmp_path, view):
+    games = library(app, tmp_path, view=view)
+
+    def redrawn(compact):
+        """The library has another width beside the page, and is drawn again for it a moment later."""
+        pump(app, lambda: app._library_layout.compact is compact and app._active_render_job is None)
+        settle(app)
+
     app.open_game_detail("900023", games["900023"])
-    settle(app)
+    redrawn(compact=True)
     place = scroll_to(app, 0.4)  # the list can be scrolled while the page is open
     app._close_game_page()
-    settle(app)
-    assert top(app) == pytest.approx(place, abs=0.01)
+    redrawn(compact=False)
+    assert top(app) == pytest.approx(place, abs=0.02)
 
 
 def test_a_rebuild_does_not_jump_to_the_focused_card(app, tmp_path):
@@ -105,22 +112,27 @@ def test_a_rebuild_does_not_jump_to_the_focused_card(app, tmp_path):
 
 def test_the_pad_reaches_choose_folder_and_nothing_hidden(app, tmp_path):
     library(app, tmp_path, 3)
-    app._focused_zone = "CHIPS"
+    app._focus_on("filter all")
     app._folder_missing = lambda: True
     app.refresh_data()
     settle(app)
     assert app.btn_choose_folder.winfo_ismapped()
     assert app.btn_choose_folder.cget("border_width") > 0
-    with patch.object(app, "_choose_patch_folder") as choose, patch.object(app, "_run_card_primary") as primary:
+    choose = Mock()
+    app.btn_choose_folder.configure(command=choose)
+    with patch.object(app, "_run_card_primary") as primary:
         app._handle_controller_action(ACTION_QUICK_ACTION)
         app._handle_controller_action(ACTION_NEXT_TAB)
         primary.assert_not_called()
         choose.assert_not_called()
         assert app.filter_var.get() == "all" and app._focused_zone == "LIBRARY"
-        app._handle_controller_action(ACTION_UP)
-        assert app._focused_zone == "HEADER"
-        app._handle_controller_action(ACTION_DOWN)
-        assert app._focused_zone == "LIBRARY"  # not the hidden chips
+        seen = []
+        for action in (ACTION_UP, ACTION_UP, ACTION_DOWN, ACTION_DOWN, ACTION_DOWN, ACTION_DOWN, ACTION_UP, ACTION_UP):
+            app._handle_controller_action(action)
+            seen.append(app._focused_name())
+        there = ["settings", "settings", "choose folder", "network share", "add", "add"]
+        assert seen == [*there, "network share", "choose folder"]  # never the hidden bar
+        assert app.lbl_prompt_hints.cget("text") == "A  Choose folder"
         app._handle_controller_action(ACTION_SELECT)
         choose.assert_called_once()
     assert app._game_page is None
@@ -189,7 +201,7 @@ def test_the_pad_dismisses_the_settings_notice(app, tmp_path):
     for _ in range(3):
         assert app._focused_zone == "LIBRARY"
         app._handle_controller_action(ACTION_DOWN)
-    assert app._focused_zone == "NOTICE"
+    assert app._focused_zone == "NOTICE" and app.config_banner.winfo_ismapped()
     assert app.btn_dismiss_config_warning.cget("border_width") > 0
     assert "Dismiss" in app.lbl_prompt_hints.cget("text")
     app._handle_controller_action(ACTION_BACK)
@@ -203,7 +215,7 @@ def test_the_pad_dismisses_the_settings_notice(app, tmp_path):
 
 def test_right_of_settings_is_the_settings_notice(app, tmp_path):
     library(app, tmp_path, 40)
-    app._focused_zone, app._focused_header_idx = "HEADER", 3
+    app._focus_on("settings")
     app._handle_controller_action(ACTION_RIGHT)
     assert app._focused_zone == "HEADER"
     show_notice(app)
@@ -315,6 +327,7 @@ def test_keys_and_the_pad_leave_the_library_alone_while_the_sort_menu_is_open(ap
 
 def test_the_empty_search_box_has_a_hint(app, keyboard):
     app.focus_force()
+    app._focus_search()
     app.update()
     assert app._search_hint.winfo_ismapped() and app._search_hint.cget("text") == "Search titles"
     app.search_var.set("Sample")

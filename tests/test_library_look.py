@@ -1,0 +1,184 @@
+"""The library as it was drawn: the bar, the order, the covers, and the lines at the bottom."""
+
+import pytest
+
+from tests._window import make_game, open_window, pump, show_library
+from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SEARCH, ACTION_SELECT
+from vnpatchmanager.gui import theme
+from vnpatchmanager.gui.views.poster_card import in_two_lines
+from vnpatchmanager.scan_status import FAILED, ScanStatus
+from vnpatchmanager.steamos_helper import SteamOSHelper
+
+
+@pytest.fixture
+def app(temp_config_dir, monkeypatch):
+    monkeypatch.setattr(SteamOSHelper, "show_onscreen_keyboard", lambda *a: None)
+    monkeypatch.setattr(SteamOSHelper, "hide_onscreen_keyboard", lambda *a: None)
+    with open_window() as window:
+        yield window
+
+
+@pytest.fixture
+def games(tmp_path):
+    words = ["Missing", "Patched", "Ready", "Clean", "Ready"]
+    return {
+        str(900001 + n): make_game(tmp_path, str(900001 + n), f"Sample VN {n}", word) for n, word in enumerate(words)
+    }
+
+
+def settle(app):
+    for _ in range(8):
+        app.update()
+
+
+def right_edge(widget):
+    return widget.winfo_rootx() + widget.winfo_width()
+
+
+# ------------------------------------------------------------ the bar
+
+
+def test_games_that_can_be_patched_now_come_first(app, games):
+    games["900003"]["status_info"]["is_installed"] = False
+    show_library(app, games)
+    assert app.sort_var.get() == "Ready first"
+    assert [entry["app_id"] for entry in app._card_entries] == ["900005", "900003", "900002", "900001", "900004"]
+
+
+@pytest.mark.parametrize("size", ["760x480", "1000x610", "1149x700", "1280x800", "1900x1000"])
+def test_the_bar_fits_every_window(app, tmp_path, size):
+    show_library(app, {str(900001 + n): make_game(tmp_path, str(900001 + n), word="Missing") for n in range(120)})
+    app.geometry(size)
+    settle(app)
+    assert right_edge(app._chip_buttons[-1]) < app.btn_search.winfo_rootx()
+    assert right_edge(app.btn_settings) <= right_edge(app)
+    for button in (*app._chip_buttons, app.btn_search, app.btn_view, app.btn_refresh, app.btn_add_non_steam):
+        assert min(button.winfo_width(), button.winfo_height()) >= theme.MIN_TOUCH_TARGET
+        assert button._text_label is None or button._text_label.winfo_reqwidth() <= button.winfo_width()
+
+
+def test_the_search_box_is_there_while_it_is_used(app, games):
+    show_library(app, games)
+    app.focus_force()
+    assert not app.search_row.winfo_ismapped()
+    app._handle_controller_action(ACTION_SEARCH)
+    app.update()
+    assert app.search_row.winfo_ismapped()
+    app.search_var.set("Sample VN 1")
+    app._handle_controller_action(ACTION_DOWN)
+    settle(app)
+    assert app._focused_zone == "LIBRARY" and app.search_row.winfo_ismapped()  # it says why games are missing
+    pump(app, lambda: len(app._card_entries) == 1)
+    app.btn_close_search.invoke()
+    app.update()
+    assert app.search_var.get() == "" and not app.search_row.winfo_ismapped()
+
+    app._handle_controller_action(ACTION_SEARCH)
+    app._handle_controller_action(ACTION_BACK)
+    app.update()
+    assert not app.search_row.winfo_ismapped()
+
+
+# ------------------------------------------------------------ titles
+
+
+@pytest.mark.parametrize(
+    "title, shown",
+    [
+        ("Short", "Short"),
+        ("A title of two lines", "A title of\ntwo lines"),
+        ("A title that is much too long", "A title\nthat is m…"),
+        ("Onewordthatdoesnotfit", "Onewordtha\ntdoesnotf…"),
+    ],
+)
+def test_a_title_has_two_lines_and_says_when_it_goes_on(title, shown):
+    assert in_two_lines(title, len, 10) == shown
+
+
+# ------------------------------------------------------------ the lines at the bottom
+
+
+def test_the_line_above_the_bottom_bar_shows_only_while_vnpm_works(app):
+    def drawn():
+        app.update()
+        bar = app.progress_bar
+        return bar._canvas.bbox("progress_parts") if bar.get() or bar.cget("mode") == "indeterminate" else None
+
+    assert drawn() is None
+    app._scan_running = True
+    app.progress_bar.configure(mode="indeterminate")
+    app.progress_bar.start()
+    assert drawn()
+    app._scan_running = False
+    app._stop_progress(scan=True)
+    assert drawn() is None
+
+
+def test_an_error_is_in_a_yellow_strip_until_it_is_dismissed(app, games):
+    show_library(app, games)
+    settle(app)
+    assert not app.notices.winfo_ismapped()
+    app.lbl_status.configure(text="The patch failed. Nothing was changed.", text_color=theme.COLOR_ERROR)
+    settle(app)
+    strip = app.status_strip
+    assert strip.winfo_ismapped() and strip.cget("fg_color") == theme.STRIP_NOTICE[0]
+    assert (strip.lead.cget("text"), strip.label.cget("text")) == ("The patch failed.", "Nothing was changed.")
+    assert app.lbl_status.cget("text") == "The patch failed. Nothing was changed."
+
+    app._focused_card_idx = len(games) - 1
+    app._handle_controller_action(ACTION_DOWN)
+    assert app._focused_name() == "problem" and app.lbl_prompt_hints.cget("text").startswith("A  Dismiss")
+    app._handle_controller_action(ACTION_SELECT)
+    settle(app)
+    assert not app.notices.winfo_ismapped() and app._focused_zone == "LIBRARY"
+    # The same words again are a new problem once something else was said.
+    app.lbl_status.configure(text="", text_color=theme.COLOR_TEXT_MUTED)
+    app.lbl_status.configure(text="The patch failed. Nothing was changed.", text_color=theme.COLOR_ERROR)
+    settle(app)
+    assert strip.winfo_ismapped()
+
+
+def test_a_folder_that_was_not_found_leads_to_the_settings(app, games):
+    message = "The patch folder /home/deck/Games/Patches was not found."
+    app.repo.scan_status = ScanStatus(FAILED, reason="folder_missing", message=message)
+    show_library(app, games)
+    app.lbl_status.configure(text=message, text_color=theme.COLOR_WARNING)
+    settle(app)
+    assert app.status_strip.action_text == "Open Settings"
+    app.status_strip.button.invoke()
+    assert app._settings_open
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_quiet_line_without_room_is_never_cut_off_silently(app, busy):
+    app.geometry("760x480")
+    app._scan_running = busy
+    settle(app)
+    text = "Reading a very long line about what is going on. " * 4
+    app.lbl_status.configure(text=text, text_color=theme.COLOR_TEXT_MUTED)
+    settle(app)
+    shown = app.lbl_status._label.cget("text")
+    assert right_edge(app.lbl_status) <= right_edge(app)
+    if busy:
+        assert shown.endswith("…") and not app.status_strip.winfo_ismapped()
+    else:
+        assert shown == "" and app.status_strip.label.cget("text") == text
+        assert app.status_strip.cget("fg_color") != theme.STRIP_NOTICE[0]
+
+
+# ------------------------------------------------------------ the first-run page
+
+
+@pytest.mark.parametrize("size", ["760x480", "1000x610", "1280x800"])
+def test_the_first_page_fits_and_offers_the_share(app, size):
+    app.geometry(size)
+    app._folder_missing = lambda: True
+    app.refresh_data()
+    settle(app)
+    page = app.first_run
+    for (control,) in page.rows:
+        assert control.widget.winfo_ismapped()
+        assert control.widget.winfo_rooty() + control.widget.winfo_height() <= app.hint_bar.winfo_rooty()
+        assert right_edge(control.widget) <= right_edge(app)
+    page.btn_share.invoke()
+    assert app._settings_open and app.var_mode.get() == "smb"

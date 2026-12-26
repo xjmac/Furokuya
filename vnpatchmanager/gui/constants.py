@@ -25,7 +25,7 @@ FILTER_LABELS: dict[str, str] = {
     "missing": "Missing",
     "backup": "Backup",
 }
-SORT_ORDER = ["A-Z", "Z-A", "Rating"]
+SORT_ORDER = ["Ready first", "A-Z", "Z-A", "Rating"]
 
 # Window Dimensions & Geometry
 DEFAULT_GEOMETRY = "1060x680"

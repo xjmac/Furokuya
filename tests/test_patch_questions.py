@@ -393,7 +393,7 @@ def test_the_footer_counts_only_patches_for_games_in_the_list(app, library, root
     assert len(app.repo.questions) == 1
     for show in (app._apply_filters_and_render, app._show_scan_note):
         show()
-        assert app.lbl_status.cget("text") == "Showing 2 of 2 Visual Novel(s)."
+        assert app.lbl_status.cget("text") == ""
 
 
 @pytest.mark.parametrize(

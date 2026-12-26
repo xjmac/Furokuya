@@ -39,31 +39,31 @@ def app(pads, temp_config_dir):
 
 def test_hints_come_and_go_with_the_pad(app, pads):
     plug, unplug = pads
-    assert not app.hint_bar.winfo_ismapped()
+    assert not app.lbl_prompt_hints.winfo_ismapped()
     plug("js0")
-    pump(app, app.hint_bar.winfo_ismapped)
+    pump(app, app.lbl_prompt_hints.winfo_ismapped)
     plug("js1")
     unplug("js0")
     pump(app, lambda: list(map(os.path.basename, app.controller_manager._open_devices)) == ["js1"])
     app.update()
-    assert app.hint_bar.winfo_ismapped()  # one pad is left
+    assert app.lbl_prompt_hints.winfo_ismapped()  # one pad is left
     unplug("js1")
-    pump(app, lambda: not app.hint_bar.winfo_ismapped())
+    pump(app, lambda: not app.lbl_prompt_hints.winfo_ismapped())
 
 
 def test_hints_stay_while_the_window_is_not_focused(app, pads):
     plug, _unplug = pads
     plug("js0")
-    pump(app, app.hint_bar.winfo_ismapped)
+    pump(app, app.lbl_prompt_hints.winfo_ismapped)
     app.controller_manager.set_active(False)  # another window has the focus: the pads are closed
     assert not app.controller_manager.has_device()
     app._sync_layout()
     app.update()
-    assert app.hint_bar.winfo_ismapped()
+    assert app.lbl_prompt_hints.winfo_ismapped()
 
 
 def test_hints_stay_in_game_mode_without_a_pad(app, pads, monkeypatch):
     monkeypatch.setattr(SteamOSHelper, "is_game_mode", lambda *a: True)
     app._sync_hint_bar()
     app.update()
-    assert app.hint_bar.winfo_ismapped()
+    assert app.lbl_prompt_hints.winfo_ismapped()

@@ -25,10 +25,18 @@ def collect_garbage_after_tk_destroy(monkeypatch):
     have none, so it waits a second for each font, and the worker is late for the test.
     That is why nothing is collected by itself while a test has a window. It covers
     every GUI fixture and every inline destroy().
+
+    Some windows outlive their test, for example in the traceback of an exception that
+    is a test's parameter. A later test may collect those in one of its threads, so
+    their finalisers do nothing there. The interpreter takes its variables with it.
     """
     import gc
     import sys
+    import threading
     import tkinter
+    import tkinter.font
+
+    from PIL import ImageTk
 
     from tests._window import forget_in_customtkinter
 
@@ -49,6 +57,12 @@ def collect_garbage_after_tk_destroy(monkeypatch):
 
     monkeypatch.setattr(tkinter.Tk, "__init__", init_without_collections)
     monkeypatch.setattr(tkinter.Tk, "destroy", destroy_and_note)
+
+    def on_the_main_thread(finalise):
+        return lambda self: finalise(self) if threading.current_thread() is threading.main_thread() else None
+
+    for kind in (tkinter.Variable, tkinter.Image, tkinter.font.Font, ImageTk.PhotoImage, ImageTk.BitmapImage):
+        monkeypatch.setattr(kind, "__del__", on_the_main_thread(kind.__del__))
     if sys.version_info < (3, 11):
         # As in Python 3.11: a destroyed window takes its bindings for "all" with it. Before, they kept it in memory.
         monkeypatch.setattr(

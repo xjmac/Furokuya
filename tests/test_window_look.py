@@ -120,10 +120,10 @@ def _texts(widget):
 @pytest.mark.parametrize(
     "info, rating, texts, colours",
     [
-        ({"has_local_patch": True}, None, ["Ready"], theme.STRIP_READY),
+        ({"has_local_patch": True}, None, ["Ready to patch"], theme.STRIP_READY),
         ({"is_patched": True, "has_clean_backup": True}, 8.1, ["Patched", "8.1", "Backup"], theme.STRIP_PATCHED),
-        ({"has_vndb_18_patch": True}, 7.25, ["Missing", "7.2"], theme.STRIP_MISSING),
-        ({"has_clean_backup": True}, None, ["Backup"], theme.STRIP_OTHER),
+        ({"has_vndb_18_patch": True}, 7.25, ["Patch missing", "7.2"], theme.STRIP_MISSING),
+        ({"has_clean_backup": True}, None, ["Backup saved"], theme.STRIP_OTHER),
     ],
 )
 def test_the_strip_shows_the_status_the_backup_and_the_rating(window, info, rating, texts, colours):

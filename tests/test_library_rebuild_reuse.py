@@ -11,6 +11,7 @@ from PIL import Image
 
 from vnpatchmanager import VNPatchManagerApp
 from vnpatchmanager.cover_art_manager import CoverArtManager
+from vnpatchmanager.gui.library_layout import RING_SPACE, layout_for
 from vnpatchmanager.gui.status import status_word
 
 
@@ -159,30 +160,34 @@ def test_switching_view_rebuilds_cards_for_the_other_layout(app, tmp_path):
 # --- card geometry per step ---------------------------------------------------------
 
 
-def test_geometry_is_cached_per_layout_step(app):
-    first = app._poster_geometry(1000)
-    assert app._poster_geometry(1005) is first
-    assert app._poster_geometry(1000 + 210)["col_count"] == first["col_count"] + 1
-    assert set(app._geometry_cache) == {1000 // 210, 1210 // 210}
+def test_the_deck_and_the_desktop_window_show_six_covers_beside_each_other():
+    """As drawn for 1280x800 and 1000x610."""
+    assert [(layout.columns, layout.cover[0]) for layout in map(layout_for, (1280, 1000))] == [(6, 186), (6, 143)]
 
 
-def test_column_weights_are_set_once_per_step(app, tmp_path):
-    app.scrollable_games.winfo_width = lambda: 1000
-    calls = []
-    real = app.scrollable_games.grid_columnconfigure
-    app.scrollable_games.grid_columnconfigure = lambda *a, **k: (calls.append(a), real(*a, **k))[1]
+@pytest.mark.parametrize("width", [*range(760, 2600, 37), 1149, 1150])
+def test_the_covers_fill_the_library_and_stay_inside(width):
+    layout = layout_for(width)
+    pitch = layout.cover[0] + 2 * RING_SPACE + layout.gap[0]
+    right = layout.margin - RING_SPACE + layout.columns * pitch - layout.gap[0]
+    assert right <= width - layout.margin + RING_SPACE
+    assert right > width - layout.margin - layout.columns  # less than one pixel lost for each cover
+    assert 130 <= layout.cover[0] <= 260
+
+
+def test_other_widths_with_the_same_covers_build_nothing_again(app, tmp_path, monkeypatch):
+    app._library_width = lambda: 1280
     app._populate_game_list(_games(tmp_path))
     _settle(app)
-    first_pass = len(calls)
-    assert first_pass == app._poster_col_count
-    app._apply_filters_and_render()
-    _settle(app)
-    assert len(calls) == first_pass  # same step: no grid_columnconfigure again
-
-    app.scrollable_games.winfo_width = lambda: 1000 + 3 * 210
-    app._apply_filters_and_render()
-    _settle(app)
-    assert len(calls) > first_pass
+    before = _card_ids(app)
+    app._library_width = lambda: 1281
+    app._on_games_area_resized(None)
+    assert not getattr(app, "_resize_job", None)
+    app._library_width = lambda: 1000
+    app._on_games_area_resized(None)
+    assert _pump(app, lambda: app._resize_job is None and app._active_render_job is None)
+    after = _card_ids(app)
+    assert set(after) == set(before) and all(after[key] is not before[key] for key in after)
 
 
 # --- image cache per size -----------------------------------------------------------
@@ -278,7 +283,9 @@ def test_smb_saved_view_shows_checking_then_the_real_status(app, tmp_path):
     assert _pump(app, lambda: "900001" in app._all_supported_games)
     assert _pump(app, lambda: "Checking" in _card_texts(app))
     assert app._all_supported_games["900001"]["status_info"]["status_word"] == "Checking"
-    assert "No patch" not in _card_texts(app)
+    assert "No patch known" not in _card_texts(app)
+    # Only the number of games is certain so far.
+    assert [button.cget("text") for button in app._chip_buttons] == ["All 1", "Ready", "Patched", "Missing", "Backup"]
 
     gate.set()
     assert _pump(app, lambda: not app._scan_running)
@@ -286,7 +293,7 @@ def test_smb_saved_view_shows_checking_then_the_real_status(app, tmp_path):
     word = app._all_supported_games["900001"]["status_info"]["status_word"]
     assert word == "Missing"
     texts = _card_texts(app)
-    assert "Checking" not in texts and "Missing" in texts
+    assert "Checking" not in texts and "Patch missing" in texts
 
 
 def test_smb_connect_failure_falls_back_to_the_normal_offline_view(app, tmp_path):

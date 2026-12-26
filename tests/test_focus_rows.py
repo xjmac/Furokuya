@@ -76,22 +76,21 @@ def rings(app):
     ]
 
 
-def test_one_bar_with_every_control_works_like_two(app, tmp_path, monkeypatch):
-    """The layout of the redesign: the filters and the buttons of the header in one row."""
+def test_every_control_of_the_bar_can_be_reached_and_pressed(app, tmp_path, monkeypatch):
     show_library(app, {"900001": make_game(tmp_path), "900002": make_game(tmp_path, "900002")})
     pressed = []
     today = app._library_sections
 
-    def one_bar(games=True):
-        header, chips, *others = today(games)
+    def noting(games=True):
+        """The bar as it is, but a press is only written down."""
+        header, *others = today(games)
         controls = [
             Control(control.name, control.widget, lambda name=control.name: pressed.append(name), control.ring)
-            for control in chips.controls + header.controls
+            for control in header.controls
         ]
         return [Section("HEADER", [controls], remembers="_focused_header_idx", beside=header.beside), *others]
 
-    monkeypatch.setattr(app, "_library_sections", one_bar)
-    app._focused_header_idx = 0
+    monkeypatch.setattr(app, "_library_sections", noting)
     app._apply_focus_visuals()
     app._handle_controller_action(ACTION_UP)
     seen = []
@@ -102,9 +101,9 @@ def test_one_bar_with_every_control_works_like_two(app, tmp_path, monkeypatch):
         seen.append(name)
         app._handle_controller_action(ACTION_RIGHT)
     filters = ["filter all", "filter ready", "filter patched", "filter missing", "filter backup"]
-    assert seen == [*filters, "sort", "view", "search", "scan", "add", "settings", "settings"]
+    assert seen == [*filters, "search", "sort", "view", "scan", "add", "settings", "settings"]
     assert pressed == seen
-    assert app.lbl_prompt_hints.cget("text") == "A  Settings     B  Back"
+    assert app.lbl_prompt_hints.cget("text") == "A  Settings     B  Back     Y  Search     L1 R1  Filter"
 
     app._handle_controller_action(ACTION_NEXT_TAB)
     assert rings(app) == ["filter ready"]
@@ -135,8 +134,8 @@ def test_two_columns_of_actions_on_the_game_page(app, tmp_path, monkeypatch):
 
 def test_a_filter_without_games_leaves_one_control_marked(app, tmp_path):
     show_library(app, {"900001": make_game(tmp_path)})
-    app._handle_controller_action(ACTION_UP)
-    app._handle_controller_action(ACTION_UP)
+    app._focus_on("scan")
+    app._apply_focus_visuals()
     assert rings(app) == ["scan"]
     for name in ("filter ready", "filter patched", "filter missing"):
         app._handle_controller_action(ACTION_NEXT_TAB)

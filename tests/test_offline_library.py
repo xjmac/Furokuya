@@ -196,7 +196,7 @@ def test_saved_library_is_shown_before_the_patch_share_answers(app, tmp_path):
     assert _pump(app, lambda: "900001" in app._all_supported_games)
     # The scan is still waiting on the share: the saved view is up, actions not unblocked.
     assert app._scan_running is True
-    assert "saved library" in app.lbl_status.cget("text").lower()
+    assert app.lbl_status.cget("text") == "Checking the patch folder and VNDB"
     assert finished.call_count == 0
 
     gate.set()

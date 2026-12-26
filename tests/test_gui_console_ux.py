@@ -27,6 +27,7 @@ from vnpatchmanager.gui.theme import (
     HERO_BANNER_SIZE,
     MIN_TOUCH_TARGET,
 )
+from vnpatchmanager.gui.library_layout import layout_for
 from vnpatchmanager.gui.views.poster_card import create_poster_card
 from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
 from vnpatchmanager.codec_fixer import CodecFixer
@@ -80,6 +81,7 @@ def test_create_poster_card(tmp_path):
         status_info=status_info,
         cover_manager=cover_mgr,
         on_select=on_select,
+        layout=layout_for(1280),
         row_idx=0,
         col_idx=0,
     )

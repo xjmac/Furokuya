@@ -44,7 +44,7 @@ FLOORS = {
     "vnpatchmanager/gui/dialogs.py": 87.0,
     "vnpatchmanager/gui/game_card.py": FLOOR,
     "vnpatchmanager/gui/games_tab.py": 85.0,
-    "vnpatchmanager/gui/icons.py": 77.0,
+    "vnpatchmanager/gui/icons.py": FLOOR,
     "vnpatchmanager/gui/jobs.py": FLOOR,
     "vnpatchmanager/gui/links.py": FLOOR,
     "vnpatchmanager/gui/navigation.py": 88.0,

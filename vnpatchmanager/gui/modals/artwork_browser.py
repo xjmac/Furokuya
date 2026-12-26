@@ -36,6 +36,7 @@ from ..constants import (
 )
 
 from .. import closing, dialogs, jobs
+from ..look import letter_cover
 from ..outcomes import tell
 from ..theme import (
     COLOR_BORDER_FOCUSED,
@@ -859,7 +860,7 @@ def show_artwork_browser_modal(app: Any, app_id: str, game_data: LibraryGame):
                 try:
                     if is_video(t_url):
                         # The picture itself may be large. It is loaded when the card gets the focus.
-                        pil_raw = app.cover_manager.generate_fallback_image(game_name, thumb_size)
+                        pil_raw = letter_cover(game_name, thumb_size)
                     else:
                         raw_bytes = app.steamgriddb_client.download_image_bytes(t_url, timeout=7)
                         if not raw_bytes:

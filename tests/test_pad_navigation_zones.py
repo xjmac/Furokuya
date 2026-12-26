@@ -121,7 +121,7 @@ def test_y_puts_keyboard_focus_in_the_search_box(app, osk):
 
     focus = str(app.tk.call("focus", "-lastfor", str(app)))
     assert focus == str(app.entry_search._entry)
-    assert app._focused_zone == "HEADER" and app._focused_header_idx == 0
+    assert app._focused_name() == "search"
     # The FocusIn that follows Y must not open the keyboard a second time.
     assert show.call_count == 1
 
@@ -211,9 +211,9 @@ def test_settings_keeps_the_pad_in_settings(app):
 def test_y_and_bumpers_still_work_on_the_library(app, tmp_path):
     _show_library(app, {"900001": _game(tmp_path, "900001", "Sample VN")})
     app._handle_controller_action(ACTION_NEXT_TAB)
-    assert app._focused_zone == "CHIPS"
+    assert app._focused_name() == "filter ready"
     app._handle_controller_action(ACTION_SEARCH)
-    assert app._focused_zone == "HEADER"
+    assert app._focused_name() == "search"
 
 
 # Scrolling the visible area ---------------------------------------------------

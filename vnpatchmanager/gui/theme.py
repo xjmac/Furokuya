@@ -36,6 +36,7 @@ STRIP_READY = (COLOR_PRIMARY, COLOR_ON_PRIMARY)
 STRIP_PATCHED = ("#EDE4F5", "#241A2E")
 STRIP_MISSING = ("#58466B", "#FFFFFF")
 STRIP_OTHER = ("#31243E", "#D3C5DE")
+STRIP_NOTICE = ("#FFD58A", "#2B1230")  # across the window: something needs attention
 
 # Text
 COLOR_TEXT_PRIMARY = "#F6EFFA"
@@ -74,6 +75,14 @@ DANGER_BUTTON: Dict[str, Any] = {
     "text_color_disabled": COLOR_TEXT_SECONDARY,
 }
 
+# On a pink or yellow strip
+STRIP_BUTTON: Dict[str, Any] = {
+    "fg_color": COLOR_ON_PRIMARY,
+    "hover_color": "#4A2352",
+    "text_color": COLOR_BORDER_FOCUSED,
+    "text_color_disabled": COLOR_TEXT_DISABLED,
+}
+
 _LIGHT = (COLOR_PRIMARY, COLOR_SELECTED)
 
 
@@ -85,9 +94,5 @@ def focus_color(widget: Any) -> str:
 # Dimensions & Responsive Layout
 POSTER_CARD_SIZE: Tuple[int, int] = (180, 270)      # 2:3 Visual Novel Portrait Poster
 GRID_CARD_BANNER_SIZE: Tuple[int, int] = (180, 270) # 2:3 Portrait Capsule Poster
-LIST_ROW_BANNER_SIZE: Tuple[int, int] = (150, 70)   # Compact list thumbnail
 HERO_BANNER_SIZE: Tuple[int, int] = (640, 220)      # Detail view hero header
 MIN_TOUCH_TARGET: int = 44                          # Handheld touch target minimum height
-CARD_RADIUS: int = 4                                # Corners of cards
-POSTER_COLUMNS_MIN: int = 3                         # Minimum poster columns on handheld
-POSTER_COL_WIDTH: int = 210                         # Target width per column for responsive math

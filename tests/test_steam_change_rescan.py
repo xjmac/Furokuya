@@ -18,7 +18,9 @@ APPLIED = "Applied 1 pending Steam change(s)."
 def app(temp_config_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: False)
     monkeypatch.setattr(steam_guard, "default_handlers", lambda *_a: {"clear_luna": lambda change: (True, "")})
-    with patch.object(VNPatchManagerApp, "refresh_data"):
+    # The window also does both by itself soon after it opens. On a busy computer that is in the middle of a test.
+    with patch.object(VNPatchManagerApp, "refresh_data"), \
+         patch.object(VNPatchManagerApp, "_apply_pending_steam_changes"):
         instance = VNPatchManagerApp()
     instance.withdraw()
     game = {"name": "Sample VN", "path": str(tmp_path / "game"), "is_installed": True}
@@ -68,7 +70,8 @@ def test_the_start_scan_is_repeated_after_waiting_changes_were_applied(app):
     app.repo.refresh_patches = lambda *_a, **_kw: gates.pop(0).wait(10)
     steam_guard.queue_change(CLEAR)
     app.refresh_data()
-    assert _pump(app, lambda: _scans(app) == 1)
+    # The saved library is shown before the patches are read, and has its own footer line.
+    assert _pump(app, lambda: _scans(app) == 1 and bool(app._all_supported_games))
 
     app._apply_pending_steam_changes()
     assert _pump(app, lambda: _footer(app) == APPLIED)

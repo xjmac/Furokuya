@@ -8,7 +8,7 @@ from typing import Dict, List, Optional
 
 import customtkinter as ctk
 
-from ..controller_manager import ACTION_DOWN, ACTION_UP
+from ..controller_manager import ACTION_DOWN
 from ..types import LibraryGame, LibraryStatusInfo
 from .constants import (
     FILTER_LABELS,
@@ -18,28 +18,34 @@ from .constants import (
 from . import jobs, patch_question
 from .action_state import game_action_blocked
 from .focus import Control, Section, in_rows
+from .icons import icon
+from .library_layout import RING_SPACE, layout_for
 from .links import open_link
+from .look import text_width
 from .mixin_host import MixinHost
-from .status import show_backup_mark, status_word
+from .status import ready_first, show_backup_mark, status_word
 from .theme import (
-    COLOR_BORDER_2,
     COLOR_CANVAS,
     COLOR_ELEVATION_2,
-    COLOR_ELEVATION_3,
     COLOR_TEXT_MUTED,
-    COLOR_TEXT_PRIMARY,
+    COLOR_TEXT_SECONDARY,
     COLOR_WARNING,
     MIN_TOUCH_TARGET,
     PLAIN_BUTTON,
-    POSTER_CARD_SIZE,
-    POSTER_COLUMNS_MIN,
-    POSTER_COL_WIDTH,
-    PRIMARY_BUTTON,
     SELECTED_BUTTON,
 )
-from .views import create_poster_card
+from .views import FirstRunPage, create_poster_card
 
 logger = logging.getLogger(__name__)
+
+# A filter that is not chosen: only its text shows.
+FILTER_BUTTON = {**PLAIN_BUTTON, "fg_color": COLOR_CANVAS, "hover_color": COLOR_ELEVATION_2, "text_color": COLOR_TEXT_SECONDARY}
+
+
+def fit_button(button: ctk.CTkButton, text: str, sides: int = 14) -> None:
+    """Give a button without a picture this text, and a width that fits it."""
+    button.configure(text=text, width=max(MIN_TOUCH_TARGET, text_width(button.cget("font"), text) + 2 * sides))
+
 
 _LEGACY_FILTERS = {
     "All": "all",
@@ -66,88 +72,10 @@ class GamesTabMixin(MixinHost):
     def _canonical_sort(self) -> str:
         raw = self.sort_var.get()
         mapped = _LEGACY_SORTS.get(raw, raw)
-        return mapped if mapped in SORT_ORDER else "A-Z"
+        return mapped if mapped in SORT_ORDER else SORT_ORDER[0]
 
     def _setup_games_tab(self):
-        """Builds the filter chips and the scrollable library."""
-        self.chip_bar.grid_columnconfigure(1, weight=1)
-
-        chip_row = ctk.CTkFrame(self.chip_bar, fg_color="transparent")
-        chip_row.grid(row=0, column=0, sticky="w")
-        self._chip_buttons = []
-        for fid in FILTER_ORDER:
-            button = ctk.CTkButton(
-                chip_row,
-                text=FILTER_LABELS[fid],
-                height=MIN_TOUCH_TARGET,
-                width=88,
-                corner_radius=8,
-                border_width=1,
-                border_color=COLOR_BORDER_2,
-                fg_color=COLOR_ELEVATION_2,
-                hover_color=COLOR_ELEVATION_3,
-                text_color=COLOR_TEXT_PRIMARY,
-                font=ctk.CTkFont(size=15),
-                command=lambda value=fid: self._select_filter(value),
-            )
-            button.pack(side="left", padx=(0, 8))
-            self._chip_buttons.append(button)
-        self._filter_frame = chip_row
-
-        self.lbl_stats = ctk.CTkLabel(
-            self.chip_bar,
-            text="",
-            font=ctk.CTkFont(size=12),
-            text_color=COLOR_TEXT_MUTED,
-            anchor="w",
-        )
-        self.lbl_stats.grid(row=0, column=1, sticky="w", padx=8)
-
-        self._sort_frame = ctk.CTkFrame(self.chip_bar, fg_color="transparent")
-        self._sort_frame.grid(row=0, column=2, padx=(0, 8))
-        self.opt_sort = ctk.CTkOptionMenu(
-            self._sort_frame,
-            values=SORT_ORDER,
-            variable=self.sort_var,
-            command=lambda _value: self._apply_filters_and_render(),
-            width=100,
-            height=MIN_TOUCH_TARGET,
-            fg_color=COLOR_ELEVATION_2,
-            button_color=COLOR_ELEVATION_3,
-            button_hover_color=COLOR_BORDER_2,
-            text_color=COLOR_TEXT_PRIMARY,
-        )
-        self.opt_sort.pack()
-
-        self._view_frame = ctk.CTkFrame(
-            self.chip_bar,
-            fg_color=COLOR_ELEVATION_2,
-            border_width=1,
-            border_color=COLOR_BORDER_2,
-            corner_radius=8,
-        )
-        self._view_frame.grid(row=0, column=3)
-        self._btn_view_posters = ctk.CTkButton(
-            self._view_frame,
-            text="Posters",
-            width=80,
-            height=MIN_TOUCH_TARGET,
-            **PRIMARY_BUTTON,
-            command=lambda: self._select_view("Posters"),
-        )
-        self._btn_view_posters.pack(side="left", padx=2, pady=2)
-        self._btn_view_list = ctk.CTkButton(
-            self._view_frame,
-            text="List",
-            width=64,
-            height=MIN_TOUCH_TARGET,
-            fg_color="transparent",
-            hover_color=COLOR_ELEVATION_3,
-            text_color=COLOR_TEXT_PRIMARY,
-            command=lambda: self._select_view("List"),
-        )
-        self._btn_view_list.pack(side="left", padx=2, pady=2)
-
+        """Builds the scrollable library and the page shown until there is a patch folder."""
         self.library_host.grid_rowconfigure(0, weight=1)
         self.library_host.grid_columnconfigure(0, weight=1)
         self.scrollable_games = ctk.CTkScrollableFrame(
@@ -156,26 +84,19 @@ class GamesTabMixin(MixinHost):
             corner_radius=0,
         )
         self.scrollable_games.grid(row=0, column=0, sticky="nsew")
-        self.scrollable_games.grid_columnconfigure(0, weight=1)
+        self._library_layout = layout_for(0)
+        self._place_after_render: Optional[float] = None
 
-        self._empty_frame = ctk.CTkFrame(self.library_host, fg_color=COLOR_CANVAS)
-        self._empty_frame.grid(row=0, column=0, sticky="nsew")
-        self._empty_frame.grid_remove()
-        ctk.CTkLabel(
-            self._empty_frame,
-            text="The patch folder has not been chosen.",
-            font=ctk.CTkFont(size=15),
-            text_color=COLOR_TEXT_MUTED,
-        ).pack(pady=(80, 12))
-        self.btn_choose_folder = ctk.CTkButton(
-            self._empty_frame,
-            text="Choose folder",
-            height=48,
-            font=ctk.CTkFont(size=15, weight="bold"),
-            **PRIMARY_BUTTON,
-            command=self._choose_patch_folder,
+        self.first_run = FirstRunPage(
+            self.library_host,
+            choose=self._choose_patch_folder,
+            use_share=self._set_up_share,
+            add_game=self.open_add_non_steam_modal,
+            open_settings=self._open_settings,
         )
-        self.btn_choose_folder.pack()
+        self.first_run.grid(row=0, column=0, sticky="nsew")
+        self.first_run.grid_remove()
+        self.btn_choose_folder = self.first_run.btn_choose
 
         canvas = getattr(self.scrollable_games, "_parent_canvas", None)
         if canvas:
@@ -200,41 +121,56 @@ class GamesTabMixin(MixinHost):
     def _paint_filter_chips(self):
         current = self._canonical_filter()
         for fid, button in zip(FILTER_ORDER, self._chip_buttons):
-            button.configure(**(SELECTED_BUTTON if fid == current else PLAIN_BUTTON))
+            button.configure(**(SELECTED_BUTTON if fid == current else FILTER_BUTTON))
+
+    def _label_filters(self) -> None:
+        """Every filter says how many games it shows, once that is known."""
+        for fid, button in zip(FILTER_ORDER, self._chip_buttons):
+            count = self._filter_counts.get(fid)
+            text = FILTER_LABELS[fid]
+            if count is not None and self._counts_fit:
+                text += f" {count}"
+            if text != button.cget("text"):
+                fit_button(button, text, sides=14 if self._counts_fit else 10)
+
+    def _count_filters(self) -> None:
+        infos = [self._get_game_status_info(app_id, game) for app_id, game in self._all_supported_games.items()]
+        checking = any(info.get("checking") for info in infos)  # then only their number is certain
+        self._filter_counts = {
+            fid: sum(self._filter_matches(info, fid) for info in infos)
+            for fid in FILTER_ORDER
+            if fid == "all" or not checking
+        }
+        self._label_filters()
 
     def _library_sections(self, games: bool = True) -> List[Section]:
         """What the pad can reach in the library view, from top to bottom. ``games=False`` leaves the games out."""
+        ring = (3, 0)
         filters = [
-            Control(f"filter {fid}", button, partial(self._select_filter, fid))
+            Control(f"filter {fid}", button, partial(self._select_filter, fid), ring)
             for fid, button in zip(FILTER_ORDER, self._chip_buttons)
         ]
+        search = self._search_frame if self._search_open() else self.btn_search
         sections = [
             Section(
                 "HEADER",
                 [[
-                    Control("search", self._search_frame, self._focus_search),
-                    Control("scan", self.btn_refresh, self.manual_scan),
-                    Control("add", self.btn_add_non_steam, self.open_add_non_steam_modal),
-                    Control("settings", self.btn_settings, self._open_settings),
+                    *filters,
+                    Control("search", search, self._focus_search, ring),
+                    Control("sort", self._sort_frame, self._cycle_sort, ring),
+                    Control("view", self.btn_view, self._switch_view, ring),
+                    Control("scan", self.btn_refresh, self.manual_scan, ring),
+                    Control("add", self.btn_add_non_steam, self.open_add_non_steam_modal, ring),
+                    Control("settings", self.btn_settings, self._open_settings, ring),
                 ]],
                 remembers="_focused_header_idx",
-                lands_on={ACTION_UP: 1},
                 beside=self._enter_notice,
-            ),
-            Section(
-                "CHIPS",
-                [[
-                    *filters,
-                    Control("sort", self._sort_frame, self._cycle_sort),
-                    Control("view", self._view_frame, self._switch_view),
-                ]],
-                remembers="_focused_chip_idx",
                 shown=not self._empty_folder,
             ),
-            # The first-run page has one button instead of the games.
             Section(
                 "LIBRARY",
-                [[Control("choose folder", self.btn_choose_folder, self._choose_patch_folder, ring=(3, 0))]],
+                self.first_run.rows,
+                remembers="_focused_first_run_idx",
                 beside=self._enter_game_page,
                 shown=self._empty_folder,
             ),
@@ -251,33 +187,34 @@ class GamesTabMixin(MixinHost):
                     shown=not self._empty_folder,
                 )
             )
-        dismiss = Control("dismiss", self.btn_dismiss_config_warning, self._dismiss_config_warning, ring=(3, 0))
-        sections.append(Section("NOTICE", [[dismiss]], shown=self._notice_shown()))
+        sections.append(
+            Section(
+                "NOTICE",
+                [[control] for control in self._notice_controls()],
+                remembers="_focused_notice_idx",
+                lands_on={ACTION_DOWN: 0},
+                shown=self._notice_shown(),
+            )
+        )
         return sections
 
     def _paint_view_toggle(self):
-        posters = "List" not in self.view_var.get()
-        self._btn_view_posters.configure(**(SELECTED_BUTTON if posters else PLAIN_BUTTON))
-        self._btn_view_list.configure(**(PLAIN_BUTTON if posters else SELECTED_BUTTON))
+        """The button shows the view it leads to."""
+        self.btn_view.configure(image=icon("grid" if "List" in self.view_var.get() else "list"))
 
     def _show_empty_folder(self):
         self._empty_folder = True
-        if self._focused_zone == "CHIPS":  # they are hidden now
+        if self._focused_zone == "HEADER":  # it is hidden now
             self._focused_zone = "LIBRARY"
         self.scrollable_games.grid_remove()
-        self._empty_frame.grid()
-        if hasattr(self, "chip_bar"):
-            self.chip_bar.grid_remove()
-        jobs.library_status(self, "The patch folder has not been chosen.", COLOR_TEXT_MUTED)
-        self.lbl_stats.configure(text="")
+        self.first_run.grid()
+        jobs.library_status(self, "", COLOR_TEXT_MUTED)
         self._apply_focus_visuals()
 
     def _hide_empty_folder(self):
         self._empty_folder = False
-        self._empty_frame.grid_remove()
+        self.first_run.grid_remove()
         self.scrollable_games.grid()
-        if hasattr(self, "chip_bar") and not (getattr(self, "_game_page", None) and self._use_full_page()):
-            self.chip_bar.grid()
 
     def _update_scroll_region(self):
         """Explicitly recalculates and updates the canvas scrollregion."""
@@ -355,24 +292,39 @@ class GamesTabMixin(MixinHost):
             self._attach_mouse_wheel(child)
 
     def _on_games_area_resized(self, event):
-        """Recomputes poster columns when the library width changes."""
+        """Fits the covers to the library when its width changes."""
         self._update_scroll_region()
-        if "List" in self.view_var.get():
+        if not self._other_sizes_needed():
             return
-        new_w = event.width
-        last_w = getattr(self, "_last_rendered_width", 0)
-        if abs(new_w - last_w) > 60:
-            if getattr(self, "_resize_job", None):
-                try:
-                    self.after_cancel(self._resize_job)
-                except Exception:
-                    pass
-            self._resize_job = self.after(150, self._render_after_resize)
+        job = getattr(self, "_resize_job", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._resize_job = self.after(150, self._render_after_resize)
+
+    def _library_width(self) -> float:
+        """The width the library has now, before scaling."""
+        width = self.library_host.winfo_width()
+        if width <= 100:  # not shown yet
+            width = self.winfo_width()
+        return width / self.library_host._get_widget_scaling()
+
+    def _other_sizes_needed(self) -> bool:
+        """Whether the covers or rows fit another width than the library has now."""
+        new, drawn = layout_for(self._library_width()), self._library_layout
+        if "List" in self.view_var.get():
+            return new.compact != drawn.compact  # its rows stretch by themselves
+        return new != drawn
 
     def _render_after_resize(self):
-        """The same games in other columns: that is no news for the footer."""
+        """The same games in another size: that is no news for the footer, and the list stays at its place."""
+        self._resize_job = None
+        if not self._other_sizes_needed():
+            return
         text, color = self.lbl_status.cget("text"), self.lbl_status.cget("text_color")
-        self._apply_filters_and_render()
+        self._apply_filters_and_render(place=self.scrollable_games._parent_canvas.yview()[0])
         self.lbl_status.configure(text=text, text_color=color)
 
     def open_game_detail(self, app_id: str, game_data: LibraryGame):
@@ -396,6 +348,7 @@ class GamesTabMixin(MixinHost):
     def _on_search_changed(self, *args):
         """Debounces search input."""
         self._show_search_hint()
+        self._show_search_row()
         if self._search_debounce_job:
             try:
                 self.after_cancel(self._search_debounce_job)
@@ -435,10 +388,12 @@ class GamesTabMixin(MixinHost):
         word = status_info.get("status_word") or status_word(status_info)
         return word.lower() == active.lower()
 
-    def _apply_filters_and_render(self):
-        """Filters, sorts, and batch-renders the library."""
+    def _apply_filters_and_render(self, place: Optional[float] = None):
+        """Filters, sorts, and batch-renders the library. Scrolls to ``place``, a part of its height, when it is given."""
         if getattr(self, "_empty_folder", False):
             return
+        self._place_after_render = place
+        self._library_layout = layout_for(self._library_width())
         if self._active_render_job:
             try:
                 self.after_cancel(self._active_render_job)
@@ -457,6 +412,7 @@ class GamesTabMixin(MixinHost):
         self._paint_filter_chips()
         self._paint_view_toggle()
 
+        self._count_filters()
         if not self._all_supported_games:
             ctk.CTkLabel(
                 self.scrollable_games,
@@ -465,7 +421,6 @@ class GamesTabMixin(MixinHost):
                 text_color=COLOR_TEXT_MUTED,
             ).pack(pady=40)
             jobs.library_status(self, "Scan complete. No patchable visual novels found.", COLOR_TEXT_MUTED)
-            self.lbl_stats.configure(text="0 Patchable VNs Found")
             self._card_order = []
             self._sync_card_pool({})
             return
@@ -474,19 +429,9 @@ class GamesTabMixin(MixinHost):
         active_filter = self.filter_var.get()
         view_mode = self.view_var.get()
         matched_games = {}
-        total_patched = 0
-        total_local_available = 0
-        total_missing_18 = 0
-
         for app_id, game_data in self._all_supported_games.items():
             status_info = game_data.get("status_info") or self._compute_status_info(app_id, game_data)
             game_data["status_info"] = status_info
-            if status_info.get("is_patched"):
-                total_patched += 1
-            if status_info.get("has_local_patch"):
-                total_local_available += 1
-            elif status_info.get("has_vndb_18_patch"):
-                total_missing_18 += 1
             if not self._filter_matches(status_info, active_filter):
                 continue
             if search_query and search_query not in status_info.get("search_haystack", ""):
@@ -497,9 +442,6 @@ class GamesTabMixin(MixinHost):
             matched_games[app_id] = game_data
 
         total_vns = len(self._all_supported_games)
-        self.lbl_stats.configure(
-            text=f"{total_vns} Patchable VNs · {total_local_available} ready · {total_missing_18} missing · {total_patched} patched"
-        )
         if not matched_games:
             ctk.CTkLabel(
                 self.scrollable_games,
@@ -527,21 +469,14 @@ class GamesTabMixin(MixinHost):
                     reverse=True,
                 )
             )
-        elif self.sort_var.get() == "Status Priority":
+        elif sort_mode == "Ready first":
             sorted_games = dict(
                 sorted(
                     matched_games.items(),
                     key=lambda item: (
-                        (item[1].get("status_info") or {}).get("status_priority", 3),
+                        ready_first(item[1].get("status_info") or {}),
                         item[1]["name"].lower(),
                     ),
-                )
-            )
-        elif self.sort_var.get() == "Installed First":
-            sorted_games = dict(
-                sorted(
-                    matched_games.items(),
-                    key=lambda item: (not item[1].get("is_installed", False), item[1]["name"].lower()),
                 )
             )
         else:
@@ -555,12 +490,12 @@ class GamesTabMixin(MixinHost):
             self._render_list_view(sorted_games)
         else:
             self._render_poster_view(sorted_games)
-        status = f"Showing {len(matched_games)} of {total_vns} Visual Novel(s)."
+        status = "" if len(matched_games) == total_vns else f"Showing {len(matched_games)} of {total_vns} games."
         note = patch_question.scan_note(self.repo, self._all_supported_games)
-        if moved_from is not None:
+        if moved_from is not None and self._focused_zone == "LIBRARY":
             gone = (self._all_supported_games.get(moved_from) or {}).get("name") or moved_from
-            status += f" {gone} is no longer in this view; focus moved to the next game."
-        elif note:  # stays while the user looks around; the count is above the list as well
+            status = f"{status} {gone} is no longer in this view.".lstrip()
+        elif note:  # stays while the user looks around
             jobs.library_status(self, note, COLOR_WARNING)
             return
         jobs.library_status(self, status, COLOR_TEXT_MUTED)
@@ -569,6 +504,7 @@ class GamesTabMixin(MixinHost):
         """Everything a card draws; a card is reused only while this stays equal."""
         return (
             view,
+            self._library_layout,
             id(game_data),
             game_data.get("name", ""),
             status_info.get("status_word") or status_word(status_info),
@@ -611,8 +547,7 @@ class GamesTabMixin(MixinHost):
         self._banner_widgets.clear()
         for app_id, (_sig, entry) in pool.items():
             name = (entry.get("game_data") or {}).get("name", "")
-            size = POSTER_CARD_SIZE if view == "poster" else (48, 72)
-            self._banner_widgets.setdefault(app_id, []).append((entry["banner_label"], name, size))
+            self._banner_widgets.setdefault(app_id, []).append((entry["banner_label"], name, entry["banner_size"]))
 
     def _pooled_card(self, app_id: str, game_data: LibraryGame, create) -> tuple:
         """Returns (entry, reused). New cards come from ``create`` and join the pool."""
@@ -625,21 +560,6 @@ class GamesTabMixin(MixinHost):
         entry = create()
         pool[key] = (self._card_signature(self._pending_card_view, game_data, info), entry)
         return entry, False
-
-    def _poster_geometry(self, width: int) -> Dict[str, int]:
-        """Column layout for a library width, worked out once per layout step.
-
-        A step is one poster column of width; widths inside the same step share
-        the cached result, so a resize only touches the grid when a column is
-        gained or lost.
-        """
-        cache = self.__dict__.setdefault("_geometry_cache", {})
-        step = int(width) // POSTER_COL_WIDTH
-        geometry = cache.get(step)
-        if geometry is None:
-            geometry = {"step": step, "col_count": max(POSTER_COLUMNS_MIN, step)}
-            cache[step] = geometry
-        return geometry
 
     def _focused_card_app_id(self) -> Optional[str]:
         """App id of the focused card (the shown one, else the one remembered while cards load)."""
@@ -677,30 +597,21 @@ class GamesTabMixin(MixinHost):
         self._focused_app_id = order[index]
         return moved_from
 
-    def _configure_columns(self, count: int) -> None:
-        """Share the width between ``count`` columns. Set once per layout step, not on every pass."""
-        previous = self.__dict__.get("_configured_columns") or 0
-        if previous == count:
-            return
-        for column in range(count):
-            self.scrollable_games.grid_columnconfigure(column, weight=1)
-        for column in range(count, previous):
-            self.scrollable_games.grid_columnconfigure(column, weight=0)
-        self._configured_columns = count
+    def _rendered(self) -> None:
+        """The last card is there."""
+        self._active_render_job = None
+        self._update_scroll_region()
+        place, self._place_after_render = self._place_after_render, None
+        if place is not None:
+            self.scrollable_games._parent_canvas.yview_moveto(place)
+        self._apply_focus_visuals()
 
     def _render_poster_view(self, games_dict: Dict[str, LibraryGame]):
         """Batch-renders a responsive poster grid."""
-        try:
-            curr_w = self.scrollable_games.winfo_width()
-            if curr_w <= 100:
-                curr_w = self.winfo_width()
-        except Exception:
-            curr_w = 1060
-        self._last_rendered_width = curr_w
-        geometry = self._poster_geometry(curr_w)
-        col_count = geometry["col_count"]
-        self._poster_col_count = col_count
-        self._configure_columns(col_count)
+        layout = self._library_layout
+        col_count = self._poster_col_count = layout.columns
+        self.scrollable_games.grid(padx=(layout.margin - RING_SPACE, 0), pady=(3, 0))
+        self.scrollable_games.grid_columnconfigure(0, weight=0)
 
         items = list(games_dict.items())
 
@@ -722,34 +633,33 @@ class GamesTabMixin(MixinHost):
                         status_info,
                         self.cover_manager,
                         on_select=self.press_card,
+                        layout=layout,
                         row_idx=idx // col_count,
                         col_idx=idx % col_count,
                     ),
                 )
                 if reused:
-                    entry["card"].grid(
-                        row=idx // col_count, column=idx % col_count, padx=8, pady=8, sticky="nsew"
-                    )
+                    entry["card"].grid(row=idx // col_count, column=idx % col_count)
                 self._card_entries.append(entry)
                 if not reused:
                     self._attach_mouse_wheel(entry["card"])
                     if entry.get("banner_label"):
                         self._banner_widgets.setdefault(str(app_id), []).append(
-                            (entry["banner_label"], game_data.get("name", ""), POSTER_CARD_SIZE)
+                            (entry["banner_label"], game_data.get("name", ""), entry["banner_size"])
                         )
             if end_idx < len(items):
                 self._active_render_job = self.after(16, lambda: render_batch(end_idx, batch_size))
             else:
-                self._active_render_job = None
-                self._update_scroll_region()
-                self._apply_focus_visuals()
+                self._rendered()
 
         render_batch(0)
 
     def _render_list_view(self, games_dict: Dict[str, LibraryGame]):
         """Batch-renders a single-column list."""
-        self._configure_columns(1)
+        layout = self._library_layout
         self._poster_col_count = 1
+        self.scrollable_games.grid(padx=(layout.margin - RING_SPACE, 0), pady=(3, 0))
+        self.scrollable_games.grid_columnconfigure(0, weight=1)
         items = list(games_dict.items())
 
         def render_batch(start_idx, batch_size=15):
@@ -763,19 +673,17 @@ class GamesTabMixin(MixinHost):
                 entry, reused = self._pooled_card(
                     app_id,
                     game_data,
-                    lambda: self._create_list_row(self.scrollable_games, app_id, game_data, row_idx),
+                    lambda: self._create_list_row(self.scrollable_games, app_id, game_data, row_idx, layout),
                 )
                 if reused:
-                    entry["card"].grid(row=row_idx, column=0, padx=8, pady=4, sticky="ew")
+                    entry["card"].grid(row=row_idx, column=0)
                 self._card_entries.append(entry)
                 if not reused:
                     self._attach_mouse_wheel(entry["card"])
             if end_idx < len(items):
                 self._active_render_job = self.after(16, lambda: render_batch(end_idx, batch_size))
             else:
-                self._active_render_job = None
-                self._update_scroll_region()
-                self._apply_focus_visuals()
+                self._rendered()
 
         render_batch(0)
 

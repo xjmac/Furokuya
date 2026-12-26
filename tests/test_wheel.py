@@ -54,6 +54,7 @@ def test_the_wheel_has_every_module_and_the_files_vnpm_reads(wheels, made_from):
             "vnpatchmanager/gui/fonts/ZenKakuGothicNew-Medium.ttf",
             "vnpatchmanager/gui/fonts/ZenKakuGothicNew-Bold.ttf",
             "vnpatchmanager/gui/fonts/OFL.txt",
+            "vnpatchmanager/gui/pictures/first_run.jpg",
         }
         for name, original in (
             ("requirements-lock.txt", "vnpatchmanager/requirements-lock.txt"),

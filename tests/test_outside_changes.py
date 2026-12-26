@@ -75,7 +75,7 @@ def test_a_game_the_daemon_patched_gets_its_new_status(app, tmp_path):
     before = games[OTHER]["status_info"]
     assert not games[APP_ID]["status_info"]["is_patched"]
     _look(app)
-    assert footer(app).startswith("Showing 2 of 2")
+    assert footer(app) == ""
 
     (tmp_path / f"game_{APP_ID}" / ".patch_applied.json").write_text("{}", encoding="utf-8")
     _look(app)

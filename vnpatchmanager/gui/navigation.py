@@ -28,14 +28,13 @@ from ..steamos_helper import SteamOSHelper
 from . import outside_changes
 from .constants import FILTER_ORDER, SORT_ORDER
 from .dialogs import native_dialog_active
-from .focus import MOVES, Section, ends_row, step
+from .focus import MOVES, Control, Section, ends_row, step
+from .library_layout import RING_WIDTH, is_compact
 from .mixin_host import MixinHost
 from .scroll_focus import scroll_into_view
 from .theme import (
     COLOR_BORDER_2,
     COLOR_BORDER_FOCUSED,
-    COLOR_ELEVATION_2,
-    COLOR_ELEVATION_3,
     focus_color,
 )
 
@@ -244,10 +243,11 @@ class NavigationMixin(MixinHost):
 
     def _on_search_unfocused(self, event=None):
         self._window_left_in_search = not self._app_has_focus()
+        self._show_search_row()
 
     def _on_search_focused(self, event=None):
         """Search focus opens the on-screen keyboard."""
-        returned = getattr(self, "_window_left_in_search", False)
+        returned = self._window_left_in_search
         self._window_left_in_search = False
         if returned and event is not None and event.type == tkinter.EventType.FocusIn:
             return  # The whole window got the focus back; nobody chose the search box.
@@ -266,12 +266,40 @@ class NavigationMixin(MixinHost):
         entry = getattr(self, "entry_search", None)
         if entry is None:
             return
+        self._show_search_row(wanted=True)
         try:
             entry.focus_set()
         except Exception as ex:
             logger.warning(f"Could not focus the search box: {ex}")
             return
         self._on_search_focused()
+
+    def _search_open(self) -> bool:
+        return bool(self.search_row.grid_info())
+
+    def _show_search_row(self, wanted: bool = False) -> None:
+        """The search box shows while someone types in it, and for as long as it holds a text."""
+        in_use = wanted or bool(self.search_var.get()) or self._search_has_keyboard() or self._window_left_in_search
+        shown = in_use and self._library_bar_shown
+        if shown == self._search_open():
+            return
+        if shown:
+            margin = 24 if is_compact(self.winfo_width() / self.search_row._get_widget_scaling()) else 32
+            self.search_row.grid(row=1, column=0, sticky="ew", padx=margin, pady=(0, 8))
+            self.update_idletasks()  # Tk gives the focus to no field that is not shown yet
+            self.btn_search.configure(border_width=0)
+        else:
+            self.search_row.grid_remove()
+        self._paint_section_focus()
+
+    def _end_search(self) -> None:
+        """The cross beside the search box."""
+        self.search_var.set("")
+        self._window_left_in_search = False
+        SteamOSHelper.hide_onscreen_keyboard()
+        self._search_osk_at = None
+        self.focus_set()
+        self._show_search_row()
 
     def _on_search_hint_clicked(self, event=None):
         self._focus_search()
@@ -382,12 +410,12 @@ class NavigationMixin(MixinHost):
             # The filter chips and the search box belong to the library view.
             # With Settings or a full-window game page open they are hidden
             # (or covered), so these presses do nothing there.
-            if view != "LIBRARY":
+            if view != "LIBRARY" or self._empty_folder:
                 logger.debug("Ignored %s: the library header is not shown", action)
                 return
             if action == ACTION_SEARCH:
                 self._focus_search()
-            elif not self._empty_folder:
+            else:
                 self._cycle_filter(-1 if action == ACTION_PREV_TAB else 1)
             return
         if action in (ACTION_SCROLL_UP, ACTION_SCROLL_DOWN):
@@ -474,7 +502,7 @@ class NavigationMixin(MixinHost):
                     return
 
     def _handle_library_action(self, action: str):
-        """A press while the library is shown: on its bars, its games or the notice below them."""
+        """A press while the library is shown: on its bar, its games or the notices below them."""
         sections = self._shown_sections()
         section = next(
             (one for one in sections if one.zone == self._focused_zone),
@@ -526,21 +554,28 @@ class NavigationMixin(MixinHost):
             self.search_var.set("")
         elif section.zone == "LIBRARY" and self._enter_game_page():
             return
-        if not searched or section.zone == "CHIPS":
+        if not searched:
             self._focused_zone = "LIBRARY"
         self._show_moved_focus()
 
     def _enter_notice(self) -> bool:
-        """Give the pad to "Dismiss" on the notice above the hints, when there is one."""
+        """Give the pad to the button of the notice above the hints, when there is one."""
         if not self._notice_shown():
             return False
         self._focused_zone = "NOTICE"
         self._apply_focus_visuals()
         return True
 
+    def _notice_controls(self) -> List[Control]:
+        """The buttons of the notices that are shown, from top to bottom."""
+        return [
+            Control(name, strip.button, strip.button.invoke, (3, 0))
+            for name, strip in (("problem", self.status_strip), ("settings file", self.config_banner))
+            if strip.grid_info() and strip.action_text
+        ]
+
     def _notice_shown(self) -> bool:
-        banner = getattr(self, "config_banner", None)
-        return banner is not None and bool(banner.grid_info())
+        return bool(self._notice_controls())
 
     def _enter_game_page(self) -> bool:
         """Give the pad to the game page that is open beside the library."""
@@ -639,12 +674,10 @@ class NavigationMixin(MixinHost):
         card = self._card_entries[idx].get("card")
         if not card or not card.winfo_exists():
             return
-        if is_focused:
-            card.configure(border_color=COLOR_BORDER_FOCUSED, border_width=2, fg_color=COLOR_ELEVATION_3)
-            if self._scroll_to_focus:
-                self._scroll_card_into_view(card)
-        else:
-            card.configure(border_color=COLOR_BORDER_2, border_width=1, fg_color=COLOR_ELEVATION_2)
+        ring = self._card_entries[idx].get("ring") or card
+        ring.configure(border_color=COLOR_BORDER_FOCUSED, border_width=RING_WIDTH if is_focused else 0)
+        if is_focused and self._scroll_to_focus:
+            self._scroll_card_into_view(card)
 
     def _paint_settings_focus(self):
         if not hasattr(self, "btn_save"):

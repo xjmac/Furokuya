@@ -42,11 +42,11 @@ def run_refresh(app, timeout=30.0):
 
 def test_app_init_and_layout(app_instance):
     assert app_instance.header is not None
-    assert app_instance.chip_bar is not None
     assert app_instance.settings_host is not None
-    # Header, filter chips, library, status line; Settings only when it is opened.
-    rows = [app_instance.header, app_instance.chip_bar, app_instance.body, app_instance.status_row]
-    assert [part.grid_info().get("row") for part in rows] == [0, 1, 2, 3]
+    # The bar, the library, the line that moves while VNPM works, the bottom bar. The rest only when it is needed.
+    rows = [app_instance.header, app_instance.body, app_instance.progress_bar, app_instance.hint_bar]
+    assert [part.grid_info().get("row") for part in rows] == [0, 2, 4, 5]
+    assert not app_instance.search_row.grid_info() and not app_instance.notices.grid_info()
     assert app_instance.library_host.grid_info() and not app_instance.detail_host.grid_info()
     assert not app_instance.settings_host.winfo_manager()
     # One set of services, shared with the service that runs the game actions.
@@ -133,10 +133,6 @@ def test_browse_local_path(app_instance):
 
 
 def test_settings_button_opens_sheet_and_stays_in_header(app_instance):
-    assert app_instance.btn_settings.cget("text") == "Settings"
-    with patch("vnpatchmanager.gui.app_window.SteamOSHelper.is_game_mode", return_value=True):
-        app_instance._apply_header_compact()
-    assert app_instance.btn_settings.cget("text") == "Settings"
     app_instance.deiconify()
     for geom in ("760x480", "1060x680"):
         app_instance.geometry(geom)
@@ -146,13 +142,12 @@ def test_settings_button_opens_sheet_and_stays_in_header(app_instance):
         assert button.winfo_ismapped()
         assert button.winfo_rootx() + button.winfo_width() <= header.winfo_rootx() + header.winfo_width() + 1
 
-    app_instance._focused_zone = "HEADER"
-    app_instance._focused_header_idx = 3
+    app_instance._focus_on("settings")
     app_instance.update_controller_prompts("HEADER")
-    assert "Settings" in app_instance.lbl_prompt_hints.cget("text")
-    app_instance._focused_header_idx = 1
+    assert app_instance.lbl_prompt_hints.cget("text").startswith("A  Settings     B  Back")
+    app_instance._focus_on("scan")
     app_instance.update_controller_prompts("HEADER")
-    assert app_instance.lbl_prompt_hints.cget("text") == "A  Select     B  Back"
+    assert app_instance.lbl_prompt_hints.cget("text").startswith("A  Select     B  Back")
 
     app_instance.btn_settings.invoke()
     app_instance.update()
@@ -385,8 +380,10 @@ def test_populate_game_list_with_items_grid(app_instance, mock_steam_structure, 
 
     app_instance.view_var.set("Posters")
     app_instance._populate_game_list(filtered_games)
-    assert "Showing 2 of 2 Visual Novel(s)" in app_instance.lbl_status.cget("text")
-    assert "2 Patchable VNs" in app_instance.lbl_stats.cget("text")
+    assert app_instance.lbl_status.cget("text") == ""  # the filters say how many there are
+    assert [button.cget("text") for button in app_instance._chip_buttons] == [
+        "All 2", "Ready 0", "Patched 1", "Missing 0", "Backup 1"
+    ]
 
     cards = app_instance.scrollable_games.winfo_children()
     assert len(cards) == 2
@@ -537,9 +534,10 @@ def test_library_sorting_modes(app_instance, mock_steam_structure):
         )
         titles = []
         for card in cards:
-            for child in card.winfo_children():
-                if isinstance(child, ctk.CTkLabel) and str(child.cget("text")).startswith("Synthetic"):
-                    titles.append(child.cget("text"))
+            for part in card.winfo_children():
+                for child in part.winfo_children():
+                    if isinstance(child, ctk.CTkLabel) and str(child.cget("text")).startswith("Synthetic"):
+                        titles.append(child.cget("text"))
         return titles
 
     # 1. Test Sort: Title (A-Z)
@@ -557,15 +555,11 @@ def test_library_sorting_modes(app_instance, mock_steam_structure):
     app_instance._apply_filters_and_render()
     assert get_rendered_titles() == ["Synthetic VN Medium", "Synthetic VN Soaring", "Synthetic VN Zenith"]
 
-    # 4. Test Sort: Status Priority (Available Local Patch -> Missing 18+ VNDB -> Other)
-    app_instance.sort_var.set("Status Priority")
-    app_instance._apply_filters_and_render()
-    assert get_rendered_titles() == ["Synthetic VN Zenith", "Synthetic VN Soaring", "Synthetic VN Medium"]
-
-    # 5. Test Sort: Installed First
-    app_instance.sort_var.set("Installed First")
-    app_instance._apply_filters_and_render()
-    assert get_rendered_titles() == ["Synthetic VN Medium", "Synthetic VN Zenith", "Synthetic VN Soaring"]
+    # 4. Test Sort: Ready first, then patched, missing and other games. An unknown order means the same.
+    for name in ("Ready first", "Installed First"):
+        app_instance.sort_var.set(name)
+        app_instance._apply_filters_and_render()
+        assert get_rendered_titles() == ["Synthetic VN Zenith", "Synthetic VN Soaring", "Synthetic VN Medium"]
 
 
 def test_vndb_missing_18plus_patch_card_and_link(app_instance, mock_steam_structure):
@@ -638,7 +632,7 @@ def test_uninstalled_game_badges_and_actions(app_instance):
         return lbls
 
     from vnpatchmanager.gui.theme import COLOR_TEXT_MUTED
-    title = next(lbl for lbl in find_labels(cards[0]) if lbl.cget("text") == "Synthetic VN Epsilon")
+    title = next(lbl for lbl in find_labels(cards[0]) if lbl.cget("text").split() == ["Synthetic", "VN", "Epsilon"])
     assert title.cget("text_color") == COLOR_TEXT_MUTED
 
     # Test that run_patch on uninstalled game warns and aborts
@@ -1082,7 +1076,7 @@ def test_ui_button_presence_all_vn_states(app_instance, mock_steam_structure, mo
 
 
 def test_the_library_and_its_cards_use_the_theme(app_instance, mock_steam_structure):
-    """The library has the canvas colour; a card is raised, and more so with the focus."""
+    """Covers lie on the canvas; the one with the focus has a line around it."""
     games = {
         "900001": {
             "name": "Synthetic VN Alpha",
@@ -1099,16 +1093,14 @@ def test_the_library_and_its_cards_use_the_theme(app_instance, mock_steam_struct
 
     cards = app_instance.scrollable_games.winfo_children()
     assert len(cards) == 1
-    card = cards[0]
-    assert card.cget("fg_color") == theme.COLOR_ELEVATION_3
-    assert card.cget("border_color") == theme.COLOR_BORDER_FOCUSED
-    assert card.cget("border_width") == 2
+    ring = app_instance._card_entries[0]["ring"]
+    assert cards[0].cget("fg_color") == ring.cget("fg_color") == theme.COLOR_CANVAS
+    assert ring.cget("border_color") == theme.COLOR_BORDER_FOCUSED
+    assert ring.cget("border_width") == 4
 
-    app_instance._focused_zone = "CHIPS"
+    app_instance._focused_zone = "HEADER"
     app_instance._apply_focus_visuals()
-    assert card.cget("fg_color") == theme.COLOR_ELEVATION_2
-    assert card.cget("border_color") == theme.COLOR_BORDER_2
-    assert card.cget("border_width") == 1
+    assert ring.cget("border_width") == 0
 
 
 def test_multi_field_search_indexing(app_instance, mock_steam_structure):
@@ -1192,30 +1184,23 @@ def test_controller_card_navigation_and_visual_focus(app_instance, mock_steam_st
     app_instance._apply_focus_visuals()
 
     assert len(app_instance._card_entries) == 2
-    card0 = app_instance._card_entries[0]["card"]
-    card1 = app_instance._card_entries[1]["card"]
-
-    assert card0.cget("border_width") == 2
-    assert card0.cget("border_color") == theme.COLOR_BORDER_FOCUSED
-    assert card0.cget("fg_color") == theme.COLOR_ELEVATION_3
-
-    assert card1.cget("border_width") == 1
-    assert card1.cget("border_color") == theme.COLOR_BORDER_2
-    assert card1.cget("fg_color") == theme.COLOR_ELEVATION_2
+    ring0 = app_instance._card_entries[0]["ring"]
+    ring1 = app_instance._card_entries[1]["ring"]
+    assert (ring0.cget("border_width"), ring1.cget("border_width")) == (4, 0)
+    assert ring0.cget("border_color") == theme.COLOR_BORDER_FOCUSED
 
     # Move Right -> Focus moves to card 1
     from vnpatchmanager.controller_manager import ACTION_RIGHT, ACTION_LEFT, ACTION_UP
     app_instance._handle_controller_action(ACTION_RIGHT)
     assert app_instance._focused_card_idx == 1
-    assert card1.cget("border_width") == 2
-    assert card1.cget("border_color") == theme.COLOR_BORDER_FOCUSED
+    assert (ring0.cget("border_width"), ring1.cget("border_width")) == (0, 4)
 
     app_instance._handle_controller_action(ACTION_LEFT)
     assert app_instance._focused_card_idx == 0
 
     app_instance._handle_controller_action(ACTION_UP)
-    assert app_instance._focused_zone == "CHIPS"
-    assert app_instance._chip_buttons[0].cget("border_width") == 2
+    assert app_instance._focused_name() == "filter all"
+    assert app_instance._chip_buttons[0].cget("border_width") == 3
     assert app_instance._chip_buttons[0].cget("border_color") == theme.COLOR_BORDER_FOCUSED_ON_LIGHT
 
 
@@ -1226,8 +1211,7 @@ def test_controller_search_bar_osk_trigger(app_instance, mock_steam_structure):
     with patch.object(SteamOSHelper, "show_onscreen_keyboard") as mock_osk:
         # Trigger quick search via Y button action
         app_instance._handle_controller_action(ACTION_SEARCH)
-        assert app_instance._focused_zone == "HEADER"
-        assert app_instance._focused_header_idx == 0
+        assert app_instance._focused_name() == "search"
         mock_osk.assert_called_once()
 
 
@@ -1237,11 +1221,11 @@ def test_controller_bumper_tab_switching(app_instance):
     assert app_instance.filter_var.get() == "all"
     app_instance._handle_controller_action(ACTION_NEXT_TAB)
     assert app_instance.filter_var.get() == "ready"
-    assert app_instance._focused_zone == "CHIPS"
+    assert app_instance._focused_name() == "filter ready"
 
     app_instance._handle_controller_action(ACTION_PREV_TAB)
     assert app_instance.filter_var.get() == "all"
-    assert app_instance._focused_zone == "CHIPS"
+    assert app_instance._focused_name() == "filter all"
 
 
 def test_controller_quick_action_x_button(app_instance, mock_steam_structure, mock_patch_repo):
@@ -1419,14 +1403,11 @@ def test_gui_controller_toolbar_and_button_navigation(app_instance, mock_steam_s
     app_instance._handle_controller_action(ACTION_SCROLL_UP)
     app_instance._handle_controller_action(ACTION_SCROLL_DOWN)
 
-    app_instance._focused_zone = "CHIPS"
-    app_instance._focused_chip_idx = 0
-    app_instance._apply_focus_visuals()
-
+    app_instance._focus_on("filter all")
     app_instance._handle_controller_action(ACTION_RIGHT)
-    assert app_instance._focused_chip_idx == 1
+    assert app_instance._focused_name() == "filter ready"
     app_instance._handle_controller_action(ACTION_LEFT)
-    assert app_instance._focused_chip_idx == 0
+    assert app_instance._focused_name() == "filter all"
 
     app_instance._handle_controller_action(ACTION_DOWN)
     assert app_instance._focused_zone == "LIBRARY"
@@ -1493,7 +1474,7 @@ def test_gui_controller_grid_multi_card_navigation(app_instance, mock_steam_stru
 
     app_instance._focused_card_idx = 0
     app_instance._handle_controller_action(ACTION_UP)
-    assert app_instance._focused_zone == "CHIPS"
+    assert app_instance._focused_zone == "HEADER"
 
 
 def test_gui_refresh_banner_and_search_handlers(app_instance, mock_steam_structure):
@@ -1509,8 +1490,7 @@ def test_gui_refresh_banner_and_search_handlers(app_instance, mock_steam_structu
     # 2. Test search focus and submit handlers
     with patch("vnpatchmanager.steamos_helper.SteamOSHelper.show_onscreen_keyboard") as mock_show:
         app_instance._on_search_focused()
-        assert app_instance._focused_zone == "HEADER"
-        assert app_instance._focused_header_idx == 0
+        assert app_instance._focused_name() == "search"
         mock_show.assert_called_once()
 
     with patch("vnpatchmanager.steamos_helper.SteamOSHelper.hide_onscreen_keyboard") as mock_hide:
@@ -1544,28 +1524,26 @@ def test_gui_controller_filter_and_sort_selection(app_instance, mock_steam_struc
     app_instance._populate_game_list(games)
     app_instance.update()
 
-    app_instance._focused_zone = "CHIPS"
-    app_instance._focused_chip_idx = 1
+    app_instance._focus_on("filter ready")
     app_instance._apply_focus_visuals()
-    assert app_instance._chip_buttons[1].cget("border_width") == 2
+    assert app_instance._chip_buttons[1].cget("border_width") == 3
     assert app_instance._chip_buttons[1].cget("border_color") == theme.COLOR_BORDER_FOCUSED
 
     app_instance._handle_controller_action(ACTION_SELECT)
     assert app_instance.filter_var.get() == "ready"
 
-    app_instance._focused_chip_idx = 2
+    app_instance._focus_on("filter patched")
     app_instance._handle_controller_action(ACTION_SELECT)
     assert app_instance.filter_var.get() == "patched"
 
-    app_instance._focused_zone = "CHIPS"
-    app_instance._focused_chip_idx = 5
-    assert app_instance.sort_var.get() == "A-Z"
+    app_instance._focus_on("sort")
+    assert app_instance.sort_var.get() == "Ready first"
     app_instance._handle_controller_action(ACTION_SELECT)
-    assert app_instance.sort_var.get() == "Z-A"
+    assert app_instance.sort_var.get() == "A-Z"
 
     app_instance._handle_controller_action(ACTION_RIGHT)
-    assert app_instance._focused_chip_idx == 6
-    assert app_instance._view_frame.cget("border_width") == 2
+    assert app_instance._focused_name() == "view"
+    assert app_instance.btn_view.cget("border_width") == 3
     assert app_instance.view_var.get() == "Posters"
     app_instance._handle_controller_action(ACTION_SELECT)
     assert app_instance.view_var.get() == "List"
@@ -1586,16 +1564,13 @@ def test_gui_controller_tab_bar_spatial_navigation(app_instance, mock_steam_stru
     app_instance._populate_game_list(games)
     app_instance.update()
 
-    app_instance._focused_zone = "CHIPS"
-    app_instance._focused_chip_idx = 0
-    app_instance._handle_controller_action(ACTION_UP)
-    assert app_instance._focused_zone == "HEADER"
-    assert app_instance._focused_header_idx == 1
-    assert app_instance.btn_refresh.cget("border_color") == theme.COLOR_BORDER_FOCUSED
+    app_instance._focus_on("scan")
+    app_instance._handle_controller_action(ACTION_UP)  # nothing is above the bar
+    assert app_instance._focused_name() == "scan"
 
     app_instance._handle_controller_action(ACTION_RIGHT)
     app_instance._handle_controller_action(ACTION_RIGHT)
-    assert app_instance._focused_header_idx == 3
+    assert app_instance._focused_name() == "settings"
     app_instance._handle_controller_action(ACTION_SELECT)
     assert app_instance._settings_open is True
     assert app_instance._focused_zone == "SETTINGS"
@@ -1617,17 +1592,13 @@ def test_gui_controller_header_scan_button_navigation(app_instance):
     from unittest.mock import patch
     from vnpatchmanager.controller_manager import (
         ACTION_LEFT,
-        ACTION_UP,
         ACTION_DOWN,
         ACTION_SELECT
     )
 
-    app_instance._focused_zone = "CHIPS"
-    app_instance._focused_chip_idx = 0
-    app_instance._handle_controller_action(ACTION_UP)
-    assert app_instance._focused_zone == "HEADER"
-    assert app_instance._focused_header_idx == 1
-    assert app_instance.btn_refresh.cget("border_width") == 2
+    app_instance._focus_on("scan")
+    app_instance._apply_focus_visuals()
+    assert app_instance.btn_refresh.cget("border_width") == 3
     assert app_instance.btn_refresh.cget("border_color") == theme.COLOR_BORDER_FOCUSED
 
     with patch.object(app_instance, "refresh_data") as mock_refresh:
@@ -1635,11 +1606,11 @@ def test_gui_controller_header_scan_button_navigation(app_instance):
         mock_refresh.assert_called_once()
 
     app_instance._handle_controller_action(ACTION_LEFT)
-    assert app_instance._focused_header_idx == 0
-    assert app_instance._search_frame.cget("border_width") == 2
+    assert app_instance._focused_name() == "view"
+    assert app_instance.btn_view.cget("border_width") == 3
 
     app_instance._handle_controller_action(ACTION_DOWN)
-    assert app_instance._focused_zone == "CHIPS"
+    assert app_instance._focused_zone == "LIBRARY"
 
 
 def test_placeholder_steam_app_name_resolution(app_instance):

@@ -54,6 +54,16 @@ def _wait_for_cards(app, modal):
         _pump(app, 0.05)
 
 
+def _wait_for_text(app, modal, found):
+    """The browser's texts, once one of them is what the test waits for, or after ten seconds."""
+    deadline = time.time() + 10
+    texts = _all_label_texts(modal)
+    while not any(found(text) for text in texts) and time.time() < deadline:
+        _pump(app, 0.05)
+        texts = _all_label_texts(modal)
+    return texts
+
+
 def _asset(url):
     return {"id": 1, "url": url, "thumb": url, "width": 600, "height": 900}
 
@@ -158,13 +168,12 @@ def test_an_unknown_steam_account_is_not_shown_as_applied(app, tmp_path, monkeyp
     modal, patches = _open_browser(app, lambda *a, **k: [])
     try:
         modal._set_tab(tab)
-        _pump(app, 0.3)
+        _wait_for_text(app, modal, lambda text: text == "No items found.")  # it would replace the note
         if source == "download":
             modal._apply_selected_asset("https://example.com/picture.png", kind)
         else:
             modal._apply_local_file(picked)
-        _pump(app, 0.3)
-        texts = _all_label_texts(modal)
+        texts = _wait_for_text(app, modal, lambda text: "which account is in use" in text)
         assert any(start in text and "which account is in use" in text for text in texts), texts
         assert not any("✅" in text for text in texts)
         assert not list(root.rglob("grid"))

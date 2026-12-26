@@ -134,6 +134,10 @@
 - Closing VNPM, or opening a game beside Settings, with unsaved settings asks whether to save them.
 - In Game Mode, a tap on a field in Settings or in the Add window opens the on-screen keyboard.
 - The window has a new look: plum surfaces, a pink main button and the font Zen Kaku Gothic New. Every game shows its status on a coloured strip (pink for Ready, light for Patched, violet for Missing), with "Backup" and the rating beside it, and the button hints are drawn as buttons.
+- The library is new. One bar at the top has the filters with their numbers, search, the order, the view, Scan, Add and Settings, so a second row of covers fits on a Steam Deck. The covers are larger and carry the status on a strip, a game without art shows its first letter, and the list shows a slice of each cover.
+- Games that can be patched now come first. The other orders are A-Z, Z-A and Rating.
+- Without a patch folder VNPM shows a page that explains what to choose. It leads to a network share, to adding a game and to Settings as well.
+- While VNPM works, a thin line moves above the bottom bar. A problem shows in a yellow strip across the window, with a button that opens Settings or dismisses it. A long message is no longer cut off.
 - Steam Deck: text and round corners are smooth. The Python that VNPM brings along could only draw a coarse bitmap font. It is replaced when you run the installer, or `./start.sh`, again.
 - The empty search box says "Search titles".
 - Gamepad: "Choose folder" on the first-run page, an open game page beside the library and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.

@@ -11,12 +11,18 @@ from ..backup_manager import BackupManager, BackupStatus
 from ..patch_execution import PatchExecutionEngine
 from ..types import LibraryGame, LibraryStatusInfo, PatchData, VNInfo
 from . import outside_changes
-from .constants import COLOR_SURFACE_BORDER, COLOR_TEXT_WHITE
+from .library_layout import RING_SPACE, STRIP_HEIGHT, STRIP_OVERHANG, LibraryLayout
 from .mixin_host import MixinHost
 from .parts import StatusStrip
 from .status import show_backup_mark, status_word
 from .touch import bind_tap_recursive
-from .theme import COLOR_ELEVATION_2, COLOR_TEXT_MUTED
+from .theme import (
+    COLOR_CANVAS,
+    COLOR_ELEVATION_1,
+    COLOR_TEXT_MUTED,
+    COLOR_TEXT_PRIMARY,
+    COLOR_TEXT_SECONDARY,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +82,6 @@ class GameCardMixin(MixinHost):
         info["status_word"] = word
         info["status_text"] = word
         info["show_backup_mark"] = show_backup_mark(info)
-        if word == "Ready":
-            info["status_priority"] = 0 if is_installed else 3
-        elif word == "Missing":
-            info["status_priority"] = 1
-        elif word == "Patched":
-            info["status_priority"] = 2
-        else:
-            info["status_priority"] = 3
         return info
 
     def _get_game_status_info(self, app_id: str, game_data: LibraryGame) -> LibraryStatusInfo:
@@ -102,44 +100,54 @@ class GameCardMixin(MixinHost):
                 except Exception:
                     pass
 
-    def _create_list_row(self, parent: Any, app_id: str, game_data: LibraryGame, row_idx: int) -> Dict[str, Any]:
-        """One library row: cover, title, rating, and the shared status word."""
+    def _create_list_row(
+        self, parent: Any, app_id: str, game_data: LibraryGame, row_idx: int, layout: LibraryLayout
+    ) -> Dict[str, Any]:
+        """One library row: a slice of the cover, the title, the rating, and the status strip at the right end."""
         status_info = self._get_game_status_info(app_id, game_data)
+        name = game_data.get("name", "")
+        # The room around the row is for the focus ring.
         card = ctk.CTkFrame(
-            parent,
-            corner_radius=8,
-            fg_color=COLOR_ELEVATION_2,
-            border_width=1,
-            border_color=COLOR_SURFACE_BORDER,
-            height=72,
+            parent, fg_color=COLOR_CANVAS, corner_radius=0, border_width=0, height=layout.thumb[1] + 10
         )
-        card.grid(row=row_idx, column=0, padx=8, pady=4, sticky="ew")
-        card.grid_columnconfigure(1, weight=1)
+        card.grid(row=row_idx, column=0, padx=(0, max(0, layout.margin - 25)), sticky="ew")
+        card.grid_propagate(False)
+        card.grid_columnconfigure(0, weight=1)
+        card.grid_rowconfigure(0, weight=1)
+        row = ctk.CTkFrame(card, fg_color=COLOR_ELEVATION_1, corner_radius=0)
+        row.grid(row=0, column=0, padx=RING_SPACE, pady=5, sticky="nsew")
+        row.grid_propagate(False)
+        row.grid_columnconfigure(1, weight=1)
+        row.grid_rowconfigure(0, weight=1)
 
-        cover_img = self.cover_manager.get_cover_image(app_id, title=game_data.get("name", ""), size=(48, 72))
-        lbl_thumb = ctk.CTkLabel(card, text="", image=cover_img)
-        lbl_thumb.grid(row=0, column=0, padx=(8, 12), pady=8)
-        self._banner_widgets.setdefault(str(app_id), []).append((lbl_thumb, game_data.get("name", ""), (48, 72)))
-
-        title_color = COLOR_TEXT_MUTED if not status_info.get("is_installed", True) else COLOR_TEXT_WHITE
+        cover = self.cover_manager.get_cover_image(app_id, title=name, size=layout.thumb)
+        lbl_thumb = ctk.CTkLabel(row, text="", image=cover, corner_radius=0)
+        lbl_thumb.grid(row=0, column=0)
+        self._banner_widgets.setdefault(str(app_id), []).append((lbl_thumb, name, layout.thumb))
         ctk.CTkLabel(
-            card,
-            text=game_data.get("name", ""),
-            font=ctk.CTkFont(size=15, weight="bold"),
-            text_color=title_color,
+            row,
+            text=name,
+            font=ctk.CTkFont(size=16 if layout.compact else 17, weight="bold"),
+            text_color=COLOR_TEXT_PRIMARY if status_info.get("is_installed", True) else COLOR_TEXT_MUTED,
             anchor="w",
-        ).grid(row=0, column=1, sticky="w")
-
-        StatusStrip(card, status_info, rating=status_info.get("rating")).grid(row=0, column=2, padx=(8, 12))
+        ).grid(row=0, column=1, padx=20, sticky="ew")
+        rating = status_info.get("rating")
+        ctk.CTkLabel(
+            row,
+            text=f"Rated {float(rating):.1f}" if rating else "",
+            width=84,
+            font=ctk.CTkFont(size=15),
+            text_color=COLOR_TEXT_SECONDARY,
+            anchor="w",
+        ).grid(row=0, column=2, padx=(0, layout.strip_width - STRIP_OVERHANG + 20))
+        StatusStrip(card, status_info, size=14, width=layout.strip_width, height=STRIP_HEIGHT).place(
+            relx=1, x=STRIP_OVERHANG - RING_SPACE, rely=0.5, anchor="e"
+        )
 
         def _open(event=None, aid=app_id, data=game_data):
             self.press_card(aid, data)
 
-        bind_tap_recursive(
-            card,
-            lambda aid=app_id, data=game_data: self.press_card(aid, data),
-            getattr(self.scrollable_games, "_parent_canvas", None),
-        )
+        bind_tap_recursive(card, _open, getattr(self.scrollable_games, "_parent_canvas", None))
         return {
             "card": card,
             "app_id": app_id,
@@ -148,4 +156,5 @@ class GameCardMixin(MixinHost):
             "buttons": [],
             "default_button": None,
             "banner_label": lbl_thumb,
+            "banner_size": layout.thumb,
         }

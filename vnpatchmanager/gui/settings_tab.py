@@ -122,6 +122,12 @@ class SettingsTabMixin(MixinHost):
 
         self._browse_local_path(on_done=_done)
 
+    def _set_up_share(self) -> None:
+        """First-run page: the patches are on a network share, so ask for that one."""
+        self._open_settings()
+        self._set_connection("smb")
+        self._apply_focus_visuals()
+
     def _setup_settings_tab(self):
         """Builds the settings form inside settings_host."""
         host = self.settings_host

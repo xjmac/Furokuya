@@ -1,8 +1,11 @@
 """A closed window leaves nothing behind: no work that Tk still tries to do, and no memory."""
 
 import gc
+import threading
 import time
+import tkinter
 import weakref
+from tkinter import font
 
 import pytest
 
@@ -53,3 +56,16 @@ def test_no_worker_thread_cleans_up_tk_objects_while_a_test_has_a_window():
     assert gc.isenabled()
     with open_window():
         assert not gc.isenabled()
+
+
+def test_a_worker_thread_does_not_wait_for_the_leftovers_of_a_closed_window():
+    """An exception that is a parameter of a test keeps its windows until a later test, which may have threads."""
+    root = tkinter.Tk()
+    leftovers = [tkinter.StringVar(root), font.Font(root, family="Roboto"), tkinter.PhotoImage(master=root)]
+    root.destroy()
+    worker = threading.Thread(target=leftovers.clear)
+    start = time.monotonic()
+    worker.start()
+    worker.join(10)
+    assert not leftovers
+    assert time.monotonic() - start < 0.8, "Tk waits a second for a main loop"

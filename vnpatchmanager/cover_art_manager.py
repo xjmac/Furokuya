@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageOps
 from . import grid_art, pictures
 from .pictures import NotAPicture, PictureTooLarge, open_picture, picture_size
 from .patch_titles import find_title, search_names
@@ -928,47 +928,18 @@ class CoverArtManager:
             logger.error(f"Failed to set {asset_type} for app {app_id}: {e}")
             return False
 
-    def generate_fallback_image(self, title: str, size: tuple[int, int]) -> 'Image.Image':
-        """Generates an aesthetic dark-gradient banner for games without cover art."""
-        w, h = size
-        w = max(w, 10)
-        h = max(h, 10)
-        img = Image.new("RGB", (w, h), color=(24, 28, 38))
-        draw = ImageDraw.Draw(img)
-
-        # Subtle diagonal gradient
-        for y in range(h):
-            ratio = y / max(h, 1)
-            r = int(22 + ratio * 16)
-            g = int(27 + ratio * 20)
-            b = int(37 + ratio * 30)
-            draw.line([(0, y), (w, y)], fill=(r, g, b))
-
-        # Clean border outline
-        draw.rectangle([0, 0, w - 1, h - 1], outline=(51, 65, 85), width=1)
-
-        # Decorative central badge with initials
-        initials = "".join([part[0] for part in title.split() if part][:4]).upper() or "VN"
-        pill_w = min(w - 16, 120)
-        pill_h = min(h - 16, 36)
-        px1 = (w - pill_w) // 2
-        py1 = (h - pill_h) // 2
-        px2 = px1 + pill_w
-        py2 = py1 + pill_h
-
-        if pill_w > 10 and pill_h > 10:
-            draw.rounded_rectangle([px1, py1, px2, py2], radius=6, fill=(15, 23, 42), outline=(71, 85, 105), width=1)
-            draw.text((w // 2 - (len(initials) * 4), py1 + max(2, (pill_h - 14) // 2)), initials, fill=(226, 232, 240))
-        return img
-
     @staticmethod
     def _fitted(path: Path, size: tuple[int, int]) -> "Image.Image":
         with open_picture(path.read_bytes()) as picture:
-            return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC)
+            # A flat slice of an upright cover shows its upper half, where the faces are.
+            flat = picture.height > picture.width and size[0] > size[1]
+            centering = (0.5, 0.35 if flat else 0.5)
+            return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=centering)
 
     def get_cover_image(self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125)):
         """Retrieves a CTkImage for the given AppID, from disk cache or procedural fallback."""
         import customtkinter as ctk
+        from .gui.look import letter_cover
 
         cache_key = (str(app_id), size)
         cache_path = self.get_cached_path(str(app_id))
@@ -993,7 +964,7 @@ class CoverArtManager:
         if known is not None:
             return known
 
-        pil_img = self.generate_fallback_image(title or str(app_id), size)
+        pil_img = letter_cover(title or str(app_id), size)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img
@@ -1013,6 +984,7 @@ class CoverArtManager:
         ``check_steam_library_hero`` on a worker instead.
         """
         import customtkinter as ctk
+        from .gui.look import letter_cover
 
         cache_key = (f"{app_id}_hero", size)
         hero_path = self.get_cached_hero_path(str(app_id))
@@ -1048,7 +1020,7 @@ class CoverArtManager:
         if known is not None:
             return known
 
-        pil_img = self.generate_fallback_image(title or str(app_id), size)
+        pil_img = letter_cover(title or str(app_id), size)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img

@@ -173,7 +173,6 @@ class LibraryStatusInfo(TypedDict, total=False):
     status_word: str
     status_text: str
     show_backup_mark: bool
-    status_priority: int
 
 
 class LibraryGame(TypedDict, total=False):

@@ -1,9 +1,11 @@
 import io
 import zlib
 from unittest.mock import patch, MagicMock
+import pytest
 from PIL import Image
 import customtkinter as ctk
 from vnpatchmanager import CoverArtManager
+from vnpatchmanager.gui.look import letter_cover
 
 
 def _picture(label: str) -> bytes:
@@ -37,12 +39,26 @@ def test_cover_cache_restricts_named_parent(tmp_path):
     assert outer.stat().st_mode & 0o777 == 0o755
 
 
-def test_generate_fallback_image(tmp_path):
+@pytest.mark.parametrize("size", [(160, 215), (132, 56)])
+def test_a_cover_without_art_shows_the_first_letter(size):
+    cover = letter_cover("Synthetic VN", size)
+    assert cover.size == size
+    # "The" is skipped, and so is what is no letter or digit. A title without any gives an empty cover.
+    assert letter_cover("The Synthetic VN", size).tobytes() == cover.tobytes()
+    assert letter_cover("\"synthetic\" VN", size).tobytes() == cover.tobytes()
+    assert letter_cover("Another VN", size).tobytes() != cover.tobytes()
+    assert len(letter_cover("...", size).getcolors()) == 1
+
+
+def test_a_wide_picture_from_an_upright_cover_is_cut_not_squeezed(tmp_path):
     mgr = CoverArtManager(cache_dir=tmp_path)
-    img = mgr.generate_fallback_image("Synthetic VN Alpha", size=(280, 130))
-    assert isinstance(img, Image.Image)
-    assert img.size == (280, 130)
-    assert img.mode == "RGB"
+    cover = Image.new("RGB", (600, 900), "black")
+    cover.paste("white", (0, 0, 300, 900))
+    cover.save(mgr.get_cached_path("900001"), quality=95)
+    picture = mgr.get_cover_image("900001", size=(132, 56)).cget("light_image")
+    assert picture.size[0] / picture.size[1] == pytest.approx(132 / 56, abs=0.05)
+    middle = picture.size[1] // 2
+    assert picture.getpixel((5, middle))[0] > 200 and picture.getpixel((picture.size[0] - 5, middle))[0] < 50
 
 
 def test_get_cached_path(tmp_path):

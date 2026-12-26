@@ -5,9 +5,10 @@ import logging
 import shutil
 from pathlib import Path
 from tkinter import font as tkfont
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 import customtkinter as ctk
+from PIL import Image, ImageDraw, ImageFont
 
 from .theme import (
     COLOR_BORDER_2,
@@ -112,3 +113,22 @@ def _install_font_files() -> None:
                 shutil.copyfile(source, target)
         except OSError as exc:
             logger.warning("Could not put the font %s into %s: %s", source.name, folder, exc)
+
+
+def text_width(font: Any, text: str) -> int:
+    """How wide this text is in a CTkFont, before scaling."""
+    return font.measure(text)
+
+
+def letter_cover(title: str, size: Tuple[int, int]) -> Image.Image:
+    """Stands in for missing art: the first letter of the title, large on plum."""
+    width, height = (max(side, 10) for side in size)
+    picture = Image.new("RGB", (width, height), COLOR_ELEVATION_2)
+    words = title[4:] if title.lower().startswith("the ") else title
+    letter = next((char for char in words if char.isalnum()), "").upper()[:1]
+    upright = height > width
+    font = ImageFont.truetype(str(FONT_FOLDER / "ZenKakuGothicNew-Bold.ttf"), round(width * 0.8 if upright else height * 0.55))
+    # The status strip covers the lower end of an upright cover.
+    middle = (width / 2, (height - 42 if upright else height) / 2)
+    ImageDraw.Draw(picture).text(middle, letter, fill=COLOR_TRACK, font=font, anchor="mm")
+    return picture

@@ -36,6 +36,7 @@ from vnpatchmanager.gui import dialogs
 from vnpatchmanager.gui import theme
 from vnpatchmanager.gui.modals.artwork_browser import show_artwork_browser_modal
 from vnpatchmanager.gui.modals.non_steam_modal import show_add_non_steam_modal
+from vnpatchmanager.gui.library_layout import layout_for
 from vnpatchmanager.gui.touch import TapDrag, bind_tap_recursive
 from vnpatchmanager.gui.views import game_detail_view
 from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
@@ -192,7 +193,7 @@ def test_poster_card_binds_release_not_press(app):
     opened = []
     card = create_poster_card(
         frame, APP_ID, {"name": "Sample VN"}, {"status_word": "Ready"}, cover,
-        lambda aid, data: opened.append(aid),
+        lambda aid, data: opened.append(aid), layout_for(1280),
     )["card"]
     app.update()
     # A press alone opens nothing: the open is bound to the release.
@@ -212,15 +213,19 @@ def test_bind_tap_recursive_reaches_children(app):
 # ---------------------------------------------------------------- hints
 
 
-def test_hint_bar_names_back_filter_and_scroll(app):
-    for zone in ("LIBRARY", "CHIPS", "DETAIL", "SETTINGS"):
-        app.update_controller_prompts(zone)
-        text = app.lbl_prompt_hints.cget("text")
-        assert "B" in text or zone == "LIBRARY"
-        assert "Scroll" in text
-    app.update_controller_prompts("LIBRARY")
+@pytest.mark.parametrize(
+    "zone, named",
+    [
+        ("LIBRARY", ["Open", "Apply patch", "L1 R1  Filter", "Menu  Scan"]),
+        ("HEADER", ["Back", "L1 R1  Filter"]),
+        ("DETAIL", ["Back", "Scroll"]),
+        ("SETTINGS", ["Back", "Scroll"]),
+    ],
+)
+def test_the_hints_name_what_the_buttons_do(app, zone, named):
+    app.update_controller_prompts(zone)
     text = app.lbl_prompt_hints.cget("text")
-    assert "L1/R1" in text and "Start" in text
+    assert [name for name in named if name not in text] == []
 
 
 # ---------------------------------------------------------------- Add modal

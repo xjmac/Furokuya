@@ -1,6 +1,5 @@
 """Small monochrome icons drawn with Pillow so the Deck and the desktop match."""
 
-import math
 from typing import Dict, Tuple
 
 from PIL import Image, ImageDraw
@@ -8,6 +7,7 @@ import customtkinter as ctk
 
 _pil_cache: Dict[Tuple[str, int], Image.Image] = {}
 _INK = (248, 250, 252, 255)
+_SMOOTH = 4  # drawn this much bigger, then shrunk
 
 
 def icon(name: str, size: int = 20) -> ctk.CTkImage:
@@ -15,56 +15,33 @@ def icon(name: str, size: int = 20) -> ctk.CTkImage:
     key = (name, size)
     image = _pil_cache.get(key)
     if image is None:
-        image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        _draw(ImageDraw.Draw(image), name, size)
+        big = size * _SMOOTH
+        image = Image.new("RGBA", (big, big), (*_INK[:3], 0))
+        _draw(ImageDraw.Draw(image), name, big)
+        image = image.resize((size, size), Image.Resampling.LANCZOS)
         _pil_cache[key] = image
     return ctk.CTkImage(light_image=image, dark_image=image, size=(size, size))
 
 
 def _draw(draw: ImageDraw.ImageDraw, name: str, size: int) -> None:
     ink = _INK
-    stroke = max(2, size // 10)
+    stroke = max(2 * _SMOOTH, size // 10)
     pad = size * 0.18
     if name == "search":
         radius = size * 0.28
         draw.ellipse((pad, pad, pad + radius * 2, pad + radius * 2), outline=ink, width=stroke)
         draw.line((pad + radius * 1.7, pad + radius * 1.7, size - pad, size - pad), fill=ink, width=stroke)
     elif name == "scan":
-        draw.arc((pad, pad, size - pad, size - pad), start=40, end=320, fill=ink, width=stroke)
-        draw.polygon(
-            [(size - pad, pad), (size - pad - size * 0.22, pad + size * 0.02), (size - pad, pad + size * 0.24)],
-            fill=ink,
-        )
+        unit = size / 24
+        around = tuple(value * unit for value in (4, 4, 20, 20))
+        draw.arc(around, start=218, end=353, fill=ink, width=stroke)
+        draw.arc(around, start=38, end=173, fill=ink, width=stroke)
+        for corner in (((3, 4), (3, 9.5), (8.5, 9.5)), ((21, 20), (21, 14.5), (15.5, 14.5))):
+            draw.line([(x * unit, y * unit) for x, y in corner], fill=ink, width=stroke, joint="curve")
     elif name == "plus":
         mid = size / 2
         draw.line((pad, mid, size - pad, mid), fill=ink, width=stroke)
         draw.line((mid, pad, mid, size - pad), fill=ink, width=stroke)
-    elif name == "gear":
-        mid = size / 2
-        ring = size * 0.26
-        hole = size * 0.10
-        tip = size * 0.46
-        half = max(size * 0.07, 1.4)
-        for step in range(8):
-            angle = math.radians(step * 45)
-            ca, sa = math.cos(angle), math.sin(angle)
-            px, py = -sa, ca
-            base = ring * 0.92
-            draw.polygon(
-                [
-                    (mid + ca * base + px * half, mid + sa * base + py * half),
-                    (mid + ca * tip + px * half * 0.72, mid + sa * tip + py * half * 0.72),
-                    (mid + ca * tip - px * half * 0.72, mid + sa * tip - py * half * 0.72),
-                    (mid + ca * base - px * half, mid + sa * base - py * half),
-                ],
-                fill=ink,
-            )
-        draw.ellipse((mid - ring, mid - ring, mid + ring, mid + ring), outline=ink, width=stroke)
-        draw.ellipse((mid - hole, mid - hole, mid + hole, mid + hole), outline=ink, width=stroke)
-    elif name == "back":
-        mid = size / 2
-        draw.line((size * 0.62, pad, size * 0.32, mid), fill=ink, width=stroke)
-        draw.line((size * 0.32, mid, size * 0.62, size - pad), fill=ink, width=stroke)
     elif name == "close":
         draw.line((pad, pad, size - pad, size - pad), fill=ink, width=stroke)
         draw.line((size - pad, pad, pad, size - pad), fill=ink, width=stroke)
@@ -80,9 +57,11 @@ def _draw(draw: ImageDraw.ImageDraw, name: str, size: int) -> None:
         for step in (0.28, 0.5, 0.72):
             y = size * step
             draw.line((pad, y, size - pad, y), fill=ink, width=stroke)
-    elif name == "chevron":
-        mid = size / 2
-        draw.line((pad, size * 0.38, mid, size * 0.62), fill=ink, width=stroke)
-        draw.line((mid, size * 0.62, size - pad, size * 0.38), fill=ink, width=stroke)
+    elif name == "sliders":
+        knob = size * 0.11
+        for y, x in ((size * 0.32, size * 0.66), (size * 0.68, size * 0.34)):
+            draw.line((pad, y, x - knob, y), fill=ink, width=stroke)
+            draw.line((x + knob, y, size - pad, y), fill=ink, width=stroke)
+            draw.ellipse((x - knob, y - knob, x + knob, y + knob), outline=ink, width=stroke)
     else:
         draw.ellipse((pad, pad, size - pad, size - pad), outline=ink, width=stroke)

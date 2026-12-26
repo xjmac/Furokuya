@@ -7,6 +7,7 @@ import logging
 import queue
 import sys
 import threading
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Tuple, cast
 from PIL import Image, ImageTk
@@ -53,6 +54,8 @@ from .constants import (
     STEAM_DECK_GEOMETRY,
     COMPACT_GEOMETRY,
     DEFAULT_GEOMETRY,
+    FILTER_ORDER,
+    SORT_ORDER,
 )
 from . import closing, dialogs, jobs, look, outside_changes, patch_question
 from .action_state import (
@@ -66,9 +69,9 @@ from .action_state import (
 )
 from .icons import icon
 from .outcomes import handle_refusal, show_notes
-from .parts import ButtonHints
+from .library_layout import is_compact
+from .parts import ButtonHints, NoticeStrip, StatusLine
 from .theme import (
-    COLOR_BORDER_2,
     COLOR_ELEVATION_1,
     COLOR_ELEVATION_2,
     COLOR_ERROR,
@@ -78,7 +81,6 @@ from .theme import (
     COLOR_TEXT_MUTED,
     COLOR_WARNING,
     MIN_TOUCH_TARGET,
-    PLAIN_BUTTON,
 )
 from .views.game_detail_view import GamePage
 from .game_card import GameCardMixin
@@ -104,6 +106,7 @@ logger = logging.getLogger(__name__)
 WIDE_LAYOUT_MIN = 1100
 DETAIL_WIDTH = 420
 SETTINGS_WIDTH = 480
+_COUNTS_FROM = 880  # in a narrower window the filters go without their numbers
 
 CONFIG_NOT_SAVED_NOTE = " VNPM's settings could not be saved; see ~/.local/share/vnpm/vnpm.log."
 
@@ -218,7 +221,7 @@ class VNPatchManagerApp(
         self._banner_widgets: Dict[str, list] = {}
         self.search_var = ctk.StringVar(value="")
         self.filter_var = ctk.StringVar(value="all")
-        self.sort_var = ctk.StringVar(value="A-Z")
+        self.sort_var = ctk.StringVar(value=SORT_ORDER[0])
         self.view_var = ctk.StringVar(value="Posters")
         self._search_debounce_job: Optional[str] = None
         self._active_render_job: Optional[str] = None
@@ -231,8 +234,13 @@ class VNPatchManagerApp(
         # Card focus follows the game, not the slot, across list rebuilds.
         self._focused_app_id: Optional[str] = None
         self._card_order: list = []
-        self._focused_chip_idx = 0
-        self._focused_header_idx = 1
+        self._focused_header_idx = 0
+        self._focused_notice_idx = 0
+        self._focused_first_run_idx = 1  # "Choose folder"
+        self._filter_counts: Dict[str, int] = {}
+        self._counts_fit = True
+        self._library_bar_shown = True
+        self._window_left_in_search = False
         self._settings_index = 0
         self._settings_open = False
         self._game_page: Optional[GamePage] = None
@@ -243,10 +251,6 @@ class VNPatchManagerApp(
         self._scroll_to_focus = False
         self._empty_folder = False
         self._last_full = None
-        self._search_frame = None
-        self._filter_frame = None
-        self._sort_frame = None
-        self._view_frame = None
 
         # Trace search input with debounce
         self._search_trace = self.search_var.trace_add("write", self._on_search_changed)
@@ -294,8 +298,9 @@ class VNPatchManagerApp(
         warning = getattr(self.config_manager, "load_warning", None)
         if not warning:
             return
-        self.lbl_config_warning.configure(text="Settings file was damaged. " + warning)
-        self.config_banner.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.config_banner.say("Settings file was damaged. " + warning, ("Dismiss", self._dismiss_config_warning))
+        self.config_banner.grid(row=1, column=0, sticky="ew")
+        self._notices_changed()
 
     def _dismiss_config_warning(self):
         """Hide the banner and forget the warning (it returns only after a new quarantine)."""
@@ -305,9 +310,7 @@ class VNPatchManagerApp(
         else:
             self.config_manager.load_warning = None
         self.config_banner.grid_remove()
-        if self._focused_zone == "NOTICE":
-            self._focused_zone = "LIBRARY"
-            self._apply_focus_visuals()
+        self._notices_changed()
 
     def _setup_window_icon(self):
         """Sets high-resolution window titlebar and taskbar icon for Linux/Steam Deck."""
@@ -328,99 +331,9 @@ class VNPatchManagerApp(
             logger.debug(f"Failed to set window icon: {e}")
 
     def _build_shell(self):
-        """Header, library body, detail slot, settings slot, status line, and hint row."""
-        self.header = ctk.CTkFrame(self, fg_color="transparent", height=56)
-        self.header.grid(row=0, column=0, sticky="ew", padx=16, pady=(8, 0))
-        self.header.grid_columnconfigure(1, weight=1)
-
-        brand = ctk.CTkFrame(self.header, fg_color="transparent")
-        brand.grid(row=0, column=0, sticky="w", padx=(0, 12))
-        ctk.CTkLabel(brand, text="", image=icon("grid", 28)).pack(side="left", padx=(0, 8))
-        ctk.CTkLabel(
-            brand,
-            text="Patch Manager",
-            font=ctk.CTkFont(size=15, weight="bold"),
-            text_color=COLOR_TEXT_WHITE,
-        ).pack(side="left")
-
-        self._search_frame = ctk.CTkFrame(
-            self.header,
-            fg_color=COLOR_ELEVATION_2,
-            border_color=COLOR_BORDER_2,
-            border_width=1,
-            corner_radius=8,
-            height=MIN_TOUCH_TARGET,
-        )
-        self._search_frame.grid(row=0, column=1, sticky="ew")
-        self._search_frame.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(self._search_frame, text="", image=icon("search")).grid(row=0, column=0, padx=(10, 4), pady=6)
-        self.entry_search = ctk.CTkEntry(
-            self._search_frame,
-            textvariable=self.search_var,
-            fg_color="transparent",
-            border_width=0,
-            text_color=COLOR_TEXT_WHITE,
-            font=ctk.CTkFont(size=15),
-            height=36,
-        )
-        self.entry_search.grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=4)
-        # CTkEntry shows no placeholder_text while it has a textvariable.
-        self._search_hint = ctk.CTkLabel(
-            self._search_frame, text="Search titles", text_color=COLOR_TEXT_MUTED, font=ctk.CTkFont(size=15), height=28
-        )
-        self._search_hint.bind("<Button-1>", self._on_search_hint_clicked)
-        self._show_search_hint()
-        self.entry_search.bind("<FocusIn>", self._on_search_focused)
-        self.entry_search.bind("<FocusOut>", self._on_search_unfocused)
-        # A tap opens the keyboard also when the box has the focus already.
-        self.entry_search.bind("<Button-1>", self._on_search_focused)
-
-        actions = ctk.CTkFrame(self.header, fg_color="transparent")
-        actions.grid(row=0, column=2, sticky="e", padx=(12, 0))
-        self.btn_refresh = ctk.CTkButton(
-            actions,
-            text="Scan",
-            height=MIN_TOUCH_TARGET,
-            width=88,
-            font=ctk.CTkFont(size=15, weight="bold"),
-            **PLAIN_BUTTON,
-            border_width=1,
-            border_color=COLOR_BORDER_2,
-            command=self.manual_scan,
-        )
-        self.btn_refresh.pack(side="left", padx=(0, 8))
-        self.btn_add_non_steam = ctk.CTkButton(
-            actions,
-            text="Add",
-            height=MIN_TOUCH_TARGET,
-            width=72,
-            font=ctk.CTkFont(size=15, weight="bold"),
-            fg_color=COLOR_ELEVATION_2,
-            hover_color=COLOR_ELEVATION_1,
-            border_width=1,
-            border_color=COLOR_BORDER_2,
-            text_color=COLOR_TEXT_WHITE,
-            command=self.open_add_non_steam_modal,
-        )
-        self.btn_add_non_steam.pack(side="left", padx=(0, 8))
-        self.btn_settings = ctk.CTkButton(
-            actions,
-            text="Settings",
-            image=icon("gear"),
-            compound="left",
-            height=MIN_TOUCH_TARGET,
-            font=ctk.CTkFont(size=15, weight="bold"),
-            fg_color=COLOR_ELEVATION_2,
-            hover_color=COLOR_ELEVATION_1,
-            border_width=1,
-            border_color=COLOR_BORDER_2,
-            text_color=COLOR_TEXT_WHITE,
-            command=self._open_settings,
-        )
-        self.btn_settings.pack(side="left")
-
-        self.chip_bar = ctk.CTkFrame(self, fg_color="transparent", height=52)
-        self.chip_bar.grid(row=1, column=0, sticky="ew", padx=16, pady=(8, 4))
+        """The bar at the top, the library, the game page, Settings, and the lines at the bottom."""
+        self._build_header()
+        self._build_search_row()
 
         self.body = ctk.CTkFrame(self, fg_color=COLOR_BG_BLACK, corner_radius=0)
         self.body.grid(row=2, column=0, sticky="nsew")
@@ -435,53 +348,193 @@ class VNPatchManagerApp(
         # Beside the library they keep that width instead of shrinking to what is in them (Settings: _sync_layout).
         self.detail_host.pack_propagate(False)
 
-        self.status_row = ctk.CTkFrame(self, fg_color="transparent")
-        self.status_row.grid(row=3, column=0, sticky="ew", padx=16, pady=(4, 0))
-        self.status_row.grid_columnconfigure(0, weight=1)
-        self.lbl_status = ctk.CTkLabel(self.status_row, text="Ready", font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_MUTED)
-        self.lbl_status.grid(row=0, column=0, sticky="w")
-        self.progress_bar = ctk.CTkProgressBar(
-            self.status_row, width=160, height=8, mode="indeterminate", progress_color=COLOR_PRIMARY
+        self._build_footer()
+        self._fit_header()
+
+    def _build_header(self):
+        """The filters on the left, everything else that acts on the whole library on the right."""
+        self.header = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
+        self.header.grid(row=0, column=0, sticky="ew")
+        self.header.grid_columnconfigure(1, weight=1)
+        self._filter_frame = ctk.CTkFrame(self.header, fg_color="transparent")
+        self._filter_frame.grid(row=0, column=0, sticky="w")
+        self._chip_buttons = [
+            ctk.CTkButton(self._filter_frame, height=MIN_TOUCH_TARGET, command=partial(self._select_filter, fid))
+            for fid in FILTER_ORDER
+        ]
+
+        actions = self._header_actions = ctk.CTkFrame(self.header, fg_color="transparent")
+        actions.grid(row=0, column=2, sticky="e")
+
+        def _button(name: str, command: Callable[[], Any]) -> ctk.CTkButton:
+            return ctk.CTkButton(
+                actions, text="", image=icon(name), height=MIN_TOUCH_TARGET, width=MIN_TOUCH_TARGET, command=command
+            )
+
+        self.btn_search = _button("search", self._focus_search)
+        self._sort_frame = ctk.CTkFrame(actions, fg_color=COLOR_ELEVATION_2, corner_radius=4)
+        self.opt_sort = ctk.CTkOptionMenu(
+            self._sort_frame,
+            values=SORT_ORDER,
+            variable=self.sort_var,
+            command=lambda _value: self._apply_filters_and_render(),
+            width=128,
+            height=MIN_TOUCH_TARGET - 6,
+            corner_radius=4,
         )
-        self.progress_bar.grid(row=0, column=1, sticky="e")
-        self.progress_bar.set(0)
-        # Non-blocking notice for a damaged settings file; hidden until needed.
-        self.config_banner = ctk.CTkFrame(self.status_row, fg_color=COLOR_ELEVATION_1, corner_radius=6)
-        self.config_banner.grid_columnconfigure(0, weight=1)
-        self.lbl_config_warning = ctk.CTkLabel(
-            self.config_banner,
+        self.opt_sort.pack(padx=3, pady=3)  # the focus ring is on the frame
+        self.btn_view = _button("list", self._switch_view)
+        self.btn_refresh = _button("scan", self.manual_scan)
+        self.btn_add_non_steam = _button("plus", self.open_add_non_steam_modal)
+        self.btn_settings = _button("sliders", self._open_settings)
+
+    def _build_search_row(self):
+        """The search box has a row of its own below the bar, while it is used."""
+        self.search_row = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
+        self.search_row.grid_columnconfigure(0, weight=1)
+        self._search_frame = ctk.CTkFrame(
+            self.search_row, fg_color=COLOR_ELEVATION_2, border_width=0, corner_radius=4, height=MIN_TOUCH_TARGET
+        )
+        self._search_frame.grid(row=0, column=0, sticky="ew")
+        self._search_frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(self._search_frame, text="", image=icon("search")).grid(row=0, column=0, padx=(12, 4), pady=6)
+        self.entry_search = ctk.CTkEntry(
+            self._search_frame,
+            textvariable=self.search_var,
+            fg_color="transparent",
+            border_width=0,
+            text_color=COLOR_TEXT_WHITE,
+            font=ctk.CTkFont(size=16),
+            height=36,
+        )
+        self.entry_search.grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=4)
+        # CTkEntry shows no placeholder_text while it has a textvariable.
+        self._search_hint = ctk.CTkLabel(
+            self._search_frame, text="Search titles", text_color=COLOR_TEXT_MUTED, font=ctk.CTkFont(size=16), height=28
+        )
+        self._search_hint.bind("<Button-1>", self._on_search_hint_clicked)
+        self._show_search_hint()
+        self.entry_search.bind("<FocusIn>", self._on_search_focused)
+        self.entry_search.bind("<FocusOut>", self._on_search_unfocused)
+        # A tap opens the keyboard also when the box has the focus already.
+        self.entry_search.bind("<Button-1>", self._on_search_focused)
+        self.btn_close_search = ctk.CTkButton(
+            self.search_row,
             text="",
-            font=ctk.CTkFont(size=13),
-            text_color=COLOR_ERROR,
-            wraplength=900,
-            justify="left",
-        )
-        self.lbl_config_warning.grid(row=0, column=0, sticky="w", padx=10, pady=6)
-        dialogs.wrap_to_parent(self.lbl_config_warning, padding=140)  # "Dismiss" and the gaps
-        self.btn_dismiss_config_warning = ctk.CTkButton(
-            self.config_banner,
-            text="Dismiss",
-            width=100,
+            image=icon("close"),
+            width=MIN_TOUCH_TARGET,
             height=MIN_TOUCH_TARGET,
-            command=self._dismiss_config_warning,
+            command=self._end_search,
         )
-        self.btn_dismiss_config_warning.grid(row=0, column=1, padx=(0, 8), pady=6)
+        self.btn_close_search.grid(row=0, column=1, padx=(8, 0))
 
-        self.hint_bar = ctk.CTkFrame(self, fg_color=COLOR_HINT_BAR, height=48, corner_radius=0)
-        self.hint_bar.grid(row=4, column=0, sticky="ew")
+    def _build_footer(self):
+        """Notices, the line that moves while VNPM works, and the bar with the button hints and the status."""
+        self.notices = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0, height=0)
+        self.notices.grid_columnconfigure(0, weight=1)
+        self.status_strip = NoticeStrip(self.notices)
+        # For a damaged settings file. Hidden until needed.
+        self.config_banner = NoticeStrip(self.notices)
+        self.lbl_config_warning = self.config_banner.label
+        self.btn_dismiss_config_warning = self.config_banner.button
+
+        self.progress_bar = ctk.CTkProgressBar(
+            self,
+            height=4,
+            corner_radius=0,
+            border_width=0,
+            fg_color=COLOR_HINT_BAR,
+            progress_color=COLOR_PRIMARY,
+        )
+        self.progress_bar.grid(row=4, column=0, sticky="ew")
+        self._stop_progress(scan=True)
+
+        self.hint_bar = ctk.CTkFrame(self, fg_color=COLOR_HINT_BAR, height=40, corner_radius=0)
+        self.hint_bar.grid(row=5, column=0, sticky="ew")
+        self.hint_bar.grid_propagate(False)
+        self.hint_bar.grid_columnconfigure(1, weight=1)
+        self.hint_bar.grid_rowconfigure(0, weight=1)
         self.lbl_prompt_hints = ButtonHints(self.hint_bar)
-        self.lbl_prompt_hints.pack(side="left", padx=16, pady=10)
-        self._apply_header_compact()
+        self.lbl_prompt_hints.grid(row=0, column=0, padx=(24, 0))
+        self.lbl_status = StatusLine(
+            self.hint_bar,
+            self.status_strip,
+            room=self._status_room,
+            busy=lambda: jobs.busy(self) or bool(getattr(self, "_scan_running", False)),
+            action=self._problem_action,
+            on_strip=self._show_status_strip,
+        )
+        self.lbl_status.grid(row=0, column=1, sticky="e", padx=24)
+        self.hint_bar.bind("<Configure>", lambda _event: self.lbl_status.show(), add="+")
 
-    def _apply_header_compact(self):
-        """Game Mode uses icon buttons for Scan and Add."""
-        compact = SteamOSHelper.is_game_mode()
-        if compact:
-            self.btn_refresh.configure(text="", image=icon("scan"), width=MIN_TOUCH_TARGET)
-            self.btn_add_non_steam.configure(text="", image=icon("plus"), width=MIN_TOUCH_TARGET)
+    def _status_room(self) -> float:
+        """The width left for the status beside the hints."""
+        bar = self.hint_bar
+        hints = self.lbl_prompt_hints.winfo_reqwidth() + 32 if self.lbl_prompt_hints.grid_info() else 0
+        width = bar.winfo_width() if bar.winfo_width() > 1 else self.winfo_width()
+        return (width - hints) / bar._get_widget_scaling() - 56
+
+    def _problem_action(self, text: str) -> Optional[Tuple[str, Callable[[], Any]]]:
+        """The button beside a problem: Settings for one that is put right there."""
+        status = getattr(self.repo, "scan_status", None)
+        unreadable = isinstance(status, ScanStatus) and status.failed and text.startswith(status.message)
+        if unreadable or text == self._settings_save_error:
+            return "Open Settings", self._open_settings
+        return None
+
+    def _show_status_strip(self, shown: bool) -> None:
+        if shown == bool(self.status_strip.grid_info()):
+            return
+        if shown:
+            self.status_strip.grid(row=0, column=0, sticky="ew")
         else:
-            self.btn_refresh.configure(text="Scan", image=None, width=88)
-            self.btn_add_non_steam.configure(text="Add", image=None, width=72)
+            self.status_strip.grid_remove()
+        self._notices_changed()
+
+    def _notices_changed(self) -> None:
+        """A notice came or went. The focus does not stay on one that is gone."""
+        if self.status_strip.grid_info() or self.config_banner.grid_info():
+            self.notices.grid(row=3, column=0, sticky="ew")
+        else:
+            self.notices.grid_remove()
+        controls = self._notice_controls()
+        self._focused_notice_idx = max(0, min(self._focused_notice_idx, len(controls) - 1))
+        if self._focused_zone == "NOTICE":
+            if not controls:
+                self._focused_zone = "LIBRARY"
+            self._apply_focus_visuals()
+
+    def _fit_header(self):
+        """Words beside the icons where the bar has room for them, and no numbers in a very narrow one."""
+        width = self.winfo_width() / self.header._get_widget_scaling()
+        compact = is_compact(width)
+        shape = (compact, width >= _COUNTS_FROM)
+        if shape == getattr(self, "_header_shape", None):
+            return
+        self._header_shape = shape
+        self._counts_fit = shape[1]
+        margin, size, gap = (24, 15, 6 if self._counts_fit else 4) if compact else (32, 16, 8)
+        self.header.grid(pady=(8, 8) if compact else (14, 11))
+        self.header.grid_configure(padx=margin)
+        for button in self._chip_buttons:
+            button.configure(font=ctk.CTkFont(size=size, weight="bold"))
+            button.pack(side="left", padx=(0, 2 if compact else 4))
+        for widget in (
+            self.btn_search, self._sort_frame, self.btn_view, self.btn_refresh, self.btn_add_non_steam, self.btn_settings,
+        ):
+            widget.pack(side="left", padx=(gap, 0))
+        self.opt_sort.configure(font=ctk.CTkFont(size=size, weight="bold"), width=128 if self._counts_fit else 112)
+        for button, text in ((self.btn_search, "Search"), (self.btn_refresh, "Scan"), (self.btn_add_non_steam, "Add")):
+            font = ctk.CTkFont(size=size, weight="bold")
+            wide = MIN_TOUCH_TARGET if compact else look.text_width(font, text) + 56
+            button.configure(text="" if compact else text, font=font, width=wide)
+        for button in self._chip_buttons:
+            button.configure(text="")  # another font: its width is measured again
+        self._label_filters()
+        self.lbl_status.grid(padx=margin)
+        for strip in (self.status_strip, self.config_banner):
+            strip.set_margin(margin)
+        self._sync_hint_bar()
 
     def _use_full_page(self) -> bool:
         if SteamOSHelper.is_game_mode():
@@ -503,13 +556,15 @@ class VNPatchManagerApp(
     def _sync_hint_bar(self):
         """Show the button hints while there is a pad to use them with."""
         if self._should_show_hints():
-            self.hint_bar.grid()
+            self.lbl_prompt_hints.grid(padx=(24 if self._header_shape[0] else 32, 0))
         else:
-            self.hint_bar.grid_remove()
+            self.lbl_prompt_hints.grid_remove()
+        self.lbl_status.show()
 
     def _on_root_configure(self, event):
         if event.widget is not self:
             return
+        self._fit_header()
         full = self._use_full_page()
         if full == self._last_full:
             return
@@ -525,15 +580,12 @@ class VNPatchManagerApp(
         show_detail = self._game_page is not None
         show_settings = self._settings_open
         cover_chrome = full and (show_detail or show_settings)
-        if cover_chrome:
-            self.header.grid_remove()
-            self.chip_bar.grid_remove()
-        else:
+        self._library_bar_shown = not cover_chrome and not self._empty_folder
+        if self._library_bar_shown:
             self.header.grid()
-            if self._empty_folder:
-                self.chip_bar.grid_remove()
-            else:
-                self.chip_bar.grid()
+        else:
+            self.header.grid_remove()
+        self._show_search_row()
         if show_detail and not (show_settings and full):
             if full:
                 self.library_host.grid_remove()
@@ -562,7 +614,6 @@ class VNPatchManagerApp(
         # An open dialog stays above the Settings panel lifted just now.
         dialogs.raise_open(self)
         self._sync_hint_bar()
-        self._apply_header_compact()
 
     def _folder_missing(self) -> bool:
         config = self.config_manager.config
@@ -677,27 +728,24 @@ class VNPatchManagerApp(
         """Updates the hint row for the focused zone."""
         if not hasattr(self, "lbl_prompt_hints") or not self.lbl_prompt_hints.winfo_exists():
             return
-        if active_zone == "CHIPS":
-            hints = [("A", "Select"), ("B", "Back"), ("Y", "Search"), ("L1/R1", "Filter"), ("R-stick/L2/R2", "Scroll")]
-        elif active_zone in ("DETAIL", "SETTINGS", "CONFIRM"):
+        if active_zone in ("DETAIL", "SETTINGS", "CONFIRM"):
             hints = [("A", "Select"), ("B", "Back"), ("R-stick/L2/R2", "Scroll")]
         elif active_zone == "HEADER":
-            if self._focused_name(active_zone) == "settings":
-                hints = [("A", "Settings"), ("B", "Back")]
-            else:
-                hints = [("A", "Select"), ("B", "Back")]
+            press = "Settings" if self._focused_name(active_zone) == "settings" else "Select"
+            hints = [("A", press), ("B", "Back"), ("Y", "Search"), ("L1 R1", "Filter")]
         elif active_zone == "NOTICE":
-            hints = [("A", "Dismiss"), ("B", "Back")]
+            controls = self._notice_controls()
+            index = min(self._focused_notice_idx, len(controls) - 1)
+            hints = [("A", controls[index].widget.cget("text") if controls else "Select"), ("B", "Back")]
         elif self._empty_folder:
-            hints = [("A", "Choose folder"), ("Start", "Scan")]
+            name = self._focused_name(active_zone)
+            hints = [("A", {"choose folder": "Choose folder", "settings": "Settings"}.get(name, "Select"))]
         else:
-            hints = [
-                ("A", "View"), ("X", "Apply"), ("Y", "Search"), ("L1/R1", "Filter"),
-                ("R-stick/L2/R2", "Scroll"), ("Start", "Scan"),
-            ]
+            hints = [("A", "Open"), ("X", "Apply patch"), ("Y", "Search"), ("L1 R1", "Filter"), ("Menu", "Scan")]
             if self._game_page is not None:
                 hints.insert(0, ("B", "Game page"))
         self.lbl_prompt_hints.show(hints)
+        self.lbl_status.show()  # there may be more or less room beside them
 
     def destroy(self):
         """Tear the window down at once. The user's ways to close it go through ``closing.request_close``."""
@@ -810,7 +858,7 @@ class VNPatchManagerApp(
             return
         self._hide_empty_folder()
         self._sync_layout()
-        jobs.library_status(self, "Scanning Steam library & patch repository...", COLOR_TEXT_MUTED)
+        jobs.library_status(self, "Reading the Steam library and the patches", COLOR_TEXT_MUTED)
         generation = self._begin_scan()
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
@@ -998,7 +1046,6 @@ class VNPatchManagerApp(
             info["checking"] = True
             info["status_word"] = info["status_text"] = status_word(info)
             info["show_backup_mark"] = False
-            info["status_priority"] = 3
 
     def _clear_checking(self) -> None:
         """Main thread: replaces any left-over "Checking" badge with the real status.
@@ -1020,7 +1067,8 @@ class VNPatchManagerApp(
         if self._all_supported_games:
             return
         self._populate_game_list(saved, final=False)
-        jobs.library_status(self, "Showing the saved library while the patch share and VNDB are checked...", COLOR_TEXT_MUTED)
+        patches = "share" if self.config_manager.config.get("mode", "local") == "smb" else "folder"
+        jobs.library_status(self, f"Checking the patch {patches} and VNDB", COLOR_TEXT_MUTED)
 
     def _is_offline(self) -> bool:
         return getattr(self.repo, "smb_offline", False) is True or self.vndb_scanner.is_offline() is True

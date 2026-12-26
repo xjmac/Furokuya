@@ -33,6 +33,27 @@ def status_word(status_info: LibraryStatusInfo) -> str:
     return "Clean"
 
 
+_STRIP_TEXTS = {
+    "Ready": "Ready to patch",
+    "Missing": "Patch missing",
+    "Backup": "Backup saved",
+    "Clean": "No patch known",
+}
+
+
+def strip_text(word: str) -> str:
+    """The status word as the strip on a game says it."""
+    return _STRIP_TEXTS.get(word, word)
+
+
+def ready_first(status_info: LibraryStatusInfo) -> int:
+    """The place of a game in the order that starts with what can be patched now."""
+    word = status_info.get("status_word") or status_word(status_info)
+    if word == "Ready":
+        return 0 if status_info.get("is_installed", True) else 1
+    return {"Patched": 2, "Missing": 3}.get(word, 4)
+
+
 def strip_colors(word: str) -> Tuple[str, str]:
     """The colours of the strip that shows this status word, and of the text on it."""
     return _STRIPS.get(word, STRIP_OTHER)
