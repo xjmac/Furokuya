@@ -35,7 +35,7 @@ def _games(tmp_path, names=("Alpha VN", "Beta VN", "Gamma VN")):
     return games
 
 
-def _pump(app, predicate, timeout=5.0):
+def _pump(app, predicate, timeout=30.0):
     end = time.time() + timeout
     while time.time() < end:
         app.update()

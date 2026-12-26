@@ -127,7 +127,7 @@ def app(service):
         pass
 
 
-def pump(app, done, seconds=5.0):
+def pump(app, done, seconds=30.0):
     end = time.monotonic() + seconds
     while not done():
         assert time.monotonic() < end, "timed out"

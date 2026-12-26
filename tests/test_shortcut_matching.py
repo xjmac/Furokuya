@@ -444,7 +444,7 @@ def _fill_modal(app, game: Path):
     return modal
 
 
-def _wait_until(app, condition, timeout=5.0):
+def _wait_until(app, condition, timeout=30.0):
     import time
 
     deadline = time.monotonic() + timeout

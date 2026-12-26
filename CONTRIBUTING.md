@@ -31,9 +31,10 @@ pyright
 ```
 
 - Tests that need a window are skipped without a display. With one, they open windows on it; `xvfb-run -a python -m pytest tests/` keeps them out of sight.
+- `-n 4` runs the tests four at a time, as CI does. Each worker then opens its windows on an Xvfb of its own, if that is installed.
 - Ruff uses the rules `E`, `F` and `W` on every Python file.
 - pyright checks the whole package. mypy checks it too, except the window (`vnpatchmanager/gui/`).
-- To see the coverage as CI does, run `python -m pytest --cov=vnpatchmanager --cov-report=json --cov-fail-under=80 tests/` with a display, then `python scripts/check_coverage.py coverage.json`.
+- To see the coverage as CI does, run `python -m pytest -n 4 --cov=vnpatchmanager --cov-report=json --cov-fail-under=80 tests/` with a display, then `python scripts/check_coverage.py coverage.json`.
 - LunaTranslator tests mock the GitHub releases API and never download the real zip.
 
 CI runs these checks on Ubuntu 24.04 for Python 3.10 through 3.14. It also runs the tests without a display, runs them with the oldest packages `pyproject.toml` allows, and checks the shell scripts with `bash -n` and `shellcheck`.

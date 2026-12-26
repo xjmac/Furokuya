@@ -82,7 +82,10 @@ def test_a_game_with_a_bad_entry_keeps_its_record(make):
     assert [patch["id"] for patch in scanner.cache[APP_ID]["patch_releases"]] == ["r5"]
 
 
-@pytest.mark.parametrize("stamp", ["yesterday", None, [], True, float("inf"), time.time() + 9 * DAY])
+# The id: each worker of ``pytest -n`` has to make the same names.
+@pytest.mark.parametrize(
+    "stamp", ["yesterday", None, [], True, float("inf"), pytest.param(time.time() + 9 * DAY, id="in nine days")]
+)
 def test_a_strange_time_of_the_last_sync_does_not_stop_syncing(make, stamp):
     scanner = make({"_last_snapshot_sync": stamp})
     assert _sync(scanner, [_row()]) is True

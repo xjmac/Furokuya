@@ -5,12 +5,16 @@ import pytest
 import vdf
 import vnpatchmanager
 
+from tests import _display
+
 # Autouse isolation from the real home, VNPM config, caches and Steam install.
 from tests._isolation import register_markers, vnpm_isolation  # noqa: F401
 
 
 def pytest_configure(config):
     register_markers(config)
+    server = _display.start()
+    config.add_cleanup(lambda: _display.stop(server))
 
 
 @pytest.fixture(autouse=True)

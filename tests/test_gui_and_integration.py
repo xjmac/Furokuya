@@ -28,7 +28,7 @@ def app_instance(temp_config_dir, mock_steam_structure, mock_patch_repo):
     gc.collect()
 
 
-def run_refresh(app, timeout=10.0):
+def run_refresh(app, timeout=30.0):
     """Run refresh_data through its real worker thread and wait for it to finish."""
     app.refresh_data()
     end = time.time() + timeout

@@ -25,7 +25,7 @@ from vnpatchmanager.ipc_service import (
 )
 
 
-def _wait_for(predicate, timeout=5.0):
+def _wait_for(predicate, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():

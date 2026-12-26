@@ -40,7 +40,7 @@ def app(temp_config_dir, tmp_path, monkeypatch):
     instance.destroy()
 
 
-def _pump(app, predicate, timeout=5.0):
+def _pump(app, predicate, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         app.update()

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 from vnpatchmanager.ipc_service import IPCServer, VNPMClient, VNPMService
 
 
-def wait_for(predicate, timeout=10.0):
+def wait_for(predicate, timeout=30.0):
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         time.sleep(0.005)

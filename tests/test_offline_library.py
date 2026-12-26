@@ -154,7 +154,7 @@ def app(temp_config_dir):
         pass
 
 
-def _pump(app, predicate, timeout=5.0):
+def _pump(app, predicate, timeout=30.0):
     end = time.time() + timeout
     while time.time() < end:
         app.update()

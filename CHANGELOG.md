@@ -197,6 +197,7 @@
 ### Development
 
 - The tests run without a display and need no `xvfb-run`; the ones with a window are skipped then. CI also runs them on Python 3.10 with the oldest packages VNPM allows, and checks the shell scripts.
+- CI runs the tests four at a time.
 - pyright checks the whole package, and mypy all of it but the window. Most modules have a floor for their test coverage. `uv.lock` pins the packages for development, and CI rejects a stale one.
 - Importing the `vnpatchmanager` package no longer runs git.
 - `scripts/convert_steam.py` is gone: Steam removed the list of apps it needs, so it always failed. Use `vnpm --export-licenses` or `scripts/convert_offline.py`.

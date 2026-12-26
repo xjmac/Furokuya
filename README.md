@@ -387,7 +387,7 @@ Visual-Novel-Patch-Manager/
 
 `./start.sh` creates `.venv` with the runtime packages pinned in `vnpatchmanager/requirements-lock.txt`. That environment does not include pytest. `./install.sh` uses `~/.local/share/vnpm/venv` and also does not include pytest.
 
-Install the `dev` extra (pytest, pytest-cov, ruff, mypy, pyright and setuptools), then run the suite with the same interpreter, Python 3.10 through 3.14:
+Install the `dev` extra (pytest, pytest-cov, pytest-xdist, ruff, mypy, pyright and setuptools), then run the suite with the same interpreter, Python 3.10 through 3.14:
 
 ```bash
 python -m pip install -e ".[dev]"
@@ -399,6 +399,8 @@ The tests never touch your real home, Steam folders, VNPM settings or network. T
 ```bash
 xvfb-run -a python -m pytest tests/
 ```
+
+Add `-n 4` to run four tests at a time. That takes a few minutes instead of about a quarter of an hour.
 
 The other checks need no display:
 

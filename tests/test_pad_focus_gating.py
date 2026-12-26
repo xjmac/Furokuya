@@ -30,7 +30,7 @@ from vnpatchmanager.controller_manager import (
 )
 
 
-def _wait_for(predicate, timeout=3.0):
+def _wait_for(predicate, timeout=30.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         if predicate():

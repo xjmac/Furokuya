@@ -14,7 +14,8 @@ APP_ID = "900001"
 @contextlib.contextmanager
 def open_window(geometry="1280x800"):
     """The main window without its start scan. Steam, VNDB and the art sources answer with nothing."""
-    with patch.object(VNPatchManagerApp, "refresh_data"):
+    with patch.object(VNPatchManagerApp, "refresh_data"), patch.object(VNPatchManagerApp, "_ensure_game_mode_focus"):
+        # The second one takes the focus half a second after the start, which on a busy computer is in the middle of a test.
         app = VNPatchManagerApp()
     app.geometry(geometry)
     app.steam_scanner.get_steam_root = lambda: None
@@ -63,7 +64,7 @@ def is_open(app):
         return False
 
 
-def pump(app, done, seconds=10.0):
+def pump(app, done, seconds=30.0):
     """Run the window until ``done()``. Fails when that takes too long."""
     end = time.monotonic() + seconds
     while not done():
