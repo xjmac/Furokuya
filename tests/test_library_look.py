@@ -128,7 +128,7 @@ def test_an_error_is_in_a_yellow_strip_until_it_is_dismissed(app, games):
 
     app._focused_card_idx = len(games) - 1
     app._handle_controller_action(ACTION_DOWN)
-    assert app._focused_name() == "problem" and app.lbl_prompt_hints.cget("text").startswith("A  Dismiss")
+    assert app._focused_name() == "problem" and app.lbl_prompt_hints.cget("text").startswith("Enter  Dismiss")
     app._handle_controller_action(ACTION_SELECT)
     settle(app)
     assert not app.notices.winfo_ismapped() and app._focused_zone == "LIBRARY"

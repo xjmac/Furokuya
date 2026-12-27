@@ -34,13 +34,14 @@ _LINES = {
     "banner": [[(2, 8.5), (22, 8.5), (22, 15.5), (2, 15.5), (2, 8.5), (3, 8.5)]],
     "logo": [[(4, 19), (4, 5), (12, 14), (20, 5), (20, 19)]],
     "square": [[(4.5, 4.5), (19.5, 4.5), (19.5, 19.5), (4.5, 19.5), (4.5, 4.5), (5.5, 4.5)]],
+    "triangle": [[(12, 4), (21, 19.5), (3, 19.5), (12, 4), (12.6, 5)]],
     "picture": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5), (4, 5)], [(4, 17), (9, 12), (13, 16), (16, 13), (20, 17)]],
 }
 _SMOOTH = 4  # drawn this much bigger, then shrunk
 
 
-def icon(name: str, size: int = 20, ink: str = COLOR_TEXT_PRIMARY) -> ctk.CTkImage:
-    """Return a CTkImage for the current Tk interpreter. PIL bitmaps are cached."""
+def drawing(name: str, size: int = 20, ink: str = COLOR_TEXT_PRIMARY) -> Image.Image:
+    """The icon as a picture, clear around its lines."""
     key = (name, size, ink)
     image = _pil_cache.get(key)
     if image is None:
@@ -49,6 +50,23 @@ def icon(name: str, size: int = 20, ink: str = COLOR_TEXT_PRIMARY) -> ctk.CTkIma
         _draw(ImageDraw.Draw(image), name, big, ink)
         image = image.resize((size, size), Image.Resampling.LANCZOS)
         _pil_cache[key] = image
+    return image
+
+
+def disc(name: str, size: int, ground: str, ink: str) -> Image.Image:
+    """The icon on a round ground of this size."""
+    image = Image.new("RGBA", (size * _SMOOTH, size * _SMOOTH), f"{ground}00")
+    ImageDraw.Draw(image).ellipse((0, 0, image.width - 1, image.height - 1), fill=ground)
+    image = image.resize((size, size), Image.Resampling.LANCZOS)
+    sign = drawing(name, round(size * 0.68), ink)
+    at = (size - sign.width) // 2
+    image.alpha_composite(sign, (at, at))
+    return image
+
+
+def icon(name: str, size: int = 20, ink: str = COLOR_TEXT_PRIMARY) -> ctk.CTkImage:
+    """Return a CTkImage for the current Tk interpreter. PIL bitmaps are cached."""
+    image = drawing(name, size, ink)
     return ctk.CTkImage(light_image=image, dark_image=image, size=(size, size))
 
 

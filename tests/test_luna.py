@@ -513,6 +513,7 @@ def test_game_detail_launch_button_disabled_without_install(luna_share):
     from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
 
     root = ctk.CTk()
+    root.held = lambda: "keys"
     root.withdraw()
     root.cover_manager = MagicMock()
     root.repo = MagicMock()
@@ -558,6 +559,7 @@ def test_game_detail_launch_button_enabled_when_ready(luna_share, tmp_path):
     library = tmp_path / "Steam"
     (library / "steamapps" / "compatdata" / "900001").mkdir(parents=True)
     root = ctk.CTk()
+    root.held = lambda: "keys"
     root.withdraw()
     root.cover_manager = MagicMock()
     root.repo = MagicMock()
@@ -598,6 +600,7 @@ def test_launch_option_toggle_confirms_before_write(luna_share, tmp_path):
     library = tmp_path / "Steam"
     (library / "steamapps" / "compatdata" / "900001").mkdir(parents=True)
     root = ctk.CTk()
+    root.held = lambda: "keys"
     root.withdraw()
     root.cover_manager = MagicMock()
     root.repo = MagicMock()

@@ -67,6 +67,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 - **📱 Steam Deck & Touch-Friendly UI**
   - Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.
   - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step.
+  - The bottom bar shows the keys, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense, whichever was used last. In Game Mode it always shows those of the pad.
   - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
 - **🔌 Game Mode Daemon**
@@ -258,7 +259,7 @@ These are intended behaviours or accepted limits. Each is covered by the tests o
 - Two windows, or a window and the daemon, can save settings side by side: each save changes only what was changed in that process. When both change the same setting, the last one counts. A process that hangs with the settings locked is waited for three seconds.
 - While a patch with a Windows installer runs, the bar on the page only shows that something happens: the installer does not say how far it is.
 - Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
-- The button hints show in Game Mode, and otherwise while a pad is connected.
+- The bottom bar names the keys or the buttons of the pad, whichever was used last. In Game Mode it always names those of the pad, and touching the screen does not change that.
 - The meaning of a pad's buttons is read from the kernel. X and Y go by the letter on the pad, but by the place of the button on Sony and Nintendo pads: the left one is X. A pad that the kernel does not describe as a gamepad gets the numbers of an Xbox pad.
 - Deck limits: View/Select is unmapped (no pad quit), and drag scrolling covers the library lists, long dialog texts and the pages with a column only.
 - Still on the Tk thread: image decode and resize, finding Steam and checking whether it runs, when the window starts and before a change of Steam's files, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
@@ -277,7 +278,7 @@ Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, susp
 - X, Y, the triggers and the D-pad on PlayStation, Nintendo and Bluetooth pads, and on the Deck's own controls without Steam Input.
 - The on-screen keyboard: it opens when you tap a field in Settings or on the page that adds a game and does not cover that field, it closes when the pad leaves the search box, and stays closed after the Steam menu was open.
 - Dialogs, the page that adds a game and the artwork browser at the Deck's size: every button in sight, and long texts scroll with a finger and with the pad.
-- The button hints when a pad is plugged in or its Bluetooth connection drops.
+- The signs of a DualSense in the bottom bar, with a real one, connected directly and through Steam, also next to the buttons of a Steam Deck.
 
 ---
 

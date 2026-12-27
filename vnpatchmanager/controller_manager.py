@@ -85,6 +85,15 @@ ABS_HAT0X, ABS_HAT0Y, ABS_HAT2X, ABS_HAT2Y = 0x10, 0x11, 0x14, 0x15
 _VENDORS_BY_PLACE = ("054c", "057e")
 
 
+# What the buttons of a pad look like.
+XBOX, PLAYSTATION = "xbox", "playstation"
+_SONY = "054c"
+# The pad that Steam makes up for a real one. It looks like an Xbox pad whatever the real one is.
+_STEAM_VIRTUAL = ("28de", "11ff")
+# Within this time, the same press on the pad and on Steam's copy of it is one press.
+_MIRROR_TIME = 0.1
+
+
 def layout_from_codes(button_codes: list[int], axis_codes: list[int], vendor: str = "") -> PadLayout:
     """The layout of a pad from the kernel codes of its buttons and axes, in joystick order."""
     if BTN_SOUTH not in button_codes:
@@ -141,13 +150,21 @@ def read_layout(fd: int, dev_path: str) -> PadLayout:
         return GUESSED_LAYOUT
 
 
-def _vendor(dev_path: str) -> str:
+def _vendor(dev_path: str, part: str = "vendor") -> str:
     """The USB or Bluetooth vendor id of a pad, or ""."""
     try:
-        with open(f"/sys/class/input/{os.path.basename(dev_path)}/device/id/vendor", encoding="ascii") as f:
+        with open(f"/sys/class/input/{os.path.basename(dev_path)}/device/id/{part}", encoding="ascii") as f:
             return f.read().strip().lower()
     except (OSError, ValueError):
         return ""
+
+
+def read_brand(dev_path: str) -> str:
+    """XBOX or PLAYSTATION, or "" for Steam's copy of a pad, which does not say."""
+    vendor = _vendor(dev_path)
+    if (vendor, _vendor(dev_path, "product")) == _STEAM_VIRTUAL:
+        return ""
+    return PLAYSTATION if vendor == _SONY else XBOX
 
 
 REPEAT_DELAY = 0.25
@@ -191,6 +208,14 @@ class GamepadControllerManager:
 
         # What the buttons and axes of each open pad are.
         self._layouts: dict[str, PadLayout] = {}
+
+        # The pad that was used last, XBOX or PLAYSTATION. Before the first press, the one that is there.
+        self.pad_brand = XBOX
+        self._pad_used = False
+        self._brands: dict[str, str] = {}
+        # Steam's copies of pads, by what the real pad turned out to be.
+        self._mirrors: dict[str, str] = {}
+        self._last_press: tuple[str, str, float] = ("", "", 0.0)
 
         # State tracking for axis D-pad / sticks: (dev_path, axis_num) -> val
         self._axis_values: dict[tuple[str, int], int] = {}
@@ -375,6 +400,7 @@ class GamepadControllerManager:
                         self._open_devices[dev_path] = fd
                         self._fd_to_path[fd] = dev_path
                         layout = self._layouts[dev_path] = read_layout(fd, dev_path)
+                        self._brands[dev_path] = read_brand(dev_path)
                         logger.info(
                             "Connected to gamepad device: %s (%s)%s",
                             dev_path, dev_name, ", button layout unknown" if layout is GUESSED_LAYOUT else "",
@@ -382,8 +408,11 @@ class GamepadControllerManager:
                     except Exception as e:
                         logger.debug(f"Could not open {dev_path}: {e}")
             connected = bool(self._open_devices)
-            changed = connected != self.pad_connected
-            self.pad_connected = connected
+            brand = self.pad_brand
+            if not self._pad_used:
+                brand = PLAYSTATION if PLAYSTATION in self._brands.values() else XBOX
+            changed = connected != self.pad_connected or brand != self.pad_brand
+            self.pad_connected, self.pad_brand = connected, brand
         if changed and self.connection_callback:
             try:
                 self.connection_callback(connected)
@@ -398,6 +427,9 @@ class GamepadControllerManager:
     def _close_device_locked(self, dev_path: str):
         fd = self._open_devices.pop(dev_path, None)
         self._layouts.pop(dev_path, None)
+        self._mirrors.pop(dev_path, None)
+        if self._brands.pop(dev_path, "") == PLAYSTATION and PLAYSTATION not in self._brands.values():
+            self._mirrors = {path: brand for path, brand in self._mirrors.items() if brand != PLAYSTATION}
         # A direction held on a pad that drops (Bluetooth, suspend) must not
         # keep repeating with nothing left to release it.
         for key in [k for k in self._axis_values if k[0] == dev_path]:
@@ -413,6 +445,23 @@ class GamepadControllerManager:
             except Exception:
                 pass
             logger.info(f"Disconnected gamepad device: {dev_path}")
+
+    def _note_press(self, dev_path: str, action: str):
+        """Remember which kind of pad is in use.
+
+        Steam hands every press on as one of its own Xbox pad. The real pad sends it too, so
+        the two that press the same at the same time belong together.
+        """
+        now, brand = time.monotonic(), self._brands.get(dev_path, XBOX)
+        other, same, then = self._last_press
+        other_brand = self._brands.get(other, XBOX)
+        if other != dev_path and same == action and now - then < _MIRROR_TIME and bool(brand) != bool(other_brand):
+            self._mirrors[other if brand else dev_path] = brand or other_brand
+        if not brand:
+            waiting = PLAYSTATION in self._brands.values() and PLAYSTATION not in self._mirrors.values()
+            brand = self._mirrors.get(dev_path) or (PLAYSTATION if waiting else XBOX)
+        self._last_press = (dev_path, action, now)
+        self._pad_used, self.pad_brand = True, brand
 
     def _emit(self, action: str, dev_path: Optional[str] = None):
         """Dispatches an action to the registered callback with cross-device debouncing."""
@@ -625,6 +674,8 @@ class GamepadControllerManager:
         layout = self._layouts.get(dev_path, GUESSED_LAYOUT)
         if event_type == JS_EVENT_BUTTON:
             action = layout.buttons.get(number)
+            if action and val:
+                self._note_press(dev_path, action)
             if action in OPPOSITE:
                 if val:
                     self._press_dpad(dev_path, number, action)
@@ -641,4 +692,6 @@ class GamepadControllerManager:
             if pair:
                 sources = self._direction_sources if pair[1] in OPPOSITE else self._scroll_sources
                 direction = self._axis_direction(sources, dev_path, number, val, pair)
+                if direction and sources.get((dev_path, JS_EVENT_AXIS, number)) != direction:
+                    self._note_press(dev_path, direction)
                 self._hold(sources, (dev_path, JS_EVENT_AXIS, number), direction)

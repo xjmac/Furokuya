@@ -16,6 +16,7 @@ from ...vndb_scanner import VNDBScanner
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
 from .. import dialogs, patch_question
+from ..button_names import KEYS
 from ..focus import MOVES, in_rows, step
 from ..icons import icon
 from ..links import open_link
@@ -1199,8 +1200,8 @@ class GamePage(ctk.CTkFrame):
 
     def _keep_focus_in_sight(self, was: bool) -> None:
         """With a pad the next press goes to the focused button, so it has to be seen."""
-        should_show = getattr(self.parent, "_should_show_hints", None)
-        if was and self._focused_btn_idx >= 0 and should_show is not None and should_show():
+        held = getattr(self.parent, "held", None)
+        if was and self._focused_btn_idx >= 0 and held is not None and held() != KEYS:
             self._scroll.update_idletasks()
             if not self._focus_in_sight():
                 scroll_into_view(self._scroll, self._action_buttons[self._focused_btn_idx])

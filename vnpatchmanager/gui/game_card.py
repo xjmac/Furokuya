@@ -95,8 +95,12 @@ class GameCardMixin(MixinHost):
             for lbl, title, sz in self._banner_widgets[app_id]:
                 try:
                     if lbl.winfo_exists():
-                        titled = {"titled": True} if self._library_layout.staged else {}
-                        new_img = self.cover_manager.get_cover_image(app_id, title=title, size=sz, **titled)
+                        marks = {}
+                        if self._library_layout.staged:
+                            game = self._all_supported_games.get(app_id)
+                            info = self._get_game_status_info(app_id, game) if game else LibraryStatusInfo()
+                            marks = {"titled": True, "badge": info.get("status_word") or status_word(info)}
+                        new_img = self.cover_manager.get_cover_image(app_id, title=title, size=sz, **marks)
                         lbl.configure(image=new_img)
                 except Exception:
                     pass

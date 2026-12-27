@@ -209,8 +209,8 @@ def test_bind_tap_recursive_reaches_children(app):
 @pytest.mark.parametrize(
     "zone, named",
     [
-        ("LIBRARY", ["Open", "Apply patch", "L1 R1  Filter", "Menu  Scan"]),
-        ("HEADER", ["Back", "L1 R1  Filter"]),
+        ("LIBRARY", ["Open", "Apply patch", "F1 F2  Filter", "F5  Scan"]),
+        ("HEADER", ["Back", "F1 F2  Filter"]),
     ],
 )
 def test_the_hints_name_what_the_buttons_do(app, zone, named):

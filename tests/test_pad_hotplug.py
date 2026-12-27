@@ -1,4 +1,4 @@
-"""The button hints follow the pad: they come when one is plugged in and go when it is unplugged."""
+"""The hints name the buttons of a pad from the first press on it until the last pad is unplugged."""
 
 import os
 
@@ -37,33 +37,42 @@ def app(pads, temp_config_dir):
         yield window
 
 
-def test_hints_come_and_go_with_the_pad(app, pads):
+def said(app):
+    return app.lbl_prompt_hints.cget("text").split("  ")[0]
+
+
+def test_the_keys_are_named_until_the_pad_is_used_and_after_it_is_gone(app, pads):
     plug, unplug = pads
-    assert not app.lbl_prompt_hints.winfo_ismapped()
+    app.update_controller_prompts()
     plug("js0")
-    pump(app, app.lbl_prompt_hints.winfo_ismapped)
     plug("js1")
+    pump(app, lambda: len(app.controller_manager._open_devices) == 2)
+    app.update()
+    assert said(app) == "Enter"  # it is there, but nobody uses it
+    app._handle_pad_action(cm.ACTION_DOWN)
+    assert said(app) == "A"
     unplug("js0")
     pump(app, lambda: list(map(os.path.basename, app.controller_manager._open_devices)) == ["js1"])
     app.update()
-    assert app.lbl_prompt_hints.winfo_ismapped()  # one pad is left
+    assert said(app) == "A"  # one pad is left
     unplug("js1")
-    pump(app, lambda: not app.lbl_prompt_hints.winfo_ismapped())
+    pump(app, lambda: said(app) == "Enter")
 
 
-def test_hints_stay_while_the_window_is_not_focused(app, pads):
+def test_the_names_stay_while_the_window_is_not_focused(app, pads):
     plug, _unplug = pads
+    app.update_controller_prompts()
     plug("js0")
-    pump(app, app.lbl_prompt_hints.winfo_ismapped)
+    pump(app, app.controller_manager.has_device)
+    app._handle_pad_action(cm.ACTION_DOWN)
     app.controller_manager.set_active(False)  # another window has the focus: the pads are closed
     assert not app.controller_manager.has_device()
     app._sync_layout()
     app.update()
-    assert app.lbl_prompt_hints.winfo_ismapped()
+    assert said(app) == "A"
 
 
-def test_hints_stay_in_game_mode_without_a_pad(app, pads, monkeypatch):
+def test_game_mode_names_the_pad_without_one(app, pads, monkeypatch):
     monkeypatch.setattr(SteamOSHelper, "is_game_mode", lambda *a: True)
-    app._sync_hint_bar()
-    app.update()
-    assert app.lbl_prompt_hints.winfo_ismapped()
+    app.update_controller_prompts()
+    assert said(app) == "A"

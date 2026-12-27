@@ -16,6 +16,7 @@ import pytest
 from PIL import Image
 import customtkinter as ctk
 
+from vnpatchmanager.gui.button_names import KEYS
 from vnpatchmanager.gui.theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_1,
@@ -170,6 +171,7 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
     """Tests GameDetailModal 'Restore via Steam' and 'Video Codec Fix' button actions."""
     root = ctk.CTk()
     root.withdraw()
+    root.held = lambda: KEYS
 
     cover_mgr = MagicMock()
     pil_dummy = Image.new("RGB", (20, 20), color="blue")

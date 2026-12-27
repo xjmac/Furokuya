@@ -12,7 +12,11 @@ from typing import Any, Dict, List, Tuple
 import customtkinter as ctk
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+from .icons import disc
 from .theme import (
+    COLOR_HINT_BAR,
+    COLOR_ON_PRIMARY,
+    STRIP_PATCHED,
     COLOR_BORDER_2,
     COLOR_CANVAS,
     COLOR_ELEVATION_1,
@@ -210,6 +214,25 @@ def titled_cover(title: str, size: Tuple[int, int]) -> Image.Image:
     return picture
 
 
+_BADGES = {"Ready": ("download", COLOR_PRIMARY), "Patched": ("check", STRIP_PATCHED[0])}
+
+
+def badged(picture: Image.Image, word: str) -> Image.Image:
+    """The cover with a round sign in its lower corner, for a game with a patch."""
+    if word not in _BADGES:
+        return picture
+    name, color = _BADGES[word]
+    side = max(round(picture.width * 0.2), 24)
+    sign = disc(name, side, color, COLOR_ON_PRIMARY)
+    x, y = (picture.width - side - round(side * 0.27), picture.height - side - round(side * 0.27))
+    marked = picture.convert("RGB")
+    around = Image.new("L", marked.size, 0)
+    around.paste(sign.getchannel("A"), (x, y + 1))
+    marked.paste(COLOR_HINT_BAR, (0, 0), around.filter(ImageFilter.GaussianBlur(side / 7)))
+    marked.paste(sign, (x, y), sign)
+    return marked
+
+
 def in_front_of_itself(picture: Image.Image, size: Tuple[int, int]) -> Image.Image:
     """An upright or small picture for a wide place: whole at the right end, and blurred behind it."""
     width, height = size
@@ -253,6 +276,15 @@ def _stage_mask(size: Tuple[int, int]) -> Image.Image:
     return ImageChops.multiply(left, lower).resize(size, Image.Resampling.BILINEAR)
 
 
+@functools.lru_cache(maxsize=2)
+def _bar_mask(size: Tuple[int, int]) -> Image.Image:
+    """How dark the upper end is, where the buttons of the library have nothing else behind them."""
+    shares = (min(max(1 - step / 255 / 0.36, 0), 1) for step in range(256))
+    return Image.linear_gradient("L").point([round(255 * 0.8 * share) for share in shares]).resize(size)
+
+
 def stage_picture(picture: Image.Image, ground: str) -> Image.Image:
     """The picture behind the title of the selected game. It ends in the colour around the covers."""
-    return Image.composite(picture, Image.new("RGB", picture.size, ground), _stage_mask(picture.size))
+    shown = Image.composite(picture, Image.new("RGB", picture.size, ground), _stage_mask(picture.size))
+    shown.paste(COLOR_HINT_BAR, (0, 0), _bar_mask(picture.size))
+    return shown

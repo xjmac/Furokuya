@@ -103,7 +103,7 @@ def test_every_control_of_the_bar_can_be_reached_and_pressed(app, tmp_path, monk
     filters = ["filter all", "filter ready", "filter patched", "filter missing", "filter backup"]
     assert seen == [*filters, "search", "sort", "view", "scan", "add", "settings", "settings"]
     assert pressed == seen
-    assert app.lbl_prompt_hints.cget("text") == "A  Settings     B  Back     Y  Search     L1 R1  Filter"
+    assert app.lbl_prompt_hints.cget("text") == "Enter  Settings     Esc  Back     F4  Search     F1 F2  Filter"
 
     app._handle_controller_action(ACTION_NEXT_TAB)
     assert rings(app) == ["filter ready"]

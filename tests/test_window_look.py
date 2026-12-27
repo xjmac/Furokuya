@@ -7,6 +7,7 @@ from pathlib import Path
 import customtkinter as ctk
 import pytest
 
+from vnpatchmanager.controller_manager import XBOX
 from vnpatchmanager.gui import look, theme
 from vnpatchmanager.gui.parts import ButtonHints, StatusStrip
 
@@ -133,7 +134,7 @@ def test_the_strip_shows_the_status_the_backup_and_the_rating(window, info, rati
 
 
 def test_the_button_hints_are_redrawn_only_when_they_change(window):
-    hints = ButtonHints(window)
+    hints = ButtonHints(window, lambda: XBOX)
     hints.show([("A", "Select"), ("B", "Back")])
     assert hints.cget("text") == "A  Select     B  Back"
     drawn = [child for child in hints.winfo_children() if isinstance(child, ctk.CTkLabel)]

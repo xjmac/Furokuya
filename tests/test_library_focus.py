@@ -120,7 +120,7 @@ def test_the_pad_reaches_choose_folder_and_nothing_hidden(app, tmp_path):
             seen.append(app._focused_name())
         there = ["settings", "settings", "choose folder", "network share", "add", "add"]
         assert seen == [*there, "network share", "choose folder"]  # never the hidden bar
-        assert app.lbl_prompt_hints.cget("text") == "A  Choose folder"
+        assert app.lbl_prompt_hints.cget("text") == "Enter  Choose folder"
         app._handle_controller_action(ACTION_SELECT)
         choose.assert_called_once()
     assert app._game_page is None

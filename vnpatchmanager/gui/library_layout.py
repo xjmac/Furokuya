@@ -11,7 +11,7 @@ STRIP_OVERHANG = 4  # how far the status strip sticks out of the cover on either
 COMPACT_BELOW = 1150  # the small desktop window; full screen on a Deck is 1280 wide
 _COLUMNS_MIN = 3
 
-STAGE_STRIP = (72, 64)  # its status strip, in a large and in a compact window
+STAGE_STATUS = (72, 64)  # its row with the button and the status, in a large and in a compact window
 _STAGE_MIN = 225  # with less there is no room for a title above the strip
 _BELOW_THE_LIBRARY = 44  # the row of button hints
 _COVER_SHAPE = 1.345  # height by width

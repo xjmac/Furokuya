@@ -51,7 +51,7 @@ def app(home, temp_config_dir):
         window._app_has_focus = lambda: True
         window.unbind_all("<FocusOut>")
         window._app_focused = True
-        window._should_show_hints = lambda: True
+        window._pad_in_hand = True
         yield window
 
 
@@ -284,11 +284,10 @@ def test_a_tap_opens_a_folder(app, home):
     pump(app, lambda: picker.folder == home / "Alpha")
 
 
-def test_the_hints_go_with_the_pad(app, home):
+def test_the_hints_name_the_keys_once_a_key_is_pressed(app, home):
     picker = opened(app, initial=home)
-    app._should_show_hints = lambda: False
-    app._sync_hint_bar()
-    assert hints(picker) == ""
+    app._took(pad=False)
+    assert hints(picker).startswith("Enter")
 
 
 # ------------------------------------------------------------ a game

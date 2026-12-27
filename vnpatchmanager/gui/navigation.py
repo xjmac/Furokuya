@@ -23,9 +23,11 @@ from ..controller_manager import (
     ACTION_SCROLL_UP,
     ACTION_SCROLL_DOWN,
     ACTION_SCAN,
+    XBOX,
 )
 from ..steamos_helper import SteamOSHelper
 from . import outside_changes
+from .button_names import KEYS
 from .constants import FILTER_ORDER, SORT_ORDER
 from .focus import MOVES, Control, Section, ends_row, step
 from .library_layout import RING_WIDTH, is_compact
@@ -38,9 +40,15 @@ from .theme import (
 
 logger = logging.getLogger(__name__)
 
+_PAD_ECHO_S = 0.5
+
 
 class NavigationMixin(MixinHost):
     """Provides gamepad and keyboard navigation, focus visuals, and modal stacks."""
+
+    _pad_in_hand = False
+    _pad_pressed_at = float("-inf")
+    _hinted_for = ""
 
     def push_modal_controller_handler(self, handler):
         """Pushes a modal controller callback onto the stack to intercept gamepad input."""
@@ -121,6 +129,30 @@ class NavigationMixin(MixinHost):
             except Exception as ex:
                 logger.warning(f"Could not switch gamepad input: {ex}")
 
+    def held(self) -> str:
+        """What the user holds: KEYS for a keyboard or a mouse, or the kind of the pad."""
+        if self._pad_in_hand or SteamOSHelper.is_game_mode():
+            return getattr(getattr(self, "controller_manager", None), "pad_brand", XBOX)
+        return KEYS
+
+    def _took(self, pad: bool) -> None:
+        """The user pressed something on a pad, or on the keyboard or the mouse."""
+        if pad:
+            self._pad_pressed_at = time.monotonic()
+        elif time.monotonic() - self._pad_pressed_at < _PAD_ECHO_S:
+            return  # Steam can send a key or a click for a button of the pad
+        self._pad_in_hand = pad
+        held = self.held()
+        if held != self._hinted_for:
+            self._hinted_for = held
+            self._sync_hint_bar()
+
+    def _pad_came_or_went(self, connected: bool) -> None:
+        if not connected:
+            self._pad_in_hand = False
+        self._hinted_for = self.held()
+        self._sync_hint_bar()
+
     def _handle_pad_action(self, action: str):
         """Entry point for gamepad actions: dropped unless VNPM has focus.
 
@@ -130,6 +162,7 @@ class NavigationMixin(MixinHost):
         if not getattr(self, "_app_focused", True):
             logger.debug("Dropped gamepad action %s: VNPM window not focused", action)
             return
+        self._took(pad=True)
         if isinstance(self.grab_current(), tkinter.Menu):
             logger.debug("Dropped gamepad action %s: a menu is open", action)
             return
@@ -182,12 +215,15 @@ class NavigationMixin(MixinHost):
         """Binds keyboard stand-ins for the gamepad."""
         for sequence, action in self.KEY_BINDINGS:
             self.bind_all(sequence, lambda e, a=action: self._on_key_event(a, e))
+        for sequence in ("<Key>", "<Button>", "<Button-1>"):  # customtkinter binds the last one, which hides the one before
+            self.bind_all(sequence, lambda _event: self._took(pad=False), add="+")
 
     def _on_key_event(self, action: str, event=None):
         """Lets an entry keep typed characters, and leaves it on Escape, Enter, or vertical arrows.
 
         Keys typed into the sort menu belong to it only.
         """
+        self._took(pad=False)
         if isinstance(getattr(event, "widget", None), tkinter.Menu):
             return None
         focused_widget = self.focus_get()

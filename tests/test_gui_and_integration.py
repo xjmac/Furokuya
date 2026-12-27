@@ -109,10 +109,10 @@ def test_settings_button_opens_sheet_and_stays_in_header(app_instance):
 
     app_instance._focus_on("settings")
     app_instance.update_controller_prompts("HEADER")
-    assert app_instance.lbl_prompt_hints.cget("text").startswith("A  Settings     B  Back")
+    assert app_instance.lbl_prompt_hints.cget("text").startswith("Enter  Settings     Esc  Back")
     app_instance._focus_on("scan")
     app_instance.update_controller_prompts("HEADER")
-    assert app_instance.lbl_prompt_hints.cget("text").startswith("A  Select     B  Back")
+    assert app_instance.lbl_prompt_hints.cget("text").startswith("Enter  Select     Esc  Back")
 
     app_instance.btn_settings.invoke()
     app_instance.update()

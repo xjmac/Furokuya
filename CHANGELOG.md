@@ -113,7 +113,8 @@
 
 ### Window and gamepad
 
-- The selected game fills the top of the library with its picture, its title, its status and the button for the next step, and the colour around the covers comes from that picture. The covers below it are smaller and without text: only games with a patch keep the strip with their status. The mouse selects a cover by resting on it. A cover without art shows the title. The list, and a window too low for this, look as before.
+- The selected game fills the top of the library with its picture, its title, its status and the button for the next step, and the colour around the covers comes from that picture. The buttons above it lie on the picture without a block behind them. The covers below are smaller and without text: a round sign marks a game with a patch, pink for one that can be patched now and light for a patched one. The mouse selects a cover by resting on it. A cover without art shows the title. The list, and a window too low for this, look as before.
+- The bottom bar names the buttons of what you use: the keys after a key or a click, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense (PS5) or DualShock pad after a press on one, also when Steam passes it on. It used to show the buttons of an Xbox pad as soon as a pad was connected.
 - Closing the window while a job runs no longer cuts the job off. VNPM offers to close when the job is finished, and stays open if it fails or has a question. A closed terminal, a logout or Ctrl-C lets the job finish too.
 - A failed patch, restore, video fix or shortcut change opens a dialog instead of only a line in the footer, and the game's status is read again.
 - Scans, cover downloads and jobs no longer get in each other's way: slow covers do not hold up a scan or a patch, a scan that began before a patch does not show the old status, and the messages in the footer stay until you could read them. Pressing Scan during a scan says that another one follows.
@@ -153,7 +154,7 @@
 - Steam Deck: text and round corners are smooth. The Python that VNPM brings along could only draw a coarse bitmap font. It is replaced when you run the installer, or `./start.sh`, again.
 - The empty search box says "Search titles".
 - A search opened in the first half second after the start keeps the focus.
-- Gamepad: "Choose folder" on the first-run page and "Dismiss" on the notice about damaged settings can be reached. The button hints come and go with the pad.
+- Gamepad: "Choose folder" on the first-run page and "Dismiss" on the notice about damaged settings can be reached.
 - Gamepad: when L1 or R1 leads to a filter without games, only that filter is marked. The button that had the focus before stayed marked as well.
 - Gamepad: buttons, triggers and sticks are recognised on more pads (PlayStation, Nintendo, Bluetooth). Stick noise, a second pad or a change of the system clock no longer interrupts a held direction.
 - Leaving the search box with the pad ends typing there, and the on-screen keyboard no longer comes back when the window gets the focus. Keys pressed in the open sort menu no longer act on the library.

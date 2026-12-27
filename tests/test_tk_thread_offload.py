@@ -91,6 +91,7 @@ def _root(steam_root: Path):
 
     root = ctk.CTk()
     root.withdraw()
+    root.held = lambda: "keys"
     root.cover_manager = MagicMock()
     root.repo = MagicMock()
     root.repo.available_patches = {}

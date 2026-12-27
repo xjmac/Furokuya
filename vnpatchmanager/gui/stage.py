@@ -7,9 +7,10 @@ from typing import Any, Callable, List, NamedTuple, Optional, Tuple
 import customtkinter as ctk
 from PIL import Image, ImageTk
 
-from .library_layout import STAGE_STRIP, is_compact, stage_height
+from .clear_button import ClearButton
+from .library_layout import STAGE_STATUS, is_compact, stage_height
 from .look import first_lines, stage_ground, stage_picture, text_width, wrapped
-from .theme import COLOR_CANVAS, COLOR_TEXT_PRIMARY, MIN_TOUCH_TARGET, SELECTED_BUTTON, STRIP_BUTTON
+from .theme import COLOR_CANVAS, COLOR_ON_PRIMARY, COLOR_SELECTED_HOVER, COLOR_TEXT_PRIMARY, MIN_TOUCH_TARGET, mixed
 
 _KEPT = 12  # pictures, so that going back and forth is quick
 _SETTLE_MS = 80  # a held direction runs over many games: the stage waits until it stops
@@ -21,11 +22,10 @@ class Scene(NamedTuple):
     app_id: str
     title: str
     facts: str
-    strip: Tuple[str, str]  # its colour, and the one of the text on it
+    ink: str  # the colour of the status
     word: str
     line: str
     button: str
-    light_button: bool  # for a dark strip
 
 
 class Backdrop:
@@ -38,11 +38,19 @@ class Backdrop:
         self._window = window
         self._photo: Any = None
         self._parts: List[Tuple[Any, tkinter.Canvas, int]] = []
+        self._buttons: List[Any] = []
         for frame in (window, *frames):
             canvas = tkinter.Canvas(frame, highlightthickness=0, borderwidth=0, background=COLOR_CANVAS)
             self._parts.append((frame, canvas, canvas.create_image(0, 0, anchor="nw")))
             frame.bind("<Configure>", lambda _event: self.align(), add="+")
         self._shown = False
+
+    def add_button(self, button: Any) -> None:
+        """A button that shows the picture behind it while there is one."""
+        face = button.make_face()
+        self._buttons.append(button)
+        self._parts.append((button, face, face.behind))
+        face.bind("<Configure>", lambda _event: self.align(), add="+")
 
     def canvas_of(self, frame: Any) -> tkinter.Canvas:
         return next(canvas for one, canvas, _item in self._parts if one is frame)
@@ -53,7 +61,11 @@ class Backdrop:
             if frame is self._window:
                 canvas.place(x=0, y=0, relwidth=1, height=height)
                 tkinter.Misc.lower(canvas)  # type: ignore[arg-type]
-            elif not self._shown:
+            elif self._shown:
+                continue
+            elif frame in self._buttons:
+                frame.set_clear(True)
+            else:
                 canvas.place(x=0, y=0, relwidth=1, relheight=1)
                 # Above the canvas on which customtkinter paints the frame, and below everything in it.
                 tkinter.Misc.lower(canvas)  # type: ignore[arg-type]
@@ -63,6 +75,8 @@ class Backdrop:
 
     def hide(self) -> None:
         if self._shown:
+            for button in self._buttons:
+                button.set_clear(False)
             for _frame, canvas, _item in self._parts:
                 canvas.place_forget()
         self._shown = False
@@ -92,6 +106,7 @@ class Stage(ctk.CTkFrame):
         parent: Any,
         window: Any,
         frames: List[Any],  # the ones above the stage that the picture goes behind
+        buttons: List[Any],  # the ones in them
         *,
         picture_of: Callable[[str, str, Tuple[int, int]], Tuple[Any, Callable[[], Image.Image]]],
         on_ground: Callable[[str], None],
@@ -104,18 +119,11 @@ class Stage(ctk.CTkFrame):
         self._canvas_area = self._backdrop.canvas_of(self)
         self._title = self._canvas_area.create_text(0, 0, anchor="sw", justify="left", fill=COLOR_TEXT_PRIMARY)
         self._facts = self._canvas_area.create_text(0, 0, anchor="sw", justify="left", fill=COLOR_TEXT_PRIMARY)
-        self.strip = ctk.CTkFrame(self, corner_radius=0)
-        self.strip.grid_propagate(False)
-        self.strip.grid_rowconfigure(0, weight=1)
-        self.strip.grid_columnconfigure(0, weight=1)
-        texts = self._texts = ctk.CTkFrame(self.strip, fg_color="transparent")
-        texts.grid(row=0, column=0, sticky="w")
-        self.word = ctk.CTkLabel(texts, text="", height=26, anchor="w")
-        self.word.pack(anchor="w")
-        self.line = ctk.CTkLabel(texts, text="", height=20, anchor="w")
-        self.line.pack(anchor="w")
-        self.button = ctk.CTkButton(self.strip, text="", command=self._pressed)
-        self.button.grid(row=0, column=1, padx=12)
+        self._word = self._canvas_area.create_text(0, 0, anchor="sw", justify="left")
+        self._line = self._canvas_area.create_text(0, 0, anchor="nw", justify="left", fill=COLOR_TEXT_PRIMARY)
+        self.button = ClearButton(self, solid=True, text="", command=self._pressed)
+        for button in (*buttons, self.button):
+            self._backdrop.add_button(button)
         self.scene: Optional[Scene] = None
         self.ground = COLOR_CANVAS
         self._size = (0, 0)  # of the whole picture, before scaling
@@ -183,26 +191,21 @@ class Stage(ctk.CTkFrame):
     def _set_texts(self, scene: Scene) -> None:
         compact = is_compact(self._size[0])
         margin, gap, across = (24, 16, 560) if compact else (32, 22, 648)
-        strip_height = STAGE_STRIP[compact]
-        ground, ink = scene.strip
-        word_font = ctk.CTkFont(size=20 if compact else 24, weight="bold")
-        line_font = ctk.CTkFont(size=14 if compact else 15)
-        self.strip.configure(fg_color=ground)
-        self.word.configure(text=scene.word, text_color=ink, font=word_font)
-        self.line.configure(text=scene.line, text_color=ink, font=line_font)
+        status_height = STAGE_STATUS[compact]
         button_font = ctk.CTkFont(size=16 if compact else 18, weight="bold")
-        button_width = text_width(button_font, scene.button) + 52
+        button_width, button_height = text_width(button_font, scene.button) + 52, MIN_TOUCH_TARGET if compact else 48
         self.button.configure(
-            text=scene.button, font=button_font, width=button_width, height=MIN_TOUCH_TARGET if compact else 48,
-            **(SELECTED_BUTTON if scene.light_button else STRIP_BUTTON),
+            text=scene.button, font=button_font, width=button_width, height=button_height, fg_color=scene.ink,
+            hover_color=mixed(scene.ink, COLOR_SELECTED_HOVER, 0.4), text_color=COLOR_ON_PRIMARY,
         )
-        self._texts.grid(padx=(margin, 0))
-        words = max(text_width(word_font, scene.word), text_width(line_font, scene.line))
-        across = min(max(across, margin + words + button_width + 48), self._size[0])
+        across = min(across, self._size[0])
         height = self._desired_height
-        top = max(height - (12 if compact else 24) - strip_height, 0)
-        self.strip.configure(width=across, height=strip_height)
-        self.strip.place(x=0, y=top)
+        top = max(height - (12 if compact else 24) - status_height, 0)
+        self.button.place(x=margin, y=top + (status_height - button_height) // 2)
+        beside, middle = margin + button_width + 20, top + status_height / 2
+        self._canvas_area.itemconfigure(self._word, fill=scene.ink)
+        self._put(self._word, scene.word, ctk.CTkFont(size=20 if compact else 24, weight="bold"), beside, middle + 5)
+        self._put(self._line, scene.line, ctk.CTkFont(size=14 if compact else 15), beside, middle + 5)
 
         room = across - margin
         large = ctk.CTkFont(size=34 if compact else 52, weight="bold")

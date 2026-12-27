@@ -9,7 +9,7 @@ from tests._window import make_game, open_window, pump, show_library, texts
 from vnpatchmanager.controller_manager import ACTION_RIGHT, ACTION_SEARCH
 from vnpatchmanager.gui.library_layout import RING_SPACE, layout_for, stage_height
 from vnpatchmanager.gui.look import stage_ground, stage_picture, titled_cover
-from vnpatchmanager.gui.theme import COLOR_CANVAS, STRIP_NOTICE, STRIP_READY
+from vnpatchmanager.gui.theme import COLOR_CANVAS, STRIP_NOTICE, STRIP_READY, ink_of
 
 WORDS = {"900001": "Ready", "900002": "Patched", "900003": "Missing", "900004": "Clean"}
 
@@ -112,8 +112,8 @@ def test_a_patch_that_may_be_for_the_game_is_mentioned(deck, tmp_path):
     deck.repo.questions_for = lambda app_id: [{"answer": None}]
     library(deck, tmp_path)
     scene = select(deck, "900003")
-    assert (scene.word, scene.button, scene.strip) == ("Is this your patch?", "Open", STRIP_NOTICE)
-    assert select(deck, "900001").strip == STRIP_READY
+    assert (scene.word, scene.button, scene.ink) == ("Is this your patch?", "Open", ink_of(STRIP_NOTICE))
+    assert select(deck, "900001").ink == ink_of(STRIP_READY)
 
 
 def test_a_running_patch_is_said_on_the_stage(deck, tmp_path):
@@ -122,7 +122,7 @@ def test_a_running_patch_is_said_on_the_stage(deck, tmp_path):
     deck._patch_run = MagicMock(app_id="900001")
     deck._follow_on_stage()
     pump(deck, lambda: deck.stage.button.cget("text") == "Open")
-    assert deck.stage.word.cget("text") == "Patching"
+    assert deck.stage.scene.word == "Patching"
 
 
 def test_the_button_is_for_the_game_on_the_stage(deck, tmp_path):
@@ -140,10 +140,18 @@ def test_the_button_is_for_the_game_on_the_stage(deck, tmp_path):
 # ------------------------------------------------------------ the covers
 
 
-def test_only_covers_with_a_patch_have_a_strip(deck, tmp_path):
+def test_only_covers_with_a_patch_have_a_badge(deck, tmp_path):
     library(deck, tmp_path, has_clean_backup=True)
-    said = {app_id: {text for text in texts(entry(deck, app_id)["card"]) if text} for app_id in WORDS}
-    assert said == {"900001": {"Ready to patch"}, "900002": {"Patched"}, "900003": set(), "900004": set()}
+
+    def corner(app_id):
+        cover = entry(deck, app_id)["banner_label"].cget("image").cget("light_image")
+        return cover.crop((cover.width - 36, cover.height - 36, cover.width - 8, cover.height - 8)).getcolors(999)
+
+    assert all(not [text for text in texts(entry(deck, app_id)["card"]) if text] for app_id in WORDS)
+    marked = {app_id: len(corner(app_id)) > 1 for app_id in WORDS}
+    assert marked == {"900001": True, "900002": True, "900003": False, "900004": False}
+    deck._refresh_banner("900001")  # new art keeps it
+    assert len(corner("900001")) > 1
 
 
 def test_a_cover_without_art_shows_the_title():
@@ -152,6 +160,48 @@ def test_a_cover_without_art_shows_the_title():
     blank = titled_cover("", (150, 202)).crop(upper)
     assert blank != short.crop(upper) != long.crop(upper)
     titled_cover("長い題名の作品" * 12, (150, 202))  # no spaces to break it at
+
+
+# ------------------------------------------------------------ the buttons on the picture
+
+
+def test_the_buttons_of_the_bar_show_the_picture_behind_them(app, tmp_path):
+    library(app, tmp_path)
+    app.update()
+    pictures = set()
+    for button in (*app._chip_buttons, app.btn_search, app._sort_frame, app.btn_settings, app.stage.button):
+        assert button.face.winfo_ismapped()
+        pictures.add(button.face.itemcget(button.face.behind, "image"))
+        left, top = button.face.coords(button.face.behind)
+        assert (left, top) == (app.winfo_rootx() - button.winfo_rootx(), app.winfo_rooty() - button.winfo_rooty())
+    assert len(pictures) == 1 and "" not in pictures
+
+
+def test_a_click_on_a_clear_button_presses_it(deck, tmp_path):
+    library(deck, tmp_path)
+    deck.update()
+    face = deck._chip_buttons[1].face
+    face.event_generate("<ButtonRelease-1>", x=-5, y=5)  # let go beside it
+    assert deck._canonical_filter() == "all"
+    face.event_generate("<ButtonRelease-1>", x=5, y=5)
+    assert deck._canonical_filter() == "ready"
+
+
+def test_a_disabled_clear_button_does_nothing(deck, tmp_path):
+    library(deck, tmp_path)
+    deck.update()
+    pressed = MagicMock()
+    deck.btn_refresh.configure(command=pressed, state="disabled")
+    deck.btn_refresh.face.event_generate("<ButtonRelease-1>", x=5, y=5)
+    pressed.assert_not_called()
+
+
+def test_the_order_on_the_bar_follows_the_menu(deck, tmp_path):
+    library(deck, tmp_path)
+    deck.update()
+    deck.sort_var.set("Z-A")
+    face = deck._sort_frame.face
+    assert "Z-A" in [face.itemcget(item, "text") for item in face.find_withtag("drawn") if face.type(item) == "text"]
 
 
 # ------------------------------------------------------------ when there is none
@@ -163,6 +213,7 @@ def test_the_list_has_no_stage(deck, tmp_path):
     deck._switch_view()
     pump(deck, lambda: deck._active_render_job is None and not deck.stage.shown)
     assert deck.scrollable_games.cget("fg_color") == COLOR_CANVAS
+    assert not deck.btn_search.face.winfo_ismapped()
     deck._switch_view()
     pump(deck, lambda: deck._active_render_job is None and deck.stage.shown)
 

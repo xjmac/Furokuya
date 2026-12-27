@@ -3,7 +3,7 @@ Portrait poster card for the library.
 The strip with the status lies across the cover, the title is below.
 
 With a stage above the covers they are bare: the stage says what the selected game is called and
-where it stands. Only the ones with a patch keep their strip.
+where it stands. Only the ones with a patch have a round sign in the corner.
 """
 
 import logging
@@ -74,16 +74,14 @@ def create_poster_card(
     if not layout.staged:
         ring = ctk.CTkFrame(card, width=framed[0], height=framed[1], fg_color=ground, corner_radius=0, border_width=0)
         ring.place(x=0, y=0)
-    titled = {"titled": True} if layout.staged else {}
-    cover_img = cover_manager.get_cover_image(app_id, title=game_data.get("name", ""), size=layout.cover, **titled)
+    marks = {"titled": True, "badge": status_info.get("status_word") or status_word(status_info)} if layout.staged else {}
+    cover_img = cover_manager.get_cover_image(app_id, title=game_data.get("name", ""), size=layout.cover, **marks)
     lbl_banner = ctk.CTkLabel(ring, text="", image=cover_img, width=width, height=height, corner_radius=0)
     lbl_banner.place(x=RING_SPACE, y=RING_SPACE)
-    if not layout.staged or (status_info.get("status_word") or status_word(status_info)) in ("Ready", "Patched"):
-        StatusStrip(
-            ring, status_info, size=14, width=width + 2 * STRIP_OVERHANG, height=STRIP_HEIGHT, bare=layout.staged
-        ).place(x=RING_SPACE - STRIP_OVERHANG, y=RING_SPACE + height - _STRIP_ABOVE_EDGE - STRIP_HEIGHT)
-
     if not layout.staged:
+        StatusStrip(ring, status_info, size=14, width=width + 2 * STRIP_OVERHANG, height=STRIP_HEIGHT).place(
+            x=RING_SPACE - STRIP_OVERHANG, y=RING_SPACE + height - _STRIP_ABOVE_EDGE - STRIP_HEIGHT
+        )
         font = ctk.CTkFont(size=15, weight="bold")
         title = ctk.CTkLabel(
             card,

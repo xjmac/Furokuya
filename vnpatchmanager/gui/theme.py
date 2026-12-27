@@ -88,6 +88,11 @@ STRIP_BUTTON: Dict[str, Any] = {
 _LIGHT = (COLOR_PRIMARY, COLOR_SELECTED, STRIP_PATCHED[0], STRIP_NOTICE[0])
 
 
+def ink_of(strip: Tuple[str, str]) -> str:
+    """The colour of a status strip that shows as text on a dark ground."""
+    return next((color for color in strip if color in _LIGHT), strip[1])
+
+
 def mixed(color: str, other: str, share: float) -> str:
     """``color`` with this share of ``other`` in it, from 0 to 1."""
     pairs = ((int(color[at : at + 2], 16), int(other[at : at + 2], 16)) for at in (1, 3, 5))

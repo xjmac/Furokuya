@@ -6,6 +6,8 @@ from typing import Any, Callable, Optional, Sequence, Tuple
 import customtkinter as ctk
 
 from ..types import LibraryStatusInfo
+from .button_names import SIGNS, button_name
+from .icons import disc
 from .look import text_width
 from .status import show_backup_mark, status_word, strip_colors, strip_text
 from .theme import (
@@ -42,7 +44,6 @@ class StatusStrip(ctk.CTkFrame):
         size: int = 13,
         width: int = 0,
         height: int = 0,
-        bare: bool = False,  # only the status
     ):
         word = status_info.get("status_word") or status_word(status_info)
         strip, ink = strip_colors(word)
@@ -52,7 +53,7 @@ class StatusStrip(ctk.CTkFrame):
         text, bold, light = strip_text(word), ctk.CTkFont(size=size, weight="bold"), ctk.CTkFont(size=size - 1)
         # Packed from the right end: the rating comes last.
         details = [f"{float(rating):.1f}"] if rating else []
-        if not bare and (status_info.get("show_backup_mark") or show_backup_mark(status_info)):
+        if status_info.get("show_backup_mark") or show_backup_mark(status_info):
             details.append("Backup")
         if width and text_width(bold, text) + sum(text_width(light, detail) + 8 for detail in details) > width - 24:
             text = word  # the short one
@@ -64,32 +65,49 @@ class StatusStrip(ctk.CTkFrame):
 
 
 class ButtonHints(ctk.CTkFrame):
-    """What the pad's buttons do now: each button in a pill, with its action beside it."""
+    """What the buttons do now: each button in a pill, with its action beside it.
 
-    def __init__(self, parent: Any):
+    The hints name the buttons of an Xbox pad. ``held`` says what the user holds, and they are shown with its names.
+    """
+
+    def __init__(self, parent: Any, held: Callable[[], str]):
         super().__init__(parent, fg_color="transparent")
+        self._held = held
+        self._given: Tuple[Hint, ...] = ()
         self._hints: Tuple[Hint, ...] = ()
 
     def show(self, hints: Sequence[Hint]) -> None:
-        if tuple(hints) == self._hints:
+        self._given = tuple(hints)
+        held = self._held()
+        shown = tuple((button_name(button, held), action) for button, action in hints)
+        if shown == self._hints:
             return
-        self._hints = tuple(hints)
+        self._hints = shown
         for child in self.winfo_children():
             child.destroy()
         for button, action in self._hints:
-            ctk.CTkLabel(
-                self,
-                text=button,
-                width=24,
-                height=24,
-                corner_radius=12,
-                font=ctk.CTkFont(size=12, weight="bold"),
-                fg_color=COLOR_SELECTED,
-                text_color=COLOR_ON_SELECTED,
-            ).pack(side="left", padx=(0, 6))
+            if button in SIGNS:
+                sign = disc(SIGNS[button], 48, COLOR_SELECTED, COLOR_ON_SELECTED)
+                pill = ctk.CTkLabel(self, text="", height=24, image=ctk.CTkImage(sign, size=(24, 24)))
+            else:
+                pill = ctk.CTkLabel(
+                    self,
+                    text=button,
+                    width=24,
+                    height=24,
+                    corner_radius=12,
+                    font=ctk.CTkFont(size=12, weight="bold"),
+                    fg_color=COLOR_SELECTED,
+                    text_color=COLOR_ON_SELECTED,
+                )
+            pill.pack(side="left", padx=(0, 6))
             ctk.CTkLabel(self, text=action, font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_SECONDARY).pack(
                 side="left", padx=(0, 18)
             )
+
+    def rename(self) -> None:
+        """The user holds something else now."""
+        self.show(self._given)
 
     def cget(self, attribute_name: str) -> Any:
         if attribute_name == "text":

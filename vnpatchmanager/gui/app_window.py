@@ -71,6 +71,7 @@ from .dialogs import open_overlays
 from .icons import icon
 from .outcomes import handle_refusal, show_notes
 from .library_layout import is_compact
+from .clear_button import ClearButton, ClearMenu
 from .parts import ButtonHints, NoticeStrip, StatusLine
 from .theme import (
     COLOR_ELEVATION_2,
@@ -275,7 +276,7 @@ class VNPatchManagerApp(
         try:
             self.controller_manager = GamepadControllerManager(
                 action_callback=lambda act: self.run_on_main_thread(self._handle_pad_action, act),
-                connection_callback=lambda _connected: self.run_on_main_thread(self._sync_hint_bar),
+                connection_callback=lambda connected: self.run_on_main_thread(self._pad_came_or_went, connected),
             )
             self.controller_manager.start()
         except Exception as e:
@@ -357,20 +358,20 @@ class VNPatchManagerApp(
         self._filter_frame = ctk.CTkFrame(self.header, fg_color="transparent")
         self._filter_frame.grid(row=0, column=0, sticky="w")
         self._chip_buttons = [
-            ctk.CTkButton(self._filter_frame, height=MIN_TOUCH_TARGET, command=partial(self._select_filter, fid))
+            ClearButton(self._filter_frame, height=MIN_TOUCH_TARGET, command=partial(self._select_filter, fid))
             for fid in FILTER_ORDER
         ]
 
         actions = self._header_actions = ctk.CTkFrame(self.header, fg_color="transparent")
         actions.grid(row=0, column=2, sticky="e")
 
-        def _button(name: str, command: Callable[[], Any]) -> ctk.CTkButton:
-            return ctk.CTkButton(
+        def _button(name: str, command: Callable[[], Any]) -> ClearButton:
+            return ClearButton(
                 actions, text="", image=icon(name), height=MIN_TOUCH_TARGET, width=MIN_TOUCH_TARGET, command=command
             )
 
         self.btn_search = _button("search", self._focus_search)
-        self._sort_frame = ctk.CTkFrame(actions, fg_color=COLOR_ELEVATION_2, corner_radius=4)
+        self._sort_frame = ClearMenu(actions, fg_color=COLOR_ELEVATION_2, corner_radius=4)
         self.opt_sort = ctk.CTkOptionMenu(
             self._sort_frame,
             values=SORT_ORDER,
@@ -381,6 +382,7 @@ class VNPatchManagerApp(
             corner_radius=4,
         )
         self.opt_sort.pack(padx=3, pady=3)  # the focus ring is on the frame
+        self._sort_frame.follow(self.opt_sort, self.sort_var)
         self.btn_view = _button("list", self._switch_view)
         self.btn_refresh = _button("scan", self.manual_scan)
         self.btn_add_non_steam = _button("plus", self.open_add_game)
@@ -416,7 +418,7 @@ class VNPatchManagerApp(
         self.entry_search.bind("<FocusOut>", self._on_search_unfocused)
         # A tap opens the keyboard also when the box has the focus already.
         self.entry_search.bind("<Button-1>", self._on_search_focused)
-        self.btn_close_search = ctk.CTkButton(
+        self.btn_close_search = ClearButton(
             self.search_row,
             text="",
             image=icon("close"),
@@ -452,7 +454,7 @@ class VNPatchManagerApp(
         self.hint_bar.grid_propagate(False)
         self.hint_bar.grid_columnconfigure(1, weight=1)
         self.hint_bar.grid_rowconfigure(0, weight=1)
-        self.lbl_prompt_hints = ButtonHints(self.hint_bar)
+        self.lbl_prompt_hints = ButtonHints(self.hint_bar, self.held)
         self.lbl_prompt_hints.grid(row=0, column=0, padx=(24, 0))
         self.lbl_status = StatusLine(
             self.hint_bar,
@@ -536,18 +538,10 @@ class VNPatchManagerApp(
             strip.set_margin(margin)
         self._sync_hint_bar()
 
-    def _should_show_hints(self) -> bool:
-        if SteamOSHelper.is_game_mode():
-            return True
-        manager = getattr(self, "controller_manager", None)
-        return bool(manager and manager.pad_connected)
-
     def _sync_hint_bar(self):
-        """Show the button hints while there is a pad to use them with."""
-        if self._should_show_hints():
-            self.lbl_prompt_hints.grid(padx=(24 if self._header_shape[0] else 32, 0))
-        else:
-            self.lbl_prompt_hints.grid_remove()
+        """The button hints, with the names on what the user holds now."""
+        self.lbl_prompt_hints.grid(padx=(24 if self._header_shape[0] else 32, 0))
+        self.lbl_prompt_hints.rename()
         self.lbl_status.show()
         for overlay in open_overlays(self):
             overlay.sync_hints()

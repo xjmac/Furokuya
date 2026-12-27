@@ -268,8 +268,8 @@ def test_the_place_in_a_long_text_stays(app, tmp_path, late):
 
 
 @pytest.mark.parametrize("app", ["deck-desktop", "small"], indirect=True)
-def test_with_a_pad_the_focused_button_stays_in_sight(app, tmp_path, late, monkeypatch):
-    monkeypatch.setattr(app, "_should_show_hints", lambda: True)
+def test_with_a_pad_the_focused_button_stays_in_sight(app, tmp_path, late):
+    app._pad_in_hand = True
     page = open_page(app, tmp_path, word="Missing")
     for _ in range(12):
         app._handle_controller_action(ACTION_DOWN)

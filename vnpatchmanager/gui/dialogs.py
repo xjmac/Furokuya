@@ -300,7 +300,7 @@ class ButtonDialog(Overlay):
         self.buttons = [part.button for part in self._parts]
         self.bar = ctk.CTkFrame(self.scrim, fg_color=COLOR_HINT_BAR, corner_radius=0, height=_HINT_BAR)
         self.bar.pack_propagate(False)
-        self.hints = ButtonHints(self.bar)
+        self.hints = ButtonHints(self.bar, app.held)
         self.hints.pack(side="left", padx=(sized(32, 24), 0))
         self.focus_index = max(0, min(focus_index, len(self.buttons) - 1))
         for part in (self.scrim, self.card):
@@ -406,11 +406,7 @@ class ButtonDialog(Overlay):
         self.sync_hints()
 
     def sync_hints(self) -> None:
-        """What the pad's buttons do, while there is a pad to use them with."""
-        shows = getattr(self.app, "_should_show_hints", None)
-        if shows is None or not shows():
-            self.bar.place_forget()
-            return
+        """What the buttons do."""
         hints = [("A", self.buttons[self.focus_index].cget("text"))] if self.buttons else []
         cancel = next((button.cget("text") for button, value in zip(self.buttons, self.values) if value == self.cancel_value), "")
         if cancel and cancel != hints[0][1]:

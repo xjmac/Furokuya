@@ -282,7 +282,7 @@ def test_smb_saved_view_shows_checking_then_the_real_status(app, tmp_path):
 
     app.refresh_data()
     assert _pump(app, lambda: "900001" in app._all_supported_games)
-    assert _pump(app, lambda: app.stage.word.cget("text") == "Checking")
+    assert _pump(app, lambda: app.stage.scene is not None and app.stage.scene.word == "Checking")
     assert app._all_supported_games["900001"]["status_info"]["status_word"] == "Checking"
     assert "No patch known" not in _card_texts(app)
     # Only the number of games is certain so far.
@@ -295,7 +295,7 @@ def test_smb_saved_view_shows_checking_then_the_real_status(app, tmp_path):
     assert word == "Missing"
     texts = _card_texts(app)
     assert "Checking" not in texts
-    assert _pump(app, lambda: app.stage.word.cget("text") == "Patch missing")
+    assert _pump(app, lambda: app.stage.scene is not None and app.stage.scene.word == "Patch missing")
 
 
 def test_smb_connect_failure_falls_back_to_the_normal_offline_view(app, tmp_path):

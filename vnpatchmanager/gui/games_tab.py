@@ -34,10 +34,9 @@ from .theme import (
     MIN_TOUCH_TARGET,
     PLAIN_BUTTON,
     SELECTED_BUTTON,
-    STRIP_MISSING,
     STRIP_NOTICE,
-    STRIP_OTHER,
     STRIP_READY,
+    ink_of,
 )
 from .views import FirstRunPage, create_poster_card
 
@@ -95,6 +94,10 @@ class GamesTabMixin(MixinHost):
             self.library_host,
             self,
             [self.header, self._filter_frame, self._header_actions, self.search_row],
+            [
+                *self._chip_buttons, self.btn_search, self._sort_frame, self.btn_view, self.btn_refresh,
+                self.btn_add_non_steam, self.btn_settings, self.btn_close_search,
+            ],
             picture_of=self._stage_picture_of,
             on_ground=self._paint_ground,
             press=self._press_stage,
@@ -721,11 +724,6 @@ class GamesTabMixin(MixinHost):
     def _show_stage(self, shown: bool) -> None:
         if shown != self.stage.shown:
             self.stage.set_shown(shown)
-            for button in (
-                *self._chip_buttons, self.btn_search, self._sort_frame, self.btn_view, self.btn_refresh,
-                self.btn_add_non_steam, self.btn_settings,
-            ):
-                button.configure(corner_radius=0 if shown else 4)  # the picture cannot show in a cut-off corner
         self._paint_ground(self.stage.ground if shown else COLOR_CANVAS)
 
     def _paint_ground(self, color: str) -> None:
@@ -758,22 +756,20 @@ class GamesTabMixin(MixinHost):
         word = info.get("status_word") or status_word(info)
         vn_info = info.get("vn_info") or {}
         novel = self.vndb_scanner.stored_details(str(vn_info["vn_id"])) if vn_info.get("vn_id") else {}
-        strip, says, line, button = strip_colors(word), strip_text(word), status_lines(info)[0], "Open"
+        ink, says, line, button = ink_of(strip_colors(word)), strip_text(word), status_lines(info)[0], "Open"
         if self._patch_run is not None and self._patch_run.app_id == app_id:
-            strip, says, line = STRIP_READY, "Patching", "The page of the game shows how far it is."
+            ink, says, line = ink_of(STRIP_READY), "Patching", "The page of the game shows how far it is."
         elif word == "Ready":
             if info.get("is_installed", True):
                 button = "Apply patch"
             else:
                 line = status_lines(info)[1]
         elif word != "Patched" and any(asked["answer"] is None for asked in self.repo.questions_for(app_id)):
-            strip, says, line = STRIP_NOTICE, "Is this your patch?", "A patch may be for this game."
+            ink, says, line = ink_of(STRIP_NOTICE), "Is this your patch?", "A patch may be for this game."
         elif word == "Missing" and vndb_url(info):
             button = "Get the patch"
-        return Scene(
-            app_id, game_data.get("name", ""), facts(novel or vn_info, info, on_vndb=False), strip, says, line, button,
-            light_button=strip in (STRIP_MISSING, STRIP_OTHER),
-        )
+        made = facts(novel or vn_info, info, on_vndb=False)
+        return Scene(app_id, game_data.get("name", ""), made, ink, says, line, button)
 
     def _stage_picture_of(self, app_id: str, title: str, size: Tuple[int, int]) -> Tuple[Any, Callable[[], Any]]:
         state = self.cover_manager.banner_state(app_id)
@@ -782,7 +778,7 @@ class GamesTabMixin(MixinHost):
         return state, partial(self.cover_manager.banner_picture, app_id, title=title, size=size)
 
     def _press_stage(self, app_id: str) -> None:
-        """The button on the strip. It is for the game the stage shows, also when the focus has just moved on."""
+        """The button on the stage. It is for the game the stage shows, also when the focus has just moved on."""
         scene = self.stage.scene
         game_data = self._all_supported_games.get(app_id)
         if scene is None or game_data is None:

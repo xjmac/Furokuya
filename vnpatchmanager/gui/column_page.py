@@ -339,18 +339,17 @@ class OverlayPage(ColumnPage, Overlay):
         self.bar.grid_propagate(False)
         self.bar.grid_columnconfigure(1, weight=1)
         self.bar.grid_rowconfigure(0, weight=1)
-        self.hints = ButtonHints(self.bar)
+        self.hints = ButtonHints(self.bar, self.app.held)
         self.hints.grid(row=0, column=0, padx=(self.layout.sized(32, 24), 0))
         self.note = ctk.CTkLabel(self.bar, text="", font=ctk.CTkFont(size=14), text_color=COLOR_TEXT_SECONDARY)
         self.note.grid(row=0, column=1, sticky="e", padx=self.layout.margin)
 
     def _hints(self) -> List[Hint]:
-        """The buttons of the pad and what they do now."""
+        """The buttons and what they do now."""
         raise NotImplementedError
 
     def sync_hints(self) -> None:
-        """They are shown while there is a pad to use them with."""
-        self.hints.show(self._hints() if self.app._should_show_hints() else ())
+        self.hints.show(self._hints())
 
     def _start(self, work: Callable[[Work], None], on_result: Callable[[Any], bool]) -> None:
         """Do this in a thread, instead of what one did for the page before.

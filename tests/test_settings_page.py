@@ -34,7 +34,7 @@ def app(temp_config_dir, monkeypatch):
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: False)
     with open_window() as window:
         window.refresh_data = MagicMock()
-        window._should_show_hints = lambda: True
+        window._pad_in_hand = True
         yield window
 
 
