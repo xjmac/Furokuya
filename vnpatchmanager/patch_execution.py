@@ -986,7 +986,7 @@ class PatchExecutionEngine:
             return False
 
         game_path = Path(game_install_path)
-        if not game_path.exists():
+        if not os.path.exists(game_path):  # raises nothing for a network drive that does not answer
             return False
 
         # 1. VNPM Tracking File

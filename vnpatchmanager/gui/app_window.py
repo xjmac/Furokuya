@@ -213,6 +213,7 @@ class VNPatchManagerApp(
             steam_root=self.steam_scanner.get_steam_root(),
             vndb_scanner=self.vndb_scanner,
             cover_manager=self.cover_manager,
+            config_manager=self.config_manager,
         )
 
         # UI State Variables

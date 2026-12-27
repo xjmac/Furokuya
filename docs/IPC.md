@@ -378,7 +378,7 @@ it back and the game counts as installed. A scan never waits for another action.
 A job for a game that Steam does not have installed answers `"error_code":
 "game_not_installed"`. `apply_patch` and `fix_codecs` answer `"game_not_listed"` when
 the game is installed but `scan_games` leaves it out, because VNDB does not know it
-as a visual novel with an English 18+ patch and VNPM has not changed it.
+as a visual novel with an English 18+ patch and VNPM has not added or changed it.
 `restore_backup` and `restore_via_steam` do not look at the list.
 
 `backup_unreadable: true` is added to the entry of a game whose backup cannot be

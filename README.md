@@ -15,7 +15,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
   - Full support for both native Linux Steam and Flatpak Steam installations. One library that is damaged or not mounted does not hide the others.
   - A game whose manifest is still there but whose folder is gone is shown as not installed.
   - Automatically identifies installed Visual Novels using `appmanifest` files and internal database matching.
-  - The desktop window and Quick Access use one list. It also has every installed game VNPM patched or backed up, so that it can be restored when VNDB no longer lists its patch. A Steam app appears when its VNDB record has `is_vn` and `has_18plus_en_patch`. A non-Steam shortcut of the Steam account in use appears when its normalized name is one of those titles. A patch file alone does not add a Steam game.
+  - The desktop window and Quick Access use one list. It also has every installed game VNPM patched or backed up, so that it can be restored when VNDB no longer lists its patch. A Steam app appears when its VNDB record has `is_vn` and `has_18plus_en_patch`. A non-Steam shortcut of the Steam account in use appears when VNPM added it, whatever its title, or when its normalized name is one of those titles. A patch file alone does not add a Steam game.
 
 - **📖 VNDB Integration & Cover Art**
   - Matches Steam App IDs against VNDB (Visual Novel Database) metadata.

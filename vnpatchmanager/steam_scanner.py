@@ -1,10 +1,11 @@
+import os
 import sys
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import vdf
 
-from .shortcuts_vdf import computed_appid, field, shortcut_appid
+from .shortcuts_vdf import computed_appid, field, has_vnpm_tag, shortcut_appid
 from .steam_paths import active_account_id, library_folders, profile_dirs
 from .swap_recovery import game_folder_exists, put_back_missing_game
 
@@ -171,14 +172,16 @@ class SteamScanner:
         exe_path = Path(exe)
         put_back_missing_game(exe_path.parent)
         # Not put back means that another VNPM is busy with it, or that it failed. The game is there all the same.
-        waits = not exe_path.parent.exists() and game_folder_exists(exe_path.parent)
+        # Unlike Path, os.path raises nothing for a network drive that does not answer: that game is listed as not installed.
+        waits = not os.path.exists(exe_path.parent) and game_folder_exists(exe_path.parent)
         return {
             "name": name,
-            "path": exe_path.parent if exe_path.is_file() or waits else exe_path,
+            "path": exe_path.parent if os.path.isfile(exe_path) or waits else exe_path,
             "library_path": exe_path.parent,
             "exe_path": exe,
-            "is_installed": waits or exe_path.exists(),
+            "is_installed": waits or os.path.exists(exe_path),
             "is_non_steam": True,
+            "made_by_vnpm": has_vnpm_tag(entry),
             "shortcut_app_id": app_id,
             "old_app_id": computed if computed != app_id else "",
         }

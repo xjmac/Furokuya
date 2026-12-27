@@ -13,10 +13,13 @@ logger = logging.getLogger(__name__)
 
 
 def game_folder_exists(folder: Union[str, Path]) -> bool:
-    """True when the game is there, also while its only copy waits under VNPM's own name to be put back."""
+    """True when the game is there, also while its only copy waits under VNPM's own name to be put back.
+
+    False for a folder on a network drive that does not answer.
+    """
     folder = Path(folder)
     # Looked at twice: another VNPM may finish its swap between the first two checks.
-    return folder.is_dir() or _waits_to_be_put_back(folder) or folder.is_dir()
+    return os.path.isdir(folder) or _waits_to_be_put_back(folder) or os.path.isdir(folder)
 
 
 def _waits_to_be_put_back(folder: Path) -> bool:

@@ -401,7 +401,8 @@ class VNPMService:
         """List a visual novel with an English 18+ patch.
 
         A file in the patch folder does not make a regular Steam game a visual
-        novel. A non-Steam shortcut is listed when its name is a catalog title.
+        novel. A non-Steam shortcut is listed when VNPM added it, or when its name
+        is a catalog title.
         """
         if gdata.get("is_non_steam"):
             gname = str(gdata.get("name") or "").strip()
@@ -410,7 +411,11 @@ class VNPMService:
                 return False
             if lowered == APP_NAME.casefold() or "vn patch manager" in lowered or "visual novel patch manager" in lowered:
                 return False
-            return self._normalize_library_title(gname) in self._catalog_title_keys()
+            return (
+                bool(gdata.get("made_by_vnpm"))
+                or self._normalize_library_title(gname) in self._catalog_title_keys()
+                or str(gdata.get("shortcut_app_id") or "") in self.config_manager.added_shortcuts()
+            )
         if patch_data is not None and not (vn_info.get("is_vn") and vn_info.get("has_18plus_en_patch")):
             return False
         return bool(vn_info.get("is_vn") and vn_info.get("has_18plus_en_patch"))
@@ -990,6 +995,7 @@ class VNPMService:
                 steam_root=steam_root,
                 vndb_scanner=self.vndb_scanner,
                 cover_manager=CoverArtManager(art_settings=lambda: self.config_manager.config),
+                config_manager=self.config_manager,
             )
 
         summary = steam_guard.apply_pending_changes(

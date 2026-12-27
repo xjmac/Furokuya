@@ -39,6 +39,7 @@ from .steam_files import SteamEdit, edit_steam_file, lossy_file_error, steam_wri
 __all__ = [
     "OWNED_FIELDS",
     "ShortcutRef",
+    "VNPM_TAG",
     "ShortcutsVdfError",
     "appids_in_use",
     "calculate_shortcut_appid",
@@ -46,6 +47,7 @@ __all__ = [
     "edit_shortcuts",
     "entry_appid32",
     "field",
+    "has_vnpm_tag",
     "find_conflicting_entries",
     "find_entries_by_appid",
     "find_entry_by_exe",
@@ -70,6 +72,9 @@ __all__ = [
 # LastPlayTime, tags, IsHidden, overlay settings, ...) belongs to the user.
 OWNED_FIELDS = ("appid", "AppName", "Exe", "StartDir")
 
+# One of the tags of every shortcut VNPM makes.
+VNPM_TAG = "VNPM"
+
 # The lock covers localconfig.vdf too; this name is what the shortcut writers use.
 shortcuts_write_lock = steam_write_lock
 
@@ -86,6 +91,12 @@ def field(entry: Mapping[str, Any], name: str, default: Any = None) -> Any:
     """The value of a shortcut's field, whatever the case of its name."""
     key = own_key(entry, name)
     return default if key is None else entry[key]
+
+
+def has_vnpm_tag(entry: Mapping[str, Any]) -> bool:
+    """True for a shortcut VNPM made, as long as its tags are still there."""
+    tags = field(entry, "tags")
+    return isinstance(tags, dict) and VNPM_TAG in tags.values()
 
 
 def shortcuts_key(data: Mapping[str, Any]) -> str:

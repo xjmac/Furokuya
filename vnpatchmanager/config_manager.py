@@ -22,6 +22,9 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 # The user's answers to "which game is this patch for", see ``patch_choices``.
 PATCH_CHOICES_KEY = "patch_choices"
 
+# The non-Steam games VNPM added to Steam: the app id of the shortcut and the title.
+ADDED_SHORTCUTS_KEY = "added_shortcuts"
+
 # A save that races a writer on another thread is retried this many times.
 _SNAPSHOT_ATTEMPTS = 5
 
@@ -472,6 +475,30 @@ class ConfigManager:
         with self._lock:
             self._unsaved_choices[location] = choice
             return self.update_and_save({})
+
+    def added_shortcuts(self) -> Dict[str, Any]:
+        """The titles of the non-Steam games VNPM added, by the app id of their shortcut.
+
+        The window and the daemon both add games, so they come from the file.
+        """
+        with self._lock:
+            try:
+                saved = _read_config_object(Path(_get_config_file())).get(ADDED_SHORTCUTS_KEY)
+            except (OSError, ValueError):
+                saved = self.config.get(ADDED_SHORTCUTS_KEY)
+            return dict(saved) if isinstance(saved, dict) else {}
+
+    def note_added_shortcut(self, app_id: int, title: Optional[str]) -> bool:
+        """Remember a game VNPM added, or forget it when ``title`` is None. False when that could not be saved."""
+        with self._lock:
+            added = self.added_shortcuts()
+            if added.get(str(app_id)) == title:
+                return True
+            if title is None:
+                del added[str(app_id)]
+            else:
+                added[str(app_id)] = title
+            return self.update_and_save({ADDED_SHORTCUTS_KEY: added})
 
     def update_and_save(
         self, changes: Dict[str, Any], remove: tuple = (), *, user_confirmed: bool = False

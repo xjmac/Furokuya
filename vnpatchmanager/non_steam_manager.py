@@ -10,7 +10,9 @@ except ImportError:
 
 from . import steam_guard, steam_paths
 from .exceptions import SteamFileError, SteamRunningError
+from .config_manager import ConfigManager
 from .shortcuts_vdf import (
+    VNPM_TAG,
     ShortcutRef,
     ShortcutsVdfError,
     appids_in_use,
@@ -57,10 +59,12 @@ class NonSteamManager:
         steam_root: Optional[Path] = None,
         vndb_scanner: Optional[VNDBScanner] = None,
         cover_manager: Optional[CoverArtManager] = None,
+        config_manager: Optional[ConfigManager] = None,
     ):
         self.steam_root = steam_root or SteamScanner.get_steam_root()
         self.vndb_scanner = vndb_scanner or VNDBScanner()
         self.cover_manager = cover_manager or CoverArtManager()
+        self.config_manager = config_manager  # remembers the added games, for the library
         self._title_index: dict[str, tuple[str, dict]] = {}
         self._title_list: list[tuple[str, str, dict]] = []  # (title as " words with spaces ", app id, entry)
         self._index_built = False
@@ -399,7 +403,7 @@ class NonSteamManager:
             "DevkitOverrideAppId": 0,
             "LastPlayTime": 0,
             "FlatpakAppID": "",
-            "tags": {"0": "Visual Novel", "1": "VNPM"},
+            "tags": {"0": "Visual Novel", "1": VNPM_TAG},
         }
         refusal = ""
 
@@ -448,6 +452,7 @@ class NonSteamManager:
             )
         if refusal:
             return False, refusal, appid_32
+        self._note_added(appid_32, app_name)
         grid_dir.mkdir(parents=True, exist_ok=True)
 
         # Deploy the art given only after the shortcut file is in place.
@@ -483,6 +488,11 @@ class NonSteamManager:
                 logger.warning(f"Failed to auto-fetch cover art for non-Steam game '{app_name}': {ex}")
 
         return True, f"Successfully registered '{app_name}' in Steam profile {user_dir.name}.", appid_32
+
+    def _note_added(self, appid_32: int, title: Optional[str]) -> None:
+        """The library lists a game VNPM added also when no catalogue knows its title. None forgets it."""
+        if self.config_manager is not None and not self.config_manager.note_added_shortcut(appid_32, title):
+            logger.warning("Could not save the list of games VNPM added")
 
     REPLACE_CHANGED_MESSAGE = (
         "The shortcut you agreed to replace is not the one that is in Steam now, so nothing was changed. "
@@ -588,6 +598,10 @@ class NonSteamManager:
             )
         if not matches:
             return not_found
+
+        stored = stored_appid(dropped)
+        if stored is not None and stored not in ids_left:
+            self._note_added(stored, None)
 
         # Older versions put the art under the computed id. Another shortcut with the same id keeps its art.
         for art_id in {stored_appid(dropped), computed_appid(dropped)} - ids_left:
