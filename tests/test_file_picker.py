@@ -10,8 +10,8 @@ import pytest
 from PIL import Image
 
 from tests._window import make_game, only_dialog, open_window, pump
-from vnpatchmanager import places
-from vnpatchmanager.controller_manager import (
+from furokuya import places
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_LEFT,
@@ -24,11 +24,11 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from vnpatchmanager.exceptions import PatchSourceError
-from vnpatchmanager.gui import column_page, dialogs, file_picker
-from vnpatchmanager.gui.file_picker import PATCHES, ShareFolder, new_game, new_picture, pick_path, starting_file
-from vnpatchmanager.gui.scroll_focus import is_in_view
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya.exceptions import PatchSourceError
+from furokuya.gui import column_page, dialogs, file_picker
+from furokuya.gui.file_picker import PATCHES, ShareFolder, new_game, new_picture, pick_path, starting_file
+from furokuya.gui.scroll_focus import is_in_view
+from furokuya.steamos_helper import SteamOSHelper
 
 PROGRAMS = ("*.exe", "*.sh")
 PICTURES = ("*.png", "*.jpg")
@@ -36,13 +36,13 @@ COVER = new_picture("cover", (2, 3), PICTURES)
 
 
 @pytest.fixture
-def home(vnpm_isolation, tmp_path, monkeypatch):
+def home(furokuya_isolation, tmp_path, monkeypatch):
     for name in ("_MEDIA", "_MOUNTS"):
         monkeypatch.setattr(places, name, tmp_path / "none")
     monkeypatch.setattr(places, "_OTHER_MOUNTS", ())
     for name in ("Documents", "Downloads", "Pictures"):
-        (vnpm_isolation.home / name).mkdir(exist_ok=True)
-    return vnpm_isolation.home
+        (furokuya_isolation.home / name).mkdir(exist_ok=True)
+    return furokuya_isolation.home
 
 
 @pytest.fixture
@@ -372,7 +372,7 @@ def test_pictures_are_shown_as_pictures(app, home):
 
 
 def test_a_huge_picture_is_not_loaded(app, home, monkeypatch):
-    monkeypatch.setattr("vnpatchmanager.gui.picker_parts._MAX_PICTURE_BYTES", 10)
+    monkeypatch.setattr("furokuya.gui.picker_parts._MAX_PICTURE_BYTES", 10)
     Image.new("RGB", (40, 60)).save(home / "Pictures" / "big.png")
     assert opened(app, COVER).items[0].widget._picture.cget("text") == "No picture"
 

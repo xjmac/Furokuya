@@ -1,4 +1,4 @@
-"""What VNPM keeps of VNDB's answers: damaged ones do no harm, records are renewed, and no game is lost."""
+"""What Furokuya keeps of VNDB's answers: damaged ones do no harm, records are renewed, and no game is lost."""
 
 import itertools
 import json
@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.patch_titles import TitleIndex
-from vnpatchmanager.vndb_scanner import VNDBScanner
+from furokuya import FurokuyaApp
+from furokuya.patch_titles import TitleIndex
+from furokuya.vndb_scanner import VNDBScanner
 
 APP_ID = "900001"
 DAY = 86400
@@ -228,8 +228,8 @@ def test_a_game_goes_only_when_vndb_does_not_list_it_twice(make):
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     instance.destroy()
@@ -307,14 +307,14 @@ def test_shortcut_ids_take_no_place(make):
 
 
 def test_the_type_describes_what_is_stored(make):
-    from vnpatchmanager.types import PatchRelease, VNInfo
+    from furokuya.types import PatchRelease, VNInfo
 
     scanner = make({"900002": _vn(age=8 * DAY)})
     assert _sync(scanner, [_patched()])
     with patch.object(scanner, "_post_query", return_value={"results": []}):
         scanner.check_app_ids(["900002", "900003"])
     records = [entry for key, entry in scanner.cache.items() if not key.startswith("_")]
-    records += list(VNDBScanner(scanner.cache_file.with_name("none.json")).bundled_db.values())  # the one VNPM comes with
+    records += list(VNDBScanner(scanner.cache_file.with_name("none.json")).bundled_db.values())  # the one Furokuya comes with
     assert len(records) > 1000
     assert set().union(*records) <= set(VNInfo.__annotations__)
     assert set().union(*(patch for entry in records for patch in entry.get("patch_releases", []))) <= set(PatchRelease.__annotations__)

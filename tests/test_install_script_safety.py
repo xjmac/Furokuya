@@ -1,4 +1,4 @@
-"""install.sh: a cut-off download does nothing, and another program's ~/.local/bin/vnpm stays."""
+"""install.sh: a cut-off download does nothing, and another program's ~/.local/bin/furokuya stays."""
 
 import subprocess
 from pathlib import Path
@@ -39,10 +39,10 @@ def test_a_truncated_installer_does_nothing(tmp_path):
 
 @pytest.mark.parametrize("existing", ["nothing", "own link", "own dead link", "a file", "a link elsewhere"])
 def test_cli_link_replaces_only_its_own(tmp_path, existing):
-    launcher = tmp_path / "vnpm-install" / "bin" / "vnpm"
+    launcher = tmp_path / "furokuya-install" / "bin" / "furokuya"
     launcher.parent.mkdir(parents=True)
     launcher.write_text("#!/bin/sh\n", encoding="utf-8")
-    link = tmp_path / "bin" / "vnpm"
+    link = tmp_path / "bin" / "furokuya"
     link.parent.mkdir()
     other = tmp_path / "other"
     other.write_text("other", encoding="utf-8")
@@ -54,7 +54,7 @@ def test_cli_link_replaces_only_its_own(tmp_path, existing):
         link.symlink_to(other)
     script = (
         f'set -e\nBIN_DIR="{link.parent}"\nLAUNCHER="{launcher}"\n'
-        + _between(INSTALL, "link_starts_launcher") + _between(INSTALL, "vnpm_cli_link") + 'echo "$CLI_COMMAND"\n'
+        + _between(INSTALL, "link_starts_launcher") + _between(INSTALL, "furokuya_cli_link") + 'echo "$CLI_COMMAND"\n'
     )
     if existing == "own dead link":
         launcher.unlink()
@@ -76,7 +76,7 @@ def test_both_scripts_use_the_same_ownership_check():
     assert _between(INSTALL, "link_starts_launcher") == _between(uninstall, "link_starts_launcher")
 
 
-def test_both_scripts_recognise_a_running_vnpm_in_the_same_way():
+def test_both_scripts_recognise_a_running_furokuya_in_the_same_way():
     uninstall = (REPO / "uninstall.sh").read_text(encoding="utf-8")
     blocks = [_between(script, "own_processes") for script in (INSTALL, uninstall)]
-    assert "wait_for_vnpm_to_close() {" in blocks[0] and blocks[0] == blocks[1]
+    assert "wait_for_furokuya_to_close() {" in blocks[0] and blocks[0] == blocks[1]

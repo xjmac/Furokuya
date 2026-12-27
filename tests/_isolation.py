@@ -1,6 +1,6 @@
 """Suite-wide isolation from the machine running the tests.
 
-Every test gets a fresh fake home outside the real one. The VNPM config,
+Every test gets a fresh fake home outside the real one. The Furokuya config,
 caches, share dir, install locks, daemon socket and patch-source cache all
 live inside it, and ``SteamScanner.get_steam_root`` finds no Steam install, so
 grid writers and library scans never reach a real Steam root.
@@ -120,39 +120,39 @@ def register_markers(config: pytest.Config) -> None:
 
 
 @pytest.fixture(autouse=True)
-def vnpm_isolation(request, tmp_path_factory, monkeypatch) -> Iterator[Isolation]:
-    home = tmp_path_factory.mktemp("vnpm-home")
-    config_dir = home / ".config" / "vnpatchmanager"
-    cache_dir = home / ".cache" / "vnpatchmanager"
-    share_dir = home / ".local" / "share" / "vnpm"
+def furokuya_isolation(request, tmp_path_factory, monkeypatch) -> Iterator[Isolation]:
+    home = tmp_path_factory.mktemp("furokuya-home")
+    config_dir = home / ".config" / "furokuya"
+    cache_dir = home / ".cache" / "furokuya"
+    share_dir = home / ".local" / "share" / "furokuya"
 
     monkeypatch.setenv("HOME", str(home))
     for var, parts in _XDG_DIRS.items():
         monkeypatch.setenv(var, str(home.joinpath(*parts)))
-    monkeypatch.setenv("VNPM_SHARE_DIR", str(share_dir))
+    monkeypatch.setenv("FUROKUYA_SHARE_DIR", str(share_dir))
     # Tests that need it set their own; never inherit the installed tool dir.
-    monkeypatch.delenv("VNPM_TOOL_BIN", raising=False)
+    monkeypatch.delenv("FUROKUYA_TOOL_BIN", raising=False)
 
-    import vnpatchmanager
-    from vnpatchmanager import config_manager, install_lock, ipc_service, patch_execution
-    from vnpatchmanager.cover_art_manager import CoverArtManager
-    from vnpatchmanager.steam_scanner import SteamScanner
-    from vnpatchmanager.vndb_scanner import VNDBScanner
+    import furokuya
+    from furokuya import config_manager, install_lock, ipc_service, patch_execution
+    from furokuya.cover_art_manager import CoverArtManager
+    from furokuya.steam_scanner import SteamScanner
+    from furokuya.vndb_scanner import VNDBScanner
 
     config_file = config_dir / "config.json"
-    for module in (vnpatchmanager, config_manager):
+    for module in (furokuya, config_manager):
         monkeypatch.setattr(module, "CONFIG_DIR", config_dir)
         monkeypatch.setattr(module, "CONFIG_FILE", config_file)
     monkeypatch.setattr(CoverArtManager, "CACHE_DIR", cache_dir / "covers")
     monkeypatch.setattr(VNDBScanner, "CACHE_FILE", cache_dir / "vndb_cache.json")
     monkeypatch.setattr(patch_execution, "PATCH_SOURCE_ROOT", cache_dir / "patch-sources")
     monkeypatch.setattr(install_lock, "LOCK_DIR", cache_dir / "locks")
-    monkeypatch.setattr(ipc_service, "DEFAULT_SOCKET_PATH", cache_dir / "vnpm.sock")
+    monkeypatch.setattr(ipc_service, "DEFAULT_SOCKET_PATH", cache_dir / "furokuya.sock")
 
     if request.node.get_closest_marker(STEAM_ROOT_LOOKUP_MARKER) is None:
         monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(_no_steam_root))
 
-    from vnpatchmanager.controller_manager import GamepadControllerManager
+    from furokuya.controller_manager import GamepadControllerManager
 
     monkeypatch.setattr(GamepadControllerManager, "JOYSTICK_GLOB", str(home / "dev" / "input" / "js*"))
 

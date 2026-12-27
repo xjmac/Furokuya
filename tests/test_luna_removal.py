@@ -14,18 +14,18 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import luna
-from vnpatchmanager import steam_launch_options as slo
-from vnpatchmanager.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
+from furokuya import luna
+from furokuya import steam_launch_options as slo
+from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 
 REPO = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
 def luna_share(tmp_path, monkeypatch):
-    share = tmp_path / "vnpm-share"
+    share = tmp_path / "furokuya-share"
     share.mkdir()
-    monkeypatch.setenv("VNPM_SHARE_DIR", str(share))
+    monkeypatch.setenv("FUROKUYA_SHARE_DIR", str(share))
     return share
 
 
@@ -90,8 +90,8 @@ def _run_through_wrapper(wrapper: Path, command: str) -> int:
 
 
 def test_remove_luna_clears_launch_options_and_leaves_stub(luna_share, tmp_path, monkeypatch):
-    from vnpatchmanager.gui import app_window as app_window_mod
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya.gui import app_window as app_window_mod
+    from furokuya.gui.app_window import FurokuyaApp
 
     _fake_luna_install(luna_share)
     wrapper = luna.write_wrapper()
@@ -103,7 +103,7 @@ def test_remove_luna_clears_launch_options_and_leaves_stub(luna_share, tmp_path,
     monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
 
     fake = _fake_app(steam_root)
-    VNPatchManagerApp.run_luna_remove(fake, wipe_userconfig=False)
+    FurokuyaApp.run_luna_remove(fake, wipe_userconfig=False)
 
     assert _options(cfg) == "PROTON_LOG=1 %command% -windowed"
     assert load_shortcuts_vdf(shortcuts)["shortcuts"]["0"]["LaunchOptions"] == ""
@@ -118,8 +118,8 @@ def test_remove_luna_clears_launch_options_and_leaves_stub(luna_share, tmp_path,
 
 
 def test_remove_luna_reports_clear_errors_and_keeps_games_launching(luna_share, tmp_path, monkeypatch):
-    from vnpatchmanager.gui import app_window as app_window_mod
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya.gui import app_window as app_window_mod
+    from furokuya.gui.app_window import FurokuyaApp
 
     _fake_luna_install(luna_share)
     wrapper = luna.write_wrapper()
@@ -135,7 +135,7 @@ def test_remove_luna_reports_clear_errors_and_keeps_games_launching(luna_share, 
     monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
 
     fake = _fake_app(steam_root)
-    VNPatchManagerApp.run_luna_remove(fake, wipe_userconfig=False)
+    FurokuyaApp.run_luna_remove(fake, wipe_userconfig=False)
 
     assert errors, "a failed clear must be reported"
     assert "disk full" in errors[0][1]
@@ -145,8 +145,8 @@ def test_remove_luna_reports_clear_errors_and_keeps_games_launching(luna_share, 
 
 
 def test_remove_prompt_always_clears_launch_options(monkeypatch):
-    from vnpatchmanager.gui import settings_tab
-    from vnpatchmanager.gui.settings_tab import SettingsTabMixin
+    from furokuya.gui import settings_tab
+    from furokuya.gui.settings_tab import SettingsTabMixin
 
     titles = []
 
@@ -176,9 +176,9 @@ def test_remove_prompt_always_clears_launch_options(monkeypatch):
 
 
 def test_game_page_reads_and_strips_leftover_option_without_luna(luna_share, tmp_path, monkeypatch):
-    from vnpatchmanager.gui import app_window as app_window_mod
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
-    from vnpatchmanager.gui.views.game_detail_view import GamePage
+    from furokuya.gui import app_window as app_window_mod
+    from furokuya.gui.app_window import FurokuyaApp
+    from furokuya.gui.views.game_detail_view import GamePage
 
     wrapper = luna.luna_wrapper_path()
     assert not luna.luna_is_installed()
@@ -193,7 +193,7 @@ def test_game_page_reads_and_strips_leftover_option_without_luna(luna_share, tmp
 
     shown = []
     monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda *a, **k: shown.append(a))
-    VNPatchManagerApp.run_luna_steam_option(fake, "900001", {}, False)
+    FurokuyaApp.run_luna_steam_option(fake, "900001", {}, False)
 
     assert not shown
     assert _options(cfg) == "%command% -windowed"
@@ -201,26 +201,26 @@ def test_game_page_reads_and_strips_leftover_option_without_luna(luna_share, tmp
 
 
 def test_enable_option_without_luna_is_refused(luna_share, tmp_path, monkeypatch):
-    from vnpatchmanager.gui import app_window as app_window_mod
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya.gui import app_window as app_window_mod
+    from furokuya.gui.app_window import FurokuyaApp
 
     steam_root = tmp_path / "Steam"
     cfg = _localconfig(steam_root / "userdata" / "10001", "")
     shown = []
     monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda *a, **k: shown.append(a))
-    VNPatchManagerApp.run_luna_steam_option(_fake_app(steam_root), "900001", {}, True)
+    FurokuyaApp.run_luna_steam_option(_fake_app(steam_root), "900001", {}, True)
     assert shown
     assert _options(cfg) == ""
 
 
 def test_luna_steam_option_waits_for_running_mutation(luna_share, tmp_path):
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya.gui.app_window import FurokuyaApp
 
     _fake_luna_install(luna_share)
     steam_root = tmp_path / "Steam"
     cfg = _localconfig(steam_root / "userdata" / "10001", "")
     fake = _fake_app(steam_root, busy=True)  # e.g. Remove LunaTranslator is running
-    VNPatchManagerApp.run_luna_steam_option(fake, "900001", {}, True)
+    FurokuyaApp.run_luna_steam_option(fake, "900001", {}, True)
     assert _options(cfg) == ""
     assert "Another task is running" in fake.lbl_status.configure.call_args.kwargs["text"]
 
@@ -288,7 +288,7 @@ def test_clear_ignores_unparseable_file_without_wrapper(tmp_path):
 def test_add_to_steam_clears_luna_launch_option(tmp_path):
     from scripts.add_to_steam import clear_luna_launch_option
 
-    wrapper = Path("/home/user/.local/share/vnpm/bin/luna-launch")
+    wrapper = Path("/home/user/.local/share/furokuya/bin/luna-launch")
     user = tmp_path / "userdata" / "10001"
     cfg = _localconfig(user, f'"{wrapper}" %command% -windowed')
     shortcuts = _shortcuts(user, f'"{wrapper}" %command%')
@@ -311,7 +311,7 @@ def _run_add_to_steam_cli(monkeypatch, *args: str) -> int:
 def test_clear_luna_command_line_clears_every_profile(tmp_path, monkeypatch):
     from scripts import add_to_steam
 
-    wrapper = Path("/home/user/.local/share/vnpm/bin/luna-launch")
+    wrapper = Path("/home/user/.local/share/furokuya/bin/luna-launch")
     users = [tmp_path / "userdata" / "10001", tmp_path / "userdata" / "10002"]
     cfgs = [_localconfig(u, f'"{wrapper}" %command% -windowed') for u in users]
     monkeypatch.setattr(add_to_steam.steam_guard, "is_steam_running", lambda **_kw: False)
@@ -329,7 +329,7 @@ def test_clear_luna_command_line_needs_a_wrapper_path(monkeypatch, capsys):
 def test_clear_luna_command_line_skips_while_steam_runs(tmp_path, monkeypatch, capsys):
     from scripts import add_to_steam
 
-    wrapper = Path("/home/user/.local/share/vnpm/bin/luna-launch")
+    wrapper = Path("/home/user/.local/share/furokuya/bin/luna-launch")
     user = tmp_path / "userdata" / "10001"
     cfg = _localconfig(user, f'"{wrapper}" %command%')
     monkeypatch.setattr(add_to_steam.steam_guard, "is_steam_running", lambda **_kw: True)
@@ -347,10 +347,10 @@ def test_uninstall_script_clears_luna_option_and_leaves_stub():
     assert clear < remove, "launch options are cleared before the wrapper is deleted"
     assert 'LUNA_WRAPPER="${INSTALL_DIR}/bin/luna-launch"' in text
     stub = text[remove:]
-    # The stub the script writes is the same passthrough stub VNPM leaves.
+    # The stub the script writes is the same passthrough stub Furokuya leaves.
     for line in luna.PASSTHROUGH_SCRIPT.splitlines():
         assert f"'{line}'" in stub, line
     assert 'chmod 755 "${LUNA_WRAPPER}"' in stub
-    assert luna.luna_wrapper_path(Path("/home/user/.local/share/vnpm")) == Path(
-        "/home/user/.local/share/vnpm/bin/luna-launch"
+    assert luna.luna_wrapper_path(Path("/home/user/.local/share/furokuya")) == Path(
+        "/home/user/.local/share/furokuya/bin/luna-launch"
     )

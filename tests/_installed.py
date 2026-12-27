@@ -23,14 +23,14 @@ def write_script(path: Path, text: str) -> Path:
 
 
 class RealInstall:
-    """``vnpm`` as installed. Its environment is the one of this test run, with the stamp of a finished one."""
+    """``furokuya`` as installed. Its environment is the one of this test run, with the stamp of a finished one."""
 
     def __init__(self, tmp_path: Path, python: str = sys.executable):
         self.home = tmp_path / "home"
-        self.dir = self.home / ".local" / "share" / "vnpm"
-        self.launcher = write_script(self.dir / "bin" / "vnpm", launcher_text())
-        shutil.copytree(ROOT / "vnpatchmanager", self.dir / "vnpatchmanager", ignore=shutil.ignore_patterns("__pycache__"))
-        self.log = self.dir / "vnpm.log"
+        self.dir = self.home / ".local" / "share" / "furokuya"
+        self.launcher = write_script(self.dir / "bin" / "furokuya", launcher_text())
+        shutil.copytree(ROOT / "furokuya", self.dir / "furokuya", ignore=shutil.ignore_patterns("__pycache__"))
+        self.log = self.dir / "furokuya.log"
         self.tools = tmp_path / "tools"
         write_script(self.tools / "curl", "#!/bin/sh\nexit 6\n")
         self.os_release = tmp_path / "os-release"
@@ -40,16 +40,16 @@ class RealInstall:
         self.stamp()
 
     def stamp(self) -> None:
-        digest = subprocess.run(["sha256sum", str(self.dir / "vnpatchmanager/requirements-lock.txt")], capture_output=True, text=True)
+        digest = subprocess.run(["sha256sum", str(self.dir / "furokuya/requirements-lock.txt")], capture_output=True, text=True)
         base = (self.dir / "venv/bin/python3").resolve()
         text = f"base={base}\nlock={digest.stdout.split()[0]}\n"
-        (self.dir / "venv" / ".vnpm-stamp").write_text(text, encoding="utf-8")
+        (self.dir / "venv" / ".furokuya-stamp").write_text(text, encoding="utf-8")
 
     def env(self, **extra) -> dict:
         packages = os.pathsep.join(path for path in sys.path if path.endswith("site-packages"))
         return {
             "HOME": str(self.home), "PATH": f"{self.tools}:/usr/bin:/bin", "LC_ALL": "C.UTF-8",
-            "PYTHONPATH": packages, "VNPM_OS_RELEASE": str(self.os_release), **extra,
+            "PYTHONPATH": packages, "FUROKUYA_OS_RELEASE": str(self.os_release), **extra,
         }
 
     def run(self, *args, cwd=None, **kwargs) -> subprocess.CompletedProcess:

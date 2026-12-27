@@ -6,8 +6,8 @@ from unittest.mock import patch
 import pytest
 
 from tests._games import apply, make_game, make_patch
-from vnpatchmanager.steam_scanner import SteamScanner
-from vnpatchmanager.types import UserNote
+from furokuya.steam_scanner import SteamScanner
+from furokuya.types import UserNote
 
 WHOLE = [{"type": "copy_file", "source": ".", "destination": "{game_dir}/"}]
 OLD = {"data/script.dat": b"OLD", "old.txt": b"1", "voices/a.ogg": b"A"}

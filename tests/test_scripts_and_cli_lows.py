@@ -10,10 +10,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import luna
-from vnpatchmanager.luna import LunaError
-from vnpatchmanager.non_steam_manager import NonSteamManager
-from vnpatchmanager.shortcuts_vdf import (
+from furokuya import luna
+from furokuya.luna import LunaError
+from furokuya.non_steam_manager import NonSteamManager
+from furokuya.shortcuts_vdf import (
     find_entry_by_exe,
     find_same_name_entries,
     load_shortcuts_vdf,
@@ -25,17 +25,17 @@ from vnpatchmanager.shortcuts_vdf import (
 
 
 def test_importing_cli_does_not_run_git():
-    sys.modules.pop("vnpatchmanager.cli", None)
+    sys.modules.pop("furokuya.cli", None)
     with patch("subprocess.run", side_effect=AssertionError("git ran at import")):
-        cli = importlib.import_module("vnpatchmanager.cli")
-    with patch("vnpatchmanager.cli.get_version", return_value="9.9.9"):
+        cli = importlib.import_module("furokuya.cli")
+    with patch("furokuya.cli.get_version", return_value="9.9.9"):
         assert cli.VERSION == "9.9.9"
 
 
 def test_version_flag_reports_the_version(capsys):
-    from vnpatchmanager import cli
+    from furokuya import cli
 
-    with patch("vnpatchmanager.cli.get_version", return_value="9.9.9"):
+    with patch("furokuya.cli.get_version", return_value="9.9.9"):
         with pytest.raises(SystemExit):
             cli.main(["--version"])
     assert "9.9.9" in capsys.readouterr().out
@@ -50,7 +50,7 @@ def test_convert_offline_writes_private_file_next_to_input(tmp_path, capsys):
     dump = tmp_path / "raw_licenses.txt"
     dump.write_text("AppID 900001\nAppID 900002\n")
     owned = {"900001": {"name": "Sample VN"}}
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value=owned):
+    with patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value=owned):
         assert convert_offline.main(["--input", str(dump)]) == 0
 
     out = tmp_path / "my_steam_games.txt"
@@ -66,7 +66,7 @@ def test_convert_offline_unresolved_does_not_ask_to_paste_data(tmp_path, capsys)
 
     dump = tmp_path / "raw_licenses.txt"
     dump.write_text("AppID 900001\n")
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         assert convert_offline.main(["--input", str(dump)]) == 1
     assert "paste" not in capsys.readouterr().out.lower()
     assert not (tmp_path / "my_steam_games.txt").exists()
@@ -136,8 +136,8 @@ def test_remove_matches_a_symlinked_exe(tmp_path):
 
 
 def test_install_luna_refuses_while_luna_runs(tmp_path):
-    with patch("vnpatchmanager.luna.luna_is_running", return_value=True), \
-         patch("vnpatchmanager.luna.requests.get") as get:
+    with patch("furokuya.luna.luna_is_running", return_value=True), \
+         patch("furokuya.luna.requests.get") as get:
         with pytest.raises(LunaError, match="running"):
             luna.install_luna(share_dir=tmp_path / "share")
     get.assert_not_called()

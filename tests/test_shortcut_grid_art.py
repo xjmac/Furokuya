@@ -7,9 +7,9 @@ import pytest
 import vdf
 from PIL import Image
 
-from vnpatchmanager import steam_guard
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.non_steam_manager import NonSteamManager
+from furokuya import steam_guard
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.non_steam_manager import NonSteamManager
 
 SLOTS = ("{}.jpg", "{}p.jpg", "{}_hero.jpg", "{}_icon.jpg")
 

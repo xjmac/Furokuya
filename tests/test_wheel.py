@@ -1,4 +1,4 @@
-"""What ``pip install`` puts on the computer has the files VNPM reads at run time."""
+"""What ``pip install`` puts on the computer has the files Furokuya reads at run time."""
 
 import json
 import os
@@ -34,7 +34,7 @@ def wheels(tmp_path_factory):
     for name in ("pyproject.toml", "setup.py", "MANIFEST.in", "README.md", "LICENSE", "requirements.txt",
                  "vndb_steam_database.json"):
         shutil.copy(ROOT / name, source / name)
-    for name in ("vnpatchmanager", "assets"):
+    for name in ("furokuya", "assets"):
         shutil.copytree(ROOT / name, source / name, ignore=shutil.ignore_patterns("__pycache__"))
     archive = _build("sdist", source, folder / "sdist")
     shutil.unpack_archive(archive, folder / "unpacked")
@@ -43,25 +43,26 @@ def wheels(tmp_path_factory):
 
 
 @pytest.mark.parametrize("made_from", ["repository", "source archive"])
-def test_the_wheel_has_every_module_and_the_files_vnpm_reads(wheels, made_from):
+def test_the_wheel_has_every_module_and_the_files_furokuya_reads(wheels, made_from):
     with zipfile.ZipFile(wheels[made_from]) as wheel:
         names = {name for name in wheel.namelist() if ".dist-info/" not in name}
-        modules = {str(path.relative_to(ROOT)) for path in (ROOT / "vnpatchmanager").rglob("*.py")}
+        modules = {str(path.relative_to(ROOT)) for path in (ROOT / "furokuya").rglob("*.py")}
         assert names == modules | {
-            "vnpatchmanager/requirements-lock.txt",
-            "vnpatchmanager/vndb_steam_database.json",
-            "vnpatchmanager/assets/app_icon.png",
-            "vnpatchmanager/gui/fonts/ZenKakuGothicNew-Medium.ttf",
-            "vnpatchmanager/gui/fonts/ZenKakuGothicNew-Bold.ttf",
-            "vnpatchmanager/gui/fonts/OFL.txt",
-            "vnpatchmanager/gui/pictures/first_run.jpg",
+            "furokuya/requirements-lock.txt",
+            "furokuya/vndb_steam_database.json",
+            "furokuya/assets/app_icon.png",
+            "furokuya/gui/fonts/ZenKakuGothicNew-Medium.ttf",
+            "furokuya/gui/fonts/ZenKakuGothicNew-Bold.ttf",
+            "furokuya/gui/fonts/OFL.txt",
+            "furokuya/gui/pictures/first_run.jpg",
+            "furokuya/gui/pictures/logo.png",
         }
         for name, original in (
-            ("requirements-lock.txt", "vnpatchmanager/requirements-lock.txt"),
+            ("requirements-lock.txt", "furokuya/requirements-lock.txt"),
             ("vndb_steam_database.json", "vndb_steam_database.json"),
             ("assets/app_icon.png", "assets/app_icon.png"),
         ):
-            assert wheel.read(f"vnpatchmanager/{name}") == (ROOT / original).read_bytes()
+            assert wheel.read(f"furokuya/{name}") == (ROOT / original).read_bytes()
 
 
 def test_an_installed_wheel_knows_the_offline_games(wheels, tmp_path):
@@ -69,9 +70,9 @@ def test_an_installed_wheel_knows_the_offline_games(wheels, tmp_path):
     with zipfile.ZipFile(wheels["source archive"]) as wheel:
         wheel.extractall(installed)
     code = (
-        "import json, vnpatchmanager\n"
-        "from vnpatchmanager.vndb_scanner import VNDBScanner\n"
-        "print(json.dumps([vnpatchmanager.__file__, str(VNDBScanner.find_database_file()), len(VNDBScanner().bundled_db)]))\n"
+        "import json, furokuya\n"
+        "from furokuya.vndb_scanner import VNDBScanner\n"
+        "print(json.dumps([furokuya.__file__, str(VNDBScanner.find_database_file()), len(VNDBScanner().bundled_db)]))\n"
     )
     done = subprocess.run(
         [sys.executable, "-c", code], cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(installed), "HOME": str(tmp_path)},
@@ -79,6 +80,6 @@ def test_an_installed_wheel_knows_the_offline_games(wheels, tmp_path):
     )
     assert done.returncode == 0, done.stderr
     package, database, games = json.loads(done.stdout)
-    assert package == str(installed / "vnpatchmanager" / "__init__.py")
-    assert database == str(installed / "vnpatchmanager" / "vndb_steam_database.json")
+    assert package == str(installed / "furokuya" / "__init__.py")
+    assert database == str(installed / "furokuya" / "vndb_steam_database.json")
     assert games == len(json.loads((ROOT / "vndb_steam_database.json").read_text(encoding="utf-8")))

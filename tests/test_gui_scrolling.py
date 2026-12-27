@@ -1,5 +1,5 @@
 """
-Tests for Visual Novel Patch Manager GUI scrolling functionality:
+Tests for Furokuya GUI scrolling functionality:
 - Canvas scrollregion configuration in Posters, Grid, and List views.
 - Mouse wheel event handling across Linux (Button-4, Button-5) and MouseWheel (Wayland/Windows).
 - Keyboard arrow key navigation with automatic scroll into view.
@@ -11,13 +11,13 @@ from unittest.mock import patch, MagicMock
 from PIL import Image
 import customtkinter as ctk
 
-from vnpatchmanager.gui.app_window import VNPatchManagerApp
-from vnpatchmanager.controller_manager import ACTION_DOWN, ACTION_UP
+from furokuya.gui.app_window import FurokuyaApp
+from furokuya.controller_manager import ACTION_DOWN, ACTION_UP
 
 
 def _create_app(tmp_path):
-    with patch.object(VNPatchManagerApp, 'refresh_data'):
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, 'refresh_data'):
+        app = FurokuyaApp()
     app.geometry('1060x680')
     app.withdraw()
 

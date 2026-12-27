@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 import vdf
 
-from vnpatchmanager import luna, steam_paths
-from vnpatchmanager.shortcuts_vdf import load_shortcuts_vdf
+from furokuya import luna, steam_paths
+from furokuya.shortcuts_vdf import load_shortcuts_vdf
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "uninstall.sh"
@@ -29,11 +29,11 @@ OTHER_SHORTCUT = {"AppName": "Sample VN", "Exe": '"/home/user/vn/game.exe"'}
 class Machine:
     def __init__(self, tmp_path: Path):
         self.home = tmp_path / "home dir"
-        self.install = self.home / ".local" / "share" / "vnpm"
-        self.launcher = self.install / "bin" / "vnpm"
+        self.install = self.home / ".local" / "share" / "furokuya"
+        self.launcher = self.install / "bin" / "furokuya"
         self.wrapper = self.install / "bin" / "luna-launch"
-        self.cli = self.home / ".local" / "bin" / "vnpm"
-        self.config = self.home / ".config" / "vnpatchmanager" / "config.json"
+        self.cli = self.home / ".local" / "bin" / "furokuya"
+        self.config = self.home / ".config" / "furokuya" / "config.json"
         self.native = self.home / ".local" / "share" / "Steam"
         self.flatpak = self.home / steam_paths.FLATPAK_APP / ".local" / "share" / "Steam"
         self.tools = tmp_path / "tools"
@@ -45,15 +45,15 @@ class Machine:
 
         shutil.copytree(REPO / "scripts", self.install / "scripts")
         shutil.copytree(
-            REPO / "vnpatchmanager", self.install / "vnpatchmanager", ignore=shutil.ignore_patterns("__pycache__")
+            REPO / "furokuya", self.install / "furokuya", ignore=shutil.ignore_patterns("__pycache__")
         )
         self._script(self.install / "venv" / "bin" / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
         self._script(self.launcher, "#!/bin/sh\nexit 0\n")
         self.cli.parent.mkdir(parents=True)
         self.cli.symlink_to(self.launcher)
-        for path in (self.home / ".local/share/applications/vnpm.desktop", self.home / "Desktop/vnpm.desktop", self.config):
+        for path in (self.home / ".local/share/applications/furokuya.desktop", self.home / "Desktop/furokuya.desktop", self.config):
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("vnpm", encoding="utf-8")
+            path.write_text("furokuya", encoding="utf-8")
 
     @staticmethod
     def _script(path: Path, text: str) -> None:
@@ -74,7 +74,7 @@ class Machine:
         config.mkdir(parents=True)
         data = {"UserLocalConfigStore": {"Software": {"Valve": {"Steam": {"apps": {APP: {"LaunchOptions": options}}}}}}}
         (config / "localconfig.vdf").write_text(vdf.dumps(data, pretty=True), encoding="utf-8")
-        own = {"AppName": "VN Patch Manager", "Exe": exe or f'"{self.launcher}"'}
+        own = {"AppName": "Furokuya", "Exe": exe or f'"{self.launcher}"'}
         (config / "shortcuts.vdf").write_bytes(vdf.binary_dumps({"shortcuts": {"0": OTHER_SHORTCUT, "1": own}}))
         return config
 
@@ -161,19 +161,19 @@ def test_uninstall_cleans_every_profile_and_leaves_a_working_stub(machine):
     assert machine.wrapper.read_text(encoding="utf-8") == luna.PASSTHROUGH_SCRIPT
     machine.assert_game_starts()
     assert not os.path.lexists(machine.cli)
-    assert not list(machine.home.rglob("vnpm.desktop"))
+    assert not list(machine.home.rglob("furokuya.desktop"))
     assert machine.config.is_file()
     for place in (machine.wrapper, machine.install / app / "userconfig", machine.install / app / "cache"):
         assert str(place) in result.stdout
     assert machine.calls.read_text(encoding="utf-8").splitlines() == [
-        "systemctl --user disable --now vnpm.service", "systemctl --user daemon-reload"
+        "systemctl --user disable --now furokuya.service", "systemctl --user daemon-reload"
     ]
 
 
 def test_the_font_goes_and_other_fonts_stay(machine):
     fonts = machine.home / ".fonts"
     fonts.mkdir()
-    for name in ("vnpm-ZenKakuGothicNew-Bold.ttf", "vnpm-ZenKakuGothicNew-Medium.ttf", "ZenKakuGothicNew-Bold.ttf"):
+    for name in ("furokuya-ZenKakuGothicNew-Bold.ttf", "furokuya-ZenKakuGothicNew-Medium.ttf", "ZenKakuGothicNew-Bold.ttf"):
         (fonts / name).write_text("font", encoding="utf-8")
     assert machine.run().returncode == 0
     assert [path.name for path in fonts.iterdir()] == ["ZenKakuGothicNew-Bold.ttf"]
@@ -208,13 +208,13 @@ def test_a_launcher_command_of_another_program_stays(machine):
 
 
 def _add_daemon(machine: Machine, active: bool = True, on_stop: str = ":") -> Path:
-    """A user unit, and a systemctl that notes for each call whether Steam still has VNPM's shortcut."""
-    unit = machine.home / ".config" / "systemd" / "user" / "vnpm.service"
+    """A user unit, and a systemctl that notes for each call whether Steam still has Furokuya's shortcut."""
+    unit = machine.home / ".config" / "systemd" / "user" / "furokuya.service"
     unit.parent.mkdir(parents=True)
     unit.write_text("[Unit]\n", encoding="utf-8")
     shortcuts = machine.native / "userdata" / "10001" / "config" / "shortcuts.vdf"
     Machine._script(machine.tools / "systemctl", f"""#!/bin/bash
-grep -aq "VN Patch Manager" "{shortcuts}" && there=before || there=after
+grep -aq "Furokuya" "{shortcuts}" && there=before || there=after
 echo "$there $*" >> "{machine.calls}"
 case "$2" in
     is-active) {str(active).lower()} ;;
@@ -228,7 +228,7 @@ def _calls(machine: Machine) -> list:
     return machine.calls.read_text(encoding="utf-8").splitlines()
 
 
-STOPPED = ["before --user is-active --quiet vnpm.service", "before --user stop vnpm.service"]
+STOPPED = ["before --user is-active --quiet furokuya.service", "before --user stop furokuya.service"]
 
 
 @pytest.mark.parametrize("active", [True, False])
@@ -238,9 +238,9 @@ def test_the_daemon_is_stopped_before_steam_is_cleaned(machine, active):
     result = machine.run()
     assert result.returncode == 0, result.stdout
     assert _calls(machine) == [
-        *STOPPED, "after --user disable --now vnpm.service", "after --user daemon-reload"
+        *STOPPED, "after --user disable --now furokuya.service", "after --user daemon-reload"
     ]
-    assert result.stdout.count("Stopping the VNPM daemon") == int(active)
+    assert result.stdout.count("Stopping the Furokuya daemon") == int(active)
     assert not unit.exists() and not machine.install.exists()
 
 
@@ -251,7 +251,7 @@ def test_the_daemon_runs_again_when_the_uninstall_stops_early(machine, active):
     config.chmod(0o555)
     result = machine.run()
     assert result.returncode == 1 and "Nothing was deleted" in result.stdout
-    assert _calls(machine) == STOPPED + ["before --user start vnpm.service"] * active
+    assert _calls(machine) == STOPPED + ["before --user start furokuya.service"] * active
     assert unit.exists()
 
 
@@ -267,7 +267,7 @@ def test_steam_opened_while_the_daemon_finishes_its_job_changes_nothing(machine)
     pid_file.unlink()
     assert result.returncode == 1 and "Steam is running" in result.stdout, result.stdout
     assert machine.snapshot() == before
-    assert _calls(machine) == [*STOPPED, "before --user start vnpm.service"]
+    assert _calls(machine) == [*STOPPED, "before --user start furokuya.service"]
 
 
 def test_the_daemon_runs_again_after_an_interrupted_uninstall(machine):
@@ -285,8 +285,8 @@ def test_the_daemon_runs_again_after_an_interrupted_uninstall(machine):
                 os.kill(int(entry.name), signal.SIGTERM)
 
     code, shown = _in_terminal(machine, ("[y/N]", interrupt, b""))
-    assert code != 0 and "Starting the VNPM daemon again" in shown
-    assert _calls(machine)[-1] == "after --user start vnpm.service"
+    assert code != 0 and "Starting the Furokuya daemon again" in shown
+    assert _calls(machine)[-1] == "after --user start furokuya.service"
     assert unit.exists() and machine.launcher.exists()
 
 
@@ -389,7 +389,7 @@ def test_a_shortcut_that_cannot_be_removed_keeps_the_launcher(machine, damage):
     before = machine.snapshot()
     result = machine.run()
     assert result.returncode == 1, result.stdout
-    assert "Remove 'VN Patch Manager' from your Steam library" in result.stdout
+    assert "Remove 'Furokuya' from your Steam library" in result.stdout
     assert "Nothing was deleted" in result.stdout
     assert machine.snapshot() == before
 
@@ -452,8 +452,8 @@ def test_an_undeletable_file_does_not_stop_the_rest_and_a_rerun_finishes(machine
     assert machine.options(config) == "" and _shortcuts(config) == [OTHER_SHORTCUT]
     machine.assert_game_starts()
     left = machine.installed_files()
-    assert "assets/icon.png" in left and "bin/vnpm" not in left and not (machine.install / "vnpatchmanager").exists()
-    assert not os.path.lexists(machine.cli) and not list(machine.home.rglob("vnpm.desktop"))
+    assert "assets/icon.png" in left and "bin/furokuya" not in left and not (machine.install / "furokuya").exists()
+    assert not os.path.lexists(machine.cli) and not list(machine.home.rglob("furokuya.desktop"))
 
     locked.chmod(0o755)
     result = machine.run()
@@ -463,7 +463,7 @@ def test_an_undeletable_file_does_not_stop_the_rest_and_a_rerun_finishes(machine
 
 
 def test_a_rerun_repairs_a_wrapper_an_earlier_uninstall_deleted(machine):
-    config = machine.add_profile("10001", machine.option(), exe='"/home/user/other/vnpm"')
+    config = machine.add_profile("10001", machine.option(), exe='"/home/user/other/furokuya"')
     shutil.rmtree(machine.install)
     result = machine.run()
     machine.assert_game_starts()
@@ -472,7 +472,7 @@ def test_a_rerun_repairs_a_wrapper_an_earlier_uninstall_deleted(machine):
     assert machine.option() == machine.options(config)
 
 
-def test_an_option_vnpm_does_not_edit_is_named_and_keeps_working(machine):
+def test_an_option_furokuya_does_not_edit_is_named_and_keeps_working(machine):
     machine.add_luna()
     config = machine.add_profile("10001", f'bash "{machine.wrapper}" %command%')
     result = machine.run()
@@ -486,7 +486,7 @@ def test_an_option_vnpm_does_not_edit_is_named_and_keeps_working(machine):
 
 @pytest.mark.parametrize("with_luna", [False, True])
 def test_an_install_folder_that_is_a_link_is_not_emptied(machine, tmp_path, with_luna):
-    real = tmp_path / "big disk" / "vnpm"
+    real = tmp_path / "big disk" / "furokuya"
     if with_luna:
         machine.add_luna()
     config = machine.add_profile("10001", machine.option() if with_luna else "")
@@ -497,8 +497,8 @@ def test_an_install_folder_that_is_a_link_is_not_emptied(machine, tmp_path, with
     result = machine.run()
 
     assert result.returncode == 0, result.stdout
-    assert f"VNPM's files in {real}" in result.stdout
-    assert (real / "vnpatchmanager" / "luna.py").is_file()
+    assert f"Furokuya's files in {real}" in result.stdout
+    assert (real / "furokuya" / "luna.py").is_file()
     assert _shortcuts(config) == [OTHER_SHORTCUT]
     assert machine.install.is_symlink() is with_luna
     if with_luna:
@@ -506,7 +506,7 @@ def test_an_install_folder_that_is_a_link_is_not_emptied(machine, tmp_path, with
 
 
 def test_a_linked_install_folder_is_emptied_only_when_the_user_agrees(machine, tmp_path):
-    real = tmp_path / "vnpm-real"
+    real = tmp_path / "furokuya-real"
     machine.install.rename(real)
     machine.install.symlink_to(real)
     code, shown = _in_terminal(

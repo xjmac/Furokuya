@@ -6,8 +6,8 @@ import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from vnpatchmanager import backup_manager, patch_execution
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import backup_manager, patch_execution
+from furokuya.patch_execution import PatchExecutionEngine
 
 APP_ID = "900001"
 
@@ -71,7 +71,7 @@ def without_backup(tree: dict) -> dict:
 
 
 def leftovers(parent: Path) -> list:
-    return [p.name for p in parent.iterdir() if ".vnpm-" in p.name]
+    return [p.name for p in parent.iterdir() if ".furokuya-" in p.name]
 
 
 def flushing(monkeypatch, meanwhile) -> None:
@@ -115,5 +115,5 @@ def write_app_manifest(game: Path, build: str = "111", flags: str = "4") -> Path
 
 def cut_off_between_the_renames(game: Path) -> None:
     """The state a crash leaves right after the live folder was renamed away."""
-    shutil.copytree(game, game.with_name(f".{game.name}.vnpm-stage-cut"), dirs_exist_ok=True)
-    game.rename(game.with_name(f".{game.name}.vnpm-old"))
+    shutil.copytree(game, game.with_name(f".{game.name}.furokuya-stage-cut"), dirs_exist_ok=True)
+    game.rename(game.with_name(f".{game.name}.furokuya-old"))

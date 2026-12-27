@@ -8,10 +8,10 @@ from unittest.mock import patch
 import pytest
 
 from tests._games import apply, make_game, make_patch, snapshot
-from vnpatchmanager.exceptions import PatchExtractionError
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.steam_scanner import SteamScanner
-from vnpatchmanager.types import UserNote
+from furokuya.exceptions import PatchExtractionError
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.steam_scanner import SteamScanner
+from furokuya.types import UserNote
 
 
 def assert_refused(tmp_path: Path, data: dict, match: str) -> list:
@@ -41,7 +41,7 @@ def test_a_step_without_files_is_refused(tmp_path, monkeypatch, source, action_t
     tool.parent.mkdir()
     tool.write_text('#!/bin/sh\nmkdir "$3/app"\n')
     tool.chmod(0o755)
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(tool.parent))
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(tool.parent))
     data = make_patch(tmp_path, {"a.txt": b"a", "setup.exe": b"MZ"}, [
         {"type": "copy_file", "source": "a.txt", "destination": "{game_dir}/"},
         {"type": action_type, "source": source, "destination": "{game_dir}/"},

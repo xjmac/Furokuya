@@ -1,0 +1,23 @@
+# Runtime packages pinned to the versions in uv.lock (no dev extra).
+# The installed launcher (written by install.sh) builds
+# ~/.local/share/furokuya/venv from this file. tests/test_launcher_runtime.py
+# checks it against uv.lock, so update both together.
+certifi==2026.10.23
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+charset-normalizer==3.5.2
+cryptography==50.0.2
+customtkinter==6.0.0
+darkdetect==0.8.0
+idna==3.20
+packaging==26.3
+pillow==12.3.0 ; python_full_version < '3.11'
+pillow==13.0.0 ; python_full_version >= '3.11'
+pycparser==3.11 ; python_full_version < '3.11' and implementation_name != 'PyPy'
+pycparser==3.12 ; python_full_version >= '3.11' and implementation_name != 'PyPy'
+pyspnego==0.12.4
+requests==2.34.2
+smbprotocol==1.17.0
+sspilib==0.6.0 ; sys_platform == 'win32'
+typing-extensions==4.16.0 ; python_full_version < '3.11'
+urllib3==2.8.0
+vdf==3.4

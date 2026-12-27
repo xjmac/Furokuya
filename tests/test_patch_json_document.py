@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from vnpatchmanager import patch_manifest
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.patch_repository import PatchRepository
+from furokuya import patch_manifest
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.patch_repository import PatchRepository
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENT = (ROOT / "docs" / "PATCH_JSON.md").read_text(encoding="utf-8")
@@ -57,7 +57,7 @@ def test_every_key_the_parser_checks_is_explained():
 
 def _apply(tmp_path, monkeypatch, steps):
     """Find the patch in its folder and apply it, as the window does. Returns the names in the game folder."""
-    monkeypatch.setattr("vnpatchmanager.patch_execution.PATCH_SOURCE_ROOT", tmp_path / "cache")
+    monkeypatch.setattr("furokuya.patch_execution.PATCH_SOURCE_ROOT", tmp_path / "cache")
     patches, game = tmp_path / "patches", tmp_path / "game"
     (patches / "a" / "extra").mkdir(parents=True)
     (game / "game").mkdir(parents=True)

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  🎮 Visual Novel Patch Manager (VNPM) - Uninstaller
+#  🎮 Furokuya - Uninstaller
 # ==============================================================================
 # Everything runs from functions called on the last line, so a download that is
 # cut off part-way does nothing.
 #
-# Order: nothing is deleted before VNPM's own Steam shortcut is gone and the
+# Order: nothing is deleted before Furokuya's own Steam shortcut is gone and the
 # file LunaTranslator launch options may name is one that still starts the game.
 # The daemon is stopped before that, and started again if nothing was deleted.
 # A delete that fails does not stop the later steps; the script then ends with
@@ -13,8 +13,8 @@
 
 # ------------------------------------------------------------------ Steam
 
-# A Python that can really run the Steam helper: the one VNPM installed, or
-# another one with VNPM's packages when a system update broke that.
+# A Python that can really run the Steam helper: the one Furokuya installed, or
+# another one with Furokuya's packages when a system update broke that.
 find_helper_python() {
     local python site
     HELPER_PYTHON=""
@@ -26,7 +26,7 @@ find_helper_python() {
     for python in "${INSTALL_DIR}/venv/bin/python3" "${INSTALL_DIR}"/python*/bin/python3 python3; do
         command -v "${python}" >/dev/null 2>&1 || continue
         HELPER_PYTHON="${python}"
-        if run_helper -c "import vdf, vnpatchmanager.steam_guard, vnpatchmanager.shortcuts_vdf, vnpatchmanager.steam_launch_options" \
+        if run_helper -c "import vdf, furokuya.steam_guard, furokuya.shortcuts_vdf, furokuya.steam_launch_options" \
             >/dev/null 2>&1; then
             return 0
         fi
@@ -101,19 +101,19 @@ is_flatpak_steam() {
 }
 
 # Returns 1 when the uninstall must stop: Steam runs, or its files cannot be
-# edited and hold a shortcut that would be dead without VNPM.
+# edited and hold a shortcut that would be dead without Furokuya.
 wait_for_steam_to_close() {
     local answer
     while :; do
         read_steam_state
         [ "${STEAM_STATE}" = "stopped" ] && return 0
         if [ "${STEAM_STATE}" = "running" ]; then
-            echo "⚠️  Steam is running. It rewrites its config files when it exits, so VNPM's shortcut cannot be"
-            echo "    removed now, and it would not start anything once VNPM is gone."
+            echo "⚠️  Steam is running. It rewrites its config files when it exits, so Furokuya's shortcut cannot be"
+            echo "    removed now, and it would not start anything once Furokuya is gone."
             echo "    Exit Steam (in Game Mode: switch to Desktop Mode first), then run the uninstaller again."
         elif steam_names_launcher; then
-            echo "⚠️  Steam has a shortcut that starts VNPM, but VNPM's own files are too damaged to remove it."
-            echo "    Remove 'VN Patch Manager' from your Steam library, exit Steam, then run the uninstaller again."
+            echo "⚠️  Steam has a shortcut that starts Furokuya, but Furokuya's own files are too damaged to remove it."
+            echo "    Remove 'Furokuya' from your Steam library, exit Steam, then run the uninstaller again."
         else
             return 0  # nothing in Steam that could break, and nothing is written
         fi
@@ -127,30 +127,30 @@ wait_for_steam_to_close() {
     done
 }
 
-# ------------------------------------------------------------------ VNPM itself
+# ------------------------------------------------------------------ Furokuya itself
 
 # --- own_processes ---
-# Sets OWN_PIDS to this user's processes that run the VNPM in the folder $2: its
+# Sets OWN_PIDS to this user's processes that run the Furokuya in the folder $2: its
 # daemons when $1 is "daemon", and everything else (a window) when it is "window".
-# The launcher becomes <folder>/venv/bin/python3 -m vnpatchmanager; before that it
-# is bash with the launcher as its argument. Versions of VNPM since the first one
-# with this launcher look like that. VNPM_PROC_DIR is a test hook for a fake /proc.
+# The launcher becomes <folder>/venv/bin/python3 -m furokuya; before that it
+# is bash with the launcher as its argument. Versions of Furokuya since the first one
+# with this launcher look like that. FUROKUYA_PROC_DIR is a test hook for a fake /proc.
 own_processes() {
     local kind="$1" install="$2" real dir arg is
     local -a args
     real="$(readlink -f "${install}")"
     OWN_PIDS=()
-    for dir in "${VNPM_PROC_DIR:-/proc}"/[0-9]*; do
+    for dir in "${FUROKUYA_PROC_DIR:-/proc}"/[0-9]*; do
         [ -r "${dir}/cmdline" ] && [ -O "${dir}" ] && [ "${dir##*/}" != "$$" ] || continue
         args=()
         { mapfile -d '' -t args < "${dir}/cmdline"; } 2>/dev/null || continue
         case "${args[0]:-}" in
             "${install}/venv/bin/python3"|"${real}/venv/bin/python3")
-                [ "${args[1]:-} ${args[2]:-}" = "-m vnpatchmanager" ] || continue
+                [ "${args[1]:-} ${args[2]:-}" = "-m furokuya" ] || continue
                 args=("${args[@]:3}")
                 ;;
             bash|*/bash)
-                [ -n "${args[1]:-}" ] && [ "${args[1]}" -ef "${install}/bin/vnpm" ] || continue
+                [ -n "${args[1]:-}" ] && [ "${args[1]}" -ef "${install}/bin/furokuya" ] || continue
                 args=("${args[@]:2}")
                 ;;
             *) continue ;;
@@ -166,13 +166,13 @@ own_processes() {
     return 0
 }
 
-# Returns 1 while VNPM is open and the user gives up, or there is nobody to ask.
-wait_for_vnpm_to_close() {
+# Returns 1 while Furokuya is open and the user gives up, or there is nobody to ask.
+wait_for_furokuya_to_close() {
     local install="$1" answer
     while :; do
         own_processes window "${install}"
         [ "${#OWN_PIDS[@]}" -gt 0 ] || return 0
-        echo "⚠️  VNPM is open (process ${OWN_PIDS[*]}). Close it first, also when it is open in Game Mode."
+        echo "⚠️  Furokuya is open (process ${OWN_PIDS[*]}). Close it first, also when it is open in Game Mode."
         echo "    A patch or restore that runs in it is finished before it closes."
         [ -t 0 ] || return 1
         echo ""
@@ -197,7 +197,7 @@ stop_own_daemons() {
             esac
             HAND_STARTED_DAEMON=true
             asked="${asked}${pid} "
-            echo "Stopping the VNPM daemon that was started by hand (process ${pid}; waits for a running patch job to finish)..."
+            echo "Stopping the Furokuya daemon that was started by hand (process ${pid}; waits for a running patch job to finish)..."
             kill -TERM "${pid}" 2>/dev/null || true
         done
         sleep 0.5
@@ -207,40 +207,40 @@ stop_own_daemons() {
 
 # ------------------------------------------------------------------ daemon
 
-vnpm_unit() {
-    printf '%s/systemd/user/vnpm.service\n' "${XDG_CONFIG_HOME:-${HOME}/.config}"
+furokuya_unit() {
+    printf '%s/systemd/user/furokuya.service\n' "${XDG_CONFIG_HOME:-${HOME}/.config}"
 }
 
 # While the daemon runs it can apply a waiting Steam change, which would put a
 # shortcut or LunaTranslator's wrapper back right after they were removed.
 # Stopping waits for a running patch or restore job of the daemon to finish.
-pause_vnpm_daemon() {
-    trap resume_vnpm_daemon EXIT  # also when the uninstall is interrupted
-    pause_vnpm_unit
+pause_furokuya_daemon() {
+    trap resume_furokuya_daemon EXIT  # also when the uninstall is interrupted
+    pause_furokuya_unit
     stop_own_daemons "${INSTALL_DIR}"
 }
 
-pause_vnpm_unit() {
-    [ -f "$(vnpm_unit)" ] && command -v systemctl >/dev/null 2>&1 || return 0
-    if systemctl --user is-active --quiet vnpm.service >/dev/null 2>&1; then
+pause_furokuya_unit() {
+    [ -f "$(furokuya_unit)" ] && command -v systemctl >/dev/null 2>&1 || return 0
+    if systemctl --user is-active --quiet furokuya.service >/dev/null 2>&1; then
         DAEMON_PAUSED=true
-        echo "Stopping the VNPM daemon (waits for a running patch job to finish)..."
+        echo "Stopping the Furokuya daemon (waits for a running patch job to finish)..."
     fi
-    systemctl --user stop vnpm.service >/dev/null 2>&1 || true
+    systemctl --user stop furokuya.service >/dev/null 2>&1 || true
 }
 
-# The uninstall stopped before it deleted anything: VNPM stays usable.
-resume_vnpm_daemon() {
+# The uninstall stopped before it deleted anything: Furokuya stays usable.
+resume_furokuya_daemon() {
     if [ "${HAND_STARTED_DAEMON}" = true ]; then
         HAND_STARTED_DAEMON=false
-        echo "Starting the VNPM daemon that was started by hand again."
+        echo "Starting the Furokuya daemon that was started by hand again."
         setsid "${LAUNCHER}" --daemon < /dev/null > /dev/null 2>&1 &
     fi
     [ "${DAEMON_PAUSED}" = true ] || return 0
     DAEMON_PAUSED=false
-    echo "Starting the VNPM daemon again."
-    systemctl --user start vnpm.service >/dev/null 2>&1 \
-        || echo "⚠️  That did not work. Start it with: systemctl --user start vnpm.service"
+    echo "Starting the Furokuya daemon again."
+    systemctl --user start furokuya.service >/dev/null 2>&1 \
+        || echo "⚠️  That did not work. Start it with: systemctl --user start furokuya.service"
 }
 
 # Run "$1 <file>" for the given Steam files of every profile until it succeeds.
@@ -273,14 +273,14 @@ steam_names_luna_wrapper() {
 file_names_launcher() {
     file_names_path "$1" "${LAUNCHER}" && return 0
     file_names_path "$1" "$(readlink -f "${LAUNCHER}")" && return 0
-    [ "${CLI_LINK_IS_OURS}" = true ] && file_names_path "$1" "${BIN_DIR}/vnpm"
+    [ "${CLI_LINK_IS_OURS}" = true ] && file_names_path "$1" "${BIN_DIR}/furokuya"
 }
 
 file_names_luna_wrapper() {
     file_names_path "$1" "${LUNA_WRAPPER}" && return 0
     # shellcheck disable=SC2016,SC2088  # the text itself, as a user may have typed it
-    grep -aqF -e '$HOME/.local/share/vnpm/bin/luna-launch' -e '${HOME}/.local/share/vnpm/bin/luna-launch' \
-        -e '~/.local/share/vnpm/bin/luna-launch' "$1"
+    grep -aqF -e '$HOME/.local/share/furokuya/bin/luna-launch' -e '${HOME}/.local/share/furokuya/bin/luna-launch' \
+        -e '~/.local/share/furokuya/bin/luna-launch' "$1"
 }
 
 # True when the file holds exactly this path, not a longer one that starts with it.
@@ -294,7 +294,7 @@ file_names_path() {
 
 # ------------------------------------------------------------------ uninstall
 
-vnpm_uninstall() {
+furokuya_uninstall() {
 HOME="${HOME:-}"
 HOME="${HOME%/}"
 case "${HOME}/" in
@@ -305,13 +305,13 @@ if [ "${HOME#/}" = "${HOME}" ] || [ ! -d "${HOME}" ]; then
     return 1
 fi
 
-INSTALL_DIR="${HOME}/.local/share/vnpm"
+INSTALL_DIR="${HOME}/.local/share/furokuya"
 BIN_DIR="${HOME}/.local/bin"
 APPS_DIR="${HOME}/.local/share/applications"
 DESKTOP_DIR="${HOME}/Desktop"
-CONFIG_DIR="${HOME}/.config/vnpatchmanager"
-CACHE_DIR="${HOME}/.cache/vnpatchmanager"
-LAUNCHER="${INSTALL_DIR}/bin/vnpm"
+CONFIG_DIR="${HOME}/.config/furokuya"
+CACHE_DIR="${HOME}/.cache/furokuya"
+LAUNCHER="${INSTALL_DIR}/bin/furokuya"
 PROBLEMS=()  # what failed
 KEPT=()      # what was left on purpose
 DAEMON_PAUSED=false
@@ -338,7 +338,7 @@ done
 
 echo ""
 echo "========================================================"
-echo "  🗑️ Visual Novel Patch Manager (VNPM) Uninstaller"
+echo "  🗑️ Furokuya Uninstaller"
 echo "========================================================"
 echo ""
 
@@ -346,7 +346,7 @@ STEAM_HELPER="${INSTALL_DIR}/scripts/add_to_steam.py"
 find_helper_python
 
 CLI_LINK_IS_OURS=false
-if link_starts_launcher "${BIN_DIR}/vnpm" "${LAUNCHER}"; then
+if link_starts_launcher "${BIN_DIR}/furokuya" "${LAUNCHER}"; then
     CLI_LINK_IS_OURS=true
 fi
 
@@ -360,17 +360,17 @@ if [ -e "${LUNA_WRAPPER}" ] || [ -L "${LUNA_WRAPPER}" ] || steam_names_luna_wrap
 fi
 
 # Steam rewrites shortcuts.vdf and localconfig.vdf when it exits, so nothing is
-# written or deleted while it runs: VNPM's own shortcut would be left dead.
+# written or deleted while it runs: Furokuya's own shortcut would be left dead.
 # An open window would go on without its files.
-if ! wait_for_vnpm_to_close "${INSTALL_DIR}" || ! wait_for_steam_to_close; then
+if ! wait_for_furokuya_to_close "${INSTALL_DIR}" || ! wait_for_steam_to_close; then
     echo ""
     echo "Nothing was deleted."
     return 1
 fi
-pause_vnpm_daemon
-# That can take long enough for VNPM or Steam to be opened again.
+pause_furokuya_daemon
+# That can take long enough for Furokuya or Steam to be opened again.
 if { [ "${DAEMON_PAUSED}" = true ] || [ "${HAND_STARTED_DAEMON}" = true ]; } \
-    && { ! wait_for_vnpm_to_close "${INSTALL_DIR}" || ! wait_for_steam_to_close; }; then
+    && { ! wait_for_furokuya_to_close "${INSTALL_DIR}" || ! wait_for_steam_to_close; }; then
     echo ""
     echo "Nothing was deleted."
     return 1
@@ -382,11 +382,11 @@ STEAM_RUNNING=true  # also when it is not known: no Steam file is written then
 if [ -n "${HELPER_PYTHON}" ] && [ "$STEAM_RUNNING" = false ]; then
     echo "🎮 Checking and removing Steam Game Mode shortcuts..."
     # Only shortcuts that start this install's launcher, in every profile.
-    run_helper "${STEAM_HELPER}" --remove "${INSTALL_DIR}/bin/vnpm" --all-profiles
+    run_helper "${STEAM_HELPER}" --remove "${INSTALL_DIR}/bin/furokuya" --all-profiles
 fi
 if steam_names_launcher; then
-    echo "❌ Steam still has a shortcut that starts VNPM, and it could not be removed."
-    echo "   Remove 'VN Patch Manager' from your Steam library, exit Steam, then run the uninstaller again."
+    echo "❌ Steam still has a shortcut that starts Furokuya, and it could not be removed."
+    echo "   Remove 'Furokuya' from your Steam library, exit Steam, then run the uninstaller again."
     echo ""
     echo "Nothing was deleted."
     return 1
@@ -415,7 +415,7 @@ fi
 
 # 1d. Ask about the user's own data before the files around it go away.
 if [ "$PURGE_DATA" = false ] && [ -t 0 ]; then
-    echo "VNPM's settings and cover art cache are in ~/.config/vnpatchmanager and ~/.cache/vnpatchmanager."
+    echo "Furokuya's settings and cover art cache are in ~/.config/furokuya and ~/.cache/furokuya."
     if [ -d "${INSTALL_DIR}/lunatranslator" ]; then
         echo "LunaTranslator's settings are in ${INSTALL_DIR}/lunatranslator."
     fi
@@ -428,11 +428,11 @@ fi
 #     stopped already; from here on it is not started again.
 DAEMON_PAUSED=false
 HAND_STARTED_DAEMON=false
-# --- vnpm_user_service_remove ---
-remove_vnpm_service() {
-    local unit="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/vnpm.service"
+# --- furokuya_user_service_remove ---
+remove_furokuya_service() {
+    local unit="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/furokuya.service"
     if command -v systemctl >/dev/null 2>&1; then
-        systemctl --user disable --now vnpm.service >/dev/null 2>&1 || true
+        systemctl --user disable --now furokuya.service >/dev/null 2>&1 || true
     fi
     if [ -f "${unit}" ] || [ -L "${unit}" ]; then
         if rm -f "${unit}"; then
@@ -446,8 +446,8 @@ remove_vnpm_service() {
     fi
     return 0
 }
-# --- end vnpm_user_service_remove ---
-remove_vnpm_service
+# --- end furokuya_user_service_remove ---
+remove_furokuya_service
 
 # 2. Remove application files
 remove_app_files
@@ -455,18 +455,18 @@ remove_app_files
 # 3. Remove executable symlink
 if [ "${CLI_LINK_IS_OURS}" = true ]; then
     echo "Removing executable symlink..."
-    remove_path "${BIN_DIR}/vnpm"
-elif [ -e "${BIN_DIR}/vnpm" ] || [ -L "${BIN_DIR}/vnpm" ]; then
-    KEPT+=("${BIN_DIR}/vnpm, which does not belong to this install")
+    remove_path "${BIN_DIR}/furokuya"
+elif [ -e "${BIN_DIR}/furokuya" ] || [ -L "${BIN_DIR}/furokuya" ]; then
+    KEPT+=("${BIN_DIR}/furokuya, which does not belong to this install")
 fi
 
 # 4. Remove desktop shortcuts
 echo "Removing desktop shortcuts..."
-remove_path "${APPS_DIR}/vnpm.desktop"
-remove_path "${DESKTOP_DIR}/vnpm.desktop"
+remove_path "${APPS_DIR}/furokuya.desktop"
+remove_path "${DESKTOP_DIR}/furokuya.desktop"
 
-# 4b. Remove the window's font, which VNPM put with the user's fonts
-for font in "${HOME}"/.fonts/vnpm-*.ttf; do
+# 4b. Remove the window's font, which Furokuya put with the user's fonts
+for font in "${HOME}"/.fonts/furokuya-*.ttf; do
     if [ -e "${font}" ]; then
         remove_path "${font}"
     fi
@@ -479,7 +479,7 @@ if [ "$PURGE_DATA" = true ]; then
     echo "Purging cover art cache directory ${CACHE_DIR}..."
     remove_path "${CACHE_DIR}"
 elif [ -e "${CONFIG_DIR}" ] || [ -e "${CACHE_DIR}" ]; then
-    KEPT+=("VNPM's configuration and cache in ~/.config/vnpatchmanager and ~/.cache/vnpatchmanager (--purge deletes them)")
+    KEPT+=("Furokuya's configuration and cache in ~/.config/furokuya and ~/.cache/furokuya (--purge deletes them)")
 fi
 
 # 6. Say what is left
@@ -494,19 +494,19 @@ fi
 echo "Any downloaded patches and saved backups remain in your configured folders."
 echo ""
 if [ "${#PROBLEMS[@]}" -gt 0 ]; then
-    echo "⚠️  VN Patch Manager was uninstalled, but not everything worked:"
+    echo "⚠️  Furokuya was uninstalled, but not everything worked:"
     printf '  • %s\n' "${PROBLEMS[@]}"
     echo "Fix these and run the uninstaller again, or delete what is left by hand."
     echo ""
     return 1
 fi
-echo "✓ VN Patch Manager has been uninstalled successfully."
+echo "✓ Furokuya has been uninstalled successfully."
 echo ""
 }
 
 usage() {
     echo "Usage: ./uninstall.sh [--purge | -y]"
-    echo "  --purge, -y   Also delete VNPM's configuration and cover art cache,"
+    echo "  --purge, -y   Also delete Furokuya's configuration and cover art cache,"
     echo "                and LunaTranslator's settings"
     echo "  --help, -h    Show this help"
 }
@@ -610,33 +610,33 @@ remove_app_files() {
         if has_luna_settings "${INSTALL_DIR}/lunatranslator"; then
             keep+=(lunatranslator)
         fi
-        # An interrupted LunaTranslator update leaves the settings in .vnpm-old, or
-        # moved on to .vnpm-partial as long as there is no lunatranslator. VNPM
+        # An interrupted LunaTranslator update leaves the settings in .furokuya-old, or
+        # moved on to .furokuya-partial as long as there is no lunatranslator. Furokuya
         # brings them back from there only when it finds both folders.
-        if [ -e "${INSTALL_DIR}/lunatranslator.vnpm-old" ] && [ ! -e "${INSTALL_DIR}/lunatranslator" ] \
-            && has_luna_settings "${INSTALL_DIR}/lunatranslator.vnpm-partial"; then
-            keep+=(lunatranslator.vnpm-old lunatranslator.vnpm-partial)
-        elif has_luna_settings "${INSTALL_DIR}/lunatranslator.vnpm-old"; then
-            keep+=(lunatranslator.vnpm-old)
+        if [ -e "${INSTALL_DIR}/lunatranslator.furokuya-old" ] && [ ! -e "${INSTALL_DIR}/lunatranslator" ] \
+            && has_luna_settings "${INSTALL_DIR}/lunatranslator.furokuya-partial"; then
+            keep+=(lunatranslator.furokuya-old lunatranslator.furokuya-partial)
+        elif has_luna_settings "${INSTALL_DIR}/lunatranslator.furokuya-old"; then
+            keep+=(lunatranslator.furokuya-old)
         fi
-        for copy in "${INSTALL_DIR}"/lunatranslator-settings.vnpm-found*; do
+        for copy in "${INSTALL_DIR}"/lunatranslator-settings.furokuya-found*; do
             if [ -e "${copy}" ] || [ -L "${copy}" ]; then
                 keep+=("${copy##*/}")
                 KEPT+=("other LunaTranslator settings in ${copy} (--purge deletes them)")
             fi
         done
         # Left by an interrupted removal: it can be the only copy.
-        if [ -e "${INSTALL_DIR}/lunatranslator-userconfig.vnpm-keep" ]; then
-            keep+=(lunatranslator-userconfig.vnpm-keep)
-            KEPT+=("LunaTranslator's userconfig in ${INSTALL_DIR}/lunatranslator-userconfig.vnpm-keep (--purge deletes it)")
+        if [ -e "${INSTALL_DIR}/lunatranslator-userconfig.furokuya-keep" ]; then
+            keep+=(lunatranslator-userconfig.furokuya-keep)
+            KEPT+=("LunaTranslator's userconfig in ${INSTALL_DIR}/lunatranslator-userconfig.furokuya-keep (--purge deletes it)")
         fi
     fi
 
     if [ -L "${INSTALL_DIR}" ] && [ -d "${INSTALL_DIR}" ]; then
         real="$(readlink -f "${INSTALL_DIR}")"
-        echo "ℹ️  ${INSTALL_DIR} is a link. VNPM's files are really in ${real}."
+        echo "ℹ️  ${INSTALL_DIR} is a link. Furokuya's files are really in ${real}."
         if ! folder_is_an_install "${real}" || [ ! -t 0 ] || ! ask_yes "Delete everything in ${real}?"; then
-            KEPT+=("VNPM's files in ${real} (delete that folder yourself if you do not need it)")
+            KEPT+=("Furokuya's files in ${real} (delete that folder yourself if you do not need it)")
             if [ "$HAD_LUNA_WRAPPER" = true ]; then
                 KEPT+=("the link ${INSTALL_DIR}, because the passthrough stub is behind it")
             else
@@ -657,7 +657,7 @@ remove_app_files() {
     if [ "$HAD_LUNA_WRAPPER" = true ]; then
         remove_all_but "${INSTALL_DIR}/bin" luna-launch
     fi
-    for copy in lunatranslator lunatranslator.vnpm-old lunatranslator.vnpm-partial; do
+    for copy in lunatranslator lunatranslator.furokuya-old lunatranslator.furokuya-partial; do
         case " ${keep[*]} " in
             *" ${copy} "*) keep_luna_settings "${INSTALL_DIR}/${copy}" ;;
         esac
@@ -667,20 +667,20 @@ remove_app_files() {
     fi
 }
 
-# Only a folder that holds VNPM and is not the home folder or above it.
+# Only a folder that holds Furokuya and is not the home folder or above it.
 folder_is_an_install() {
     local home_real
     home_real="$(readlink -f "${HOME}")"
     case "${home_real}/" in
         "${1%/}"/*) return 1 ;;
     esac
-    [ -d "$1/vnpatchmanager" ]
+    [ -d "$1/furokuya" ]
 }
 
 luna_stub_text() {
     printf '%s\n' \
         '#!/bin/sh' \
-        '# luna-launch: passthrough stub left by VNPM after LunaTranslator was removed.' \
+        '# luna-launch: passthrough stub left by Furokuya after LunaTranslator was removed.' \
         '# Steam launch options that still name this file just run the game.' \
         'if [ "$#" -eq 0 ]; then' \
         '    exit 0' \
@@ -692,7 +692,7 @@ luna_stub_text() {
 # option Steam still holds keeps starting the game. Written beside it and moved
 # over it: there is a working file at every moment.
 write_luna_stub() {
-    local partial="${LUNA_WRAPPER}.vnpm-partial"
+    local partial="${LUNA_WRAPPER}.furokuya-partial"
     if [ -f "${LUNA_WRAPPER}" ] && [ "$(cat "${LUNA_WRAPPER}")" = "$(luna_stub_text)" ]; then
         [ -x "${LUNA_WRAPPER}" ] || chmod 755 "${LUNA_WRAPPER}"
         return
@@ -707,4 +707,4 @@ write_luna_stub() {
     fi
 }
 
-{ vnpm_uninstall "$@"; exit $?; }
+{ furokuya_uninstall "$@"; exit $?; }

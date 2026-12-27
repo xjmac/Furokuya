@@ -7,8 +7,8 @@ import pytest
 import vdf
 
 from scripts import add_to_steam
-from vnpatchmanager import steam_guard
-from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
+from furokuya import steam_guard
+from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
 
 
 @pytest.fixture
@@ -63,7 +63,7 @@ def test_of_two_shortcuts_for_one_game_the_one_with_the_title_is_updated(steam):
 
 
 def test_a_shortcut_with_only_the_id_is_shown_and_not_overwritten(steam):
-    """The user pointed VNPM's shortcut at another program in Steam; its id stayed."""
+    """The user pointed Furokuya's shortcut at another program in Steam; its id stayed."""
     _write(steam, (_own_id(steam), "Launcher", "/opt/launcher"))
     found = steam.manager.find_same_name_shortcuts(steam.game, "Sample VN")
     assert [(item["AppName"], item["Exe"]) for item in found] == [("Launcher", "/opt/launcher")]
@@ -75,7 +75,7 @@ def test_a_shortcut_with_only_the_id_is_shown_and_not_overwritten(steam):
 
 
 def test_the_installer_leaves_its_shortcut_alone_when_the_user_changed_it(steam, tmp_path, capsys):
-    launcher = Path("/vnpm/bin/vnpm")
+    launcher = Path("/furokuya/bin/furokuya")
     own = add_to_steam.calculate_shortcut_appid(str(launcher), add_to_steam.APP_NAME)[0]
     _write(steam, (own, add_to_steam.APP_NAME, "/usr/bin/my-wrapper"))
     assert add_to_steam.register_shortcut(launcher, tmp_path, [steam.config.parent]) == 0

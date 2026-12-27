@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager import controller_manager as cm
-from vnpatchmanager.controller_manager import (
+from furokuya import controller_manager as cm
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_LEFT,

@@ -57,11 +57,11 @@ def test_github_source_is_saved_and_checked_before_extract():
 
 
 def test_launcher_rotates_a_log_past_one_mebibyte(tmp_path):
-    log = tmp_path / "vnpm.log"
+    log = tmp_path / "furokuya.log"
     script = tmp_path / "run.sh"
     script.write_text(
-        _between(INSTALL, "# --- rotate_vnpm_log ---", "# --- end rotate_vnpm_log ---")
-        + f'\nrotate_vnpm_log "{log}"\n',
+        _between(INSTALL, "# --- rotate_furokuya_log ---", "# --- end rotate_furokuya_log ---")
+        + f'\nrotate_furokuya_log "{log}"\n',
         encoding="utf-8",
     )
 
@@ -69,13 +69,13 @@ def test_launcher_rotates_a_log_past_one_mebibyte(tmp_path):
     kept = subprocess.run(["bash", str(script)], capture_output=True, text=True)
     assert kept.returncode == 0
     assert log.read_bytes() == b"x" * 1048576
-    assert not (tmp_path / "vnpm.log.1").exists()
+    assert not (tmp_path / "furokuya.log.1").exists()
 
     log.write_bytes(b"y" * (1048576 + 1))
     rotated = subprocess.run(["bash", str(script)], capture_output=True, text=True)
     assert rotated.returncode == 0
     assert not log.exists()
-    assert (tmp_path / "vnpm.log.1").read_bytes() == b"y" * (1048576 + 1)
+    assert (tmp_path / "furokuya.log.1").read_bytes() == b"y" * (1048576 + 1)
 
 
 def test_fetch_checked_rejects_a_bad_digest(tmp_path):
@@ -142,9 +142,11 @@ def test_fetch_checked_keeps_a_good_download(tmp_path):
     assert dest.read_bytes() == b"bytes"
 
 
-def test_verify_source_archive_accepts_matching_commit(tmp_path):
+@pytest.mark.parametrize("repository", ["Visual-Novel-Patch-Manager", "Furokuya"])
+def test_verify_source_archive_accepts_matching_commit(tmp_path, repository):
+    """The repository may be renamed: the script gets the name of the folder from the archive."""
     sha = "a" * 40
-    prefix = f"Visual-Novel-Patch-Manager-{sha}"
+    prefix = f"{repository}-{sha}"
     archive_path = tmp_path / "source.tar.gz"
     with tarfile.open(
         archive_path, "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": sha}
@@ -152,7 +154,7 @@ def test_verify_source_archive_accepts_matching_commit(tmp_path):
         info = tarfile.TarInfo(name=prefix)
         info.type = tarfile.DIRTYPE
         archive.addfile(info)
-        child = tarfile.TarInfo(name=f"{prefix}/vnpatchmanager.py")
+        child = tarfile.TarInfo(name=f"{prefix}/furokuya.py")
         payload = b"print('ok')\n"
         child.size = len(payload)
         import io
@@ -165,12 +167,13 @@ def test_verify_source_archive_accepts_matching_commit(tmp_path):
         text=True,
     )
     assert result.returncode == 0, result.stderr
+    assert result.stdout == prefix + "\n"
 
 
 def test_verify_source_archive_rejects_a_different_commit(tmp_path):
     sha = "b" * 40
     other = "c" * 40
-    prefix = f"Visual-Novel-Patch-Manager-{other}"
+    prefix = f"Furokuya-{other}"
     archive_path = tmp_path / "source.tar.gz"
     with tarfile.open(
         archive_path, "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": other}

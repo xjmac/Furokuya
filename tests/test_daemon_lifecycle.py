@@ -14,13 +14,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from vnpatchmanager import ipc_service
-from vnpatchmanager.install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
-from vnpatchmanager.ipc_service import (
+from furokuya import ipc_service
+from furokuya.install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
+from furokuya.ipc_service import (
     DaemonAlreadyRunningError,
     IPCServer,
-    VNPMClient,
-    VNPMService,
+    FurokuyaClient,
+    FurokuyaService,
     run_ipc_server,
 )
 
@@ -40,7 +40,7 @@ def _server(tmp_path, service, name="d.sock", start=True):
     if start:
         server.start(background=True)
         assert _wait_for(sock.exists, 2)
-    return server, VNPMClient(socket_path=sock)
+    return server, FurokuyaClient(socket_path=sock)
 
 
 def _blocking_service():
@@ -58,7 +58,7 @@ def _blocking_service():
             finished.set()
         return {"success": True}
 
-    service = MagicMock(spec=VNPMService)
+    service = MagicMock(spec=FurokuyaService)
     service.apply_patch.side_effect = slow_apply
     service.scan_games.return_value = {}
     return service, entered, release, finished, calls
@@ -122,7 +122,7 @@ def test_sigterm_finishes_the_running_job_before_returning(tmp_path):
     service, entered, release, finished, calls = _blocking_service()
     sock = tmp_path / "term.sock"
     server = IPCServer(service=service, socket_path=sock)
-    client = VNPMClient(socket_path=sock)
+    client = FurokuyaClient(socket_path=sock)
     seen = {}
     fallback_hits = []
 
@@ -291,14 +291,14 @@ def test_install_lock_wait_is_bounded_and_reported(tmp_path):
 def test_daemon_job_waiting_for_the_lock_logs_and_can_be_cancelled(tmp_path, monkeypatch):
     install = tmp_path / "Sample VN"
     install.mkdir()
-    real = VNPMService()
+    real = FurokuyaService()
     monkeypatch.setattr(ipc_service, "_LOCK_WAIT_SECONDS", 30.0)
     engine_calls = []
 
     def apply(app_id, log_callback=None):
         return real._run_mutation(str(install), log_callback, lambda _log: engine_calls.append(app_id) or True)
 
-    service = MagicMock(spec=VNPMService)
+    service = MagicMock(spec=FurokuyaService)
     service.apply_patch.side_effect = apply
     holding = threading.Event()
     release = threading.Event()
@@ -329,7 +329,7 @@ def test_daemon_job_waiting_for_the_lock_logs_and_can_be_cancelled(tmp_path, mon
 def test_service_mutation_gives_up_on_a_held_lock(tmp_path, monkeypatch):
     install = tmp_path / "Sample VN"
     install.mkdir()
-    service = VNPMService()
+    service = FurokuyaService()
     monkeypatch.setattr(ipc_service, "_LOCK_WAIT_SECONDS", 0.3)
     holding = threading.Event()
     release = threading.Event()
@@ -353,11 +353,11 @@ def test_service_mutation_gives_up_on_a_held_lock(tmp_path, monkeypatch):
 
 
 def test_second_daemon_refuses_to_take_the_socket(tmp_path):
-    service = MagicMock(spec=VNPMService)
+    service = MagicMock(spec=FurokuyaService)
     service.get_status.return_value = {"status": "running"}
     first, client = _server(tmp_path, service)
     try:
-        second = IPCServer(service=MagicMock(spec=VNPMService), socket_path=first.socket_path)
+        second = IPCServer(service=MagicMock(spec=FurokuyaService), socket_path=first.socket_path)
         with pytest.raises(DaemonAlreadyRunningError):
             second.start(background=True)
         second.stop()
@@ -373,12 +373,12 @@ def test_a_stale_socket_file_is_replaced(tmp_path):
     dead.bind(str(sock))
     dead.close()
     assert sock.exists()
-    service = MagicMock(spec=VNPMService)
+    service = MagicMock(spec=FurokuyaService)
     service.get_status.return_value = {"status": "running"}
     server = IPCServer(service=service, socket_path=sock)
     server.start(background=True)
     try:
-        assert VNPMClient(socket_path=sock).get_status() == {"status": "running"}
+        assert FurokuyaClient(socket_path=sock).get_status() == {"status": "running"}
     finally:
         server.stop()
 
@@ -404,7 +404,7 @@ def _raw_exchange(path: Path, payload: bytes, timeout: float = 5.0) -> bytes:
 
 
 def test_oversized_and_malformed_requests_get_errors(tmp_path):
-    service = MagicMock(spec=VNPMService)
+    service = MagicMock(spec=FurokuyaService)
     service.get_status.return_value = {"status": "running"}
     server, client = _server(tmp_path, service, start=False)
     server.max_request_bytes = 4096
@@ -427,7 +427,7 @@ def test_oversized_and_malformed_requests_get_errors(tmp_path):
 
 
 def test_idle_clients_are_dropped_and_connections_are_capped(tmp_path):
-    service = MagicMock(spec=VNPMService)
+    service = MagicMock(spec=FurokuyaService)
     service.get_status.return_value = {"status": "running"}
     server, client = _server(tmp_path, service, start=False)
     server.client_idle_timeout = 0.3

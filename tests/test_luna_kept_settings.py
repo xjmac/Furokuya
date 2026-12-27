@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests._window import body, footer, only_dialog, open_window, pump, setting, texts
-from vnpatchmanager import luna, steam_guard
-from vnpatchmanager.gui import dialogs, jobs
+from furokuya import luna, steam_guard
+from furokuya.gui import dialogs, jobs
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def test_what_counts_as_kept(install):
     assert not luna.has_kept_settings()
 
 
-@pytest.mark.parametrize("name", ["lunatranslator-userconfig.vnpm-keep", "lunatranslator-settings.vnpm-found"])
+@pytest.mark.parametrize("name", ["lunatranslator-userconfig.furokuya-keep", "lunatranslator-settings.furokuya-found"])
 def test_settings_beside_the_install_folder_count(name):
     folder = luna.luna_install_dir().parent / name
     folder.mkdir(parents=True)

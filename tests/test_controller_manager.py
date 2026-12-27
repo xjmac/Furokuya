@@ -1,6 +1,6 @@
 import time
 from unittest.mock import patch
-from vnpatchmanager.controller_manager import (
+from furokuya.controller_manager import (
     GamepadControllerManager,
     ACTION_UP,
     ACTION_DOWN,

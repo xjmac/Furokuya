@@ -9,15 +9,15 @@ from unittest.mock import patch
 import pytest
 import vdf
 
-from vnpatchmanager import patch_repository, places
-from vnpatchmanager.exceptions import PatchSourceError
-from vnpatchmanager.places import File, Place
+from furokuya import patch_repository, places
+from furokuya.exceptions import PatchSourceError
+from furokuya.places import File, Place
 
 GO_ON = threading.Event()
 
 
 @pytest.fixture
-def device(vnpm_isolation, tmp_path, monkeypatch):
+def device(furokuya_isolation, tmp_path, monkeypatch):
     """A home folder and a folder for drives."""
     media = tmp_path / "media"
     media.mkdir()
@@ -25,7 +25,7 @@ def device(vnpm_isolation, tmp_path, monkeypatch):
     monkeypatch.setattr(places, "_OTHER_MOUNTS", ())
     monkeypatch.setattr(places, "_MOUNTS", tmp_path / "mounts")
     monkeypatch.setenv("USER", "deck")
-    home = vnpm_isolation.home
+    home = furokuya_isolation.home
     for name in ("Downloads", "Pictures", "Documents"):
         (home / name).mkdir(exist_ok=True)
     return home, media

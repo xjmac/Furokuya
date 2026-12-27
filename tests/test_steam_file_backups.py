@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from vnpatchmanager import safe_write, steam_files
+from furokuya import safe_write, steam_files
 
 
 @pytest.fixture
@@ -18,14 +18,14 @@ def cfg(tmp_path):
 
 
 def _old(cfg, when: datetime, suffix: str = ""):
-    path = cfg.with_name(f"{cfg.name}.vnpm-{when:%Y%m%d-%H%M%S-%f}{suffix}.bak")
+    path = cfg.with_name(f"{cfg.name}.furokuya-{when:%Y%m%d-%H%M%S-%f}{suffix}.bak")
     path.write_text("old", encoding="utf-8")
     return path
 
 
 @pytest.fixture
 def edit(cfg, monkeypatch):
-    """Writes the Steam file as VNPM does, keeping ``keep`` backups. Returns the new backup."""
+    """Writes the Steam file as Furokuya does, keeping ``keep`` backups. Returns the new backup."""
 
     def write(keep: int):
         monkeypatch.setattr(steam_files, "BACKUP_KEEP", keep)
@@ -82,9 +82,9 @@ def test_local_time_names_of_older_versions_keep_their_place(cfg, edit, monkeypa
 
 
 def test_a_backup_the_user_named_is_neither_counted_nor_deleted(cfg, edit):
-    mine = cfg.with_name(f"{cfg.name}.vnpm-before-update.bak")
+    mine = cfg.with_name(f"{cfg.name}.furokuya-before-update.bak")
     mine.write_text("mine", encoding="utf-8")
-    not_a_date = cfg.with_name(f"{cfg.name}.vnpm-20259999-000000-000000.bak")
+    not_a_date = cfg.with_name(f"{cfg.name}.furokuya-20259999-000000-000000.bak")
     not_a_date.write_text("?", encoding="utf-8")
     for _ in range(3):
         edit(keep=1)

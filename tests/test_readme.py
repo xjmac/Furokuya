@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager import cli
+from furokuya import cli
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -15,9 +15,9 @@ DOCUMENTS = ["README.md", "CONTRIBUTING.md", "docs/IPC.md", "docs/PATCH_JSON.md"
 
 
 def test_the_file_tree_names_every_module_and_nothing_else():
-    tree = README[README.index("Visual-Novel-Patch-Manager/\n"):README.index("## 🧪")]
+    tree = README[README.index("Furokuya/\n"):README.index("## 🧪")]
     named = set(re.findall(r"^│   [├└]── ([\w.-]+)", tree, re.M))
-    package = ROOT / "vnpatchmanager"
+    package = ROOT / "furokuya"
     assert {path.name for path in package.glob("*.py")} - named <= {"__init__.py", "__main__.py"}
     assert [name for name in named if not (package / name).exists()] == []
     top = [name for line in re.findall(r"^[├└]── (.+?)  ", tree, re.M) for name in line.split(", ")]

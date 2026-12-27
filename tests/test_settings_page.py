@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._window import APP_ID, body, footer, make_game, only_dialog, open_window, pump, setting, texts
-from vnpatchmanager import luna, steam_guard
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.controller_manager import (
+from furokuya import luna, steam_guard
+from furokuya.config_manager import ConfigManager
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_LEFT,
@@ -20,11 +20,11 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from vnpatchmanager.gui import dialogs
-from vnpatchmanager.gui.file_picker import PathPicker, ShareFolder
-from vnpatchmanager.gui.picker_parts import share_error
-from vnpatchmanager.scan_status import COMPLETE, FAILED, ScanStatus
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya.gui import dialogs
+from furokuya.gui.file_picker import PathPicker, ShareFolder
+from furokuya.gui.picker_parts import share_error
+from furokuya.scan_status import COMPLETE, FAILED, ScanStatus
+from furokuya.steamos_helper import SteamOSHelper
 
 SHARE = {"smb_server": "nas.example", "smb_share": "VNShare", "smb_path": "Patches/EN", "smb_username": "vnuser"}
 
@@ -82,7 +82,7 @@ def test_a_folder_that_is_chosen_is_saved_and_scanned(app, tmp_path):
     assert saved("local_path") == str(tmp_path) and saved("mode") == "local"
     app.refresh_data.assert_called_once()
     assert app._settings_page.card.name == tmp_path.name
-    press(app, ACTION_SELECT)  # it starts in the folder VNPM uses now
+    press(app, ACTION_SELECT)  # it starts in the folder Furokuya uses now
     assert only_dialog(app).folder == tmp_path
     only_dialog(app).cancel()
     app.refresh_data.assert_called_once()
@@ -103,7 +103,7 @@ def test_a_share_that_is_chosen_is_saved_with_its_login(app):
 
 def test_changing_the_login_starts_with_the_questions_for_it(app):
     page = opened(app, mode="smb", **SHARE)
-    with patch("vnpatchmanager.gui.file_picker.list_share_folder", return_value=([], [])):
+    with patch("furokuya.gui.file_picker.list_share_folder", return_value=([], [])):
         setting(app, "Change login").press()
         picker = only_dialog(app)
         assert picker._form is not None and picker._form.entries["smb_username"].get() == "vnuser"
@@ -195,7 +195,7 @@ def test_the_key_is_saved_when_its_field_is_left(app):
 @pytest.mark.parametrize("leave", [
     lambda app: press(app, ACTION_BACK), lambda app: app._settings_page.strip.buttons[0].invoke(),
     lambda app: press(app, ACTION_NEXT_TAB), lambda app: app.tk.eval(app.protocol("WM_DELETE_WINDOW")),
-], ids=["back", "done", "another section", "closing VNPM"])
+], ids=["back", "done", "another section", "closing Furokuya"])
 def test_no_way_out_loses_a_typed_key(app, leave):
     typed(app, "abc")
     leave(app)
@@ -294,7 +294,7 @@ def test_enter_in_the_field_presses_nothing(app, keyboard):
 
 
 def test_luna_can_be_installed_and_nothing_is_downloaded_before_that(app):
-    with patch("vnpatchmanager.luna.requests.get") as download:
+    with patch("furokuya.luna.requests.get") as download:
         page = opened(app, "luna")
         assert page.card.name == "Not installed" and names(page) == ["Install", "Official project"]
         download.assert_not_called()
@@ -313,7 +313,7 @@ def test_an_installed_luna_shows_its_version_and_what_starts_it(app, monkeypatch
 
 
 def test_links_open_through_the_helper(app):
-    with patch("vnpatchmanager.gui.settings_page.open_link") as opener:
+    with patch("furokuya.gui.settings_page.open_link") as opener:
         opened(app, "artwork")
         setting(app, "Get a free key").press()
         opened(app, "luna")

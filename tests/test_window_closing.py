@@ -24,11 +24,11 @@ from tests._window import (
     pump,
     show_library,
 )
-from vnpatchmanager import luna, steam_guard, steam_launch_options
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
-from vnpatchmanager.gui import closing, dialogs, jobs, steam_gate
-from vnpatchmanager.ipc_service import GAME_RUNNING_ERROR_CODE
+from furokuya import luna, steam_guard, steam_launch_options
+from furokuya.config_manager import ConfigManager
+from furokuya.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
+from furokuya.gui import closing, dialogs, jobs, steam_gate
+from furokuya.ipc_service import GAME_RUNNING_ERROR_CODE
 
 DONE = {"success": True, "logs": [], "message": "Done."}
 
@@ -156,7 +156,7 @@ def test_a_second_close_shows_the_choice_again(app, tmp_path, monkeypatch):
     press_close(app)  # while the question is open: still one question
     only_dialog(app).press("Close when finished")
     press_close(app)
-    assert "VNPM closes when this is done" in body(only_dialog(app))
+    assert "Furokuya closes when this is done" in body(only_dialog(app))
     app._handle_controller_action(ACTION_BACK)  # B leaves the plan as it is
     assert jobs.closing(app)
     press_close(app)
@@ -296,7 +296,7 @@ def test_a_signal_closes_an_idle_window(app, signals):
 
 WAITING_PROCESS = """
 import sys, tkinter, types
-from vnpatchmanager.gui import closing
+from furokuya.gui import closing
 app = tkinter.Tk()
 app.lbl_status = types.SimpleNamespace(configure=lambda **_kw: None)
 app._mutation_in_flight = True  # a job that never ends
@@ -338,7 +338,7 @@ def test_signals_that_come_together_are_one_request(waiting_process, together):
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
-def test_a_deliberate_second_signal_ends_vnpm_at_once(waiting_process, signum):
+def test_a_deliberate_second_signal_ends_furokuya_at_once(waiting_process, signum):
     waiting_process.send_signal(signum)
     assert waiting_process.stdout.readline() == "planned\n"
     time.sleep(closing.SECOND_SIGNAL_AFTER_S + 0.1)
@@ -408,7 +408,7 @@ def stored_key():
     return ConfigManager().config["steamgriddb_api_key"]
 
 
-def test_settings_ask_nothing_when_vnpm_closes(typing):
+def test_settings_ask_nothing_when_furokuya_closes(typing):
     press_close(typing)
     assert not is_open(typing) and stored_key() == "abc"
 

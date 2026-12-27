@@ -1,4 +1,4 @@
-"""``vnpm --export-licenses`` and scripts/convert_offline.py are one export, and it is private."""
+"""``furokuya --export-licenses`` and scripts/convert_offline.py are one export, and it is private."""
 
 import stat
 from unittest.mock import patch
@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from scripts import convert_offline
-from vnpatchmanager import cli
+from furokuya import cli
 
 OWNED = {
     "900001": {"name": "Sample VN"},
@@ -34,7 +34,7 @@ def export(request, tmp_path):
         dump = tmp_path / "dump.txt"
         if text is not None:
             dump.write_text(text)
-        with patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value=owned):
+        with patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value=owned):
             return request.param(dump, out), out
 
     return run

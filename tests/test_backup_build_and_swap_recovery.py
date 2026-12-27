@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import BackupBuildMismatchError, BackupError
-from vnpatchmanager.ipc_service import BUILD_MISMATCH_ERROR_CODE, VNPMClient, VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import BackupBuildMismatchError, BackupError
+from furokuya.ipc_service import BUILD_MISMATCH_ERROR_CODE, FurokuyaClient, FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
 
 
 def _steam_game(tmp_path: Path, build: str = "111") -> Path:
@@ -107,7 +107,7 @@ def test_commit_swap_leaves_no_marker_and_backup_ignores_it(tmp_path):
     BackupManager.create_backup(install, "900001", "Sample VN")
     _, manifest = BackupManager.get_latest_backup(install)
     assert BackupManager.SWAP_MARKER_NAME not in manifest["files"]
-    assert BackupManager.is_vnpm_entry(BackupManager.SWAP_MARKER_NAME)
+    assert BackupManager.is_furokuya_entry(BackupManager.SWAP_MARKER_NAME)
 
 
 def test_commit_swap_refuses_when_an_unproven_old_tree_is_in_the_way(tmp_path, monkeypatch):
@@ -230,7 +230,7 @@ def test_service_reports_build_mismatch_with_an_error_code(tmp_path):
     BackupManager.create_backup(game, "900001", "Sample VN")
     (game / "game.exe").write_bytes(b"EXE-v2")
     _set_build(game, "222")
-    service = VNPMService.__new__(VNPMService)
+    service = FurokuyaService.__new__(FurokuyaService)
     game_data = {"name": "Sample VN", "path": str(game), "steam_app_id": "900001"}
     service._use_provided_game = lambda data: data  # type: ignore[method-assign]
 
@@ -247,7 +247,7 @@ def test_service_reports_build_mismatch_with_an_error_code(tmp_path):
 
 
 def test_ipc_passes_the_confirm_flag_only_when_true():
-    client = VNPMClient.__new__(VNPMClient)
+    client = FurokuyaClient.__new__(FurokuyaClient)
     sent = []
     client.submit = lambda method, params=None: sent.append((method, params)) or {}  # type: ignore[method-assign]
 
@@ -268,7 +268,7 @@ def test_restore_sweeps_abandoned_stages(tmp_path):
     game.mkdir()
     (game / "game.exe").write_bytes(b"EXE")
     BackupManager.create_backup(game, "900001", "Sample VN")
-    dead = tmp_path / ".SampleVN.vnpm-stage-dead"
+    dead = tmp_path / ".SampleVN.furokuya-stage-dead"
     dead.mkdir()
     (dead / "big.bin").write_bytes(b"x")
 
@@ -281,17 +281,17 @@ def test_sweep_stale_source_copies_removes_only_old_copies(tmp_path):
     root = tmp_path / "patch-sources"
     root.mkdir()
     now = time.time()
-    stale = root / "vnpatch_900002_abc"
+    stale = root / "furokuya_900002_abc"
     stale.mkdir()
     (stale / "patch.zip").write_bytes(b"zip")
-    fresh = root / "vnpatch_900001_def"
+    fresh = root / "furokuya_900001_def"
     fresh.mkdir()
     other = root / "keep-me"
     other.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "marker.txt").write_text("safe")
-    link = root / "vnpatch_link"
+    link = root / "furokuya_link"
     link.symlink_to(outside, target_is_directory=True)
     old_time = now - PatchExecutionEngine.STALE_SOURCE_COPY_SECONDS - 60
     for path in (stale, other):

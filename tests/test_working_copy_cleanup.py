@@ -11,7 +11,7 @@ import pytest
 
 from tests._games import apply, make_game, make_patch
 from tests.test_apply_source_staging import _FakeShare, _smb_apply
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.patch_execution import PatchExecutionEngine
 
 WHOLE = [{"type": "copy_file", "source": ".", "destination": "{game_dir}/"}]
 
@@ -72,7 +72,7 @@ def test_old_copies_with_read_only_folders_are_swept_without_following_links(tmp
     (outside / "keep.txt").write_text("keep")
     lock(outside / "keep.txt", outside)
     root = tmp_path / "patch-sources"
-    job = root / "vnpatch_1_x"
+    job = root / "furokuya_1_x"
     (job / "source" / "sub").mkdir(parents=True)
     (job / "source" / "sub" / "a.txt").write_text("a")
     (job / "source" / "sub" / "link").symlink_to(outside)
@@ -93,7 +93,7 @@ def test_a_folder_that_cannot_be_deleted_is_logged(tmp_path, monkeypatch, caplog
     def refuse(*_args, **_kwargs):
         raise PermissionError(1, "not permitted")
 
-    (tmp_path / "vnpatch_1_x").mkdir()
+    (tmp_path / "furokuya_1_x").mkdir()
     monkeypatch.setattr(shutil, "rmtree", refuse)
-    PatchExecutionEngine._remove_copy(tmp_path / "vnpatch_1_x")
-    assert "Could not delete the working folder vnpatch_1_x" in caplog.text
+    PatchExecutionEngine._remove_copy(tmp_path / "furokuya_1_x")
+    assert "Could not delete the working folder furokuya_1_x" in caplog.text

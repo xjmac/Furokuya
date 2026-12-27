@@ -1,4 +1,4 @@
-"""Without LunaTranslator installed, VNPM downloads nothing and changes nothing in Steam or in its own folder."""
+"""Without LunaTranslator installed, Furokuya downloads nothing and changes nothing in Steam or in its own folder."""
 
 import socket
 import stat
@@ -10,8 +10,8 @@ import requests
 import vdf
 
 from tests._window import APP_ID, make_game, only_dialog, open_window, pump, show_library
-from vnpatchmanager import cli, luna, steam_launch_options, steam_paths
-from vnpatchmanager.gui import dialogs
+from furokuya import cli, luna, steam_launch_options, steam_paths
+from furokuya.gui import dialogs
 
 USER = "100000001"
 OPTIONS = {"UserLocalConfigStore": {"Software": {"Valve": {"Steam": {"apps": {APP_ID: {"LaunchOptions": "gamemoderun %command%"}}}}}}}
@@ -48,14 +48,14 @@ def computer(tmp_path, monkeypatch):
     return steam, asked
 
 
-def test_using_vnpm_without_luna_downloads_nothing_and_leaves_steam_alone(computer, tmp_path, monkeypatch):
+def test_using_furokuya_without_luna_downloads_nothing_and_leaves_steam_alone(computer, tmp_path, monkeypatch):
     steam, asked = computer
-    share = luna.vnpm_share_dir()
+    share = luna.furokuya_share_dir()
     share.mkdir(parents=True, exist_ok=True)
     game = {**make_game(tmp_path), "library_path": str(steam)}
     before = _files(steam), _files(share)
 
-    # What starting VNPM does for the wrapper.
+    # What starting Furokuya does for the wrapper.
     luna.refresh_wrapper()
     with open_window() as app:
         app.steam_scanner.get_steam_root = lambda: steam
@@ -72,7 +72,7 @@ def test_using_vnpm_without_luna_downloads_nothing_and_leaves_steam_alone(comput
 
     assert (_files(steam), _files(share)) == before
     assert asked == []
-    # The same Steam folder does take the option as soon as VNPM is asked to write it.
+    # The same Steam folder does take the option as soon as Furokuya is asked to write it.
     result = steam_launch_options.apply_luna_launch_option(
         APP_ID, True, wrapper_path=luna.luna_wrapper_path(), steam_root=steam, prepare=lambda: None,
     )
@@ -86,7 +86,7 @@ def test_the_command_line_does_not_fetch_it_either(computer, monkeypatch, argume
     before = _files(steam)
     fetched = []
     monkeypatch.setattr(luna, "fetch_release_asset", lambda *_a, **_kw: fetched.append(1))
-    monkeypatch.setattr(sys, "argv", ["vnpm", argument])
+    monkeypatch.setattr(sys, "argv", ["furokuya", argument])
     try:
         cli.main()
     except SystemExit:

@@ -1,4 +1,4 @@
-"""A non-Steam game added with VNPM is in the library, also when no catalogue knows its title."""
+"""A non-Steam game added with Furokuya is in the library, also when no catalogue knows its title."""
 
 import errno
 import os
@@ -9,11 +9,11 @@ import pytest
 import vdf
 
 from tests._window import add_page, open_window, pump
-from vnpatchmanager import steam_guard
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.non_steam_manager import NonSteamManager
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import steam_guard
+from furokuya.config_manager import ConfigManager
+from furokuya.ipc_service import FurokuyaService
+from furokuya.non_steam_manager import NonSteamManager
+from furokuya.steam_scanner import SteamScanner
 
 TITLE = "A Title Nobody Catalogued"
 
@@ -37,7 +37,7 @@ def _write(steam, **fields):
 
 
 def _service():
-    service = VNPMService(config_manager=ConfigManager())
+    service = FurokuyaService(config_manager=ConfigManager())
     service.repo.refresh_patches = MagicMock()
     return service
 
@@ -71,8 +71,8 @@ def test_a_shortcut_the_user_made_in_steam_is_listed_once_it_is_added_here(steam
     assert _listed(service) == [TITLE]  # a daemon that was running already sees it too
 
 
-def test_a_game_an_older_version_added_is_listed_by_its_tag(steam):
-    _write(steam, tags={"0": "Visual Novel", "1": "VNPM"})
+def test_a_game_furokuya_added_is_listed_by_its_tag(steam):
+    _write(steam, tags={"0": "Visual Novel", "1": "Furokuya"})
     assert _listed() == [TITLE]
 
 
@@ -86,7 +86,7 @@ def test_a_removed_game_is_forgotten(steam):
 
 
 def test_a_game_on_a_network_folder_that_does_not_answer_stays_listed(steam, monkeypatch):
-    _write(steam, tags={"0": "VNPM"})
+    _write(steam, tags={"0": "Furokuya"})
     real_stat = os.stat
 
     def stat(path, *args, **kwargs):

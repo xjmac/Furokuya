@@ -5,8 +5,8 @@ Comprehensive unit tests for CodecFixer module.
 from unittest.mock import patch
 import vdf
 
-from vnpatchmanager.codec_fixer import CodecFixer
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya.codec_fixer import CodecFixer
+from furokuya.steam_scanner import SteamScanner
 
 
 def test_find_game_prefix_none_when_no_steam_root():
@@ -91,7 +91,7 @@ def test_apply_video_fixes_new_section(tmp_path):
         assert '"quartz"="native,builtin"' in content
 
         # Verify backup was created
-        backup_reg = pfx_dir / "user.reg.vnpm_bak"
+        backup_reg = pfx_dir / "user.reg.furokuya_bak"
         assert backup_reg.exists()
         assert "DllOverrides" not in backup_reg.read_text()
 
@@ -171,7 +171,7 @@ def test_timestamped_header_gets_overrides_inside_its_section(tmp_path):
     assert '"d3d11"="native,builtin"' in after
     assert after.count("DllOverrides]") == 1
     assert after.index('"wmp"=') < after.index("[Software\\\\Wine\\\\Fonts]")
-    assert (pfx / "user.reg.vnpm_bak").read_text(encoding="utf-8") == TIMESTAMPED_REG
+    assert (pfx / "user.reg.furokuya_bak").read_text(encoding="utf-8") == TIMESTAMPED_REG
 
 
 def test_second_run_reports_no_change_and_leaves_file_alone(tmp_path):
@@ -179,7 +179,7 @@ def test_second_run_reports_no_change_and_leaves_file_alone(tmp_path):
     with patch.object(CodecFixer, "find_game_prefix", return_value=pfx):
         CodecFixer.apply_video_fixes("900001")
         first = (pfx / "user.reg").read_text(encoding="utf-8")
-        with patch("vnpatchmanager.codec_fixer.atomic_write_text") as writer:
+        with patch("furokuya.codec_fixer.atomic_write_text") as writer:
             ok, message = CodecFixer.apply_video_fixes("900001")
     assert ok is True
     assert "No change" in message
@@ -196,7 +196,7 @@ def test_the_backup_keeps_the_registry_from_before_the_first_fix(tmp_path):
         (pfx / "user.reg").write_text(TIMESTAMPED_REG.replace("Fonts", "Changed"), encoding="utf-8")
         success, message = CodecFixer.apply_video_fixes("900001")
     assert success is True and "No change" not in message
-    assert (pfx / "user.reg.vnpm_bak").read_text(encoding="utf-8") == TIMESTAMPED_REG
+    assert (pfx / "user.reg.furokuya_bak").read_text(encoding="utf-8") == TIMESTAMPED_REG
 
 
 def test_wrong_value_is_corrected_in_place(tmp_path):
@@ -242,7 +242,7 @@ def test_apply_refuses_while_prefix_wineserver_runs(tmp_path):
     assert ok is False
     assert "still running" in message
     assert (pfx / "user.reg").read_text(encoding="utf-8") == TIMESTAMPED_REG
-    assert not (pfx / "user.reg.vnpm_bak").exists()
+    assert not (pfx / "user.reg.furokuya_bak").exists()
 
 
 def test_apply_locks_the_prefix(tmp_path):
@@ -257,6 +257,6 @@ def test_apply_locks_the_prefix(tmp_path):
         yield
 
     with patch.object(CodecFixer, "find_game_prefix", return_value=pfx), \
-         patch("vnpatchmanager.codec_fixer.install_lock", fake_lock):
+         patch("furokuya.codec_fixer.install_lock", fake_lock):
         CodecFixer.apply_video_fixes("900001")
     assert taken == [pfx]

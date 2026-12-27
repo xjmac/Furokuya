@@ -5,10 +5,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from vnpatchmanager import patch_execution
-from vnpatchmanager.exceptions import ProtonExecutionError
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import patch_execution
+from furokuya.exceptions import ProtonExecutionError
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.steam_scanner import SteamScanner
 
 NAMES = ("STEAM_COMPAT_DATA_PATH", "WINEPREFIX", "STEAM_COMPAT_CLIENT_INSTALL_PATH", "STEAM_COMPAT_APP_ID")
 

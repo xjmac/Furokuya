@@ -2,7 +2,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 import pytest
 import vdf
-from vnpatchmanager import SteamScanner
+from furokuya import SteamScanner
 
 
 @pytest.mark.steam_root_lookup
@@ -299,14 +299,14 @@ def _add_manifest(library, app_id: str, folder: str, raw_name: bytes, flags: str
 
 @pytest.mark.parametrize("raw, name", [("サンプル".encode(), "サンプル"), (b"Sample \xff VN", "Sample \ufffd VN")])
 def test_names_are_read_as_utf8_in_every_locale(mock_steam_structure, raw, name):
-    """Steam in Game Mode can start VNPM with an ASCII locale."""
+    """Steam in Game Mode can start Furokuya with an ASCII locale."""
     import subprocess
     import sys
 
     root = mock_steam_structure["steam_root"]
     _add_manifest(root, "900050", "SyntheticVNAlpha", raw)
     code = (
-        "import sys; from pathlib import Path; from vnpatchmanager.steam_scanner import SteamScanner; "
+        "import sys; from pathlib import Path; from furokuya.steam_scanner import SteamScanner; "
         "SteamScanner.get_steam_root = staticmethod(lambda: Path(sys.argv[1])); "
         "print(ascii(SteamScanner.get_installed_games()['900050']['name']))"
     )
@@ -320,7 +320,7 @@ def test_a_manifest_without_its_game_folder_is_not_installed(mock_steam_structur
     root = mock_steam_structure["steam_root"]
     _add_manifest(root, "900050", "Deleted by hand", b"Gone VN", flags="1026")
     _add_manifest(root, "900051", "Half swapped", b"Swapped VN", flags="odd")
-    (root / "steamapps" / "common" / ".Half swapped.vnpm-old").mkdir()
+    (root / "steamapps" / "common" / ".Half swapped.furokuya-old").mkdir()
     with patch.object(SteamScanner, "get_steam_root", return_value=root):
         games = SteamScanner.get_installed_games()
     seen = {app_id: (game["is_installed"], game["state_flags"]) for app_id, game in games.items()}

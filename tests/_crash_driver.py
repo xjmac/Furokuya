@@ -15,14 +15,14 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from tests._games import make_game, make_patch, snapshot
-from vnpatchmanager import patch_execution
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.swap_recovery import put_back_missing_game
+from furokuya import patch_execution
+from furokuya.backup_manager import BackupManager
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.swap_recovery import put_back_missing_game
 
 # Everything that changes names or permissions on a drive, and the flushes.
 OPERATIONS = ("replace", "rename", "link", "symlink", "unlink", "remove", "rmdir", "mkdir", "chmod", "fsync")
-OWN_ENTRIES = (".backup", ".patch_applied.json", ".vnpm-moved-aside", BackupManager.SWAP_MARKER_NAME)
+OWN_ENTRIES = (".backup", ".patch_applied.json", ".furokuya-moved-aside", BackupManager.SWAP_MARKER_NAME)
 
 
 def game_files(game: Path) -> dict:
@@ -102,7 +102,7 @@ def check(action: str, folder: Path, before: dict, after: dict, original: dict) 
     run("restore", folder)
     saves = {rel: entry for rel, entry in before.items() if rel.startswith("savedata")}
     assert game_files(game) == {**original, **saves}, "the restore does not give the original game and the saves"
-    left = [path.name for path in folder.iterdir() if ".vnpm-" in path.name]
+    left = [path.name for path in folder.iterdir() if ".furokuya-" in path.name]
     assert left == [], f"left on the drive: {left}"
 
 
@@ -110,7 +110,7 @@ def main() -> None:
     work, action = Path(sys.argv[1]), sys.argv[2]
     patches = [
         patch.object(patch_execution, "PATCH_SOURCE_ROOT", work / "cache" / "patch-sources"),
-        patch("vnpatchmanager.install_lock.LOCK_DIR", work / "cache" / "locks"),
+        patch("furokuya.install_lock.LOCK_DIR", work / "cache" / "locks"),
         patch.object(PatchExecutionEngine, "_spawn_steam_validate", return_value=True),
         patch.object(BackupManager, "require_game_closed"),  # looks at every process; not what is tested here
     ]
@@ -123,7 +123,7 @@ def main() -> None:
     before = game_files(work / "template" / "SampleVN")
 
     def fresh(name: str) -> Path:
-        # With hardlinks inside the game, as VNPM leaves it, but none to the template.
+        # With hardlinks inside the game, as Furokuya leaves it, but none to the template.
         folder = work / name
         shutil.copytree(work / "template", folder, symlinks=True)
         return folder

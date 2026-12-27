@@ -1,24 +1,24 @@
 #!/bin/bash
-# Runs VNPM from this source folder, in a Python environment of its own (.venv).
+# Runs Furokuya from this source folder, in a Python environment of its own (.venv).
 #
 # The environment is built from the pinned package list. It is built again when
 # the Python it uses was replaced, when the list changed or when a package is
 # missing: beside the old one, which stays in use until the new one works.
-# Extra arguments go to VNPM, for example: ./start.sh --list
+# Extra arguments go to Furokuya, for example: ./start.sh --list
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="$APP_DIR/.venv"
 NEW_VENV="$APP_DIR/.venv.new"
 OLD_VENV="$APP_DIR/.venv.old"
-MAIN_SCRIPT="$APP_DIR/vnpatchmanager.py"
+MAIN_SCRIPT="$APP_DIR/furokuya.py"
 # The pinned lock is the same list the installed launcher uses.
-LOCK_FILE="$APP_DIR/vnpatchmanager/requirements-lock.txt"
-STAMP_NAME=".vnpm-stamp"
+LOCK_FILE="$APP_DIR/furokuya/requirements-lock.txt"
+STAMP_NAME=".furokuya-stamp"
 PY_DIR=".python-20261215"  # change it together with PY_URL, or the old runtime stays in use
-LIST_NAME=".vnpm-packages"  # in the environment: the list it was built from
+LIST_NAME=".furokuya-packages"  # in the environment: the list it was built from
 
 say() {
-    echo "$*" >&2  # standard output belongs to VNPM, for example for --list
+    echo "$*" >&2  # standard output belongs to Furokuya, for example for --list
 }
 
 fetch_runtime() {
@@ -97,7 +97,7 @@ has_all_packages() {
     "$1/bin/python" -m pip install --disable-pip-version-check --no-index --no-deps --dry-run -r "$LOCK_FILE" &>/dev/null
 }
 
-# Packages somebody added, such as pytest or VNPM itself with "pip install -e .".
+# Packages somebody added, such as pytest or Furokuya itself with "pip install -e .".
 extra_packages() {
     "$1/bin/python" -m pip list --disable-pip-version-check --format=freeze 2>/dev/null | sed 's/[ =@].*//; s/_/-/g' \
         | grep -vixF -e pip -e setuptools -e wheel \
@@ -166,7 +166,7 @@ ready_environment() {
     fi
     if make_environment && use_new_environment; then
         if [ -n "${extra// /}" ]; then
-            say "ℹ️  The old .venv had more packages than VNPM needs, and the new one does not: ${extra}"
+            say "ℹ️  The old .venv had more packages than Furokuya needs, and the new one does not: ${extra}"
             say "   Install them again if you need them. The old one is kept in $OLD_VENV until the next change."
         else
             rm -rf "$OLD_VENV"
@@ -188,5 +188,5 @@ if [ ! -f "$MAIN_SCRIPT" ] || [ ! -f "$LOCK_FILE" ]; then
 fi
 ready_environment || exit 1
 
-# In place of this script, so that stopping it stops VNPM.
+# In place of this script, so that stopping it stops Furokuya.
 exec "$VENV_DIR/bin/python" "$MAIN_SCRIPT" "$@"

@@ -3,8 +3,8 @@ import json
 import time
 from unittest.mock import MagicMock, patch
 
-from vnpatchmanager import ConfigManager, PatchRepository, VNDBScanner
-from vnpatchmanager.steamgriddb_client import SteamGridDBClient
+from furokuya import ConfigManager, PatchRepository, VNDBScanner
+from furokuya.steamgriddb_client import SteamGridDBClient
 
 
 def _scanner(tmp_path, cache=None):
@@ -211,7 +211,7 @@ def test_duplicate_archives_resolve_to_the_same_folder_every_time(tmp_path, temp
 
         return _Ctx()
 
-    with patch("vnpatchmanager.patch_repository.os.scandir", reversed_scandir):
+    with patch("furokuya.patch_repository.os.scandir", reversed_scandir):
         repo.refresh_patches()
 
     assert repo.available_patches["900001"]["patch_source_dir"] == str(root / "aa_copy")

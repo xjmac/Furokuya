@@ -1,6 +1,6 @@
-"""A signal from the terminal reaches VNPM, and not the 7z or innoextract of a running job.
+"""A signal from the terminal reaches Furokuya, and not the 7z or innoextract of a running job.
 
-A separate Python process plays VNPM, so that a whole process group can get the signal.
+A separate Python process plays Furokuya, so that a whole process group can get the signal.
 """
 
 import os
@@ -16,13 +16,13 @@ import pytest
 
 from tests.test_daemon_lifecycle import _blocking_service, _wait_for
 from tests.test_proton_staging import _kill_quietly, _wait_gone
-from vnpatchmanager.ipc_service import IPCServer, VNPMClient, run_ipc_server
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.ipc_service import IPCServer, FurokuyaClient, run_ipc_server
+from furokuya.patch_execution import PatchExecutionEngine
 
 SETUP = """
 import os, signal, sys, threading, time
 from pathlib import Path
-from vnpatchmanager.patch_execution import PatchExecutionEngine as Engine
+from furokuya.patch_execution import PatchExecutionEngine as Engine
 tool, folder = sys.argv[1], Path(sys.argv[2])
 def proton():
     return Engine._run_proton([tool], {**os.environ, "STEAM_COMPAT_DATA_PATH": str(folder / "none")}, folder, Path(tool))
@@ -31,7 +31,7 @@ def proton():
 
 @pytest.fixture
 def play(tmp_path):
-    """Runs Python code as VNPM, with a shell script as its tool. What is left is ended after the test."""
+    """Runs Python code as Furokuya, with a shell script as its tool. What is left is ended after the test."""
     started = []
 
     def start(code: str, tool: str) -> subprocess.Popen:
@@ -69,7 +69,7 @@ def test_a_signal_to_the_group_does_not_end_the_tool(tmp_path, play, signum):
 
 
 @pytest.mark.parametrize("run", ["Engine._run_tool([tool], 60)", "proton()"])
-def test_a_tool_does_not_outlive_vnpm(tmp_path, play, run):
+def test_a_tool_does_not_outlive_furokuya(tmp_path, play, run):
     process = play(
         f"threading.Thread(target=lambda: {run}, daemon=True).start()\n"
         "while not (folder / 'pid').exists(): time.sleep(0.02)\n",
@@ -102,7 +102,7 @@ def test_closing_the_terminal_lets_the_daemon_finish_its_job(tmp_path):
     def close_the_terminal() -> None:
         try:
             _wait_for(socket_path.exists)
-            VNPMClient(socket_path=socket_path).submit("apply_patch", {"app_id": "900001"})
+            FurokuyaClient(socket_path=socket_path).submit("apply_patch", {"app_id": "900001"})
             seen["running"] = entered.wait(5)
             os.kill(os.getpid(), signal.SIGHUP)
             time.sleep(0.1)

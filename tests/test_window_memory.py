@@ -49,7 +49,7 @@ def test_a_destroyed_window_is_not_kept_in_memory(tmp_path, used):
     while window() is not None and time.monotonic() < end:
         gc.collect()
         time.sleep(0.01)
-    assert window() is None, "something of VNPM still holds the window"
+    assert window() is None, "something of Furokuya still holds the window"
 
 
 def test_no_worker_thread_cleans_up_tk_objects_while_a_test_has_a_window():

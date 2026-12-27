@@ -18,9 +18,9 @@ import customtkinter as ctk
 import pytest
 
 from tests._window import add_page
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager import controller_manager as cm
-from vnpatchmanager.controller_manager import (
+from furokuya import FurokuyaApp
+from furokuya import controller_manager as cm
+from furokuya.controller_manager import (
     ACTION_SCROLL_DOWN,
     ACTION_SCROLL_UP,
     ACTION_SELECT,
@@ -28,20 +28,20 @@ from vnpatchmanager.controller_manager import (
     JS_EVENT_BUTTON,
     GamepadControllerManager,
 )
-from vnpatchmanager.gui import dialogs
-from vnpatchmanager.gui import theme
-from vnpatchmanager.gui.library_layout import layout_for
-from vnpatchmanager.gui.touch import TapDrag, bind_tap_recursive
-from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
-from vnpatchmanager.gui.views.poster_card import create_poster_card
+from furokuya.gui import dialogs
+from furokuya.gui import theme
+from furokuya.gui.library_layout import layout_for
+from furokuya.gui.touch import TapDrag, bind_tap_recursive
+from furokuya.gui.views.game_detail_view import show_game_detail_modal
+from furokuya.gui.views.poster_card import create_poster_card
 
 APP_ID = "900001"
 
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     instance._app_has_focus = lambda: True
     instance._app_focused = True

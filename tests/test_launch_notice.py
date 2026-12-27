@@ -1,4 +1,4 @@
-"""The small window that says why the installed VNPM could not start."""
+"""The small window that says why the installed Furokuya could not start."""
 
 import os
 import subprocess
@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 
 from tests._isolation import has_display
-from vnpatchmanager import launch_notice
+from furokuya import launch_notice
 
 SCRIPT = Path(launch_notice.__file__)
-LOG = "/var/log/sample/vnpm.log"
+LOG = "/var/log/sample/furokuya.log"
 
 
 @pytest.mark.parametrize(
@@ -21,12 +21,12 @@ LOG = "/var/log/sample/vnpm.log"
         (["It is offline."], "It is offline."),
         (["It is offline.", LOG], f"It is offline.\n\nDetails are in {LOG}"),
         ([f"See {LOG}", LOG], f"See {LOG}"),
-        (["  "], "VNPM could not start."),
-        ([], "VNPM could not start."),
+        (["  "], "Furokuya could not start."),
+        ([], "Furokuya could not start."),
     ],
 )
 def test_the_text_without_a_display(args, text):
-    """As the launcher runs it. It must also work where VNPM's packages are missing (-I), and say that no window came."""
+    """As the launcher runs it. It must also work where Furokuya's packages are missing (-I), and say that no window came."""
     env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
     ended = subprocess.run([sys.executable, "-I", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=30)
     assert ended.returncode == 3 and ended.stderr == text + "\n"
@@ -46,13 +46,13 @@ def test_the_window_shows_the_text_until_the_button_is_pressed(monkeypatch):
     monkeypatch.setattr(tkinter.Tk, "mainloop", use)
     assert launch_notice.main(["It is offline.", LOG]) == 0
     assert seen == {
-        "title": "VN Patch Manager", "text": f"It is offline.\n\nDetails are in {LOG}", "button": "Close",
+        "title": "Furokuya", "text": f"It is offline.\n\nDetails are in {LOG}", "button": "Close",
     }
 
 
 PRESS_A_KEY = """
 import sys, tkinter
-from vnpatchmanager import launch_notice
+from furokuya import launch_notice
 
 def use(root, _n=0):
     root.focus_force()

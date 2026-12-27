@@ -1,8 +1,8 @@
-# VNPM IPC contract
+# Furokuya IPC contract
 
-`vnpm --daemon` (also `--service`) serves JSON-RPC 2.0 on a UNIX socket for the
+`furokuya --daemon` (also `--service`) serves JSON-RPC 2.0 on a UNIX socket for the
 Quick Access plugin and other headless clients. The desktop window calls
-`VNPMService` in-process and is not a socket client.
+`FurokuyaService` in-process and is not a socket client.
 
 The Quick Access plugin lives in the standalone local project `decky-vnpm`. It
 is not published as a GitHub repository. This document is the wire contract that
@@ -16,19 +16,19 @@ The daemon and every client pick the path with the same rule
 1. **Plugin backend running as another user.** When `DECKY_USER_HOME` is set
    and that home belongs to a different user than the caller (Decky runs plugin
    backends as root), the socket is in that user's runtime directory,
-   `/run/user/<uid of DECKY_USER_HOME>/vnpatchmanager/vnpm.sock`, if that
+   `/run/user/<uid of DECKY_USER_HOME>/furokuya/furokuya.sock`, if that
    directory exists and belongs to the user. Otherwise it is the fallback
-   `$DECKY_USER_HOME/.cache/vnpatchmanager/vnpm.sock`.
+   `$DECKY_USER_HOME/.cache/furokuya/furokuya.sock`.
 2. **Everyone else** (the daemon itself, a plugin running as the user, the CLI):
-   `$XDG_RUNTIME_DIR/vnpatchmanager/vnpm.sock` when `XDG_RUNTIME_DIR` is an
+   `$XDG_RUNTIME_DIR/furokuya/furokuya.sock` when `XDG_RUNTIME_DIR` is an
    absolute directory owned by the current user; else
-   `/run/user/<uid>/vnpatchmanager/vnpm.sock` the same way (a daemon started
+   `/run/user/<uid>/furokuya/furokuya.sock` the same way (a daemon started
    from a shell without `XDG_RUNTIME_DIR`).
-3. **No runtime directory:** `~/.cache/vnpatchmanager/vnpm.sock`.
+3. **No runtime directory:** `~/.cache/furokuya/furokuya.sock`.
 
 The systemd user unit always has `XDG_RUNTIME_DIR=/run/user/<uid>`, so on a
-Deck both sides end up at `/run/user/1000/vnpatchmanager/vnpm.sock` (uid 1000
-being the `deck` user). A plugin that cannot import VNPM must apply the same
+Deck both sides end up at `/run/user/1000/furokuya/furokuya.sock` (uid 1000
+being the `deck` user). A plugin that cannot import Furokuya must apply the same
 rule; trying the rule-1 path and then the `$DECKY_USER_HOME/.cache` fallback is
 enough on a Deck.
 
@@ -38,7 +38,7 @@ enough on a Deck.
 
 ## Framing
 
-One JSON-RPC 2.0 request line, one response line. `VNPMClient.call` uses a 30
+One JSON-RPC 2.0 request line, one response line. `FurokuyaClient.call` uses a 30
 second socket timeout. Long work returns a job ticket immediately; clients poll
 `get_job` and do not call `wait_job`.
 
@@ -86,8 +86,8 @@ Parameters a method does not know are ignored.
 
 ### One daemon
 
-Only one daemon runs per socket. It holds a lock on `vnpm.sock.lock` beside the
-socket from its start until the socket is gone. A second `vnpm --daemon` finds the
+Only one daemon runs per socket. It holds a lock on `furokuya.sock.lock` beside the
+socket from its start until the socket is gone. A second `furokuya --daemon` finds the
 lock taken, or an older version answering on the socket, says so and exits with
 code 10. A socket file left by a crashed daemon is replaced. The lock file stays;
 do not delete it. A daemon deletes only the socket it made itself.
@@ -101,7 +101,7 @@ No params. Result:
 ```json
 {
   "status": "running",
-  "app_name": "VN Patch Manager",
+  "app_name": "Furokuya",
   "version": "0.2.0",
   "mode": "local",
   "local_path": "/home/deck/patches",
@@ -144,7 +144,7 @@ from: `0.2.0+g1234567` (a download of that commit), `+modified` (the source had
 changed files). Compare only the numbers.
 
 `status` is `"running"` for a live daemon. `mode` and `local_path` come from
-`~/.config/vnpatchmanager/config.json`.
+`~/.config/furokuya/config.json`.
 
 `config_warning` is `null`, or a message to show the user when the settings
 file was damaged or unreadable. A damaged `config.json` is moved aside to
@@ -160,7 +160,7 @@ again. The window and the daemon each show it: a small file beside the settings,
 
 No params. Clears `config_warning` after the client has shown it. Result:
 `{ "dismissed": true }` (`false` when there was nothing to clear). When settings were
-put back, no other VNPM process shows the message after that. While there are only
+put back, no other Furokuya process shows the message after that. While there are only
 default settings, the window still shows it.
 
 ### `choose_patch_game`
@@ -241,7 +241,7 @@ Ctrl-C or a closed terminal never cuts a running apply or restore short. Under
 `nohup` SIGHUP stays ignored. For a daemon that is stuck, a SIGINT (Ctrl-C) at least a
 second after the first signal ends it at once and cuts the job off; the game is put
 right at the next scan or action. SIGTERM and SIGHUP never do that, however often
-they come. With the user unit: `systemctl --user kill -s INT vnpm.service`.
+they come. With the user unit: `systemctl --user kill -s INT furokuya.service`.
 
 A service manager that kills after a stop timeout must allow for the longest job plus the stop grace (see "Time
 limits"): at least 4 hours 30 seconds. The installed user unit uses
@@ -323,7 +323,7 @@ The result of `scan_games` is a map from `app_id` to the game:
 ```
 
 It holds the visual novels that have an English 18+ patch on VNDB, installed or not,
-and every installed game that VNPM patched or has a backup of. Such a game stays in
+and every installed game that Furokuya patched or has a backup of. Such a game stays in
 the list when VNDB no longer has its patch, so that it can be restored;
 `has_vndb_18_patch` is then `false`.
 `has_local_patch` says that the patch folder has a patch for the game. `path` and
@@ -378,7 +378,7 @@ it back and the game counts as installed. A scan never waits for another action.
 A job for a game that Steam does not have installed answers `"error_code":
 "game_not_installed"`. `apply_patch` and `fix_codecs` answer `"game_not_listed"` when
 the game is installed but `scan_games` leaves it out, because VNDB does not know it
-as a visual novel with an English 18+ patch and VNPM has not added or changed it.
+as a visual novel with an English 18+ patch and Furokuya has not added or changed it.
 `restore_backup` and `restore_via_steam` do not look at the list.
 
 `backup_unreadable: true` is added to the entry of a game whose backup cannot be
@@ -395,7 +395,7 @@ has `"success": false`, `"error_code": "backup_build_mismatch"`,
 repeat the call with `"allow_build_mismatch": true` only after the user
 confirmed restoring the older files. Applying a patch in that state takes a
 fresh backup instead of reusing the old one. When a patch is still in the game,
-the old one is moved to `.vnpm-moved-aside`, because the fresh one does not hold
+the old one is moved to `.furokuya-moved-aside`, because the fresh one does not hold
 the original game.
 
 The same result lists both choices in `actions`, so a client does not have to
@@ -439,7 +439,7 @@ neither does `restore_via_steam` where it is named. Show `error`:
 - `"error_code": "backup_unreadable"`: it cannot be told whether there is a
   backup, for example because of a drive error. Let the user try again.
 - `"error_code": "steam_updating"` (also `restore_via_steam`): Steam is updating,
-  downloading or checking the game right now, or VNPM asked it to less than two
+  downloading or checking the game right now, or Furokuya asked it to less than two
   minutes ago. Let the user try again when Steam is done.
 - `"error_code": "steam_update_unfinished"`: an update was cut off or paused, or
   the game is not fully installed. The user may go on with `ignore_update`.
@@ -468,7 +468,7 @@ says why. "No patch available" means that the folder was read and has none.
 
 #### Patches that fit several games
 
-VNPM offers a patch only when its name clearly means one game. When several games
+Furokuya offers a patch only when its name clearly means one game. When several games
 are left, `scan_games` adds `patch_questions` to the entry of each of them:
 
 ```json
@@ -502,7 +502,7 @@ They say for example:
 
 - that files of the user were moved, such as a file they had edited that a
   restore put back to the original. The note names the files and the folder they
-  are in now (`.vnpm-moved-aside/<time>` in the game folder).
+  are in now (`.furokuya-moved-aside/<time>` in the game folder).
 - that files of an earlier patch stay in the game, because the new one does not
   bring them.
 - that an installer changed no file in the game folder.
@@ -512,18 +512,18 @@ They say for example:
 - that a full earlier copy of the game was kept after an interrupted change, or
   that an old copy could not be deleted, and where it is.
 - that a new backup does not hold the original game, or that a damaged or
-  outdated one was moved to `.vnpm-moved-aside`.
+  outdated one was moved to `.furokuya-moved-aside`.
 - that Steam has an update waiting that can replace files of the patch.
 
 The key is missing when there is nothing to say. The same lines are in `logs`.
 
-For a non-Steam game Steam only knows the executable, so VNPM takes the folder
+For a non-Steam game Steam only knows the executable, so Furokuya takes the folder
 around it for the game. `apply_patch` and `restore_backup` refuse such a folder and change
 nothing in two cases; both results have `"success": false` and `folder`:
 
 - `"error_code": "game_folder_unconfirmed"`: the user has not confirmed yet that
   the folder holds only this game. The daemon cannot ask. Tell the user to open
-  the game in the VNPM window and apply or restore it there once. The window
+  the game in the Furokuya window and apply or restore it there once. The window
   asks, remembers the answer in `config.json` (`confirmed_game_folders`), and
   the daemon accepts the folder from then on.
 - `"error_code": "game_folder_refused"`: the folder is shared, for example the
@@ -561,7 +561,7 @@ finished: each job that would start meanwhile ends at once with
 
 A game is changed by one action at a time (the desktop window and the daemon
 share the lock). A job that finds its game busy logs
-"Waiting for another VNPM action on this game to finish...", can be cancelled
+"Waiting for another Furokuya action on this game to finish...", can be cancelled
 while it waits, and gives up after 15 minutes with result
 `"success": false, "error_code": "install_busy"`. `fix_codecs` waits 3 minutes for
 the game and then at most 1 minute for its Proton prefix, so it gives up before its
@@ -575,7 +575,7 @@ the one that ended first leaves first.
 ## Steam changes (Decky plugin)
 
 Steam keeps `localconfig.vdf` and `shortcuts.vdf` in memory and writes them
-back when it exits, so VNPM never writes those files while Steam runs:
+back when it exits, so Furokuya never writes those files while Steam runs:
 
 - **Desktop Mode:** the window refuses the write and offers
   "Exit Steam and apply" (`steam -shutdown`, wait for Steam to exit, then write).
@@ -583,18 +583,18 @@ back when it exits, so VNPM never writes those files while Steam runs:
   stops before it deletes anything (in a terminal it waits for Steam to be closed).
   It stops the daemon before it touches Steam's files.
 - **Game Mode:** Steam always runs. The change goes into a pending queue
-  (`$VNPM_SHARE_DIR/steam-pending.json`, default `~/.local/share/vnpm`). The
+  (`$FUROKUYA_SHARE_DIR/steam-pending.json`, default `~/.local/share/furokuya`). The
   plugin applies it through `SteamClient` when it is connected and said it can.
   Anything else stays *pending until Steam is closed*. The daemon looks every 30
   seconds whether it can be applied, for the first time a minute after
-  `vnpm --daemon` started, so a Steam that starts at login is seen. The window
+  `furokuya --daemon` started, so a Steam that starts at login is seen. The window
   applies it when it starts, and before any newer change it writes itself.
 
-Every VNPM process takes one lock before it reads either file and keeps it until
+Every Furokuya process takes one lock before it reads either file and keeps it until
 the new file is in place. Right before the rename it checks again that Steam is
 closed and that the file is still the one it read. A moment remains between that
 check and the rename: if Steam starts or saves exactly then, one of the two
-writes is lost. VNPM cannot lock Steam out.
+writes is lost. Furokuya cannot lock Steam out.
 
 ### Change kinds
 
@@ -655,12 +655,12 @@ Shortcut rules (the same for the file writer and the plugin):
 - The file writer changes only the active Steam account's profile (the most
   recently logged-in one); other profiles are never touched. With several
   profiles and no recorded login it writes nothing and the change fails.
-  `add_shortcut` fills empty art slots of the shortcut from VNPM's cache and
+  `add_shortcut` fills empty art slots of the shortcut from Furokuya's cache and
   keeps the others. `remove_shortcut` deletes its art in every format, except
   art that another shortcut with the same id still uses.
-- VNPM copies `shortcuts.vdf` to `shortcuts.vdf.vnpm-<UTC time>Z.bak` (newest five
+- Furokuya copies `shortcuts.vdf` to `shortcuts.vdf.furokuya-<UTC time>Z.bak` (newest five
   kept) before each write. Older backups have local time and no `Z`.
-- A file that VNPM could not write back without losing something is left alone
+- A file that Furokuya could not write back without losing something is left alone
   and the change fails.
 
 ### Flow
@@ -678,7 +678,7 @@ Shortcut rules (the same for the file writer and the plugin):
 4. On any error, or when `SteamClient` is missing, report `ok: false`. The
    change stays pending until Steam is closed and is not offered to the plugin again.
    If it then fails for good when applied with Steam closed, it leaves the queue
-   and the user repeats the action from VNPM. A pending `add_shortcut` that meets
+   and the user repeats the action from Furokuya. A pending `add_shortcut` that meets
    a same-name shortcut is handled the same way.
 5. Such a failure is kept as a notice under `failed` in `steam_changes_status`,
    whoever applied the change, until someone has shown it. The window shows it in
@@ -703,13 +703,13 @@ No params. Result: `{ "changes": [ { "id": "<id>", "kind": "luna_option", "accou
 
 Params: `{ "current": "<options now>", "wrapper_path": "<path>", "enabled": true }`.
 Result: `{ "launch_options": "<options to set>" }`. This is the same insert or
-strip VNPM uses for the files, so both routes produce the same text.
+strip Furokuya uses for the files, so both routes produce the same text.
 
 - With `enabled: true` the call fails with an error message on Flatpak Steam,
   when LunaTranslator is not installed, or when the wrapper cannot be written.
   Set nothing and report `ok: false` with that message.
 - With `enabled: false` the text comes back unchanged when the wrapper is used
-  in a way VNPM does not edit (for example `bash "<wrapper>" %command%`). The
+  in a way Furokuya does not edit (for example `bash "<wrapper>" %command%`). The
   game still starts, because a working file stays at the wrapper's path.
 
 ### `steam_change_done` (immediate)
@@ -737,15 +737,15 @@ No params. Returns a job ticket. The job result is
 `{ "applied": [...], "failed": [...], "waiting": [...], "pending": n, "steam_running": bool, "busy": bool }`.
 `waiting` lists changes that were left in the queue, each with `id`, `change` and
 `reason`. While Steam runs nothing is applied (`steam_running: true`). `busy`
-means another VNPM process is applying the queue. The daemon also queues this job
+means another Furokuya process is applying the queue. The daemon also queues this job
 itself when Steam is closed and a change can be applied (see above); a try of its
 own that changed nothing does not stay in `list_jobs`.
 
 ## Start
 
 `install.sh` installs and enables a systemd **user** unit,
-`~/.config/systemd/user/vnpm.service`, that runs
-`~/.local/share/vnpm/bin/vnpm --daemon` with the user session:
+`~/.config/systemd/user/furokuya.service`, that runs
+`~/.local/share/furokuya/bin/furokuya --daemon` with the user session:
 
 - `Restart=on-failure` (`RestartSec=10`); a clean stop is not restarted.
 - `KillMode=mixed`: SIGTERM goes to the daemon only, which then lets the
@@ -755,12 +755,12 @@ own that changed nothing does not stay in `list_jobs`.
 step with the job limits, and it must be raised if a job limit is raised.
 
 ```bash
-systemctl --user status vnpm.service
-systemctl --user restart vnpm.service
+systemctl --user status furokuya.service
+systemctl --user restart furokuya.service
 ```
 
-The unit's output is in the journal: `journalctl --user -u vnpm`. A daemon started
-by hand without a terminal writes to `~/.local/share/vnpm/vnpm.log`.
+The unit's output is in the journal: `journalctl --user -u furokuya`. A daemon started
+by hand without a terminal writes to `~/.local/share/furokuya/furokuya.log`.
 
 `install.sh` stops the daemon before it puts a new version in place, waits for
 its running job, and starts it again. The socket is gone meanwhile.
@@ -768,21 +768,21 @@ its running job, and starts it again. The socket is gone meanwhile.
 When the Python environment of an installed copy is damaged and cannot be
 repaired (offline), there is no socket either. The unit then stays active and the
 launcher tries again by itself, after 10 seconds, then 20, up to every 10
-minutes. The unit sets `VNPM_SERVICE=1` for this. Each try is in the journal.
+minutes. The unit sets `FUROKUYA_SERVICE=1` for this. Each try is in the journal.
 
 `uninstall.sh` stops and disables the unit (waiting for a running job) and
 removes the file. The Decky plugin should not start its own daemon; if the
 socket is missing it can ask the user to run
-`systemctl --user enable --now vnpm.service`.
+`systemctl --user enable --now furokuya.service`.
 
 By hand:
 
 ```bash
-vnpm --daemon
+furokuya --daemon
 ```
 
 `--service` is the same flag. The installed launcher is
-`~/.local/share/vnpm/bin/vnpm`.
+`~/.local/share/furokuya/bin/furokuya`.
 
 | Exit code | Meaning |
 |---|---|
@@ -791,7 +791,7 @@ vnpm --daemon
 | `2` | A mistyped option. |
 | `10` | Another daemon is already running, or still finishing its last job. |
 | `11` | Started as root. |
-| `12` | The socket or a folder VNPM needs cannot be made, for example because the home folder is missing or not writable. |
+| `12` | The socket or a folder Furokuya needs cannot be made, for example because the home folder is missing or not writable. |
 | `13` | The socket stopped working. The running job was finished first. |
 
 Before, `1` also meant "already running" and `2` also "started as root". The user

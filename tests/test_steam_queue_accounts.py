@@ -10,20 +10,20 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import luna, steam_guard, steam_paths
-from vnpatchmanager.gui import steam_gate
-from vnpatchmanager.gui.app_window import VNPatchManagerApp
-from vnpatchmanager.ipc_service import IPCServer
-from vnpatchmanager.non_steam_manager import NonSteamManager
+from furokuya import luna, steam_guard, steam_paths
+from furokuya.gui import steam_gate
+from furokuya.gui.app_window import FurokuyaApp
+from furokuya.ipc_service import IPCServer
+from furokuya.non_steam_manager import NonSteamManager
 
 APP = "900001"
 FIRST, SECOND = "10001", "10002"
 
 
 @pytest.fixture
-def steam(vnpm_isolation, monkeypatch):
+def steam(furokuya_isolation, monkeypatch):
     """Two accounts on one Steam, LunaTranslator installed, a second Steam install beside it."""
-    state = SimpleNamespace(running=False, root=vnpm_isolation.home / ".local" / "share" / "Steam")
+    state = SimpleNamespace(running=False, root=furokuya_isolation.home / ".local" / "share" / "Steam")
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: state.running)
     exe = luna.luna_exe_path()
     exe.parent.mkdir(parents=True)
@@ -118,8 +118,8 @@ def test_switching_off_covers_every_profile_and_waits_for_nobody(steam, tmp_path
     assert _state(steam, FIRST) == _state(steam, SECOND) == UNTOUCHED
 
 
-def test_it_waits_for_the_steam_install_it_was_made_for(steam, tmp_path, vnpm_isolation):
-    other = vnpm_isolation.home / steam_paths.FLATPAK_APP / ".local" / "share" / "Steam"
+def test_it_waits_for_the_steam_install_it_was_made_for(steam, tmp_path, furokuya_isolation):
+    other = furokuya_isolation.home / steam_paths.FLATPAK_APP / ".local" / "share" / "Steam"
     _profile(other, FIRST)
     _log_in(other, FIRST)
     os.utime(steam.root / "config" / "loginusers.vdf", (time.time() - 60,) * 2)
@@ -153,7 +153,7 @@ def test_a_change_from_an_older_version_is_not_guessed_but_reported(steam, tmp_p
     assert _state(steam, FIRST) == _state(steam, SECOND) == UNTOUCHED
 
 
-def test_with_only_one_profile_there_is_nothing_to_guess(vnpm_isolation, steam, tmp_path):
+def test_with_only_one_profile_there_is_nothing_to_guess(furokuya_isolation, steam, tmp_path):
     steam_guard.queue_change(_change("remove", tmp_path), steam_root=steam.root)
     _strip_account()
     (steam.root / "userdata" / SECOND).rename(tmp_path / "gone")
@@ -232,6 +232,6 @@ def test_the_window_says_why_a_change_still_waits(steam, tmp_path):
         lbl_status=MagicMock(), steam_scanner=SimpleNamespace(get_steam_root=lambda: steam.root),
         run_on_main_thread=lambda fn: fn(), _start_mutation=lambda task: task(),
     )
-    VNPatchManagerApp._apply_pending_steam_changes(app)
+    FurokuyaApp._apply_pending_steam_changes(app)
     text = app.lbl_status.configure.call_args.kwargs["text"]
     assert text.startswith("1 Steam change(s) still wait.") and "'First Player'" in text

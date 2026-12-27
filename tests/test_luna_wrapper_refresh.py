@@ -1,11 +1,11 @@
-"""A luna-launch wrapper written by an older VNPM is brought up to date, and nothing else is touched."""
+"""A luna-launch wrapper written by an older Furokuya is brought up to date, and nothing else is touched."""
 
 import os
 from unittest.mock import MagicMock
 
 import pytest
 
-from vnpatchmanager import cli, ipc_service, luna
+from furokuya import cli, ipc_service, luna
 
 OLDER = luna.WRAPPER_SCRIPT.split("set -u")[0] + 'set -u\n"$@"\n'
 
@@ -49,7 +49,7 @@ def test_anything_else_stays(wrapper, tmp_path, case):
     assert (wrapper.read_bytes() if wrapper.exists() else None) == before
 
 
-def test_a_wrapper_that_cannot_be_written_does_not_stop_vnpm(wrapper):
+def test_a_wrapper_that_cannot_be_written_does_not_stop_furokuya(wrapper):
     wrapper.parent.chmod(0o555)
     try:
         assert luna.refresh_wrapper() is False
@@ -62,8 +62,8 @@ def test_a_wrapper_that_cannot_be_written_does_not_stop_vnpm(wrapper):
 def test_the_window_and_the_daemon_refresh_it_when_they_start(wrapper, monkeypatch, mode):
     seen = []
     note = MagicMock(side_effect=lambda *_a: seen.append(luna.wrapper_is_full()))
-    monkeypatch.setattr("vnpatchmanager.gui.VNPatchManagerApp", lambda: MagicMock(mainloop=note))
-    monkeypatch.setattr("vnpatchmanager.gui.closing.close_on_signals", lambda _app: lambda: None)
+    monkeypatch.setattr("furokuya.gui.FurokuyaApp", lambda: MagicMock(mainloop=note))
+    monkeypatch.setattr("furokuya.gui.closing.close_on_signals", lambda _app: lambda: None)
     monkeypatch.setattr(ipc_service, "run_ipc_server", lambda: note() or 0)
     monkeypatch.setattr(cli, "cmd_list_games", lambda _args: note() or 0)
     cli.main({"window": [], "daemon": ["--daemon"], "list": ["--list"]}[mode])

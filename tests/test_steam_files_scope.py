@@ -12,17 +12,17 @@ import pytest
 import vdf
 from PIL import Image
 
-from vnpatchmanager import steam_files, steam_paths
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.safe_write import atomic_write_bytes
-from vnpatchmanager.shortcuts_vdf import write_shortcuts_vdf
-from vnpatchmanager.steam_launch_options import (
+from furokuya import steam_files, steam_paths
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.safe_write import atomic_write_bytes
+from furokuya.shortcuts_vdf import write_shortcuts_vdf
+from furokuya.steam_launch_options import (
     _atomic_write_text,
     apply_luna_launch_option,
     clear_luna_launch_options,
     find_steam_userdata_dirs,
 )
-from vnpatchmanager.vndb_scanner import VNDBScanner
+from furokuya.vndb_scanner import VNDBScanner
 
 APP_ID = "900001"
 USER_A = "10001"
@@ -160,15 +160,15 @@ def test_automatic_artwork_fills_empty_slots_only(tmp_path, two_account_root):
     assert (grid / f"{APP_ID}_icon.jpg").is_file()
 
 
-def test_manual_pick_replaces_the_slot_in_place_without_backup(tmp_path, two_account_root, vnpm_isolation):
+def test_manual_pick_replaces_the_slot_in_place_without_backup(tmp_path, two_account_root, furokuya_isolation):
     grid = _grid(two_account_root, USER_A)
     grid.mkdir(parents=True)
     (grid / f"{APP_ID}p.png").write_bytes(b"old animated portrait")
     (grid / f"{APP_ID}p.jpg").write_bytes(b"old portrait")
-    # A backup folder left by an older VNPM is not touched.
-    old_backups = vnpm_isolation.share_dir / "grid-backups" / USER_A
+    # A backup folder left by an older Furokuya is not touched.
+    old_backups = furokuya_isolation.share_dir / "grid-backups" / USER_A
     old_backups.mkdir(parents=True)
-    (old_backups / f"{APP_ID}p.jpg.vnpm-20250101-000000-000000.bak").write_bytes(b"older portrait")
+    (old_backups / f"{APP_ID}p.jpg.furokuya-20250101-000000-000000.bak").write_bytes(b"older portrait")
     mgr = CoverArtManager(cache_dir=tmp_path / "covers")
 
     assert mgr.set_specific_grid_asset(APP_ID, "capsule", _jpeg(), steam_root=two_account_root) is True
@@ -176,8 +176,8 @@ def test_manual_pick_replaces_the_slot_in_place_without_backup(tmp_path, two_acc
     assert sorted(p.name for p in grid.iterdir()) == [f"{APP_ID}p.jpg"]
     assert (grid / f"{APP_ID}p.jpg").read_bytes()[:2] == b"\xff\xd8"  # the new JPEG
     assert (grid / f"{APP_ID}p.jpg").read_bytes() != b"old portrait"
-    assert [p.name for p in old_backups.iterdir()] == [f"{APP_ID}p.jpg.vnpm-20250101-000000-000000.bak"]
-    assert not list(vnpm_isolation.share_dir.rglob(f"{APP_ID}p.png*"))
+    assert [p.name for p in old_backups.iterdir()] == [f"{APP_ID}p.jpg.furokuya-20250101-000000-000000.bak"]
+    assert not list(furokuya_isolation.share_dir.rglob(f"{APP_ID}p.png*"))
 
     image = tmp_path / "art.jpg"
     image.write_bytes(_jpeg())
@@ -187,7 +187,7 @@ def test_manual_pick_replaces_the_slot_in_place_without_backup(tmp_path, two_acc
     )
     assert len(list(old_backups.iterdir())) == 1
     assert not list(grid.glob("*.bak"))
-    assert not list(grid.glob("*.vnpm-partial"))
+    assert not list(grid.glob("*.furokuya-partial"))
 
 
 def test_non_numeric_app_id_is_refused(tmp_path, two_account_root):
@@ -232,8 +232,8 @@ def test_symlinked_root_is_counted_once(tmp_path):
     assert steam_paths.userdata_dirs(home=home, all_roots=True) == [native / "userdata" / USER_A]
 
 
-def test_launch_option_edits_only_the_resolved_root_and_clear_covers_every_root(vnpm_isolation, tmp_path):
-    home = vnpm_isolation.home
+def test_launch_option_edits_only_the_resolved_root_and_clear_covers_every_root(furokuya_isolation, tmp_path):
+    home = furokuya_isolation.home
     native = _make_root(home / ".local" / "share" / "Steam", accounts=(USER_A,))
     flatpak = _make_root(home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam",
                          accounts=(USER_A,))
@@ -259,10 +259,10 @@ def test_launch_option_edits_only_the_resolved_root_and_clear_covers_every_root(
     assert str(wrapper) not in stale_cfg.read_text(encoding="utf-8")
 
 
-def test_installer_script_uses_the_same_resolver(vnpm_isolation):
+def test_installer_script_uses_the_same_resolver(furokuya_isolation):
     from scripts.add_to_steam import find_steam_userdata_dirs as script_dirs
 
-    home = vnpm_isolation.home
+    home = furokuya_isolation.home
     native = _make_root(home / ".local" / "share" / "Steam", accounts=(USER_A,))
     flatpak = _make_root(home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam",
                          accounts=(USER_B,))
@@ -284,13 +284,13 @@ def test_steam_file_backups_are_bounded(tmp_path, monkeypatch):
         result = apply_luna_launch_option(APP_ID, index % 2 == 0, wrapper_path=wrapper, userdata_dirs=[profile])
         assert result["success"] is True
     assert steam_files.BACKUP_KEEP == keep
-    assert len(list(cfg.parent.glob("localconfig.vdf.vnpm-*.bak"))) == keep
+    assert len(list(cfg.parent.glob("localconfig.vdf.furokuya-*.bak"))) == keep
 
     monkeypatch.setattr(steam_files, "BACKUP_KEEP", 2)
     for index in range(3):
         result = apply_luna_launch_option(APP_ID, index % 2 == 0, wrapper_path=wrapper, userdata_dirs=[profile])
         assert result["success"] is True
-    assert len(list(cfg.parent.glob("localconfig.vdf.vnpm-*.bak"))) == 2
+    assert len(list(cfg.parent.glob("localconfig.vdf.furokuya-*.bak"))) == 2
 
 
 # ------------------------------------------------------------------ unique temp files
@@ -300,7 +300,7 @@ def test_localconfig_write_does_not_use_another_writers_temp_file_and_keeps_mode
     cfg = tmp_path / "localconfig.vdf"
     cfg.write_text("old", encoding="utf-8")
     cfg.chmod(0o600)
-    other = tmp_path / "localconfig.vdf.vnpm-partial"
+    other = tmp_path / "localconfig.vdf.furokuya-partial"
     other.write_text("another writer", encoding="utf-8")
 
     _atomic_write_text(cfg, "new")
@@ -314,7 +314,7 @@ def test_shortcuts_write_does_not_use_another_writers_temp_file_and_keeps_mode(t
     path = tmp_path / "shortcuts.vdf"
     path.write_bytes(vdf.binary_dumps({"shortcuts": {}}))
     path.chmod(0o600)
-    other = tmp_path / "shortcuts.vdf.vnpm-partial"
+    other = tmp_path / "shortcuts.vdf.furokuya-partial"
     other.write_bytes(b"another writer")
 
     write_shortcuts_vdf(path, {"shortcuts": {"0": {"AppName": "Sample VN", "Exe": '"/home/user/vn/game.exe"'}}})
@@ -325,8 +325,8 @@ def test_shortcuts_write_does_not_use_another_writers_temp_file_and_keeps_mode(t
 
 
 def test_codec_registry_write_does_not_use_a_fixed_temp_name(tmp_path, monkeypatch):
-    from vnpatchmanager.codec_fixer import CodecFixer
-    from vnpatchmanager.steam_scanner import SteamScanner
+    from furokuya.codec_fixer import CodecFixer
+    from furokuya.steam_scanner import SteamScanner
 
     steam_root = tmp_path / "Steam"
     prefix = steam_root / "steamapps" / "compatdata" / APP_ID / "pfx"

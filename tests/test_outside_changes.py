@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests._window import APP_ID, body, footer, make_game, only_dialog, open_window, pump, show_library
-from vnpatchmanager import steam_guard
-from vnpatchmanager.gui import jobs, outside_changes
+from furokuya import steam_guard
+from furokuya.gui import jobs, outside_changes
 
 OTHER = "900002"
 

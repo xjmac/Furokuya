@@ -8,8 +8,8 @@ from unittest.mock import patch
 import pytest
 
 from tests.test_smb_stall import SERVER, clock, connect, pool  # noqa: F401  (clock and pool are fixtures)
-from vnpatchmanager import patch_repository
-from vnpatchmanager.patch_repository import PatchRepository
+from furokuya import patch_repository
+from furokuya.patch_repository import PatchRepository
 
 SECRET = "-".join(["sample", "share", "credential"])
 CONFIG = {"mode": "smb", "smb_server": SERVER, "smb_share": "VNShare", "smb_username": "vnuser", "smb_password": SECRET}

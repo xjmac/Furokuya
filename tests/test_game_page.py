@@ -1,4 +1,4 @@
-"""The page of a game: progress while VNPM patches, and the questions it asks in its strip."""
+"""The page of a game: progress while Furokuya patches, and the questions it asks in its strip."""
 
 import threading
 from unittest.mock import MagicMock, patch
@@ -7,13 +7,13 @@ import customtkinter as ctk
 import pytest
 
 from tests._window import APP_ID, body, footer, make_game, only_dialog, open_window, pump, show_library
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
-from vnpatchmanager.gui import dialogs
-from vnpatchmanager.gui.look import first_lines, wrapped
-from vnpatchmanager.gui.page_layout import BANNER_MIN, MAX_ACTIONS, MAX_STORY, page_layout
-from vnpatchmanager.gui.patch_run import STEPS, PatchRun
-from vnpatchmanager.steamos_helper import SteamOSHelper
-from vnpatchmanager.types import (
+from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
+from furokuya.gui import dialogs
+from furokuya.gui.look import first_lines, wrapped
+from furokuya.gui.page_layout import BANNER_MIN, MAX_ACTIONS, MAX_STORY, page_layout
+from furokuya.gui.patch_run import STEPS, PatchRun
+from furokuya.steamos_helper import SteamOSHelper
+from furokuya.types import (
     PATCH_APPLY,
     PATCH_BACK_UP,
     PATCH_PUT_IN_PLACE,
@@ -113,7 +113,7 @@ def test_the_count_is_logged_often_enough_but_not_for_each_file(total, lines):
         assert logged[-1] == f"Copying: {total} of {total} files"
 
 
-# ------------------------------------------------------------ the page while VNPM patches
+# ------------------------------------------------------------ the page while Furokuya patches
 
 
 class FakePatch:
@@ -337,7 +337,7 @@ def test_the_whole_page_works_with_the_gamepad(app, tmp_path):
             press(app, ACTION_RIGHT)
         pytest.fail(f"the pad does not reach {name}")
 
-    with patch("vnpatchmanager.gui.views.game_detail_view.open_link") as opened:
+    with patch("furokuya.gui.views.game_detail_view.open_link") as opened:
         go_to("Open on VNDB")
         press(app, ACTION_SELECT)
         opened.assert_called_once()

@@ -6,10 +6,10 @@ from contextlib import contextmanager
 import pytest
 
 from tests._daemon import BlockingService, make_server, quiet_service, wait_for
-from vnpatchmanager import codec_fixer, ipc_service
-from vnpatchmanager.codec_fixer import CodecFixer
-from vnpatchmanager.install_lock import install_lock
-from vnpatchmanager.ipc_service import VNPMService
+from furokuya import codec_fixer, ipc_service
+from furokuya.codec_fixer import CodecFixer
+from furokuya.install_lock import install_lock
+from furokuya.ipc_service import FurokuyaService
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ class EngineService:
 
     def __init__(self, folder, before=lambda: None, engine=lambda: True):
         self.engine_calls = 0
-        real = VNPMService()
+        real = FurokuyaService()
 
         def run(_log):
             self.engine_calls += 1
@@ -88,7 +88,7 @@ def test_a_cancel_that_comes_with_the_lock_still_counts(monkeypatch, game):
 
     monkeypatch.setattr(ipc_service, "install_lock", lock_then_cancel)
     monkeypatch.setattr(ipc_service._JOB_CONTEXT, "cancel_event", cancelled, raising=False)
-    result = VNPMService()._run_mutation(str(game), None, lambda _log: pytest.fail("the engine ran"))
+    result = FurokuyaService()._run_mutation(str(game), None, lambda _log: pytest.fail("the engine ran"))
     assert result["error_code"] == "cancelled"
     with install_lock(game, timeout=0):  # and the lock is free again
         pass
@@ -99,7 +99,7 @@ def test_a_cancelled_job_does_not_say_that_it_waits(monkeypatch, game):
     cancelled.set()
     monkeypatch.setattr(ipc_service._JOB_CONTEXT, "cancel_event", cancelled, raising=False)
     with install_lock(game):
-        result = VNPMService()._run_mutation(str(game), None, lambda _log: pytest.fail("the engine ran"))
+        result = FurokuyaService()._run_mutation(str(game), None, lambda _log: pytest.fail("the engine ran"))
     assert (result["error_code"], result["logs"]) == ("cancelled", ["Cancelled before the action started."])
 
 
@@ -153,7 +153,7 @@ def codecs(tmp_path, game, monkeypatch):
     prefix = tmp_path / "steamapps" / "compatdata" / "900001" / "pfx"
     prefix.mkdir(parents=True)
     (prefix / "user.reg").write_text("WINE REGISTRY Version 2\n")
-    service = VNPMService()
+    service = FurokuyaService()
     monkeypatch.setattr(service.steam_scanner, "get_steam_root", lambda: tmp_path)
     monkeypatch.setattr(service.steam_scanner, "get_installed_games",
                         lambda: {"900001": {"name": "Sample VN", "path": game, "is_installed": True}})
@@ -305,7 +305,7 @@ def test_a_job_whose_thread_cannot_start_fails(daemon):
     start = threading.Thread.start
 
     def no_thread(self):
-        if self.name.startswith("VNPMJob-"):
+        if self.name.startswith("FurokuyaJob-"):
             raise RuntimeError("can't start new thread")
         start(self)
 

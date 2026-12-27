@@ -1,8 +1,8 @@
 # patch.json
 
-VNPM recognises most patches by their name. Put a `patch.json` into the folder of a
+Furokuya recognises most patches by their name. Put a `patch.json` into the folder of a
 patch when it does not, when the files have to go somewhere special, or when a patch
-needs several steps. A `patch.json` always wins over what VNPM would guess, and the
+needs several steps. A `patch.json` always wins over what Furokuya would guess, and the
 folders below it are not searched for other patches.
 
 ```json
@@ -25,7 +25,7 @@ folders below it are not searched for other patches.
 | `title` | no | Must be text. It is not used. |
 | `actions` | yes | The steps, in `[ ]`. They run in this order. |
 
-VNPM ignores other keys. The file is at most 1 MB, in UTF-8 or in UTF-16 with a byte
+Furokuya ignores other keys. The file is at most 1 MB, in UTF-8 or in UTF-16 with a byte
 order mark. The name may be in capitals, such as `Patch.JSON`. When two folders have a
 `patch.json` for the same game, the first one counts, in the order of the folder names.
 
@@ -106,15 +106,15 @@ installer changes outside that folder, such as the registry, stays.
 
 ## Mistakes
 
-VNPM names a `patch.json` with a mistake and says what is wrong: in the window, in
+Furokuya names a `patch.json` with a mistake and says what is wrong: in the window, in
 `--list` and in `get_status` of the daemon. The other patches are found all the same.
 
 - **The game is not clear:** the file is not valid JSON, is too large, or has no usable
-  `steam_app_id`. VNPM treats the folder as if there were no `patch.json`, and may still
+  `steam_app_id`. Furokuya treats the folder as if there were no `patch.json`, and may still
   recognise the patch by its name.
 - **The game is clear, but something else has the wrong type:** `actions` is not a list,
   a step is not an object, `source` is a number, `args` is not a list of texts. The
-  folder is not used at all. VNPM does not make up other steps.
+  folder is not used at all. Furokuya does not make up other steps.
 - **Only seen when the patch is applied:** there are no steps, a `type` is not one of the
   four above, a `source` is missing or brings no files, or a path leads out of its
   folder. The patch fails with a message, and the game stays as it was.

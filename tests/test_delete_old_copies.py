@@ -1,4 +1,4 @@
-"""Copies VNPM made are deleted also with read-only folders in them, and what is left is named."""
+"""Copies Furokuya made are deleted also with read-only folders in them, and what is left is named."""
 
 import os
 import shutil
@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 from tests._games import apply, leftovers, make_game, make_patch, steam_restore
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import BackupError, PatchExtractionError
-from vnpatchmanager.types import UserNote
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import BackupError, PatchExtractionError
+from furokuya.types import UserNote
 
 
 def _game_with_read_only_folder(tmp_path: Path) -> Path:
@@ -44,7 +44,7 @@ def test_the_previous_copy_is_deleted_with_a_read_only_folder_in_it(tmp_path):
 
 def test_an_abandoned_stage_with_a_read_only_folder_is_deleted(tmp_path):
     game = make_game(tmp_path)
-    stage = tmp_path / ".SampleVN.vnpm-stage-dead"
+    stage = tmp_path / ".SampleVN.furokuya-stage-dead"
     (stage / "data").mkdir(parents=True)
     (stage / "data" / "a.ogg").write_bytes(b"VOICE")
     (stage / "data").chmod(0o555)
@@ -54,13 +54,13 @@ def test_an_abandoned_stage_with_a_read_only_folder_is_deleted(tmp_path):
 
 def test_steam_restore_deletes_abandoned_stages(tmp_path):
     game = make_game(tmp_path)
-    (tmp_path / ".SampleVN.vnpm-stage-dead").mkdir()
+    (tmp_path / ".SampleVN.furokuya-stage-dead").mkdir()
     assert steam_restore(game) is True
     assert leftovers(tmp_path) == []
 
 
 def test_deleting_does_not_change_files_that_the_game_shares(tmp_path):
-    from vnpatchmanager.tree_files import remove_tree
+    from furokuya.tree_files import remove_tree
 
     old, game, outside = tmp_path / "old", tmp_path / "game", tmp_path / "outside"
     for folder in (old, game, outside):
@@ -90,8 +90,8 @@ def test_what_cannot_be_deleted_is_named_and_the_next_action_says_so_too(tmp_pat
         locked.setattr(os, "chmod", lambda *_a, **_k: None)
         assert apply(tmp_path, game, _patch(tmp_path), logs) is True
         (note,) = _notes(logs)
-        assert ".SampleVN.vnpm-old" in note and "data/voice/a.ogg: Permission denied" in note
-        assert leftovers(tmp_path) == [".SampleVN.vnpm-old"]
+        assert ".SampleVN.furokuya-old" in note and "data/voice/a.ogg: Permission denied" in note
+        assert leftovers(tmp_path) == [".SampleVN.furokuya-old"]
 
         before = (game / "game.exe").read_bytes()
         with pytest.raises(BackupError, match="data/voice/a.ogg: Permission denied.*Nothing was changed"):
@@ -117,10 +117,10 @@ def test_a_failed_patch_names_a_working_copy_that_stays(tmp_path, monkeypatch):
 
 
 def test_a_file_that_appears_in_an_empty_install_is_not_deleted(tmp_path, monkeypatch):
-    """Steam may write into the folder right when VNPM puts the previous copy back."""
+    """Steam may write into the folder right when Furokuya puts the previous copy back."""
     install = tmp_path / "SampleVN"
     install.mkdir()
-    old = tmp_path / ".SampleVN.vnpm-old"
+    old = tmp_path / ".SampleVN.furokuya-old"
     old.mkdir()
     (old / "game.exe").write_bytes(b"full copy")
 

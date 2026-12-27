@@ -7,11 +7,11 @@ import pytest
 import vdf
 
 from scripts import add_to_steam
-from vnpatchmanager import steam_guard
-from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import steam_guard
+from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
+from furokuya.steam_scanner import SteamScanner
 
-LAUNCHER = Path("/vnpm/bin/vnpm")
+LAUNCHER = Path("/furokuya/bin/furokuya")
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def test_register_updates_the_shortcut_and_keeps_its_spelling(steam):
 
 
 def test_the_first_of_two_spellings_counts(steam):
-    """VNPM used to add ``Exe`` beside ``exe`` and an empty ``shortcuts`` beside ``Shortcuts``."""
+    """Furokuya used to add ``Exe`` beside ``exe`` and an empty ``shortcuts`` beside ``Shortcuts``."""
     entry = {**_entry(steam.exe), "Exe": '"/second.exe"'}
     path = steam.user / "config" / "shortcuts.vdf"
     path.write_bytes(vdf.binary_dumps({"Shortcuts": {"0": entry}, "shortcuts": {}}))
@@ -88,7 +88,7 @@ def test_remove_finds_the_shortcut(steam, key):
 
 
 def test_the_installer_helper_updates_and_removes_its_own_shortcut(steam, tmp_path):
-    _write(steam, _entry(str(LAUNCHER), "Old VNPM"))
+    _write(steam, _entry(str(LAUNCHER), "Old Furokuya"))
     assert add_to_steam.register_shortcut(LAUNCHER, tmp_path / "assets", [steam.user]) == 1
     assert [(e["appname"], sorted(e)) for e in _read(steam).values()] == [(add_to_steam.APP_NAME, sorted(_entry("")))]
     assert add_to_steam.remove_shortcut(LAUNCHER, [steam.user]) == 1
@@ -99,9 +99,9 @@ def test_the_installer_helper_updates_and_removes_its_own_shortcut(steam, tmp_pa
 
 
 def test_the_installer_helper_names_another_shortcut_with_its_name(steam, tmp_path, capsys):
-    _write(steam, _entry("/old/vnpm", add_to_steam.APP_NAME))
+    _write(steam, _entry("/old/furokuya", add_to_steam.APP_NAME))
     assert add_to_steam.register_shortcut(LAUNCHER, tmp_path / "assets", [steam.user]) == 1
-    assert "it starts /old/vnpm" in capsys.readouterr().out
+    assert "it starts /old/furokuya" in capsys.readouterr().out
     assert len(_read(steam)) == 2
 
 

@@ -17,9 +17,9 @@ import vdf
 from PIL import Image
 
 from tests._window import artwork_page, searched
-from vnpatchmanager import VNPatchManagerApp, cover_art_manager, steam_paths
-from vnpatchmanager.cover_art_manager import DOWNLOAD_POOL_SIZE, CoverArtManager
-from vnpatchmanager.gui import artwork_page as artwork_module
+from furokuya import FurokuyaApp, cover_art_manager, steam_paths
+from furokuya.cover_art_manager import DOWNLOAD_POOL_SIZE, CoverArtManager
+from furokuya.gui import artwork_page as artwork_module
 
 APP_ID = "900001"
 USER_A = "10001"
@@ -277,7 +277,7 @@ def test_cover_prefetch_downloads_in_parallel_on_a_bounded_pool():
             return False
 
     supported = {str(900001 + i): {"name": f"Sample VN {i}"} for i in range(9)}
-    VNPatchManagerApp._prefetch_covers(_prefetch_app(SlowCovers()), supported)
+    FurokuyaApp._prefetch_covers(_prefetch_app(SlowCovers()), supported)
 
     assert state["max"] == DOWNLOAD_POOL_SIZE == 3
     assert barrier.broken is False
@@ -301,7 +301,7 @@ def test_cover_prefetch_skips_the_rest_once_offline_and_survives_errors():
     app = _prefetch_app(Covers())
     app.vndb_scanner = SimpleNamespace(is_offline=lambda: offline["v"])
     supported = {str(900001 + i): {"name": f"Sample VN {i}"} for i in range(40)}
-    VNPatchManagerApp._prefetch_covers(app, supported)  # one failing game must not raise
+    FurokuyaApp._prefetch_covers(app, supported)  # one failing game must not raise
 
     assert "900001" in calls
     assert len(calls) < len(supported)  # once offline, the rest are skipped
@@ -312,8 +312,8 @@ def test_cover_prefetch_skips_the_rest_once_offline_and_survives_errors():
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     try:

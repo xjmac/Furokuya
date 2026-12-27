@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from tests._window import add_page, open_window, only_dialog, pump, texts
-from vnpatchmanager.controller_manager import (
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_LEFT,
@@ -18,12 +18,12 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from vnpatchmanager.gui import add_page as module
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.gui.add_page import AddPage, found_text
-from vnpatchmanager.gui.column_page import ITEMS, STRIP
-from vnpatchmanager.gui.file_picker import PathPicker
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya.gui import add_page as module
+from furokuya.gui import dialogs, jobs
+from furokuya.gui.add_page import AddPage, found_text
+from furokuya.gui.column_page import ITEMS, STRIP
+from furokuya.gui.file_picker import PathPicker
+from furokuya.steamos_helper import SteamOSHelper
 
 NOVEL = {"title": "Sample VN", "vndb_id": "v900001", "rating": 8.42, "matched_app_id": None}
 
@@ -288,6 +288,6 @@ def test_added(app, page):
 
 def test_the_launch_option_code_is_loaded_with_the_window():
     """Its first import on a worker thread could free Tk fonts there, which blocks the worker."""
-    code = "import sys, vnpatchmanager.gui.steam_gate; print('vnpatchmanager.steam_launch_options' in sys.modules)"
+    code = "import sys, furokuya.gui.steam_gate; print('furokuya.steam_launch_options' in sys.modules)"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert done.stdout.strip() == "True", done.stderr

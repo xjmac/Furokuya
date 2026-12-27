@@ -1,4 +1,4 @@
-"""What VNPM did with the user's files is told in the window and by the daemon, and only when it is true."""
+"""What Furokuya did with the user's files is told in the window and by the daemon, and only when it is true."""
 
 from pathlib import Path
 from unittest.mock import patch
@@ -7,13 +7,13 @@ import pytest
 
 from tests._games import APP_ID, apply, game_record, make_game, make_patch, make_steam_game, snapshot
 from tests._window import body, open_window, pump
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import GameRunningError
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.ipc_service import BACKUP_DAMAGED_ERROR_CODE, GAME_RUNNING_ERROR_CODE, IPCServer, VNPMClient, VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.steam_scanner import SteamScanner
-from vnpatchmanager.types import UserNote
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import GameRunningError
+from furokuya.gui import dialogs, jobs
+from furokuya.ipc_service import BACKUP_DAMAGED_ERROR_CODE, GAME_RUNNING_ERROR_CODE, IPCServer, FurokuyaClient, FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.steam_scanner import SteamScanner
+from furokuya.types import UserNote
 
 
 def _patched(game: Path, tmp_path: Path) -> Path:
@@ -42,7 +42,7 @@ def test_nothing_is_said_about_files_that_were_not_moved(tmp_path, action, start
     with patch.object(BackupManager, "require_game_closed"):
         game = _patched(make_game(tmp_path), tmp_path)
     before = snapshot(game)
-    service, lines = VNPMService(), []
+    service, lines = FurokuyaService(), []
     if action == "restore":
         result = service.restore_backup(APP_ID, game_data=_record(game), log_callback=lines.append)
     else:
@@ -55,14 +55,14 @@ def test_nothing_is_said_about_files_that_were_not_moved(tmp_path, action, start
 
 def test_the_daemon_result_names_the_files_and_where_they_are(tmp_path):
     game = _patched(make_steam_game(tmp_path), tmp_path)
-    service = VNPMService()
-    server = IPCServer(service=service, socket_path=tmp_path / "vnpm.sock")
+    service = FurokuyaService()
+    server = IPCServer(service=service, socket_path=tmp_path / "furokuya.sock")
     with patch.object(SteamScanner, "get_steam_root", return_value=tmp_path / "Steam"), \
          patch.object(service, "_include_in_library", return_value=True), \
          patch.object(service.repo, "refresh_patches"):
         server.start(background=True)
         try:
-            client = VNPMClient(socket_path=tmp_path / "vnpm.sock")
+            client = FurokuyaClient(socket_path=tmp_path / "furokuya.sock")
             job = client.wait_job(client.restore_backup(APP_ID)["job_id"], timeout=20)
         finally:
             server.stop()
@@ -80,11 +80,11 @@ def test_a_failed_restore_still_says_what_was_moved(tmp_path):
         pump(app, lambda: not jobs.running(app))
         notes, failure = dialogs.open_dialogs(app)
         assert "Steam could not be started" in body(failure)
-        assert "mod.txt" in body(notes) and ".vnpm-moved-aside/" in body(notes)
+        assert "mod.txt" in body(notes) and ".furokuya-moved-aside/" in body(notes)
 
 
 def _two_different_copies(game: Path) -> None:
-    old = game.with_name(f".{game.name}.vnpm-old")
+    old = game.with_name(f".{game.name}.furokuya-old")
     old.mkdir()
     (old / "game.exe").write_bytes(b"ANOTHER")
 
@@ -94,10 +94,10 @@ def test_a_refusal_still_says_that_a_copy_was_kept(tmp_path):
     (backup,) = (game / ".backup").iterdir()
     (backup / "files" / "game.exe").unlink()
     _two_different_copies(game)
-    result = VNPMService().restore_backup(APP_ID, game_data=_record(game))
+    result = FurokuyaService().restore_backup(APP_ID, game_data=_record(game))
     assert result["error_code"] == BACKUP_DAMAGED_ERROR_CODE
     (note,) = result["notes"]
-    assert ".vnpm-old-kept-" in note and "check your saves" in note
+    assert ".furokuya-old-kept-" in note and "check your saves" in note
 
 
 def test_the_window_shows_the_reason_and_the_note(tmp_path):
@@ -110,7 +110,7 @@ def test_the_window_shows_the_reason_and_the_note(tmp_path):
         pump(app, lambda: not jobs.running(app))
         texts = [body(dialog) for dialog in dialogs.open_dialogs(app)]
     assert "No valid backup found" in texts[-1]
-    assert any(".vnpm-old-kept-" in text for text in texts)
+    assert any(".furokuya-old-kept-" in text for text in texts)
 
 
 def test_a_refusal_in_the_window_carries_the_note(tmp_path):

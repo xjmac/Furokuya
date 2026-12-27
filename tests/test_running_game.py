@@ -19,11 +19,11 @@ from tests._games import (
     snapshot,
     steam_restore,
 )
-from vnpatchmanager import running_game
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import GameRunningError, PatchExtractionError
-from vnpatchmanager.ipc_service import GAME_RUNNING_ERROR_CODE, VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import running_game
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import GameRunningError, PatchExtractionError
+from furokuya.ipc_service import GAME_RUNNING_ERROR_CODE, FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
 
 
 @pytest.fixture
@@ -98,7 +98,7 @@ def test_finds_a_program_by_its_executable(tmp_path):
         process.wait()
 
 
-def test_a_neighbour_folder_or_vnpms_own_files_do_not_count(tmp_path, program):
+def test_a_neighbour_folder_or_furokuyas_own_files_do_not_count(tmp_path, program):
     game = make_game(tmp_path)
     BackupManager.create_backup(game, APP_ID, "Sample VN")
     neighbour = tmp_path / "SampleVN 2"
@@ -197,7 +197,7 @@ def test_service_reports_a_running_game_with_an_error_code(tmp_path, program):
     game = make_game(tmp_path)
     BackupManager.create_backup(game, APP_ID, "Sample VN")
     program(cwd=game)
-    service = VNPMService()
+    service = FurokuyaService()
     record = game_record(game)
     patch_data = make_patch(tmp_path, {"game.exe": b"PATCHED"})
 
@@ -232,6 +232,6 @@ def test_a_save_written_right_before_the_swap_stops_the_apply(tmp_path, monkeypa
 
     monkeypatch.setattr(BackupManager, "replace_stage_backup", staticmethod(replace))
     monkeypatch.setattr(PatchExecutionEngine, "_require_live_unchanged", staticmethod(check_then_save))
-    with pytest.raises(PatchExtractionError, match="The game folder changed while VNPM was preparing its new copy.*Nothing was changed by VNPM"):
+    with pytest.raises(PatchExtractionError, match="The game folder changed while Furokuya was preparing its new copy.*Nothing was changed by Furokuya"):
         _apply(tmp_path, game)
     assert (game / "savedata" / "slot.dat").read_bytes() == b"progress"

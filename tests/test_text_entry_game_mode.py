@@ -17,13 +17,13 @@ from unittest.mock import patch
 import pytest
 
 from tests._window import add_page
-from vnpatchmanager import VNPatchManagerApp, qr
-from vnpatchmanager.controller_manager import (
+from furokuya import FurokuyaApp, qr
+from furokuya.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,  # noqa: F401
 )
-from vnpatchmanager.gui import dialogs, links
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya.gui import dialogs, links
+from furokuya.steamos_helper import SteamOSHelper
 
 URL = "https://www.steamgriddb.com/profile/preferences/api"
 
@@ -39,8 +39,8 @@ def _fresh_osk_state():
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     instance._app_has_focus = lambda: True
     instance._app_focused = True
@@ -104,7 +104,7 @@ def test_keyboard_requests_are_debounced():
         assert popen.call_count == 2
 
 
-def test_hide_does_nothing_unless_vnpm_opened_the_keyboard():
+def test_hide_does_nothing_unless_furokuya_opened_the_keyboard():
     with patch("shutil.which", return_value="/usr/bin/steam"), patch("subprocess.Popen") as popen:
         assert SteamOSHelper.hide_onscreen_keyboard() is False
         popen.assert_not_called()
@@ -229,7 +229,7 @@ def test_qr_known_reed_solomon_vector():
 def test_game_mode_link_uses_steam_and_shows_address_and_qr(app):
     with patch.object(SteamOSHelper, "is_game_mode", return_value=True), \
          patch.object(SteamOSHelper, "open_url_in_steam", return_value=True) as steam, \
-         patch("vnpatchmanager.gui.links.webbrowser.open") as browser:
+         patch("furokuya.gui.links.webbrowser.open") as browser:
         assert links.open_link(app, URL) is True
     steam.assert_called_once_with(URL)
     browser.assert_not_called()
@@ -251,7 +251,7 @@ def test_game_mode_link_still_shows_the_address_when_steam_cannot_open_it(app):
 def test_desktop_link_uses_the_browser_only(app):
     with patch.object(SteamOSHelper, "is_game_mode", return_value=False), \
          patch.object(SteamOSHelper, "open_url_in_steam") as steam, \
-         patch("vnpatchmanager.gui.links.webbrowser.open", return_value=True) as browser:
+         patch("furokuya.gui.links.webbrowser.open", return_value=True) as browser:
         assert links.open_link(app, URL) is True
     browser.assert_called_once_with(URL)
     steam.assert_not_called()
@@ -297,7 +297,7 @@ def test_a_tap_outside_a_deck_opens_nothing(app):
 @pytest.mark.parametrize("browser", [{"return_value": False}, {"side_effect": OSError("no browser")}], ids=["none", "error"])
 def test_a_desktop_without_a_browser_shows_the_address(app, browser):
     with patch.object(SteamOSHelper, "is_game_mode", return_value=False), \
-         patch("vnpatchmanager.gui.links.webbrowser.open", **browser):
+         patch("furokuya.gui.links.webbrowser.open", **browser):
         assert links.open_link(app, URL) is False
     dialog = _only_dialog(app)
     assert URL in _texts(dialog.card) and dialog.qr_label is not None

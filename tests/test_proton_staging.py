@@ -14,11 +14,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import patch_execution
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import ProtonExecutionError
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import patch_execution
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import ProtonExecutionError
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.steam_scanner import SteamScanner
 
 
 def _write_script(path: Path, body: str) -> None:
@@ -63,7 +63,7 @@ def _apply(tmp_path: Path, lib: Path, game: Path, src: Path):
 
 
 def _stage_siblings(game: Path):
-    return [p for p in game.parent.iterdir() if p.name.startswith(f".{game.name}.vnpm-")]
+    return [p for p in game.parent.iterdir() if p.name.startswith(f".{game.name}.furokuya-")]
 
 
 def _process_gone(pid: int) -> bool:
@@ -143,7 +143,7 @@ def test_clone_tree_out_of_space_raises_and_leaves_the_source_alone(tmp_path, mo
     assert exc.value.errno == errno.ENOSPC
     assert (live / "game.exe").read_bytes() == b"ORIGINAL"
     assert not (stage / "game.exe").exists()
-    assert not list(stage.rglob("*.vnpm-partial"))
+    assert not list(stage.rglob("*.furokuya-partial"))
 
 
 def test_proton_in_place_write_never_reaches_live_install(tmp_path):

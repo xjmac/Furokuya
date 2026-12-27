@@ -8,9 +8,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from vnpatchmanager import ConfigManager, PatchRepository, VNPatchManagerApp
-from vnpatchmanager.patch_repository import SMB_CONNECT_TIMEOUT
-from vnpatchmanager.vndb_scanner import VNDBScanner
+from furokuya import ConfigManager, PatchRepository, FurokuyaApp
+from furokuya.patch_repository import SMB_CONNECT_TIMEOUT
+from furokuya.vndb_scanner import VNDBScanner
 
 OLD = {"900001": {"steam_app_id": "900001", "actions": []}}
 
@@ -97,7 +97,7 @@ def test_vndb_queries_use_a_short_connect_timeout(tmp_path):
     session.post.return_value.status_code = 200
     session.post.return_value.json.return_value = {"results": []}
     scanner = _scanner(tmp_path, session)
-    with patch("vnpatchmanager.vndb_scanner.time.sleep"):
+    with patch("furokuya.vndb_scanner.time.sleep"):
         scanner._post_query({"filters": []})
     connect, read = session.post.call_args.kwargs["timeout"]
     assert connect <= 5
@@ -109,7 +109,7 @@ def test_vndb_unreachable_is_remembered_and_skips_later_requests(tmp_path):
     session.post.side_effect = requests.exceptions.ConnectTimeout("no route")
     session.get.side_effect = requests.exceptions.ConnectionError("no route")
     scanner = _scanner(tmp_path, session)
-    with patch("vnpatchmanager.vndb_scanner.time.sleep"):
+    with patch("furokuya.vndb_scanner.time.sleep"):
         assert scanner._post_query({"filters": []}) is None
         assert scanner.is_offline() is True
         assert scanner._post_query({"filters": []}) is None
@@ -122,7 +122,7 @@ def test_vndb_tries_again_after_the_retry_window(tmp_path):
     session = MagicMock()
     session.post.side_effect = requests.exceptions.ConnectionError("no route")
     scanner = _scanner(tmp_path, session)
-    with patch("vnpatchmanager.vndb_scanner.time.sleep"):
+    with patch("furokuya.vndb_scanner.time.sleep"):
         scanner._post_query({"filters": []})
         scanner._offline_at = time.monotonic() - scanner.OFFLINE_RETRY_SECONDS - 1
         assert scanner.is_offline() is False
@@ -134,7 +134,7 @@ def test_vndb_read_timeout_is_not_treated_as_offline(tmp_path):
     session = MagicMock()
     session.post.side_effect = requests.exceptions.ReadTimeout("slow")
     scanner = _scanner(tmp_path, session)
-    with patch("vnpatchmanager.vndb_scanner.time.sleep"):
+    with patch("furokuya.vndb_scanner.time.sleep"):
         scanner._post_query({"filters": []})
     assert scanner.is_offline() is False
 
@@ -144,8 +144,8 @@ def test_vndb_read_timeout_is_not_treated_as_offline(tmp_path):
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     try:

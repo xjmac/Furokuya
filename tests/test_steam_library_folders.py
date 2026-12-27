@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 import vdf
 
-from vnpatchmanager import places, steam_paths
-from vnpatchmanager.codec_fixer import CodecFixer
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import places, steam_paths
+from furokuya.codec_fixer import CodecFixer
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.steam_scanner import SteamScanner
 
 FLATPAK = ".var/app/com.valvesoftware.Steam"
 OWN = ".local/share/Steam"
@@ -36,8 +36,8 @@ def _list(root: Path, entries, section: str = "libraryfolders") -> None:
 
 
 @pytest.fixture
-def home(vnpm_isolation, monkeypatch):
-    chosen = SimpleNamespace(home=vnpm_isolation.home, root=vnpm_isolation.home / OWN)
+def home(furokuya_isolation, monkeypatch):
+    chosen = SimpleNamespace(home=furokuya_isolation.home, root=furokuya_isolation.home / OWN)
     monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(lambda: chosen.root))
     return chosen
 

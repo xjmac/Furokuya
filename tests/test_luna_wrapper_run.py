@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager import luna
+from furokuya import luna
 
 APP_ID = "900001"
 
@@ -39,7 +39,7 @@ class Deck:
 
     def __init__(self, tmp_path: Path):
         self.tmp = tmp_path
-        self.share = tmp_path / "home" / ".local" / "share" / "vnpm"
+        self.share = tmp_path / "home" / ".local" / "share" / "furokuya"
         self.wrapper = luna.write_wrapper(self.share)
         exe = luna.luna_exe_path(self.share)
         exe.parent.mkdir(parents=True)
@@ -146,8 +146,8 @@ def test_the_wrapper_uses_the_folder_it_is_in(deck, tmp_path, how):
     assert f"--appid {APP_ID} {luna.luna_exe_path(deck.share)} " in plan.stdout
 
 
-def test_vnpm_share_dir_still_wins(deck, tmp_path):
-    env = deck.env(LUNA_DRY_RUN="1", VNPM_SHARE_DIR=str(tmp_path / "chosen"))
+def test_furokuya_share_dir_still_wins(deck, tmp_path):
+    env = deck.env(LUNA_DRY_RUN="1", FUROKUYA_SHARE_DIR=str(tmp_path / "chosen"))
     plan = subprocess.run([str(deck.wrapper), "game"], env=env, capture_output=True, text=True, timeout=20)
     assert f"{luna.luna_exe_path(tmp_path / 'chosen')} " in plan.stdout
 
@@ -340,7 +340,7 @@ def test_the_button_gives_up_at_once_when_waiting_is_pointless(deck, problem, co
 def test_the_game_and_luna_outlive_the_window(deck):
     (deck.prefix / "pfx").mkdir()
     code = (
-        "import sys; from pathlib import Path; from unittest.mock import patch; from vnpatchmanager import luna\n"
+        "import sys; from pathlib import Path; from unittest.mock import patch; from furokuya import luna\n"
         "with patch.object(luna, 'can_launch_with_luna', return_value=True), "
         f"patch.object(luna, 'find_compatdata_path', return_value=Path({str(deck.prefix)!r})):\n"
         f"    print(luna.launch_game_with_luna({APP_ID!r}, share_dir=Path({str(deck.share)!r})).pid)\n"

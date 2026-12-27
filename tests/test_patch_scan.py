@@ -9,13 +9,13 @@ from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager import patch_execution, patch_repository
-from vnpatchmanager.archive_types import ARCHIVE_SUFFIXES
-from vnpatchmanager.gui import patch_question
-from vnpatchmanager.patch_repository import PatchRepository
-from vnpatchmanager.utils import user_folder
+from furokuya import patch_execution, patch_repository
+from furokuya.archive_types import ARCHIVE_SUFFIXES
+from furokuya.gui import patch_question
+from furokuya.patch_repository import PatchRepository
+from furokuya.utils import user_folder
 
-SCANNER = "vnpatchmanager.steam_scanner.SteamScanner."
+SCANNER = "furokuya.steam_scanner.SteamScanner."
 VN, TWO, VOICE = "900001", "900002", "900003"
 GAMES = {VN: "Sample VN", TWO: "Other Tale", VOICE: "Voice"}
 

@@ -2,9 +2,9 @@ import pytest
 from unittest.mock import MagicMock, patch
 
 import vdf
-from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from vnpatchmanager.codec_fixer import CodecFixer
-from vnpatchmanager.gui import VNPatchManagerApp, ACTION_LEFT, ACTION_RIGHT
+from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
+from furokuya.codec_fixer import CodecFixer
+from furokuya.gui import FurokuyaApp, ACTION_LEFT, ACTION_RIGHT
 
 
 @pytest.fixture
@@ -151,7 +151,7 @@ def test_codec_fixer_apply_video_fixes(tmp_path, monkeypatch):
     assert '"quartz"="native,builtin"' in content
 
     # Test backup created
-    bak = pfx_dir / "user.reg.vnpm_bak"
+    bak = pfx_dir / "user.reg.furokuya_bak"
     assert bak.exists()
 
     # Test idempotency (re-applying updates existing section without duplicating)
@@ -188,7 +188,7 @@ def test_codec_fixer_atomic_write_failure(tmp_path, monkeypatch):
 
 
 def test_cover_art_set_custom_artwork(mock_steam_userdata, tmp_path):
-    from vnpatchmanager.cover_art_manager import CoverArtManager
+    from furokuya.cover_art_manager import CoverArtManager
     from PIL import Image
 
     dummy_img_path = tmp_path / "custom_cover.png"
@@ -245,7 +245,7 @@ def _novel_exe(tmp_path):
 
 def _offline_cover_manager(tmp_path):
     """Real cover manager whose HTTP session answers 404 to everything."""
-    from vnpatchmanager.cover_art_manager import CoverArtManager
+    from furokuya.cover_art_manager import CoverArtManager
 
     session = MagicMock()
     session.get.return_value = MagicMock(status_code=404, content=b"")
@@ -285,7 +285,7 @@ def test_register_refuses_corrupt_shortcuts_vdf(mock_steam_userdata, tmp_path):
     assert success is False
     assert "could not be updated safely" in msg
     assert shortcuts_file.read_bytes() == original
-    assert list(shortcuts_file.parent.glob("*.vnpm-partial")) == []
+    assert list(shortcuts_file.parent.glob("*.furokuya-partial")) == []
     assert appid_32 is not None
     assert not (mock_steam_userdata["grid_dir"] / f"{appid_32}p.jpg").exists()
     assert not (mock_steam_userdata["grid_dir"] / f"{appid_32}.jpg").exists()
@@ -303,7 +303,7 @@ def test_register_write_failure_keeps_original_bytes(mock_steam_userdata, tmp_pa
         )
     assert success is False
     assert shortcuts_file.read_bytes() == original
-    assert list(shortcuts_file.parent.glob("*.vnpm-partial")) == []
+    assert list(shortcuts_file.parent.glob("*.furokuya-partial")) == []
 
 
 def test_remove_leaves_corrupt_shortcuts_vdf_unchanged(mock_steam_userdata):
@@ -371,8 +371,8 @@ def test_remove_non_steam_game(mock_steam_userdata, tmp_path):
 
 
 def test_gui_header_navigation_and_modal_flow(tmp_path):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        app = FurokuyaApp()
         app._focused_zone = "HEADER"
         app._focused_header_idx = 1
 
@@ -390,7 +390,7 @@ def test_gui_header_navigation_and_modal_flow(tmp_path):
             app.run_fix_video("123456", mock_game)
 
         # Test run_custom_artwork method dispatch
-        with patch("vnpatchmanager.gui.app_window.ArtworkPage") as page:
+        with patch("furokuya.gui.app_window.ArtworkPage") as page:
             app.run_custom_artwork("123456", mock_game)
             page.assert_called_once_with(app, "123456", mock_game)
 

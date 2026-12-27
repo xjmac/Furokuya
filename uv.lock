@@ -1482,7 +1482,7 @@ wheels = [
 ]
 
 [[package]]
-name = "vnpatchmanager"
+name = "furokuya"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [

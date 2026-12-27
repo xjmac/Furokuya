@@ -3,8 +3,8 @@
 import pytest
 import vdf
 
-from vnpatchmanager import steam_paths
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import steam_paths
+from furokuya.steam_scanner import SteamScanner
 
 
 @pytest.fixture

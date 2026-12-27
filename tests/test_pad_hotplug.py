@@ -5,8 +5,8 @@ import os
 import pytest
 
 from tests._window import open_window, pump
-from vnpatchmanager import controller_manager as cm
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya import controller_manager as cm
+from furokuya.steamos_helper import SteamOSHelper
 
 
 @pytest.fixture

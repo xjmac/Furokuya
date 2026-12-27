@@ -5,9 +5,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from vnpatchmanager import luna, steam_guard
-from vnpatchmanager.gui import app_window
-from vnpatchmanager.gui.app_window import VNPatchManagerApp
+from furokuya import luna, steam_guard
+from furokuya.gui import app_window
+from furokuya.gui.app_window import FurokuyaApp
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def window(monkeypatch, tmp_path):
 
 def test_nothing_is_queued_while_luna_runs(window, monkeypatch):
     monkeypatch.setattr(luna, "luna_is_running", lambda *_a: True)
-    VNPatchManagerApp.run_luna_remove(window, wipe_userconfig=False)
+    FurokuyaApp.run_luna_remove(window, wipe_userconfig=False)
     assert steam_guard.load_pending() == []
     assert luna.luna_is_installed()
     assert len(window.notes) == 1 and "LunaTranslator is running" in window.notes[0]
@@ -50,6 +50,6 @@ def test_a_removal_that_fails_takes_its_queued_clear_back(window, monkeypatch):
         raise OSError("read-only file system")
 
     monkeypatch.setattr(luna, "remove_luna", fails)
-    VNPatchManagerApp.run_luna_remove(window, wipe_userconfig=False)
+    FurokuyaApp.run_luna_remove(window, wipe_userconfig=False)
     assert [change["id"] for change in steam_guard.load_pending()] == [other["id"]]
     assert "read-only file system" in window.lbl_status.configure.call_args.kwargs["text"]

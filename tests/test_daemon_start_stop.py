@@ -12,15 +12,15 @@ from pathlib import Path
 import pytest
 
 from tests._daemon import BlockingService, make_server, quiet_service, wait_for
-from vnpatchmanager import cli, ipc_service
-from vnpatchmanager.ipc_service import (
+from furokuya import cli, ipc_service
+from furokuya.ipc_service import (
     EXIT_ALREADY_RUNNING,
     EXIT_NO_SOCKET,
     EXIT_REFUSED_ROOT,
     EXIT_STOPPED_LISTENING,
     DaemonAlreadyRunningError,
     IPCServer,
-    VNPMClient,
+    FurokuyaClient,
     run_ipc_server,
 )
 
@@ -96,7 +96,7 @@ def test_a_stop_during_the_start_ends_everything_that_was_started(tmp_path, monk
     stopper.join(5)
     assert not thread.is_alive() and not stopper.is_alive()
     assert not server.socket_path.exists()
-    assert not [t for t in threading.enumerate() if t.name in ("VNPMSteamCheck", "VNPMJobQueue")]
+    assert not [t for t in threading.enumerate() if t.name in ("FurokuyaSteamCheck", "FurokuyaJobQueue")]
 
 
 # ------------------------------------------------------------ one daemon per socket
@@ -142,7 +142,7 @@ def test_of_many_daemons_started_at_once_one_runs(tmp_path):
         thread.join(10)
     try:
         assert len(refused) == len(servers) - 1
-        assert VNPMClient(socket_path=servers[0].socket_path).get_status() == {"status": "running"}
+        assert FurokuyaClient(socket_path=servers[0].socket_path).get_status() == {"status": "running"}
     finally:
         for server in servers:
             server.stop()
@@ -228,7 +228,7 @@ def test_a_home_folder_that_cannot_be_used_is_no_crash(tmp_path, home):
     if home == "read-only" and os.geteuid() == 0:
         pytest.skip("root can write everywhere")
     ended = subprocess.run(
-        [sys.executable, "-m", "vnpatchmanager", "--daemon"], cwd=ROOT, env=env,
+        [sys.executable, "-m", "furokuya", "--daemon"], cwd=ROOT, env=env,
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
     )
     assert ended.returncode == EXIT_NO_SOCKET, ended.stderr
@@ -367,7 +367,7 @@ DAEMON_WITH_A_JOB = """
 import sys, threading
 from pathlib import Path
 from tests._daemon import BlockingService, make_server
-from vnpatchmanager import ipc_service
+from furokuya import ipc_service
 
 ipc_service.SECOND_SIGNAL_AFTER_S = float(sys.argv[2])
 blocking = BlockingService()
@@ -483,13 +483,13 @@ def test_the_socket_path_is_worked_out_when_it_is_needed(tmp_path, monkeypatch):
     runtime.mkdir()
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
     monkeypatch.delenv("DECKY_USER_HOME", raising=False)
-    expected = runtime / "vnpatchmanager" / "vnpm.sock"
+    expected = runtime / "furokuya" / "furokuya.sock"
     assert IPCServer(service=quiet_service()).socket_path == expected
-    assert VNPMClient().socket_path == expected
-    assert ipc_service.DEFAULT_SOCKET_PATH.name == "vnpm.sock"  # still there for scripts
+    assert FurokuyaClient().socket_path == expected
+    assert ipc_service.DEFAULT_SOCKET_PATH.name == "furokuya.sock"  # still there for scripts
 
 
 def test_a_path_that_was_put_there_wins(tmp_path, monkeypatch):
     monkeypatch.setattr(ipc_service, "DEFAULT_SOCKET_PATH", tmp_path / "other.sock")
     assert IPCServer(service=quiet_service()).socket_path == tmp_path / "other.sock"
-    assert VNPMClient().socket_path == tmp_path / "other.sock"
+    assert FurokuyaClient().socket_path == tmp_path / "other.sock"

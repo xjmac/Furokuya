@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from tests._window import make_game, open_window, pump, show_library
-from vnpatchmanager.controller_manager import (
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_NEXT_TAB,
@@ -18,9 +18,9 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from vnpatchmanager.gui.navigation import NavigationMixin
-from vnpatchmanager.gui.theme import MIN_TOUCH_TARGET
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya.gui.navigation import NavigationMixin
+from furokuya.gui.theme import MIN_TOUCH_TARGET
+from furokuya.steamos_helper import SteamOSHelper
 
 
 @pytest.fixture

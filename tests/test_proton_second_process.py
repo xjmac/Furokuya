@@ -1,4 +1,4 @@
-"""An installer may start a second program and end. VNPM waits for that one, within the time limit,
+"""An installer may start a second program and end. Furokuya waits for that one, within the time limit,
 and stops only what the installer started. The fake Proton is a shell script that starts real processes."""
 
 import os
@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 from tests.test_proton_staging import _apply, _kill_quietly, _library, _process_gone, _wait_gone, _write_script
-from vnpatchmanager import wine_processes
-from vnpatchmanager.exceptions import ProtonExecutionError
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import wine_processes
+from furokuya.exceptions import ProtonExecutionError
+from furokuya.patch_execution import PatchExecutionEngine
 
 
 @pytest.fixture
@@ -107,7 +107,7 @@ def test_the_installer_does_not_start_while_the_prefix_is_used(tmp_path, strange
 def test_the_rest_of_a_game_that_was_just_closed_is_waited_for(tmp_path, stranger):
     lib, game, _proton, src = _library(tmp_path, 'echo x > "$3/new.txt"\n')
     program = stranger(lib, "0.5")
-    # Its parent, this test, has to read the exit code before the process is gone; VNPM skips it before that.
+    # Its parent, this test, has to read the exit code before the process is gone; Furokuya skips it before that.
     assert _apply(tmp_path, lib, game, src) is True
     assert program.poll() == 0
 
@@ -124,7 +124,7 @@ def test_a_program_the_installer_did_not_start_is_never_stopped(tmp_path, pids, 
     # Without the marker it is a program of the player's that was started meanwhile.
     lib, game, proton, src = _library(
         tmp_path,
-        detached(pids, "exec sleep 60") + "unset VNPM_RUN\n" + detached(pids, "exec sleep 60", "player") + "sleep 60\n",
+        detached(pids, "exec sleep 60") + "unset FUROKUYA_RUN\n" + detached(pids, "exec sleep 60", "player") + "sleep 60\n",
     )
     calls = tmp_path / "wineserver.log"
     _write_script(proton.parent / "files" / "bin" / "wineserver", f'echo "$1" >> "{calls}"\n')

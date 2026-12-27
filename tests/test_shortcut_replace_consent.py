@@ -8,9 +8,9 @@ import pytest
 import vdf
 
 from tests._window import add_page
-from vnpatchmanager import steam_guard
-from vnpatchmanager.non_steam_manager import NonSteamManager
-from vnpatchmanager.shortcuts_vdf import ShortcutRef
+from furokuya import steam_guard
+from furokuya.non_steam_manager import NonSteamManager
+from furokuya.shortcuts_vdf import ShortcutRef
 
 SHOWN, OTHER = (5, "Sample VN", "/old/start.exe"), (6, "Sample VN", "/other/start.exe")
 CHANGED = NonSteamManager.REPLACE_CHANGED_MESSAGE
@@ -115,10 +115,10 @@ def test_a_replace_queued_by_an_older_version_is_not_guessed(steam):
 
 @pytest.fixture
 def modal(steam, temp_config_dir):
-    from vnpatchmanager.gui import VNPatchManagerApp
+    from furokuya.gui import FurokuyaApp
 
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        app = FurokuyaApp()
         app.withdraw()
         app.non_steam_manager = steam.manager
         app._start_mutation = lambda task: task()
@@ -128,7 +128,7 @@ def modal(steam, temp_config_dir):
 
 
 def _ask(modal):
-    from vnpatchmanager.gui import dialogs
+    from furokuya.gui import dialogs
 
     modal.modal.add()
     return dialogs.open_dialogs(modal.app)[-1]

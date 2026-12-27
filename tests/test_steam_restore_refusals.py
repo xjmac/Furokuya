@@ -7,12 +7,12 @@ import pytest
 
 from tests._games import APP_ID, apply, flushing, game_record, leftovers, make_game, make_patch, snapshot
 from tests._window import body, open_window, pump
-from vnpatchmanager import install_folder
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.exceptions import NotASteamGameError
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.ipc_service import FOLDER_REFUSED_ERROR_CODE, NOT_A_STEAM_GAME_ERROR_CODE, VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import install_folder
+from furokuya.config_manager import ConfigManager
+from furokuya.exceptions import NotASteamGameError
+from furokuya.gui import dialogs, jobs
+from furokuya.ipc_service import FOLDER_REFUSED_ERROR_CODE, NOT_A_STEAM_GAME_ERROR_CODE, FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def test_the_service_answers_with_its_own_code(own_game):
     game, record, patch_data = own_game
     install_folder.remember_confirmed(ConfigManager(), game)
     before = snapshot(game)
-    result = VNPMService().restore_via_steam(APP_ID, game_data=record, patch_data=patch_data)
+    result = FurokuyaService().restore_via_steam(APP_ID, game_data=record, patch_data=patch_data)
     assert result["success"] is False and result["error_code"] == NOT_A_STEAM_GAME_ERROR_CODE
     assert result["validate_started"] is False and "actions" not in result
     assert snapshot(game) == before
@@ -53,20 +53,20 @@ def test_the_service_says_that_a_new_save_stopped_it(tmp_path, monkeypatch):
     patch_data = make_patch(tmp_path, {"game.exe": b"PATCH"})
     assert apply(tmp_path, game, patch_data) is True
     flushing(monkeypatch, lambda: (game / "new.sav").write_bytes(b"PROGRESS"))
-    result = VNPMService().restore_via_steam(APP_ID, game_data=game_record(game), patch_data=patch_data)
+    result = FurokuyaService().restore_via_steam(APP_ID, game_data=game_record(game), patch_data=patch_data)
     assert result["success"] is False and result["validate_started"] is False
-    assert "for example by a new save. Nothing was changed by VNPM. Close the game and try again." in result["error"]
+    assert "for example by a new save. Nothing was changed by Furokuya. Close the game and try again." in result["error"]
     assert (game / "new.sav").read_bytes() == b"PROGRESS" and (game / "game.exe").read_bytes() == b"PATCH"
 
 
-def test_a_game_in_a_shared_folder_stays_untouched(own_game, vnpm_isolation):
+def test_a_game_in_a_shared_folder_stays_untouched(own_game, furokuya_isolation):
     game, record, patch_data = own_game
-    downloads = vnpm_isolation.home / "Downloads"
+    downloads = furokuya_isolation.home / "Downloads"
     game.rename(downloads)
     (downloads / "taxes.pdf").write_bytes(b"not a game file")
     before = snapshot(downloads)
     record["path"] = str(downloads)
-    result = VNPMService().restore_via_steam(APP_ID, game_data=record, patch_data=patch_data)
+    result = FurokuyaService().restore_via_steam(APP_ID, game_data=record, patch_data=patch_data)
     assert result["error_code"] == FOLDER_REFUSED_ERROR_CODE
     with pytest.raises(NotASteamGameError):
         PatchExecutionEngine.restore_via_steam(record, patch_data)

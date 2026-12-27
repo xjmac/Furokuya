@@ -1,6 +1,6 @@
 """install.sh is killed (SIGKILL), or one of its commands fails, at each single command that writes files.
 
-Each time a VNPM must be left that starts, all of one version, and the next
+Each time a Furokuya must be left that starts, all of one version, and the next
 installation must work and leave nothing behind.
 """
 
@@ -52,7 +52,7 @@ def _interrupted(tmp_path: Path, step: int, how: str, sources: list) -> int:
             assert computer.versions() == {"new"}, where
         started = computer.started_version()  # this also finishes what was cut off
         assert computer.versions() == {started}, where
-        assert not list(computer.install_dir.glob("*.vnpm-old")), where
+        assert not list(computer.install_dir.glob("*.furokuya-old")), where
         again = computer.install(new)
         assert again.returncode == 0 and DONE in again.stdout, where + again.stdout
         assert computer.started_version() == "new" and computer.versions() == {"new"}, where
@@ -64,7 +64,7 @@ def _interrupted(tmp_path: Path, step: int, how: str, sources: list) -> int:
 
 
 @pytest.mark.parametrize("how", ["killed", "failed"])
-def test_an_installation_that_stops_anywhere_leaves_a_vnpm_that_starts(tmp_path, how):
+def test_an_installation_that_stops_anywhere_leaves_a_furokuya_that_starts(tmp_path, how):
     maker = Computer(tmp_path / "maker")
     sources = [maker.source("old", app=True), maker.source("new", app=True)]
     steps = _interrupted(tmp_path, 10_000, how, sources)

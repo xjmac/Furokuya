@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager import ipc_service, scan_status
-from vnpatchmanager.types import ScanGameSummary
+from furokuya import ipc_service, scan_status
+from furokuya.types import ScanGameSummary
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENT = (ROOT / "docs" / "IPC.md").read_text(encoding="utf-8")
@@ -97,5 +97,5 @@ def test_every_exit_code_of_the_daemon_is_named():
 def test_the_readme_leaves_the_contract_to_the_document():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     section = readme[readme.index("## IPC"):readme.index("## 🛠️ Project Structure")]
-    assert "docs/IPC.md" in section and "$XDG_RUNTIME_DIR/vnpatchmanager/vnpm.sock" in section
+    assert "docs/IPC.md" in section and "$XDG_RUNTIME_DIR/furokuya/furokuya.sock" in section
     assert "get_job" not in section

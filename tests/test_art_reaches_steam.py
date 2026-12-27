@@ -7,10 +7,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from vnpatchmanager import VNPatchManagerApp, steam_scanner
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.gui import jobs
-from vnpatchmanager.gui.artwork_page import KINDS
+from furokuya import FurokuyaApp, steam_scanner
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.gui import jobs
+from furokuya.gui.artwork_page import KINDS
 from tests._window import artwork_page, pump, searched, texts
 
 APP_ID = "900001"
@@ -80,8 +80,8 @@ def test_every_slot_says_whether_it_reached_steam(tmp_path, steam, slot, problem
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     tkinter._default_root = instance
     yield instance

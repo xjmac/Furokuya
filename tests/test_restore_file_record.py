@@ -5,9 +5,9 @@ import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from vnpatchmanager import patch_execution
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import patch_execution
+from furokuya.backup_manager import BackupManager
+from furokuya.patch_execution import PatchExecutionEngine
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME
 
@@ -177,7 +177,7 @@ def test_restore_of_an_unrecorded_patch_moves_unknown_files_aside(tmp_path):
     (game / "game.exe").write_bytes(b"EXE")
     BackupManager.create_backup(game, "900001", "Sample VN")
     (game / ".patch_applied.json").write_text('{"status": "success"}')
-    (game / "adult.xp3").write_bytes(b"patch from an older VNPM")
+    (game / "adult.xp3").write_bytes(b"patch from an older Furokuya")
     (game / "sav").mkdir()
     (game / "sav" / "slot1.sav").write_bytes(b"progress")
     (game / "UserData").mkdir()
@@ -191,7 +191,7 @@ def test_restore_of_an_unrecorded_patch_moves_unknown_files_aside(tmp_path):
     assert (game / "sav" / "slot1.sav").read_bytes() == b"progress"
     assert (game / "UserData" / "system.dat").read_bytes() == b"settings"
     # Without a record the patch file is not known to be the patch's: kept aside.
-    assert (aside / "adult.xp3").read_bytes() == b"patch from an older VNPM"
+    assert (aside / "adult.xp3").read_bytes() == b"patch from an older Furokuya"
     assert not (game / "adult.xp3").exists()
     assert (game / "savedata" / "slot.dat").read_bytes() == b"kept"
     assert (game / "game.exe").read_bytes() == b"EXE"

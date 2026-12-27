@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "install.sh").read_text(encoding="utf-8")
 DONE = "Installation Complete!"
 COMMIT = "1234567" + "a" * 33
-API = "https://api.github.com/repos/xjmac/Visual-Novel-Patch-Manager/commits/main"
-SOURCE_URL = f"https://github.com/xjmac/Visual-Novel-Patch-Manager/archive/{COMMIT}.tar.gz"
+API = "https://api.github.com/repos/xjmac/Furokuya/commits/main"
+SOURCE_URL = f"https://github.com/xjmac/Furokuya/archive/{COMMIT}.tar.gz"
 
 # Stands in for the window and the daemon: says that it started, and on SIGTERM
 # finishes the "job" that lasts until the file named by JOB is gone.
@@ -68,10 +68,10 @@ class Computer:
         self.tmp = tmp_path
         self.home = tmp_path / home
         self.home.mkdir(parents=True)
-        self.install_dir = self.home / ".local" / "share" / "vnpm"
-        self.launcher = self.install_dir / "bin" / "vnpm"
-        self.log = self.install_dir / "vnpm.log"
-        self.unit = self.home / ".config" / "systemd" / "user" / "vnpm.service"
+        self.install_dir = self.home / ".local" / "share" / "furokuya"
+        self.launcher = self.install_dir / "bin" / "furokuya"
+        self.log = self.install_dir / "furokuya.log"
+        self.unit = self.home / ".config" / "systemd" / "user" / "furokuya.service"
         self.tools = tmp_path / "tools"
         self.calls_file = tmp_path / "calls.log"
         self.calls_file.write_text("", encoding="utf-8")
@@ -129,7 +129,7 @@ sys.exit(os.path.exists({str(self.offline)!r}))
         self.serve(API, f'{{"sha": "{commit}"}}'.encode())
         path = self.tmp / "source.tar.gz"
         with tarfile.open(path, "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": commit}) as archive:
-            archive.add(source, arcname=f"Visual-Novel-Patch-Manager-{commit}")
+            archive.add(source, arcname=f"Furokuya-{commit}")
         self.serve(SOURCE_URL, path.read_bytes())
 
     # ------------------------------------------------------------ the source
@@ -137,21 +137,21 @@ sys.exit(os.path.exists({str(self.offline)!r}))
     def source(self, name: str = "source", *, app: bool = False) -> Path:
         """A copy of this repository. With ``app``, the window and the daemon are the stand-in, and a version file names it."""
         path = self.tmp / name
-        for folder in ("vnpatchmanager", "assets", "scripts", "tools"):
+        for folder in ("furokuya", "assets", "scripts", "tools"):
             shutil.copytree(ROOT / folder, path / folder, ignore=shutil.ignore_patterns("__pycache__"))
-        for file in ("vnpatchmanager.py", "vndb_steam_database.json"):
+        for file in ("furokuya.py", "vndb_steam_database.json"):
             shutil.copy(ROOT / file, path / file)
         write_script(path / "install.sh", self.script)
         if app:
-            # It needs none of VNPM's packages, so starting Python for it is quick.
+            # It needs none of Furokuya's packages, so starting Python for it is quick.
             self.packages = [str(self.tmp / "modules"), str(self.tmp / "modules" / "stand-ins")]
-            (path / "vnpatchmanager" / "__init__.py").write_text("", encoding="utf-8")
-            (path / "vnpatchmanager" / "__main__.py").write_text(f"VERSION = {name!r}\n{APP}", encoding="utf-8")
+            (path / "furokuya" / "__init__.py").write_text("", encoding="utf-8")
+            (path / "furokuya" / "__main__.py").write_text(f"VERSION = {name!r}\n{APP}", encoding="utf-8")
             (path / "scripts" / "add_to_steam.py").write_text(
                 "import sys\nsys.exit('--steam-running' in sys.argv)\n", encoding="utf-8"  # 1: Steam does not run
             )
             (path / "vndb_steam_database.json").write_text("{}", encoding="utf-8")
-            for folder in ("vnpatchmanager", "assets", "scripts"):
+            for folder in ("furokuya", "assets", "scripts"):
                 (path / folder / "which.txt").write_text(name, encoding="utf-8")
         return path
 
@@ -169,7 +169,7 @@ exit 0
         return {
             "HOME": str(self.home), "PATH": f"{self.tools}:/usr/bin:/bin", "LC_ALL": "C.UTF-8",
             "PYTHONPATH": os.pathsep.join(self.packages), "PYTHONDONTWRITEBYTECODE": "1",
-            "VNPM_OS_RELEASE": str(self.tmp / "os-release"), "APP_EVENTS": str(self.events), "TMPDIR": str(self.tmp), **extra,
+            "FUROKUYA_OS_RELEASE": str(self.tmp / "os-release"), "APP_EVENTS": str(self.events), "TMPDIR": str(self.tmp), **extra,
         }
 
     def install(self, source: Path, **kwargs) -> subprocess.CompletedProcess:
@@ -184,14 +184,14 @@ exit 0
         return done
 
     def start(self, *args, **env) -> subprocess.Popen:
-        """The installed VNPM, once it says that it runs."""
+        """The installed Furokuya, once it says that it runs."""
         before = len(self.started())
         process = subprocess.Popen(
             [str(self.launcher), *args], env=self.env(**env), cwd=self.home, start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         self.processes.append(process)
-        self.wait_for(lambda: len(self.started()) > before, "the start of VNPM")
+        self.wait_for(lambda: len(self.started()) > before, "the start of Furokuya")
         return process
 
     def started(self) -> list:
@@ -207,7 +207,7 @@ exit 0
             assert time.monotonic() < end, f"timed out: {what}"
             time.sleep(0.02)
 
-    def installed(self, skip: tuple = ("venv", "vnpm.log", ".vnpm-install.lock", ".vnpm-setup.lock", script_value("PY_DIR"))) -> dict:
+    def installed(self, skip: tuple = ("venv", "furokuya.log", ".furokuya-install.lock", ".furokuya-setup.lock", script_value("PY_DIR"))) -> dict:
         return {
             str(path.relative_to(self.install_dir)): path.read_bytes()
             for path in sorted(self.install_dir.rglob("*"))
@@ -215,8 +215,8 @@ exit 0
         }
 
     def versions(self) -> set:
-        """Which source each part of the installed VNPM is from."""
-        return {(self.install_dir / folder / "which.txt").read_text() for folder in ("vnpatchmanager", "assets", "scripts")}
+        """Which source each part of the installed Furokuya is from."""
+        return {(self.install_dir / folder / "which.txt").read_text() for folder in ("furokuya", "assets", "scripts")}
 
     def started_version(self) -> str:
         """Start the installed stand-in. Returns the source it is from."""
@@ -228,7 +228,7 @@ exit 0
     def leftovers(self) -> list:
         return sorted(
             path.name for folder in (self.install_dir, self.install_dir / "bin") for path in folder.iterdir()
-            if ".vnpm-" in path.name and not path.name.endswith(".lock") or path.name in ("venv.new", "venv.old")
+            if ".furokuya-" in path.name and not path.name.endswith(".lock") or path.name in ("venv.new", "venv.old")
         )
 
     def clean_up(self) -> None:

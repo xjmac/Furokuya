@@ -12,9 +12,9 @@ import pytest
 import vdf
 
 from scripts import add_to_steam
-from vnpatchmanager import steam_guard, steam_paths
-from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from vnpatchmanager.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
+from furokuya import steam_guard, steam_paths
+from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
+from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 
 ACTIVE = "10001"
 OTHER = "10002"
@@ -166,8 +166,8 @@ def test_same_name_check_reads_only_the_active_profile(tmp_path):
 def _assets(tmp_path: Path) -> Path:
     assets = tmp_path / "assets"
     assets.mkdir()
-    (assets / "steam_grid_portrait.jpg").write_bytes(b"vnpm portrait")
-    (assets / "steam_icon.jpg").write_bytes(b"vnpm icon")
+    (assets / "steam_grid_portrait.jpg").write_bytes(b"furokuya portrait")
+    (assets / "steam_icon.jpg").write_bytes(b"furokuya icon")
     return assets
 
 
@@ -175,9 +175,9 @@ def _native_root(home: Path, **kwargs) -> Path:
     return _make_root(home / ".local" / "share" / "Steam", **kwargs)
 
 
-def test_installer_registers_and_removes_only_in_the_active_profile(vnpm_isolation, tmp_path):
-    root = _native_root(vnpm_isolation.home)
-    launcher = Path("/home/user/.local/share/vnpm/bin/vnpm")
+def test_installer_registers_and_removes_only_in_the_active_profile(furokuya_isolation, tmp_path):
+    root = _native_root(furokuya_isolation.home)
+    launcher = Path("/home/user/.local/share/furokuya/bin/furokuya")
     _, appid_32 = add_to_steam.calculate_shortcut_appid(str(launcher), add_to_steam.APP_NAME)
     other_before = _snapshot(_config(root, OTHER))
 
@@ -185,7 +185,7 @@ def test_installer_registers_and_removes_only_in_the_active_profile(vnpm_isolati
 
     entries = load_shortcuts_vdf(_config(root, ACTIVE) / "shortcuts.vdf")["shortcuts"]
     assert [e["AppName"] for e in entries.values()] == [add_to_steam.APP_NAME]
-    assert (_config(root, ACTIVE) / "grid" / f"{appid_32}p.jpg").read_bytes() == b"vnpm portrait"
+    assert (_config(root, ACTIVE) / "grid" / f"{appid_32}p.jpg").read_bytes() == b"furokuya portrait"
     assert _snapshot(_config(root, OTHER)) == other_before
 
     # The same shortcut in the other profile is left alone by removal too.
@@ -199,10 +199,10 @@ def test_installer_registers_and_removes_only_in_the_active_profile(vnpm_isolati
     assert _snapshot(_config(root, OTHER)) == other_before
 
 
-def test_installer_without_an_active_account_writes_nothing(vnpm_isolation, tmp_path, capsys):
-    root = _native_root(vnpm_isolation.home, with_login=False)
+def test_installer_without_an_active_account_writes_nothing(furokuya_isolation, tmp_path, capsys):
+    root = _native_root(furokuya_isolation.home, with_login=False)
     before = _snapshot(root)
-    launcher = Path("/home/user/.local/share/vnpm/bin/vnpm")
+    launcher = Path("/home/user/.local/share/furokuya/bin/furokuya")
 
     assert add_to_steam.register_shortcut(launcher, _assets(tmp_path)) == 0
     assert add_to_steam.remove_shortcut(launcher) == 0

@@ -1,6 +1,6 @@
 """The library lists a shortcut under the id Steam uses for it.
 
-Steam gives shortcuts added in its own window a random id. VNPM used to list
+Steam gives shortcuts added in its own window a random id. Furokuya used to list
 them under a computed one, so its launch option switch, art, video fix and
 Proton installers went to an id Steam does not know.
 """
@@ -13,11 +13,11 @@ import pytest
 import vdf
 from PIL import Image
 
-from vnpatchmanager import steam_guard, steam_launch_options
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.non_steam_manager import calculate_shortcut_appid
-from vnpatchmanager.patch_repository import PatchRepository
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import steam_guard, steam_launch_options
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.non_steam_manager import calculate_shortcut_appid
+from furokuya.patch_repository import PatchRepository
+from furokuya.steam_scanner import SteamScanner
 
 STORED = 0x9ABCDEF0
 
@@ -86,7 +86,7 @@ def test_the_same_shortcut_of_two_accounts_is_one_game(steam):
 
 
 def test_the_old_id_is_not_offered_when_another_game_has_it(steam):
-    """VNPM added the second one, so that id is really its own."""
+    """Furokuya added the second one, so that id is really its own."""
     _write(steam, (STORED, "Sample VN", steam.a), (int(_computed(steam.a)), "Renamed VN", steam.b))
     games = SteamScanner.get_installed_games()
     assert games[str(STORED)]["old_app_id"] == ""

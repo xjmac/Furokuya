@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from vnpatchmanager.non_steam_manager import NonSteamManager
+from furokuya.non_steam_manager import NonSteamManager
 
 TITLES = ["NG", "Air", "Loop", "Sample Hearts", "Sample Hearts 2", "Night Story Red", "Night Story Blue", "Sample", "サンプル 物語"]
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager.codec_fixer import CodecFixer
+from furokuya.codec_fixer import CodecFixer
 
 HEADER = "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\n\n"
 SECTION = "[Software\\\\Wine\\\\DllOverrides] 1700000000\n"
@@ -84,7 +84,7 @@ def test_bytes_that_are_not_utf8_and_line_ends_are_kept(prefix):
     ok, message = CodecFixer.apply_video_fixes("900001")
     assert ok, message
     assert (prefix / "user.reg").read_bytes().startswith(before)
-    assert (prefix / "user.reg.vnpm_bak").read_bytes() == before
+    assert (prefix / "user.reg.furokuya_bak").read_bytes() == before
 
 
 def test_a_backup_that_could_not_be_finished_is_not_kept(prefix, monkeypatch):
@@ -108,11 +108,11 @@ def test_a_backup_that_could_not_be_finished_is_not_kept(prefix, monkeypatch):
     assert (prefix / "user.reg").read_text(encoding="utf-8") == before
 
     assert CodecFixer.apply_video_fixes("900001")[0] is True
-    assert (prefix / "user.reg.vnpm_bak").read_text(encoding="utf-8") == before
+    assert (prefix / "user.reg.furokuya_bak").read_text(encoding="utf-8") == before
 
 
 def test_the_backup_has_the_mode_of_the_file(prefix):
     (prefix / "user.reg").write_text(HEADER, encoding="utf-8")
     (prefix / "user.reg").chmod(0o600)
     assert CodecFixer.apply_video_fixes("900001")[0] is True
-    assert (prefix / "user.reg.vnpm_bak").stat().st_mode & 0o777 == 0o600
+    assert (prefix / "user.reg.furokuya_bak").stat().st_mode & 0o777 == 0o600

@@ -15,8 +15,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import controller_manager as cm
-from vnpatchmanager.controller_manager import (
+from furokuya import controller_manager as cm
+from furokuya.controller_manager import (
     ACTION_DOWN,
     ACTION_SCAN,
     ACTION_SELECT,
@@ -281,15 +281,15 @@ def test_stop_wakes_a_sleeping_listener_at_once(pad, listener):
     assert mgr._wake_r is None and mgr._wake_w is None
 
 
-# --- window: pad actions only while VNPM has focus ---------------------------
+# --- window: pad actions only while Furokuya has focus ---------------------------
 
 
 @pytest.fixture
 def app(temp_config_dir):
-    from vnpatchmanager import VNPatchManagerApp
+    from furokuya import FurokuyaApp
 
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     try:
@@ -351,7 +351,7 @@ def test_pad_action_queued_before_focus_loss_is_dropped(app, monkeypatch):
     app.refresh_data.assert_not_called()
 
 
-def test_focus_moving_between_vnpm_windows_keeps_pads_on(app, monkeypatch):
+def test_focus_moving_between_furokuya_windows_keeps_pads_on(app, monkeypatch):
     app.refresh_data = MagicMock()
     monkeypatch.setattr(app, "_app_has_focus", lambda: True)
     # e.g. a modal opening: the main window loses focus, the modal gains it.

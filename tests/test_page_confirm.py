@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests._window import APP_ID, body, footer, make_game, only_dialog, open_window, pump, show_library
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT
-from vnpatchmanager.gui import dialogs
+from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT
+from furokuya.gui import dialogs
 
 
 @pytest.fixture

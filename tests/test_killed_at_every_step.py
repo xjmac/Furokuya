@@ -1,4 +1,4 @@
-"""VNPM is killed (SIGKILL) before each single file operation of a patch or restore.
+"""Furokuya is killed (SIGKILL) before each single file operation of a patch or restore.
 
 Each time the game must be complete afterwards, the saves there, the backup
 usable, and the next action must work and leave nothing behind. What a power

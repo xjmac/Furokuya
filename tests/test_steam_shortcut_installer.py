@@ -12,7 +12,7 @@ from scripts.add_to_steam import (
 
 
 def test_calculate_shortcut_appid():
-    exe_path = "/home/deck/.local/share/vnpm/bin/vnpm"
+    exe_path = "/home/deck/.local/share/furokuya/bin/furokuya"
     signed_crc, appid_32 = calculate_shortcut_appid(exe_path, APP_NAME)
 
     assert isinstance(signed_crc, int)
@@ -52,9 +52,9 @@ def test_register_shortcut_and_grid_artwork(tmp_path):
     (assets_dir / "steam_logo.png").write_bytes(b"mock_logo")
     (assets_dir / "steam_icon.jpg").write_bytes(b"mock_icon")
 
-    exe_path = tmp_path / "bin" / "vnpm"
+    exe_path = tmp_path / "bin" / "furokuya"
     exe_path.parent.mkdir(parents=True)
-    exe_path.write_text("#!/bin/bash\necho vnpm")
+    exe_path.write_text("#!/bin/bash\necho furokuya")
 
     # 1. Register shortcut when shortcuts.vdf doesn't exist yet
     registered = register_shortcut(exe_path, assets_dir, [user_dir])
@@ -128,13 +128,13 @@ def test_register_shortcut_refuses_corrupt_vdf(tmp_path):
     assets_dir.mkdir()
     (assets_dir / "steam_grid_portrait.jpg").write_bytes(b"mock_portrait")
     (assets_dir / "steam_icon.jpg").write_bytes(b"mock_icon")
-    exe_path = tmp_path / "bin" / "vnpm"
+    exe_path = tmp_path / "bin" / "furokuya"
     exe_path.parent.mkdir(parents=True)
-    exe_path.write_text("#!/bin/bash\necho vnpm")
+    exe_path.write_text("#!/bin/bash\necho furokuya")
 
     assert register_shortcut(exe_path, assets_dir, [user_dir]) == 0
     assert shortcuts_file.read_bytes() == original
-    assert list(config_dir.glob("*.vnpm-partial")) == []
+    assert list(config_dir.glob("*.furokuya-partial")) == []
     _, appid_32 = calculate_shortcut_appid(str(exe_path), APP_NAME)
     assert not (config_dir / "grid" / f"{appid_32}p.jpg").exists()
 
@@ -148,9 +148,9 @@ def test_register_shortcut_preserves_other_entries(tmp_path):
 
     assets_dir = tmp_path / "assets"
     assets_dir.mkdir()
-    exe_path = tmp_path / "bin" / "vnpm"
+    exe_path = tmp_path / "bin" / "furokuya"
     exe_path.parent.mkdir(parents=True)
-    exe_path.write_text("#!/bin/bash\necho vnpm")
+    exe_path.write_text("#!/bin/bash\necho furokuya")
 
     assert register_shortcut(exe_path, assets_dir, [user_dir]) == 1
     with open(shortcuts_file, "rb") as handle:
@@ -176,5 +176,5 @@ def test_remove_shortcut_leaves_corrupt_vdf_unchanged(tmp_path):
 def test_register_shortcut_no_profiles():
     with patch("scripts.add_to_steam.find_active_userdata_dir", return_value=None), \
          patch("scripts.add_to_steam.find_steam_userdata_dirs", return_value=[]):
-        registered = register_shortcut(Path("/bin/vnpm"), Path("/assets"))
+        registered = register_shortcut(Path("/bin/furokuya"), Path("/assets"))
         assert registered == 0

@@ -1,4 +1,4 @@
-"""A Steam file that VNPM could not write back unchanged is left alone. Harmless formatting does not count."""
+"""A Steam file that Furokuya could not write back unchanged is left alone. Harmless formatting does not count."""
 
 import time
 from pathlib import Path
@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 import vdf
 
-from vnpatchmanager import steam_guard
-from vnpatchmanager import steam_launch_options as slo
-from vnpatchmanager.non_steam_manager import NonSteamManager
+from furokuya import steam_guard
+from furokuya import steam_launch_options as slo
+from furokuya.non_steam_manager import NonSteamManager
 
 APP = "900001"
 WRAPPER = Path("/w/luna-launch")

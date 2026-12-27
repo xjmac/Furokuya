@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager import config_manager
-from vnpatchmanager.config_manager import ConfigManager
+from furokuya import config_manager
+from furokuya.config_manager import ConfigManager
 from tests.test_config_save_safety import _settings_host
 
 
@@ -81,8 +81,8 @@ def test_changes_inside_one_setting_are_joined(cfg_file, two):
 
 def test_a_save_that_failed_is_made_up_for_by_the_next(cfg_file, two):
     window, daemon = two
-    with patch("vnpatchmanager.config_manager.os.replace", side_effect=OSError("disk full")), \
-         patch("vnpatchmanager.safe_write.os.replace", side_effect=OSError("disk full")):
+    with patch("furokuya.config_manager.os.replace", side_effect=OSError("disk full")), \
+         patch("furokuya.safe_write.os.replace", side_effect=OSError("disk full")):
         assert window.update_and_save({"smb_server": "nas.example"}, remove=("luna",)) is False
     assert daemon.update_and_save({"smb_share": "Games"})
     assert window.save_config()
@@ -214,7 +214,7 @@ def test_a_reload_drops_what_another_process_removed(cfg_file, two):
 
 def test_a_reload_keeps_an_answer_that_could_not_be_saved(cfg_file, two):
     _window, daemon = two
-    with patch("vnpatchmanager.safe_write.os.replace", side_effect=OSError("disk full")):
+    with patch("furokuya.safe_write.os.replace", side_effect=OSError("disk full")):
         assert daemon.remember_patch_choice("Sample.zip", {"app_id": "900001", "asked": []}) is False
     daemon.load_config()
     assert daemon.config["patch_choices"]["Sample.zip"]["app_id"] == "900001"

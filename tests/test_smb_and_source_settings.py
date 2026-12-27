@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.patch_repository import (
+from furokuya.config_manager import ConfigManager
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.patch_repository import (
     SMB_CONNECT_TIMEOUT,
     PatchRepository,
     redact_secret,

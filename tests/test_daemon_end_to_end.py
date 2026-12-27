@@ -16,8 +16,8 @@ import pytest
 
 from tests._daemon import wait_for
 from tests._games import APP_ID, make_steam_game
-from vnpatchmanager.install_lock import install_lock
-from vnpatchmanager.ipc_service import EXIT_ALREADY_RUNNING, VNPMClient
+from furokuya.install_lock import install_lock
+from furokuya.ipc_service import EXIT_ALREADY_RUNNING, FurokuyaClient
 
 ROOT = Path(__file__).resolve().parents[1]
 WAIT = 30.0
@@ -37,17 +37,17 @@ class Daemon:
         self.home, self.tmp_path = home, tmp_path
         self.runtime = tmp_path / "runtime"
         self.runtime.mkdir(mode=0o700)
-        self.socket_path = self.runtime / "vnpatchmanager" / "vnpm.sock"
-        self.client = VNPMClient(self.socket_path)
+        self.socket_path = self.runtime / "furokuya" / "furokuya.sock"
+        self.client = FurokuyaClient(self.socket_path)
         self.tools = tmp_path / "tools"
         self.tools.mkdir()
         self.patches = tmp_path / "patches"
         self.game = make_steam_game(home / ".local" / "share")
         self.processes: list = []
-        config = home / ".config" / "vnpatchmanager" / "config.json"
+        config = home / ".config" / "furokuya" / "config.json"
         config.parent.mkdir(parents=True)
         config.write_text(json.dumps({"mode": "local", "local_path": str(self.patches)}))
-        cache = home / ".cache" / "vnpatchmanager" / "vndb_cache.json"
+        cache = home / ".cache" / "furokuya" / "vndb_cache.json"
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps({
             "_schema_version": 3,
@@ -66,10 +66,10 @@ class Daemon:
     def start(self) -> subprocess.Popen:
         env = {
             "PATH": os.environ["PATH"], "HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.runtime),
-            "VNPM_TOOL_BIN": str(self.tools), "LANG": "C.UTF-8",
+            "FUROKUYA_TOOL_BIN": str(self.tools), "LANG": "C.UTF-8",
         }
         process = subprocess.Popen(
-            [sys.executable, "-m", "vnpatchmanager", "--daemon"], cwd=ROOT, env=env,
+            [sys.executable, "-m", "furokuya", "--daemon"], cwd=ROOT, env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
         )
         self.processes.append(process)
@@ -95,8 +95,8 @@ class Daemon:
 
 
 @pytest.fixture
-def daemon(tmp_path, vnpm_isolation):
-    it = Daemon(tmp_path, vnpm_isolation.home)
+def daemon(tmp_path, furokuya_isolation):
+    it = Daemon(tmp_path, furokuya_isolation.home)
     yield it
     for process in it.processes:
         process.kill()
@@ -137,7 +137,7 @@ def test_scan_patch_restore_and_stop(daemon, patched_file):
     assert not daemon.socket_path.exists()
 
 
-def test_cancel_while_another_vnpm_works_on_the_game(daemon, patched_file):
+def test_cancel_while_another_furokuya_works_on_the_game(daemon, patched_file):
     process = daemon.run()
     with install_lock(daemon.game):
         job = daemon.client.apply_patch(APP_ID)["job_id"]
@@ -174,7 +174,7 @@ def test_a_stop_during_a_patch_finishes_it(daemon):
         daemon.client.scan_games()
     second = daemon.start()
     assert second.wait(WAIT) == EXIT_ALREADY_RUNNING
-    assert "Another VNPM daemon is already running" in second.stderr.read()
+    assert "Another Furokuya daemon is already running" in second.stderr.read()
     first.send_signal(signal.SIGTERM)
     assert daemon.client.get_job(job)["status"] == "running" and daemon.exe() == b"ORIGINAL-EXE"
 

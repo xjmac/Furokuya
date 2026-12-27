@@ -4,8 +4,8 @@ import subprocess
 import sys
 from unittest.mock import patch, MagicMock
 from pathlib import Path
-from vnpatchmanager import version
-from vnpatchmanager.version import get_version, DEFAULT_VERSION
+from furokuya import version
+from furokuya.version import get_version, DEFAULT_VERSION
 
 
 def test_get_version_in_live_repo():
@@ -105,7 +105,7 @@ def test_get_version_total_fallback():
 
 def test_version_module_getattr_and_caching():
     import pytest
-    import vnpatchmanager.version as vmod
+    import furokuya.version as vmod
 
     # 1. Test get_version caching
     vmod.get_version.cache_clear()
@@ -146,17 +146,17 @@ class Popen(real):
         super().__init__(args, *rest, **kwargs)
 
 subprocess.Popen = Popen
-import vnpatchmanager, vnpatchmanager.__main__, vnpatchmanager.gui
-from vnpatchmanager import cli, codec_fixer, ipc_service, license_export, luna, version, vndb_scanner
+import furokuya, furokuya.__main__, furokuya.gui
+from furokuya import cli, codec_fixer, ipc_service, license_export, luna, version, vndb_scanner
 
 # Also true without a checkout, where there is no git to run.
 if version._get_default_version.cache_info().currsize:
     raise SystemExit("the version was worked out at import")
 
 subprocess.Popen = real
-from vnpatchmanager import APP_VERSION, __version__, get_version
-from vnpatchmanager.gui import APP_VERSION as in_the_window
-from vnpatchmanager.version import APP_VERSION as in_the_module
+from furokuya import APP_VERSION, __version__, get_version
+from furokuya.gui import APP_VERSION as in_the_window
+from furokuya.version import APP_VERSION as in_the_module
 
 print(APP_VERSION == __version__ == in_the_window == in_the_module == get_version(), bool(APP_VERSION))
 """
@@ -183,7 +183,7 @@ def _git(folder, *args):
 
 def _installed(tmp_path, source, commit=""):
     """The package folder of a copy, with what install.sh records about ``source``."""
-    package = tmp_path / "installed" / "vnpatchmanager"
+    package = tmp_path / "installed" / "furokuya"
     package.mkdir(parents=True, exist_ok=True)
     done = subprocess.run(
         [sys.executable, "-I", str(Path(version.__file__)), str(source), str(package / "build_info.json"), commit],
@@ -227,6 +227,6 @@ def test_a_checkout_does_not_read_the_record(tmp_path):
     package = _installed(tmp_path, tmp_path, "b" * 40)
     _git(package.parent, "init", "-q")
     (package / "x").write_text("x")
-    _git(package.parent, "add", "vnpatchmanager/x")
+    _git(package.parent, "add", "furokuya/x")
     _git(package.parent, "commit", "-q", "-m", "x")
     assert get_version(package.parent) == "0.2.0"

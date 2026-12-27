@@ -9,12 +9,12 @@ import pytest
 
 from tests._games import APP_ID, make_game, make_patch
 from tests._window import body
-from vnpatchmanager import VNPatchManagerApp, install_folder
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
-from vnpatchmanager.gui import dialogs
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import FurokuyaApp, install_folder
+from furokuya.backup_manager import BackupManager
+from furokuya.config_manager import ConfigManager
+from furokuya.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
+from furokuya.gui import dialogs
+from furokuya.patch_execution import PatchExecutionEngine
 
 
 def _sync_thread(target, daemon=None):
@@ -24,8 +24,8 @@ def _sync_thread(target, daemon=None):
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.geometry("1280x800")
     with patch("threading.Thread", side_effect=_sync_thread), patch.object(instance, "_refresh_after_action"):
         yield instance
@@ -96,8 +96,8 @@ def test_the_window_asks_for_the_folder_once_and_then_patches(app, tmp_path):
     assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"
 
 
-def test_the_window_refuses_a_shared_folder_without_a_question(app, vnpm_isolation, tmp_path):
-    downloads = vnpm_isolation.home / "Downloads"
+def test_the_window_refuses_a_shared_folder_without_a_question(app, furokuya_isolation, tmp_path):
+    downloads = furokuya_isolation.home / "Downloads"
     downloads.mkdir()
     (downloads / "game.exe").write_bytes(b"ORIGINAL-EXE")
     app.run_patch(_non_steam(downloads), make_patch(tmp_path, {"game.exe": b"PATCHED"}))
@@ -149,7 +149,7 @@ def test_the_window_names_the_files_a_restore_moved(app, tmp_path):
     app.run_rollback(_steam(game))
 
     dialog = _only_dialog(app)
-    assert "config.ini" in body(dialog) and ".vnpm-moved-aside/" in body(dialog)
+    assert "config.ini" in body(dialog) and ".furokuya-moved-aside/" in body(dialog)
     assert _fits(app, dialog)
     assert app.lbl_status.cget("text").startswith("Restored the original files")
     app._handle_controller_action(ACTION_SELECT)
@@ -165,4 +165,4 @@ def test_the_window_names_the_files_a_steam_restore_moved(app, tmp_path):
     with patch.object(PatchExecutionEngine, "_spawn_steam_validate", return_value=True):
         app.run_steam_restore(_steam(game), app_id=APP_ID)
     dialog = _only_dialog(app)
-    assert "notes.txt" in body(dialog) and ".vnpm-moved-aside/" in body(dialog)
+    assert "notes.txt" in body(dialog) and ".furokuya-moved-aside/" in body(dialog)

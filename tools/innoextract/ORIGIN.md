@@ -20,7 +20,7 @@ and all are identical:
 | `LICENSE` | `license/innoextract.LICENSE` |
 | the 7 files in `license/` | `license/` |
 
-`version` and this file are VNPM's own.
+`version` and this file are Furokuya's own.
 
 The release is `innoextract-1.9-linux.tar.xz`, 890320 bytes:
 

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from tests._luna_copies import APP, OWN, app_dir, install, killed_at, make_install, own_files, read, remove
-from vnpatchmanager import luna
+from furokuya import luna
 
 REPO = Path(__file__).resolve().parents[1]
 ACTIONS = {"install": install, "remove": remove}
@@ -31,7 +31,7 @@ def main() -> None:
     while killed:
         step += 1
         home = work / f"step-{step}"
-        share = home / ".local" / "share" / "vnpm"
+        share = home / ".local" / "share" / "furokuya"
         make_install(share)
         for name in ("systemctl", "curl"):
             stub = home / "tools" / name
@@ -57,5 +57,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    os.environ.pop("VNPM_SHARE_DIR", None)
+    os.environ.pop("FUROKUYA_SHARE_DIR", None)
     main()

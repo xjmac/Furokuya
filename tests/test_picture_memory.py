@@ -1,4 +1,4 @@
-"""The pictures VNPM keeps in memory are used by download threads and the window thread."""
+"""The pictures Furokuya keeps in memory are used by download threads and the window thread."""
 
 import threading
 import time
@@ -6,8 +6,8 @@ import time
 import pytest
 from PIL import Image
 
-from vnpatchmanager import cover_art_manager
-from vnpatchmanager.cover_art_manager import CoverArtManager
+from furokuya import cover_art_manager
+from furokuya.cover_art_manager import CoverArtManager
 
 
 def test_the_memory_cache_can_be_used_by_several_threads():

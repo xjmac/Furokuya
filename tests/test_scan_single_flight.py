@@ -8,9 +8,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import ConfigManager, PatchRepository, VNPatchManagerApp
-from vnpatchmanager.patch_repository import FoundPatch
-from vnpatchmanager.patch_titles import Match
+from furokuya import ConfigManager, PatchRepository, FurokuyaApp
+from furokuya.patch_repository import FoundPatch
+from furokuya.patch_titles import Match
 
 OLD = {"900001": {"steam_app_id": "900001", "actions": []}}
 
@@ -52,8 +52,8 @@ def test_failed_scan_keeps_the_previous_map(temp_config_dir):
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     try:

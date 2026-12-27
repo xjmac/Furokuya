@@ -12,10 +12,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import patch_execution
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import PatchSecurityError
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import patch_execution
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import PatchSecurityError
+from furokuya.patch_execution import PatchExecutionEngine
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME
 
@@ -262,7 +262,7 @@ def test_apply_refuses_a_dotdot_source(tmp_path):
     (tmp_path / "private").mkdir()
     (tmp_path / "private" / "secret.txt").write_text("private")
     src = _source(tmp_path)
-    # The working copy sits at <tmp>/cache/patch-sources/vnpatch_*, so this
+    # The working copy sits at <tmp>/cache/patch-sources/furokuya_*, so this
     # climbs to <tmp>/private/secret.txt.
     data = _patch_data(
         src, {"type": "copy_file", "source": "../../../private/secret.txt", "destination": "{game_dir}/"}
@@ -292,7 +292,7 @@ def test_clone_keeps_a_nested_backup_folder_and_skips_only_the_root_one(tmp_path
     (live / "data" / ".backup").mkdir(parents=True)
     (live / "data" / ".backup" / "engine.cfg").write_bytes(b"game file")
     (live / ".backup").mkdir()
-    (live / ".backup" / "vnpm.bin").write_bytes(b"vnpm store")
+    (live / ".backup" / "furokuya.bin").write_bytes(b"furokuya store")
     stage = tmp_path / "stage"
     BackupManager._clone_tree(live, stage, skip_dir_names={BackupManager.BACKUP_DIR_NAME})
     assert (stage / "data" / ".backup" / "engine.cfg").read_bytes() == b"game file"
@@ -321,7 +321,7 @@ def test_apply_and_restore_keep_a_games_own_nested_backup_folder(tmp_path):
 def test_restore_keeps_a_nested_backup_folder_an_older_backup_does_not_list(tmp_path):
     game = _game(tmp_path)
     BackupManager.create_backup(game, "900001", "Sample VN")
-    # Older VNPM backups skipped nested .backup folders, so the manifest lacks it.
+    # Older Furokuya backups skipped nested .backup folders, so the manifest lacks it.
     (game / "data" / ".backup").mkdir()
     (game / "data" / ".backup" / "engine.cfg").write_bytes(b"game file")
     (game / "stray.txt").write_text("unknown")
@@ -375,7 +375,7 @@ _LISTING = (
 @pytest.mark.parametrize("suffix", [".7z", ".rar"])
 def test_archive_members_lists_7z_and_rar_with_7z(tmp_path, monkeypatch, suffix):
     _fake_7z(tmp_path / "toolbin", _LISTING)
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(tmp_path / "toolbin"))
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(tmp_path / "toolbin"))
     archive = tmp_path / f"patch{suffix}"
     archive.write_bytes(b"placeholder")
     assert PatchExecutionEngine._archive_members(archive) == [("sub/from7z.bin", 7, None), ("top.bin", 3, None)]
@@ -384,7 +384,7 @@ def test_archive_members_lists_7z_and_rar_with_7z(tmp_path, monkeypatch, suffix)
 def test_archive_members_without_7z_reports_uncheckable(tmp_path, monkeypatch):
     empty = tmp_path / "no-tools"
     empty.mkdir()
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(empty))
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(empty))
     monkeypatch.setenv("PATH", str(empty))
     archive = tmp_path / "patch.7z"
     archive.write_bytes(b"placeholder")
@@ -397,7 +397,7 @@ def test_archive_members_with_a_failing_7z_reports_uncheckable(tmp_path, monkeyp
     script = tool_bin / "7z"
     script.write_text("#!/bin/sh\nexit 2\n")
     script.chmod(0o755)
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(tool_bin))
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(tool_bin))
     archive = tmp_path / "patch.7z"
     archive.write_bytes(b"placeholder")
     assert PatchExecutionEngine._archive_members(archive) is None
@@ -405,12 +405,12 @@ def test_archive_members_with_a_failing_7z_reports_uncheckable(tmp_path, monkeyp
 
 def test_steam_restore_of_an_older_7z_patch_moves_its_members_aside(tmp_path, monkeypatch):
     _fake_7z(tmp_path / "toolbin", _LISTING)
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(tmp_path / "toolbin"))
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(tmp_path / "toolbin"))
     game = _game(tmp_path)
     (game / "sub").mkdir()
     (game / "sub" / "from7z.bin").write_bytes(b"from 7z")
     (game / "top.bin").write_bytes(b"top")
-    (game / ".patch_applied.json").write_text("{}")  # older VNPM: no file list
+    (game / ".patch_applied.json").write_text("{}")  # older Furokuya: no file list
     src = _source(tmp_path)
     (src / "patch.7z").write_bytes(b"placeholder")
     data = _patch_data(src, {"type": "extract_archive", "source": "patch.7z", "destination": "{game_dir}"})

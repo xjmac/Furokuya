@@ -17,23 +17,23 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import ipc_service, patch_repository
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.ipc_service import (
+from furokuya import ipc_service, patch_repository
+from furokuya.backup_manager import BackupManager
+from furokuya.config_manager import ConfigManager
+from furokuya.ipc_service import (
     BUILD_MISMATCH_ERROR_CODE,
     DEFAULT_JOB_TIMEOUTS,
     DEFAULT_STOP_GRACE_SECONDS,
     EXIT_REFUSED_ROOT,
     STEAM_RESTORE_LEFTOVERS_WARNING,
     IPCServer,
-    VNPMClient,
-    VNPMService,
+    FurokuyaClient,
+    FurokuyaService,
     default_socket_path,
     run_ipc_server,
 )
-from vnpatchmanager.patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
-from vnpatchmanager.patch_repository import PatchRepository
+from furokuya.patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
+from furokuya.patch_repository import PatchRepository
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = (ROOT / "install.sh").read_text(encoding="utf-8")
@@ -60,14 +60,14 @@ def test_socket_lives_in_xdg_runtime_dir(tmp_path):
         home=tmp_path / "home",
         run_user_root=tmp_path / "none",
     )
-    assert path == runtime / "vnpatchmanager" / "vnpm.sock"
+    assert path == runtime / "furokuya" / "furokuya.sock"
 
 
 def test_socket_uses_run_user_when_xdg_runtime_dir_is_unset_or_bad(tmp_path):
     root = _runtime_root(tmp_path, UID)
     for env in ({}, {"XDG_RUNTIME_DIR": "relative/dir"}, {"XDG_RUNTIME_DIR": str(tmp_path / "missing")}):
         path = default_socket_path(environ=env, euid=UID, home=tmp_path / "home", run_user_root=root)
-        assert path == root / str(UID) / "vnpatchmanager" / "vnpm.sock"
+        assert path == root / str(UID) / "furokuya" / "furokuya.sock"
 
 
 def test_socket_ignores_a_runtime_dir_owned_by_someone_else(tmp_path):
@@ -79,7 +79,7 @@ def test_socket_ignores_a_runtime_dir_owned_by_someone_else(tmp_path):
         home=tmp_path / "home",
         run_user_root=tmp_path / "none",
     )
-    assert path == tmp_path / "home" / ".cache" / "vnpatchmanager" / "vnpm.sock"
+    assert path == tmp_path / "home" / ".cache" / "furokuya" / "furokuya.sock"
 
 
 def test_daemon_and_root_plugin_agree_on_the_socket(tmp_path):
@@ -97,7 +97,7 @@ def test_daemon_and_root_plugin_agree_on_the_socket(tmp_path):
         home=tmp_path / "root-home",
         run_user_root=root,
     )
-    assert plugin_side == daemon_side == root / str(UID) / "vnpatchmanager" / "vnpm.sock"
+    assert plugin_side == daemon_side == root / str(UID) / "furokuya" / "furokuya.sock"
 
 
 def test_root_plugin_falls_back_to_decky_user_home_cache(tmp_path):
@@ -109,7 +109,7 @@ def test_root_plugin_falls_back_to_decky_user_home_cache(tmp_path):
         home=tmp_path / "root-home",
         run_user_root=tmp_path / "no-run-user",
     )
-    assert path == deck_home / ".cache" / "vnpatchmanager" / "vnpm.sock"
+    assert path == deck_home / ".cache" / "furokuya" / "furokuya.sock"
 
 
 def test_decky_user_home_of_the_caller_follows_the_normal_rule(tmp_path):
@@ -119,7 +119,7 @@ def test_decky_user_home_of_the_caller_follows_the_normal_rule(tmp_path):
     path = default_socket_path(
         environ={"DECKY_USER_HOME": str(deck_home)}, euid=UID, home=deck_home, run_user_root=root
     )
-    assert path == root / str(UID) / "vnpatchmanager" / "vnpm.sock"
+    assert path == root / str(UID) / "furokuya" / "furokuya.sock"
 
 
 # ------------------------------------------------------------ root refusal
@@ -180,11 +180,11 @@ def _timeout_stop_sec(unit_text):
 
 
 def test_install_writes_and_enables_the_user_unit(tmp_path):
-    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
-    launcher = "/home/user/.local/share/vnpm/bin/vnpm"
-    home, out, calls = _run(tmp_path, func + f'\ninstall_vnpm_service "{launcher}"\n', _tool_bin(tmp_path))
+    func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
+    launcher = "/home/user/.local/share/furokuya/bin/furokuya"
+    home, out, calls = _run(tmp_path, func + f'\ninstall_furokuya_service "{launcher}"\n', _tool_bin(tmp_path))
 
-    unit = (home / ".config" / "systemd" / "user" / "vnpm.service").read_text(encoding="utf-8")
+    unit = (home / ".config" / "systemd" / "user" / "furokuya.service").read_text(encoding="utf-8")
     assert f'ExecStart="{launcher}" --daemon' in unit
     assert re.search(r"^Restart=on-failure$", unit, re.M)
     assert re.search(r"^KillMode=mixed$", unit, re.M)
@@ -192,21 +192,21 @@ def test_install_writes_and_enables_the_user_unit(tmp_path):
     assert "User=" not in unit  # a user unit, never root
     assert calls == [
         "--user daemon-reload",
-        "--user enable vnpm.service",
-        "--user --no-block restart vnpm.service",
+        "--user enable furokuya.service",
+        "--user --no-block restart furokuya.service",
     ]
     assert "installed as the user service" in out
 
 
 HAND_STARTED_SCRIPT = r"""
-export VNPM_PROC_DIR="{proc}"
-mkdir -p "$VNPM_PROC_DIR"
+export FUROKUYA_PROC_DIR="{proc}"
+mkdir -p "$FUROKUYA_PROC_DIR"
 fake() {{  # fake <pid> <cgroup text> <argv...>
     local pid="$1" cgroup="$2"
     shift 2
-    mkdir -p "$VNPM_PROC_DIR/$pid"
-    printf '%s\0' "$@" > "$VNPM_PROC_DIR/$pid/cmdline"
-    printf '%s' "$cgroup" > "$VNPM_PROC_DIR/$pid/cgroup"
+    mkdir -p "$FUROKUYA_PROC_DIR/$pid"
+    printf '%s\0' "$@" > "$FUROKUYA_PROC_DIR/$pid/cmdline"
+    printf '%s' "$cgroup" > "$FUROKUYA_PROC_DIR/$pid/cgroup"
 }}
 sleep 60 & hand=$!
 sleep 60 & via_python=$!
@@ -214,8 +214,8 @@ sleep 60 & unit=$!
 sleep 60 & other_tool=$!
 sleep 60 & not_daemon=$!
 fake "$hand" "0::/user.slice/app.slice" "{launcher}" --daemon
-fake "$via_python" "0::/user.slice/app.slice" python3 -m vnpatchmanager --daemon
-fake "$unit" "0::/user.slice/user@1000.service/app.slice/vnpm.service" "{launcher}" --daemon
+fake "$via_python" "0::/user.slice/app.slice" python3 -m furokuya --daemon
+fake "$unit" "0::/user.slice/user@1000.service/app.slice/furokuya.service" "{launcher}" --daemon
 fake "$other_tool" "0::/user.slice" /usr/bin/other-tool --daemon
 fake "$not_daemon" "0::/user.slice" "{launcher}" --version
 stop_hand_started_daemon "{launcher}"
@@ -226,9 +226,9 @@ kill "$unit" "$other_tool" "$not_daemon" 2>/dev/null
 """
 
 
-def test_install_stops_only_a_hand_started_vnpm_daemon(tmp_path):
-    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
-    launcher = "/home/user/.local/share/vnpm/bin/vnpm"
+def test_install_stops_only_a_hand_started_furokuya_daemon(tmp_path):
+    func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
+    launcher = "/home/user/.local/share/furokuya/bin/furokuya"
     script = func + HAND_STARTED_SCRIPT.format(proc=tmp_path / "proc", launcher=launcher)
     _home, out, calls = _run(tmp_path, script, _tool_bin(tmp_path))
 
@@ -238,28 +238,28 @@ def test_install_stops_only_a_hand_started_vnpm_daemon(tmp_path):
         "via_python": "stopped",
         "unit": "alive",  # the unit-managed daemon is left to systemd
         "other_tool": "alive",  # another program that merely takes --daemon
-        "not_daemon": "alive",  # the VNPM launcher without --daemon (the app itself)
+        "not_daemon": "alive",  # the Furokuya launcher without --daemon (the app itself)
     }
-    assert "Stopped a VNPM daemon that was started by hand" in out
+    assert "Stopped a Furokuya daemon that was started by hand" in out
     assert calls == []
 
 
 def test_install_says_nothing_when_no_hand_started_daemon_runs(tmp_path):
-    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
-    script = func + f'\nVNPM_PROC_DIR="{tmp_path / "empty-proc"}" stop_hand_started_daemon "/home/user/vnpm"\n'
+    func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
+    script = func + f'\nFUROKUYA_PROC_DIR="{tmp_path / "empty-proc"}" stop_hand_started_daemon "/home/user/furokuya"\n'
     (tmp_path / "empty-proc").mkdir()
     _home, out, _calls = _run(tmp_path, script, _tool_bin(tmp_path))
     assert "Stopped" not in out
 
 
 def test_install_stops_the_hand_started_daemon_before_restarting_the_unit():
-    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
-    body = func[func.index("install_vnpm_service() {"):]
+    func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
+    body = func[func.index("install_furokuya_service() {"):]
     assert body.index("stop_hand_started_daemon") < body.index("systemctl --user daemon-reload")
 
 
 def test_unit_stop_timeout_covers_the_longest_job_and_the_stop_grace():
-    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
+    func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
     longest = max(v for v in DEFAULT_JOB_TIMEOUTS.values() if v is not None)
     assert longest >= 4 * 3600
     needed = longest + DEFAULT_STOP_GRACE_SECONDS
@@ -269,9 +269,9 @@ def test_unit_stop_timeout_covers_the_longest_job_and_the_stop_grace():
 
 
 def test_install_without_systemctl_keeps_going(tmp_path):
-    func = _section(INSTALL, "# --- vnpm_user_service ---", "# --- end vnpm_user_service ---")
+    func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
     home, out, calls = _run(
-        tmp_path, func + '\ninstall_vnpm_service "/home/user/vnpm"\necho DONE\n',
+        tmp_path, func + '\ninstall_furokuya_service "/home/user/furokuya"\necho DONE\n',
         _tool_bin(tmp_path, with_systemctl=False),
     )
     assert "systemctl not found" in out and "DONE" in out
@@ -279,21 +279,21 @@ def test_install_without_systemctl_keeps_going(tmp_path):
 
 
 def test_uninstall_stops_disables_and_removes_the_unit(tmp_path):
-    func = _section(UNINSTALL, "# --- vnpm_user_service_remove ---", "# --- end vnpm_user_service_remove ---")
+    func = _section(UNINSTALL, "# --- furokuya_user_service_remove ---", "# --- end furokuya_user_service_remove ---")
     home = tmp_path / "home"
-    unit = home / ".config" / "systemd" / "user" / "vnpm.service"
+    unit = home / ".config" / "systemd" / "user" / "furokuya.service"
     unit.parent.mkdir(parents=True)
     unit.write_text("[Unit]\n", encoding="utf-8")
 
-    _home, out, calls = _run(tmp_path, func + "\nremove_vnpm_service\n", _tool_bin(tmp_path))
+    _home, out, calls = _run(tmp_path, func + "\nremove_furokuya_service\n", _tool_bin(tmp_path))
 
     assert not unit.exists()
-    assert calls == ["--user disable --now vnpm.service", "--user daemon-reload"]
+    assert calls == ["--user disable --now furokuya.service", "--user daemon-reload"]
     assert "Removed the user service" in out
 
 
 def test_uninstall_runs_service_removal_before_deleting_files():
-    call = UNINSTALL.index("\nremove_vnpm_service\n")
+    call = UNINSTALL.index("\nremove_furokuya_service\n")
     assert call < UNINSTALL.index('rm -rf "${INSTALL_DIR}"')
 
 
@@ -304,7 +304,7 @@ def test_daemon_reports_a_config_damaged_while_it_runs(temp_config_dir):
     cfg_dir, cfg_file = temp_config_dir
     cfg_dir.mkdir(parents=True, exist_ok=True)
     cfg_file.write_text(json.dumps({"mode": "local", "local_path": "/home/user/patches"}), encoding="utf-8")
-    service = VNPMService(config_manager=ConfigManager())
+    service = FurokuyaService(config_manager=ConfigManager())
     assert service.get_status()["config_warning"] is None
 
     cfg_file.write_text('{"mode": "local", "local_pa', encoding="utf-8")
@@ -322,13 +322,13 @@ def test_dismiss_config_warning_over_the_socket(tmp_path):
     cm = MagicMock()
     cm.config = {"mode": "local", "local_path": ""}
     cm.load_warning = "settings file damaged"
-    service = VNPMService(config_manager=cm)
+    service = FurokuyaService(config_manager=cm)
     service.steam_scanner.get_steam_root = MagicMock(return_value=None)
     sock = tmp_path / "w.sock"
     server = IPCServer(service=service, socket_path=sock)
     server.start(background=True)
     try:
-        client = VNPMClient(socket_path=sock)
+        client = FurokuyaClient(socket_path=sock)
         assert client.get_status()["config_warning"] == "settings file damaged"
         assert client.dismiss_config_warning() == {"dismissed": True}
         assert client.get_status()["config_warning"] is None
@@ -356,7 +356,7 @@ def test_build_mismatch_result_offers_both_restores_with_a_confirm(tmp_path):
     game = _steam_game(tmp_path, "111")
     BackupManager.create_backup(game, "900001", "Sample VN")
     _steam_game(tmp_path, "222")
-    service = VNPMService.__new__(VNPMService)
+    service = FurokuyaService.__new__(FurokuyaService)
     game_data = {"name": "Sample VN", "path": str(game), "steam_app_id": "900001"}
 
     result = service.restore_backup("900001", game_data=game_data)
@@ -390,7 +390,7 @@ def _steam_restore(monkeypatch, tmp_path, success, validate_started):
     monkeypatch.setattr(PatchExecutionEngine, "restore_via_steam", staticmethod(fake_engine))
     game = tmp_path / "SampleVN"
     game.mkdir(exist_ok=True)
-    service = VNPMService.__new__(VNPMService)
+    service = FurokuyaService.__new__(FurokuyaService)
     return service.restore_via_steam(
         "900001", game_data={"name": "Sample VN", "path": str(game)}, patch_data={"actions": []}
     )

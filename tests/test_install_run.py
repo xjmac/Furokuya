@@ -12,8 +12,8 @@ import pytest
 
 from tests._installed import write_script
 from tests._installer import DONE, Computer
-from vnpatchmanager import luna
-from vnpatchmanager.patch_execution import resolve_tool
+from furokuya import luna
+from furokuya.patch_execution import resolve_tool
 
 @pytest.fixture
 def computer(tmp_path):
@@ -29,7 +29,7 @@ def test_a_fresh_install_works_and_an_offline_reinstall_needs_no_download(comput
     source = computer.source()
     result = computer.install(source)
     assert result.returncode == 0 and DONE in result.stdout, result.stdout
-    assert computer.run([str(computer.home / ".local/bin/vnpm"), "--version"]).stdout.startswith("vnpm ")
+    assert computer.run([str(computer.home / ".local/bin/furokuya"), "--version"]).stdout.startswith("furokuya ")
     seven = computer.run([str(computer.install_dir / "bin/7z"), "i"])
     assert "7-Zip from the test" in seven.stdout
     assert (computer.install_dir / "bin/innoextract").read_bytes() == (source / "tools/innoextract/innoextract").read_bytes()
@@ -46,15 +46,15 @@ def test_a_fresh_install_works_and_an_offline_reinstall_needs_no_download(comput
 
 def test_a_new_version_replaces_every_file_of_the_old_one(computer):
     old, new = computer.source("old", app=True), computer.source("new", app=True)
-    for name in ("vnpatchmanager/dropped.py", "assets/dropped.png", "scripts/dropped.py"):
+    for name in ("furokuya/dropped.py", "assets/dropped.png", "scripts/dropped.py"):
         (old / name).write_text("dropped", encoding="utf-8")
     computer.install(old)
-    for name in ("lunatranslator/LunaTranslator_x64/userconfig/a", "bin/luna-launch", "vnpatchmanager/__pycache__/x.pyc"):
+    for name in ("lunatranslator/LunaTranslator_x64/userconfig/a", "bin/luna-launch", "furokuya/__pycache__/x.pyc"):
         (computer.install_dir / name).parent.mkdir(parents=True, exist_ok=True)
         (computer.install_dir / name).write_text("mine", encoding="utf-8")
     result = computer.install(new)
     assert result.returncode == 0, result.stdout
-    assert not list(computer.install_dir.rglob("dropped*")) and not list(computer.install_dir.glob("vnpatchmanager/__pycache__"))
+    assert not list(computer.install_dir.rglob("dropped*")) and not list(computer.install_dir.glob("furokuya/__pycache__"))
     assert computer.versions() == {"new"} and computer.started_version() == "new"
     assert (computer.install_dir / "lunatranslator/LunaTranslator_x64/userconfig/a").read_text() == "mine"
     assert (computer.install_dir / "bin/luna-launch").read_text() == "mine"
@@ -64,7 +64,7 @@ def test_a_new_version_replaces_every_file_of_the_old_one(computer):
 def test_new_packages_that_cannot_be_downloaded_leave_the_old_version(computer):
     computer.install(computer.source("old", app=True))
     new = computer.source("new", app=True)
-    with (new / "vnpatchmanager/requirements-lock.txt").open("a") as lock:
+    with (new / "furokuya/requirements-lock.txt").open("a") as lock:
         lock.write("# another set\n")
     before = computer.installed()
     computer.offline.touch()
@@ -79,12 +79,12 @@ def test_a_reinstall_repairs_a_damaged_environment(computer):
     python = computer.install_dir / "venv/bin/python3"
     python.unlink()
     write_script(python, "#!/bin/sh\nexit 1\n")
-    stamp = computer.install_dir / "venv/.vnpm-stamp"
+    stamp = computer.install_dir / "venv/.furokuya-stamp"
     lock = stamp.read_text(encoding="utf-8").split("\n", 1)[1]
     stamp.write_text(f"base={python.resolve()}\n{lock}", encoding="utf-8")  # it looks current
     result = computer.install(source)
     assert result.returncode == 0, result.stdout
-    assert computer.run([str(computer.launcher), "--version"]).stdout.startswith("vnpm ")
+    assert computer.run([str(computer.launcher), "--version"]).stdout.startswith("furokuya ")
 
 
 # ------------------------------------------------------------------ an open window
@@ -96,7 +96,7 @@ def test_nothing_is_changed_while_a_window_is_open(computer):
     before, calls = computer.installed(skip=()), computer.calls()
     result = computer.install(computer.source("new", app=True))
     assert result.returncode == 1, result.stdout
-    assert f"VNPM is open (process {window.pid})" in result.stdout and "Nothing was changed" in result.stdout
+    assert f"Furokuya is open (process {window.pid})" in result.stdout and "Nothing was changed" in result.stdout
     assert computer.installed(skip=()) == before and computer.calls() == calls
     assert window.poll() is None
 
@@ -142,11 +142,11 @@ def test_the_uninstaller_deletes_nothing_while_a_window_is_open(computer):
     computer.start()
     before = computer.installed(skip=())
     result = computer.run(["bash", str(Path(__file__).resolve().parents[1] / "uninstall.sh")])
-    assert result.returncode == 1 and "VNPM is open" in result.stdout and "Nothing was deleted" in result.stdout
+    assert result.returncode == 1 and "Furokuya is open" in result.stdout and "Nothing was deleted" in result.stdout
     assert computer.installed(skip=()) == before
 
 
-def test_a_vnpm_of_another_folder_does_not_count(computer, tmp_path):
+def test_a_furokuya_of_another_folder_does_not_count(computer, tmp_path):
     other = Computer(tmp_path / "other")
     try:
         other.install(other.source("old", app=True))
@@ -164,17 +164,17 @@ def test_a_vnpm_of_another_folder_does_not_count(computer, tmp_path):
 
 def test_the_units_daemon_is_stopped_before_the_swap_and_started_after_it(computer):
     computer.install(computer.source("old", app=True))
-    which = computer.install_dir / "vnpatchmanager/which.txt"
+    which = computer.install_dir / "furokuya/which.txt"
     computer.systemctl("active", on=f'echo "  with $(cat "{which}")" >> "{computer.calls_file}"')
     computer.calls_file.write_text("", encoding="utf-8")
     result = computer.install(computer.source("new", app=True))
     assert result.returncode == 0 and "waits for a running patch job" in result.stdout, result.stdout
     seen = [line for line in computer.calls() if line.startswith(("systemctl", "  with")) and "is-active" not in line]
     assert seen == [
-        "systemctl --user stop vnpm.service", "  with old",
+        "systemctl --user stop furokuya.service", "  with old",
         "systemctl --user daemon-reload", "  with new",
-        "systemctl --user enable vnpm.service", "  with new",
-        "systemctl --user --no-block restart vnpm.service", "  with new",
+        "systemctl --user enable furokuya.service", "  with new",
+        "systemctl --user --no-block restart furokuya.service", "  with new",
     ]
 
 
@@ -185,8 +185,8 @@ def test_the_daemon_runs_again_when_the_installation_fails(computer):
     computer.systemctl("active", on=opened)
     computer.calls_file.write_text("", encoding="utf-8")
     result = computer.install(computer.source("new", app=True))
-    assert result.returncode == 1 and "VNPM is open" in result.stdout and "Starting the VNPM daemon again" in result.stdout
-    assert computer.calls("systemctl")[-1] == "systemctl --user --no-block start vnpm.service"
+    assert result.returncode == 1 and "Furokuya is open" in result.stdout and "Starting the Furokuya daemon again" in result.stdout
+    assert computer.calls("systemctl")[-1] == "systemctl --user --no-block start furokuya.service"
     assert computer.versions() == {"old"} and computer.leftovers() == []
 
 
@@ -244,7 +244,7 @@ def test_an_incomplete_source_is_refused(computer):
     assert result.returncode == 1 and "scripts is not included" in result.stdout and computer.versions() == {"old"}
 
 
-@pytest.mark.parametrize("item", ["assets", "innoextract", "vnpatchmanager.py"])
+@pytest.mark.parametrize("item", ["assets", "innoextract", "furokuya.py"])
 def test_a_file_that_cannot_be_copied_stops_it_before_anything_changes(computer, item):
     computer.install(computer.source("old", app=True))
     before = computer.installed()
@@ -279,8 +279,8 @@ def test_without_internet_a_working_older_7zip_is_kept(computer):
     assert "echo old" in seven.read_text()
 
 
-def _tool_vnpm_uses(computer: Computer, monkeypatch) -> str:
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(computer.install_dir / "bin"))
+def _tool_furokuya_uses(computer: Computer, monkeypatch) -> str:
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(computer.install_dir / "bin"))
     monkeypatch.setenv("PATH", computer.env()["PATH"])
     return resolve_tool("7z")
 
@@ -294,10 +294,10 @@ def test_without_internet_the_working_7zip_of_the_system_replaces_a_broken_one(c
     for _ in range(2):  # running it again changes nothing
         result = computer.install(source)
         assert result.returncode == 0 and f"goes on using {system}" in result.stdout, result.stdout
-        assert _tool_vnpm_uses(computer, monkeypatch) == str(system)
+        assert _tool_furokuya_uses(computer, monkeypatch) == str(system)
     computer.offline.unlink()
     assert computer.install(source).returncode == 0
-    assert _tool_vnpm_uses(computer, monkeypatch) == str(own)
+    assert _tool_furokuya_uses(computer, monkeypatch) == str(own)
     assert "7-Zip from the test" in computer.run([str(own), "i"]).stdout
 
 
@@ -363,10 +363,10 @@ def test_a_7zip_that_runs_right_now_can_be_replaced(computer):
 def test_the_installed_copy_says_which_version_it_is(computer):
     source = computer.source()
     assert computer.install(source).returncode == 0
-    assert computer.run([str(computer.launcher), "--version"]).stdout == "vnpm 0.2.0\n"  # copied files, no history
+    assert computer.run([str(computer.launcher), "--version"]).stdout == "furokuya 0.2.0\n"  # copied files, no history
     computer.serve_source(source)
     assert computer.run(["bash"], data=computer.script.encode()).returncode == 0
-    assert computer.run([str(computer.launcher), "--version"]).stdout == "vnpm 0.2.0+g1234567\n"
+    assert computer.run([str(computer.launcher), "--version"]).stdout == "furokuya 0.2.0+g1234567\n"
 
 
 def test_the_luna_wrapper_is_brought_up_to_date(computer):

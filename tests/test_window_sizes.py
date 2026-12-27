@@ -1,11 +1,11 @@
-"""Dialogs, the page that adds a game and the artwork browser fit the smallest windows VNPM allows."""
+"""Dialogs, the page that adds a game and the artwork browser fit the smallest windows Furokuya allows."""
 
 import customtkinter as ctk
 import pytest
 
 from tests._window import add_page, artwork_page, body, open_window, pump
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.controller_manager import (
+from furokuya import FurokuyaApp
+from furokuya.controller_manager import (
     ACTION_DOWN,
     ACTION_RIGHT,
     ACTION_SCROLL_DOWN,
@@ -13,8 +13,8 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from vnpatchmanager.gui import constants, dialogs, links
-from vnpatchmanager.gui.column_page import COLUMN, ITEMS
+from furokuya.gui import constants, dialogs, links
+from furokuya.gui.column_page import COLUMN, ITEMS
 
 SMALL = f"{constants.MIN_WIDTH_COMPACT}x{constants.MIN_HEIGHT_COMPACT}"
 SIZES = [f"{constants.MIN_WIDTH_DEFAULT}x{constants.MIN_HEIGHT_DEFAULT}", SMALL, "1280x800"]
@@ -24,8 +24,8 @@ LONG = "\n".join(f"{number}. A line about one file that was kept aside for you."
 @pytest.fixture
 def app(temp_config_dir, monkeypatch):
     # Only a screen as small as the Deck's lets the window get this small. The tests may run on a larger one.
-    monkeypatch.setattr(VNPatchManagerApp, "winfo_screenwidth", lambda _self: 1280)
-    monkeypatch.setattr(VNPatchManagerApp, "winfo_screenheight", lambda _self: 800)
+    monkeypatch.setattr(FurokuyaApp, "winfo_screenwidth", lambda _self: 1280)
+    monkeypatch.setattr(FurokuyaApp, "winfo_screenheight", lambda _self: 800)
     with open_window() as window:
         yield window
 

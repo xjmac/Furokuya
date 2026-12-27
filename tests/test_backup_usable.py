@@ -10,10 +10,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._games import APP_ID, apply, game_record, leftovers, make_game, make_patch, snapshot
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import BackupDamagedError, BackupError, BackupUnreadableError
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.types import UserNote
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import BackupDamagedError, BackupError, BackupUnreadableError
+from furokuya.ipc_service import FurokuyaService
+from furokuya.types import UserNote
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME
 
@@ -116,7 +116,7 @@ def test_the_service_names_a_damaged_backup_with_a_code(tmp_path):
     game = make_game(tmp_path)
     assert apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCHED"})) is True
     _truncate_manifest(_backup_dirs(game)[0])
-    result = VNPMService().restore_backup(APP_ID, game_data=game_record(game))
+    result = FurokuyaService().restore_backup(APP_ID, game_data=game_record(game))
     assert (result["success"], result["error_code"]) == (False, "backup_damaged")
     assert "manifest.json is damaged" in result["error"]
 
@@ -126,10 +126,10 @@ def test_the_service_names_a_damaged_backup_with_a_code(tmp_path):
 
 def _two_backups(tmp_path: Path, second_build: str = "111") -> tuple:
     game = _steam_library(tmp_path)
-    with patch("vnpatchmanager.backup_manager.time.time", side_effect=[1000.0]):
+    with patch("furokuya.backup_manager.time.time", side_effect=[1000.0]):
         older = BackupManager.create_backup(game, APP_ID, "Sample VN")
     _set_build(game, second_build)
-    with patch("vnpatchmanager.backup_manager.time.time", side_effect=[2000.0]):
+    with patch("furokuya.backup_manager.time.time", side_effect=[2000.0]):
         newer = BackupManager.create_backup(game, APP_ID, "Sample VN")
     return game, older, newer
 
@@ -195,7 +195,7 @@ def test_the_manifest_appears_only_when_it_is_complete(tmp_path):
 
 def test_two_backups_in_one_second_do_not_share_a_folder(tmp_path):
     game = make_game(tmp_path)
-    with patch("vnpatchmanager.backup_manager.time.time", return_value=1000.0):
+    with patch("furokuya.backup_manager.time.time", return_value=1000.0):
         first = BackupManager.create_backup(game, APP_ID, "Sample VN")
         second = BackupManager.create_backup(game, APP_ID, "Sample VN")
     assert first != second
@@ -232,7 +232,7 @@ def test_a_backup_that_cannot_be_read_is_not_taken_for_none(tmp_path, monkeypatc
         _deny(broken, game / ".backup" if what == "folder" else backup / "manifest.json")
         with pytest.raises(BackupUnreadableError, match="Input/output error.*nothing was changed"):
             apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCHED"}))
-        result = VNPMService().restore_backup(APP_ID, game_data=game_record(game))
+        result = FurokuyaService().restore_backup(APP_ID, game_data=game_record(game))
     assert (result["success"], result["error_code"]) == (False, "backup_unreadable")
     assert snapshot(game) == before
     assert leftovers(tmp_path) == []
@@ -252,8 +252,8 @@ def _library(tmp_path: Path) -> tuple:
     }
 
 
-def _service_with(games: dict) -> VNPMService:
-    service = VNPMService()
+def _service_with(games: dict) -> FurokuyaService:
+    service = FurokuyaService()
     service.steam_scanner = MagicMock()
     service.steam_scanner.get_installed_games.return_value = games
     service.steam_scanner.get_owned_games.return_value = {}
@@ -277,9 +277,9 @@ def test_a_swap_during_a_scan_is_waited_out(tmp_path, monkeypatch):
     """The first look comes while another process has the game folder renamed."""
     game = make_game(tmp_path)
     BackupManager.create_backup(game, APP_ID, "Sample VN")
-    away = tmp_path / ".SampleVN.vnpm-old"
+    away = tmp_path / ".SampleVN.furokuya-old"
     game.rename(away)
-    monkeypatch.setattr("vnpatchmanager.backup_manager.time.sleep", lambda _s: away.exists() and away.rename(game))
+    monkeypatch.setattr("furokuya.backup_manager.time.sleep", lambda _s: away.exists() and away.rename(game))
     assert BackupManager.backup_status(game) == (True, True, False)
 
 

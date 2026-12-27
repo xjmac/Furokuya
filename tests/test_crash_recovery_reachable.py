@@ -1,4 +1,4 @@
-"""After a crash between the two renames the only copy of the game is ``.vnpm-old``: every way in must find it."""
+"""After a crash between the two renames the only copy of the game is ``.furokuya-old``: every way in must find it."""
 
 import subprocess
 import sys
@@ -21,11 +21,11 @@ from tests._games import (
     steam_restore,
 )
 from tests._window import open_window, pump
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya.backup_manager import BackupManager
+from furokuya.gui import dialogs, jobs
+from furokuya.ipc_service import FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.steam_scanner import SteamScanner
 
 
 def _scan(steam_root: Path) -> dict:
@@ -52,7 +52,7 @@ def test_a_scan_puts_the_game_back(tmp_path):
     assert games[APP_ID]["is_installed"] is True and games[APP_ID]["path"] == game
     assert snapshot(game) == before
     # The unfinished stage is of no use and goes with the next patch or restore.
-    assert leftovers(game.parent) == [".SampleVN.vnpm-stage-cut"]
+    assert leftovers(game.parent) == [".SampleVN.furokuya-stage-cut"]
 
 
 def test_a_scan_puts_back_a_game_that_steam_reaches_through_a_link(tmp_path):
@@ -89,7 +89,7 @@ def test_a_scan_puts_back_a_non_steam_game(tmp_path):
 @pytest.mark.parametrize("finished", [True, False])
 def test_a_scan_leaves_the_slow_and_the_unclear_cases_to_the_next_action(tmp_path, finished):
     game = make_steam_game(tmp_path)
-    old = game.with_name(".SampleVN.vnpm-old")
+    old = game.with_name(".SampleVN.furokuya-old")
     old.mkdir()
     (old / "game.exe").write_bytes(b"OLD")
     if finished:
@@ -102,7 +102,7 @@ def test_a_scan_leaves_the_slow_and_the_unclear_cases_to_the_next_action(tmp_pat
 # Holds the lock of the game until its input is closed.
 _HOLDER = """
 import sys
-from vnpatchmanager.install_lock import install_lock
+from furokuya.install_lock import install_lock
 with install_lock(sys.argv[1]):
     print("ready", flush=True)
     sys.stdin.read()
@@ -180,7 +180,7 @@ def test_the_daemon_can_restore_a_game_without_its_folder(tmp_path):
     game = make_steam_game(tmp_path)
     assert apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCH"})) is True
     cut_off_between_the_renames(game)
-    service = VNPMService()
+    service = FurokuyaService()
     with patch.object(SteamScanner, "get_steam_root", return_value=tmp_path / "Steam"), \
          patch.object(service, "_include_in_library", return_value=True), \
          patch.object(service.repo, "refresh_patches"):

@@ -9,8 +9,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.controller_manager import (
+from furokuya import FurokuyaApp
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_NEXT_TAB,
@@ -23,8 +23,8 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from vnpatchmanager.gui.scroll_focus import _offset_in
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya.gui.scroll_focus import _offset_in
+from furokuya.steamos_helper import SteamOSHelper
 
 LONG_SYNOPSIS = " ".join(["A long synopsis line about the sample story."] * 120)
 
@@ -38,8 +38,8 @@ def osk():
 
 @pytest.fixture
 def app(temp_config_dir, osk):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.geometry("1280x800")
     instance.update()
     yield instance

@@ -5,8 +5,8 @@ from unittest.mock import patch, MagicMock
 import pytest
 from PIL import Image
 import customtkinter as ctk
-from vnpatchmanager import CoverArtManager
-from vnpatchmanager.gui.look import letter_cover
+from furokuya import CoverArtManager
+from furokuya.gui.look import letter_cover
 
 
 def _picture(label: str) -> bytes:
@@ -24,11 +24,11 @@ def test_cover_art_manager_init(tmp_path):
 
 
 def test_cover_cache_restricts_named_parent(tmp_path):
-    """Covers live under vnpatchmanager, and that directory is mode 0700."""
+    """Covers live under furokuya, and that directory is mode 0700."""
     outer = tmp_path / "outer"
     outer.mkdir()
     outer.chmod(0o755)
-    cache = outer / "vnpatchmanager"
+    cache = outer / "furokuya"
     cache.mkdir()
     cache.chmod(0o755)
     covers = cache / "covers"
@@ -248,7 +248,7 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch)
     # download_cover takes no steam_root; the non-Steam branch below resolves
     # one through SteamScanner, so point it at a fake root under tmp_path.
     steam_root, grid = _fake_steam_grid(tmp_path)
-    from vnpatchmanager.steam_scanner import SteamScanner
+    from furokuya.steam_scanner import SteamScanner
     monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(lambda: steam_root))
 
     # 1. Test fetch_vndb_cover API
@@ -577,7 +577,7 @@ def test_a_picture_that_does_not_fill_the_banner_is_shown_whole(banners, name, s
 
 
 def test_the_banner_without_any_picture_shows_the_first_letter(banners):
-    from vnpatchmanager.gui.look import letter_cover
+    from furokuya.gui.look import letter_cover
 
     manager, store = banners
     assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() == letter_cover("Sample VN", BANNER).tobytes()

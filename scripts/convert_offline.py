@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-# Ensure parent directory is in path to import vnpatchmanager
+# Ensure parent directory is in path to import furokuya
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -26,7 +26,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     input_path = Path(args.input)
     output_path = Path(args.output) if args.output else input_path.resolve().parent / "my_steam_games.txt"
 
-    from vnpatchmanager.license_export import export_license_names
+    from furokuya.license_export import export_license_names
 
     return export_license_names(input_path, output_path)
 

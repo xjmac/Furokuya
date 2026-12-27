@@ -8,10 +8,10 @@ from unittest.mock import patch
 import pytest
 
 from tests._games import apply, flushing, leftovers, make_game, make_patch, snapshot, steam_restore
-from vnpatchmanager import backup_manager
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import BackupError, PatchExtractionError
-from vnpatchmanager.types import UserNote
+from furokuya import backup_manager
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import BackupError, PatchExtractionError
+from furokuya.types import UserNote
 
 
 def _patched(tmp_path: Path) -> Path:
@@ -67,10 +67,10 @@ def test_new_files_and_folders_are_flushed_before_the_first_rename(tmp_path, act
     game = _patched(tmp_path)
     with _Drive() as drive:
         assert _act(action, tmp_path, game, []) is True
-    first = drive.events.index(("rename", tmp_path / ".SampleVN.vnpm-old"))
+    first = drive.events.index(("rename", tmp_path / ".SampleVN.furokuya-old"))
     second = drive.events.index(("rename", game))
     flushed = {path for what, path in drive.events[:first] if what == "flush"}
-    (stage,) = {path for path in flushed if path.name.startswith(".SampleVN.vnpm-stage-")}
+    (stage,) = {path for path in flushed if path.name.startswith(".SampleVN.furokuya-stage-")}
     assert {stage / "data", stage / BackupManager.SWAP_MARKER_NAME} <= flushed
     if action != "steam restore":
         assert stage / "game.exe" in flushed
@@ -104,7 +104,7 @@ def test_a_failed_flush_stops_before_anything_is_renamed(tmp_path, monkeypatch, 
         def broken(folder):
             raise OSError(errno.EIO, "Input/output error", str(folder))
 
-        monkeypatch.setattr("vnpatchmanager.tree_files._sync_filesystem", broken)
+        monkeypatch.setattr("furokuya.tree_files._sync_filesystem", broken)
         drive = _Drive()
     else:
         drive = _Drive(fail=lambda path: path.name == BackupManager.SWAP_MARKER_NAME)
@@ -120,8 +120,8 @@ def test_the_old_copy_stays_when_the_renames_cannot_be_flushed(tmp_path, action)
     logs = []
     with _Drive(fail=lambda path: path == tmp_path):
         assert _act(action, tmp_path, game, logs) is True
-    assert leftovers(tmp_path) == [".SampleVN.vnpm-old"]
-    assert (tmp_path / ".SampleVN.vnpm-old" / "big.pak").read_bytes() == b"UNCHANGED"
+    assert leftovers(tmp_path) == [".SampleVN.furokuya-old"]
+    assert (tmp_path / ".SampleVN.furokuya-old" / "big.pak").read_bytes() == b"UNCHANGED"
     assert any("previous copy was not deleted" in line for line in logs if isinstance(line, UserNote))
     # The next action knows that the swap was finished.
     assert _act("patch", tmp_path, game, []) is True
@@ -130,7 +130,7 @@ def test_the_old_copy_stays_when_the_renames_cannot_be_flushed(tmp_path, action)
 
 def test_a_system_without_syncfs_flushes_each_file(tmp_path, monkeypatch):
     game = _patched(tmp_path)
-    monkeypatch.setattr("vnpatchmanager.tree_files.ctypes.CDLL", lambda *_a, **_k: object())
+    monkeypatch.setattr("furokuya.tree_files.ctypes.CDLL", lambda *_a, **_k: object())
     with _Drive() as drive:
         assert _act("patch", tmp_path, game, []) is True
     assert "game.exe" in [path.name for what, path in drive.events if what == "flush"]
@@ -178,7 +178,7 @@ def test_a_save_written_during_the_flush_is_kept(tmp_path, monkeypatch, action, 
 def test_an_old_copy_that_goes_right_before_the_swap_is_no_change_of_the_game(tmp_path, monkeypatch, action):
     """The marker of the earlier swap goes with it, after the game folder was looked at."""
     game = _patched(tmp_path)
-    old = tmp_path / ".SampleVN.vnpm-old"
+    old = tmp_path / ".SampleVN.furokuya-old"
     with _Drive(fail=lambda path: path == tmp_path):
         assert _act("patch", tmp_path, game, []) is True
     assert old.is_dir() and (game / BackupManager.SWAP_MARKER_NAME).is_file()

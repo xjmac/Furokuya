@@ -7,9 +7,9 @@ from pathlib import Path
 import customtkinter as ctk
 import pytest
 
-from vnpatchmanager.controller_manager import XBOX
-from vnpatchmanager.gui import look, theme
-from vnpatchmanager.gui.parts import ButtonHints, StatusStrip
+from furokuya.controller_manager import XBOX
+from furokuya.gui import look, theme
+from furokuya.gui.parts import ButtonHints, StatusStrip
 
 GUI = Path(theme.__file__).parent
 SURFACES = (theme.COLOR_HINT_BAR, theme.COLOR_CANVAS, theme.COLOR_ELEVATION_1, theme.COLOR_ELEVATION_2)
@@ -88,7 +88,7 @@ def test_the_font_files_are_put_with_the_fonts_of_the_user_once(tmp_path, monkey
     monkeypatch.setattr(ctk.FontManager, "linux_font_path", str(tmp_path / "fonts"))
     look.set_defaults()
     copies = sorted((tmp_path / "fonts").iterdir())
-    assert [path.name for path in copies] == ["vnpm-ZenKakuGothicNew-Bold.ttf", "vnpm-ZenKakuGothicNew-Medium.ttf"]
+    assert [path.name for path in copies] == ["furokuya-ZenKakuGothicNew-Bold.ttf", "furokuya-ZenKakuGothicNew-Medium.ttf"]
     before = [path.stat().st_mtime_ns for path in copies]
     look.set_defaults()
     assert [path.stat().st_mtime_ns for path in copies] == before

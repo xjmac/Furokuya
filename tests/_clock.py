@@ -5,7 +5,7 @@ import time
 
 
 class Clock:
-    """Stands in for the module ``time`` in one module of VNPM. ``monotonic`` moves only with ``advance``.
+    """Stands in for the module ``time`` in one module of Furokuya. ``monotonic`` moves only with ``advance``.
 
     The thread that keeps a limit looks at the clock when it begins to wait, and again and again
     after that. The methods below are for the thread it waits for.

@@ -9,9 +9,9 @@ import pytest
 
 from tests._games import APP_ID, apply, game_record, make_game, make_patch
 from tests._window import footer, only_dialog, open_window, pump
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.types import UserNote
+from furokuya.backup_manager import BackupManager
+from furokuya.ipc_service import FurokuyaService
+from furokuya.types import UserNote
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME
 
@@ -77,7 +77,7 @@ def _patched_without_backup(tmp_path):
 
 def test_a_restore_from_an_unclean_backup_does_not_claim_the_original_game(tmp_path):
     game = _patched_without_backup(tmp_path)
-    result = VNPMService().restore_backup(APP_ID, game_data=game_record(game))
+    result = FurokuyaService().restore_backup(APP_ID, game_data=game_record(game))
     assert result["success"] is True
     assert (result["warning"], result["warning_code"]) == (True, "backup_not_original")
     assert "Restore via Steam" in result["warning_message"]
@@ -88,7 +88,7 @@ def test_a_restore_from_an_unclean_backup_does_not_claim_the_original_game(tmp_p
 def test_a_restore_from_a_clean_backup_has_no_warning(tmp_path):
     game = make_game(tmp_path)
     assert apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCHED"})) is True
-    result = VNPMService().restore_backup(APP_ID, game_data=game_record(game))
+    result = FurokuyaService().restore_backup(APP_ID, game_data=game_record(game))
     assert result["success"] is True and "warning" not in result
     assert any("Original game restored" in line for line in result["logs"])
 

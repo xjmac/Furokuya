@@ -1,9 +1,9 @@
-"""Documented JSON-RPC contract for VNPMClient and IPCServer."""
+"""Documented JSON-RPC contract for FurokuyaClient and IPCServer."""
 
 import time
 from unittest.mock import MagicMock
 
-from vnpatchmanager.ipc_service import IPCServer, VNPMClient
+from furokuya.ipc_service import IPCServer, FurokuyaClient
 
 STATUS_KEYS = ("status", "app_name", "version", "mode", "local_path", "steam_root")
 JOB_KEYS = ("job_id", "method", "status", "result", "error", "logs")
@@ -17,7 +17,7 @@ def _start(tmp_path, service, name="contract.sock"):
     deadline = time.monotonic() + 2
     while not sock_path.exists() and time.monotonic() < deadline:
         time.sleep(0.01)
-    return server, VNPMClient(socket_path=sock_path)
+    return server, FurokuyaClient(socket_path=sock_path)
 
 
 def test_ipc_contract_methods_and_job_tickets(tmp_path):
@@ -25,7 +25,7 @@ def test_ipc_contract_methods_and_job_tickets(tmp_path):
     service = MagicMock()
     service.get_status.return_value = {
         "status": "running",
-        "app_name": "VN Patch Manager",
+        "app_name": "Furokuya",
         "version": "0.2.0",
         "mode": "local",
         "local_path": "/home/deck/patches",

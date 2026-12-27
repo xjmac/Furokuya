@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from tests._games import apply, make_game, make_patch, snapshot, steam_restore
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.types import UserNote
+from furokuya.backup_manager import BackupManager
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.types import UserNote
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME
 

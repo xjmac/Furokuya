@@ -6,10 +6,10 @@ import pytest
 from PIL import Image, ImageStat
 
 from tests._window import make_game, open_window, pump, show_library, texts
-from vnpatchmanager.controller_manager import ACTION_RIGHT, ACTION_SEARCH
-from vnpatchmanager.gui.library_layout import RING_SPACE, layout_for, stage_height
-from vnpatchmanager.gui.look import stage_ground, stage_picture, titled_cover
-from vnpatchmanager.gui.theme import COLOR_CANVAS, STRIP_NOTICE, STRIP_READY, ink_of
+from furokuya.controller_manager import ACTION_RIGHT, ACTION_SEARCH
+from furokuya.gui.library_layout import RING_SPACE, layout_for, stage_height
+from furokuya.gui.look import stage_ground, stage_picture, titled_cover
+from furokuya.gui.theme import COLOR_CANVAS, STRIP_NOTICE, STRIP_READY, ink_of
 
 WORDS = {"900001": "Ready", "900002": "Patched", "900003": "Missing", "900004": "Clean"}
 

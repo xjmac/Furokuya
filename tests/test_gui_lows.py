@@ -6,18 +6,18 @@ from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.gui.action_state import RESCAN_BUSY_MESSAGE
-from vnpatchmanager.patch_repository import PatchRepository
+from furokuya import FurokuyaApp
+from furokuya.config_manager import ConfigManager
+from furokuya.gui.action_state import RESCAN_BUSY_MESSAGE
+from furokuya.patch_repository import PatchRepository
 
 APP_ID = "900001"
 
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     try:
@@ -86,10 +86,10 @@ def test_scan_uses_one_settings_copy_even_if_settings_change_midway(temp_config_
 
 def test_luna_actions_wait_for_the_rescan_after_a_game_action(app):
     app._rescan_pending = True
-    with patch("vnpatchmanager.luna.install_luna") as install, \
-         patch("vnpatchmanager.luna.update_luna") as update, \
-         patch("vnpatchmanager.luna.remove_luna") as remove, \
-         patch("vnpatchmanager.gui.app_window.gate_steam_write") as gate:
+    with patch("furokuya.luna.install_luna") as install, \
+         patch("furokuya.luna.update_luna") as update, \
+         patch("furokuya.luna.remove_luna") as remove, \
+         patch("furokuya.gui.app_window.gate_steam_write") as gate:
         app.run_luna_install()
         app.run_luna_update()
         app.run_luna_remove(wipe_userconfig=False)
@@ -107,12 +107,12 @@ def test_luna_actions_wait_for_the_rescan_after_a_game_action(app):
 def test_remove_non_steam_waits_for_the_rescan_and_then_blocks_until_it_lands(app):
     game = {"name": "Sample VN", "is_non_steam": True}
     app._rescan_pending = True
-    with patch("vnpatchmanager.gui.app_window.gate_steam_write") as gate:
+    with patch("furokuya.gui.app_window.gate_steam_write") as gate:
         app.run_remove_non_steam(APP_ID, game)
     gate.assert_not_called()
 
     app._rescan_pending = False
-    with patch("vnpatchmanager.gui.app_window.gate_steam_write", side_effect=lambda a, c, start, **kw: start()), \
+    with patch("furokuya.gui.app_window.gate_steam_write", side_effect=lambda a, c, start, **kw: start()), \
          patch.object(app, "_start_mutation", side_effect=lambda task: task()), \
          patch.object(app.non_steam_manager, "remove_non_steam_game", return_value=(True, "Removed")), \
          patch.object(app, "refresh_data"):

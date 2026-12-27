@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._luna_copies import OWN, app_dir, make_install, own_files, read, release
-from vnpatchmanager import luna, running_game
-from vnpatchmanager.exceptions import LunaError
+from furokuya import luna, running_game
+from furokuya.exceptions import LunaError
 
 
 @pytest.fixture
@@ -66,8 +66,8 @@ def test_a_luna_that_hides_its_command_line_is_recognised_by_its_open_program_fi
     app = make_install(share)
     (app / "files/plugin.dll").write_bytes(b"x" * 8192)
     with open(app / "files/plugin.dll", "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ):
-        assert not luna.luna_is_running(share)  # this process is VNPM itself
-        with patch("vnpatchmanager.running_game.os.getpid", return_value=-1):
+        assert not luna.luna_is_running(share)  # this process is Furokuya itself
+        with patch("furokuya.running_game.os.getpid", return_value=-1):
             assert luna.luna_is_running(share)
 
 
@@ -103,7 +103,7 @@ def test_luna_started_during_the_download_is_not_replaced(share, monkeypatch):
 @pytest.mark.parametrize("action", ["install", "remove"])
 def test_nothing_is_recovered_while_luna_runs(share, monkeypatch, action):
     make_install(share)
-    (share / "lunatranslator").rename(share / "lunatranslator.vnpm-old")
+    (share / "lunatranslator").rename(share / "lunatranslator.furokuya-old")
     monkeypatch.setattr(luna, "luna_is_running", lambda *_a: True)
     with release(), pytest.raises(LunaError, match="running"):
         luna.install_luna(share_dir=share) if action == "install" else luna.remove_luna(share_dir=share)
@@ -124,7 +124,7 @@ def test_a_download_stops_as_soon_as_it_is_larger_than_announced(share):
 
     answer = MagicMock(**{"iter_content.side_effect": endless})
     archive = share / "x.zip"
-    with patch("vnpatchmanager.luna.requests.get", return_value=answer), pytest.raises(LunaError, match="larger"):
+    with patch("furokuya.luna.requests.get", return_value=answer), pytest.raises(LunaError, match="larger"):
         luna._download_verified_zip("https://example.invalid/x", archive, size=250, sha256="0" * 64)
     assert len(chunks) == 3
     assert not archive.exists()
@@ -136,7 +136,7 @@ def test_an_absurd_size_is_refused_before_the_download(share):
     asset = {"name": luna.LUNA_ASSET_NAME, "size": 50 * 1024**3, "digest": "sha256:" + "ab" * 32,
              "browser_download_url": "https://example.invalid/luna.zip"}
     metadata = MagicMock(**{"json.return_value": {"tag_name": "v2", "assets": [asset]}})
-    with patch("vnpatchmanager.luna.requests.get", return_value=metadata) as get, pytest.raises(LunaError, match="too large"):
+    with patch("furokuya.luna.requests.get", return_value=metadata) as get, pytest.raises(LunaError, match="too large"):
         luna.install_luna(share_dir=share)
     assert get.call_count == 1
     assert own_files(share).items() >= OWN.items() and Path(app_dir(share) / "LunaTranslator.exe").is_file()

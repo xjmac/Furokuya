@@ -7,8 +7,8 @@ import tkinter
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.gui import dialogs
+from furokuya import FurokuyaApp
+from furokuya.gui import dialogs
 
 APP_ID = "900001"
 
@@ -16,9 +16,9 @@ APP_ID = "900001"
 @contextlib.contextmanager
 def open_window(geometry="1280x800"):
     """The main window without its start scan. Steam, VNDB and the art sources answer with nothing."""
-    with patch.object(VNPatchManagerApp, "refresh_data"), patch.object(VNPatchManagerApp, "_ensure_game_mode_focus"):
+    with patch.object(FurokuyaApp, "refresh_data"), patch.object(FurokuyaApp, "_ensure_game_mode_focus"):
         # The second one takes the focus half a second after the start, which on a busy computer is in the middle of a test.
-        app = VNPatchManagerApp()
+        app = FurokuyaApp()
     app.geometry(geometry)
     app.steam_scanner.get_steam_root = lambda: None
     app.steam_scanner.get_installed_games = MagicMock(return_value={})
@@ -44,7 +44,7 @@ def forget_in_customtkinter(window):
     """Drop the references to a destroyed window that customtkinter never drops itself.
 
     Two tables of the library keep every main window that was ever made, and in version 5 so does an
-    entry with a variable. VNPM makes one window per process, but the tests make hundreds, and each
+    entry with a variable. Furokuya makes one window per process, but the tests make hundreds, and each
     one makes every later clean-up slower.
     """
     from customtkinter.windows.widgets.appearance_mode.appearance_mode_tracker import AppearanceModeTracker
@@ -55,7 +55,7 @@ def forget_in_customtkinter(window):
     ScalingTracker.window_dpi_scaling_dict.pop(window, None)
     searched = getattr(window, "search_var", None)
     for modes, command in searched.trace_info() if searched else ():
-        if command.endswith("_textvariable_callback"):  # the entry's own; VNPM has to remove its own
+        if command.endswith("_textvariable_callback"):  # the entry's own; Furokuya has to remove its own
             searched.trace_remove(modes, command)
 
 
@@ -129,7 +129,7 @@ def setting(app, name):
 
 def add_page(app, game, title="Sample VN"):
     """The page that adds this game, as it is after the picker and after the title was typed."""
-    from vnpatchmanager.gui.add_page import AddPage
+    from furokuya.gui.add_page import AddPage
 
     page = AddPage(app, Path(game))
     page.entry_title.delete(0, "end")
@@ -140,7 +140,7 @@ def add_page(app, game, title="Sample VN"):
 
 def artwork_page(app, kind=None, game=None):
     """The artwork browser, on one kind of picture when it is given."""
-    from vnpatchmanager.gui.artwork_page import KINDS, ArtworkPage
+    from furokuya.gui.artwork_page import KINDS, ArtworkPage
 
     page = ArtworkPage(app, APP_ID, game or {"name": "Sample VN"})
     if kind is not None:

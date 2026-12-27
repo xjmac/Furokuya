@@ -9,8 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.vndb_scanner import VNDBScanner
+from furokuya.ipc_service import FurokuyaService
+from furokuya.vndb_scanner import VNDBScanner
 
 GAME = {"900001": {"name": "Sample VN", "path": "", "is_installed": False}}
 
@@ -29,7 +29,7 @@ def window():
 
 @pytest.fixture
 def service(window):
-    service = VNPMService()
+    service = FurokuyaService()
     service.steam_scanner = MagicMock()
     service.steam_scanner.get_installed_games.return_value = GAME
     service.steam_scanner.get_owned_games.return_value = {}
@@ -167,6 +167,6 @@ def test_a_sync_that_could_not_be_saved_is_no_success(window, monkeypatch):
     window._session = MagicMock()
     window._session.get.return_value.json = lambda: [{"steam_appid": "900002", "vn_id": "v1", "vn_title": "Sample VN Two"}]
     with monkeypatch.context() as patched:
-        patched.setattr("vnpatchmanager.vndb_scanner.atomic_write_text", MagicMock(side_effect=OSError("disk full")))
+        patched.setattr("furokuya.vndb_scanner.atomic_write_text", MagicMock(side_effect=OSError("disk full")))
         assert window.sync_vndb_snapshot(force=True) is False
     assert window.cache["900002"]["is_vn"] is True

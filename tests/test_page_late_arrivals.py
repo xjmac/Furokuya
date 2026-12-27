@@ -11,16 +11,16 @@ import customtkinter as ctk
 import pytest
 
 from tests._window import APP_ID, make_game, only_dialog, open_window, pump, show_library
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SELECT
-from vnpatchmanager.gui import dialogs
-from vnpatchmanager.gui.app_window import SteamOSHelper
-from vnpatchmanager.gui.scroll_focus import is_in_view, scroll_into_view
-from vnpatchmanager.gui.views import game_detail_view
-from vnpatchmanager.left_copies import LeftCopies
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.vndb_scanner import VNDBScanner
+from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SELECT
+from furokuya.gui import dialogs
+from furokuya.gui.app_window import SteamOSHelper
+from furokuya.gui.scroll_focus import is_in_view, scroll_into_view
+from furokuya.gui.views import game_detail_view
+from furokuya.left_copies import LeftCopies
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.vndb_scanner import VNDBScanner
 
-COPIES = LeftCopies("Files moved out of the way", "Take out what you still need.", ".vnpm-moved-aside", 1, 6 * 1024)
+COPIES = LeftCopies("Files moved out of the way", "Take out what you still need.", ".furokuya-moved-aside", 1, 6 * 1024)
 LINE = "One older copy of this game's files takes up 6.0 KB."
 STORY = "A story about a small town. " * 100
 # The Deck in Game Mode, its desktop, and a small window.
@@ -180,7 +180,7 @@ def build_again(app, late, news=None, question=False):
         app._selected_status = {**app._selected_status, **news}
     if question:
         app.repo.questions_for = lambda _app_id: [QUESTION]
-        app.repo.unused_note = lambda _app_id: "Voice.zip is in the patch folder, too. VNPM does not install it."
+        app.repo.unused_note = lambda _app_id: "Voice.zip is in the patch folder, too. Furokuya does not install it."
     old = app._game_page
     app._remount_game_page()
     assert app._game_page is not old

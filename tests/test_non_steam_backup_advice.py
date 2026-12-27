@@ -5,9 +5,9 @@ import json
 import pytest
 
 from tests._games import APP_ID, apply, game_record, make_game, make_patch
-from vnpatchmanager import install_folder
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.ipc_service import VNPMService
+from furokuya import install_folder
+from furokuya.backup_manager import BackupManager
+from furokuya.ipc_service import FurokuyaService
 
 REINSTALL = "install a game that is not from Steam again"
 
@@ -19,7 +19,7 @@ def game(tmp_path):
 
 @pytest.fixture
 def service(game):
-    service = VNPMService()
+    service = FurokuyaService()
     install_folder.remember_confirmed(service.config_manager, game)
     return service
 

@@ -6,8 +6,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._window import APP_ID, body, footer, make_game, only_dialog, open_window, pump, show_library
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.gui.action_state import BUSY_MESSAGE, LAUNCHING_MESSAGE, RESCAN_BUSY_MESSAGE, SCAN_QUEUED_MESSAGE, game_action_blocked
+from furokuya.gui import dialogs, jobs
+from furokuya.gui.action_state import BUSY_MESSAGE, LAUNCHING_MESSAGE, RESCAN_BUSY_MESSAGE, SCAN_QUEUED_MESSAGE, game_action_blocked
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def _wait(done):
 
 
 def test_the_answer_to_a_refused_restore_may_start_the_next_job(app, tmp_path):
-    from vnpatchmanager.ipc_service import BUILD_MISMATCH_ERROR_CODE
+    from furokuya.ipc_service import BUILD_MISMATCH_ERROR_CODE
 
     game = make_game(tmp_path, word="Patched")
     app.service.restore_backup = MagicMock(
@@ -260,7 +260,7 @@ def test_a_failed_video_fix_opens_a_dialog(app, tmp_path):
 
 
 def test_the_message_after_removing_a_shortcut_survives_the_scan(app, tmp_path, monkeypatch):
-    from vnpatchmanager import steam_guard
+    from furokuya import steam_guard
 
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: False)
     game = make_game(tmp_path)
@@ -277,7 +277,7 @@ def test_the_message_after_removing_a_shortcut_survives_the_scan(app, tmp_path, 
 
 @pytest.fixture
 def launches(monkeypatch):
-    from vnpatchmanager import luna
+    from furokuya import luna
 
     calls = MagicMock()
     monkeypatch.setattr(luna, "launch_disabled_reason", lambda *_a: "")

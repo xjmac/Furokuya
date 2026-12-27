@@ -4,7 +4,7 @@ import threading
 import time
 from unittest.mock import MagicMock
 
-from vnpatchmanager.ipc_service import IPCServer, VNPMClient, VNPMService
+from furokuya.ipc_service import IPCServer, FurokuyaClient, FurokuyaService
 
 
 def wait_for(predicate, timeout=30.0):
@@ -15,7 +15,7 @@ def wait_for(predicate, timeout=30.0):
 
 
 def quiet_service():
-    service = MagicMock(spec=VNPMService)
+    service = MagicMock(spec=FurokuyaService)
     service.get_status.side_effect = lambda: {"status": "running"}
     service.scan_games.return_value = {}
     return service
@@ -40,4 +40,4 @@ class BlockingService:
 
 def make_server(tmp_path, service=None, name="d.sock"):
     path = tmp_path / name
-    return IPCServer(service=service or quiet_service(), socket_path=path), VNPMClient(socket_path=path)
+    return IPCServer(service=service or quiet_service(), socket_path=path), FurokuyaClient(socket_path=path)

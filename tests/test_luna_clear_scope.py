@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 import vdf
 
-from vnpatchmanager import steam_guard
-from vnpatchmanager import steam_launch_options as slo
-from vnpatchmanager.shortcuts_vdf import load_shortcuts_vdf
+from furokuya import steam_guard
+from furokuya import steam_launch_options as slo
+from furokuya.shortcuts_vdf import load_shortcuts_vdf
 
 APP = "900001"
 
@@ -102,7 +102,7 @@ def test_clear_leaves_files_that_never_held_the_wrapper_byte_for_byte(tmp_path, 
     assert cfg.read_bytes() == before
 
 
-def test_switching_off_an_option_vnpm_does_not_edit_is_not_reported_as_done(tmp_path, wrapper):
+def test_switching_off_an_option_furokuya_does_not_edit_is_not_reported_as_done(tmp_path, wrapper):
     user = tmp_path / "userdata" / "10001"
     cfg = _write_config(user, _config(f'bash "{wrapper}" %command%'))
     before = cfg.read_bytes()

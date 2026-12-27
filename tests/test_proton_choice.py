@@ -8,10 +8,10 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import patch_execution, proton_builds
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.steam_scanner import SteamScanner
-from vnpatchmanager.types import UserNote
+from furokuya import patch_execution, proton_builds
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.steam_scanner import SteamScanner
+from furokuya.types import UserNote
 
 APP = "900001"
 

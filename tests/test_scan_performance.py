@@ -9,10 +9,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import ConfigManager, PatchRepository, VNPatchManagerApp
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import ConfigManager, PatchRepository, FurokuyaApp
+from furokuya.backup_manager import BackupManager
+from furokuya.ipc_service import FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
 
 APP_ID = "900001"
 
@@ -101,7 +101,7 @@ def test_a_failed_scan_is_not_joined_as_fresh(temp_config_dir, tmp_path, monkeyp
 
 def _service(tmp_path, monkeypatch):
     cm, _repo = _local_repo(tmp_path)
-    service = VNPMService(cm)
+    service = FurokuyaService(cm)
     game_dir = tmp_path / "SampleVN"
     game_dir.mkdir()
     installed = {APP_ID: {"name": "Sample VN", "path": str(game_dir), "is_installed": True}}
@@ -163,8 +163,8 @@ def test_scan_games_still_lists_the_library(temp_config_dir, tmp_path, monkeypat
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     try:

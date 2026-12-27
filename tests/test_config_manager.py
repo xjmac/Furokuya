@@ -1,6 +1,6 @@
 import json
 from unittest.mock import patch
-from vnpatchmanager import ConfigManager
+from furokuya import ConfigManager
 
 
 def test_default_config(temp_config_dir):
@@ -67,7 +67,7 @@ def test_save_config(temp_config_dir):
     backup = cfg_dir / "config.json.bak"
     assert backup.read_text(encoding="utf-8") == cfg_file.read_text(encoding="utf-8")
     assert (backup.stat().st_mode & 0o777) == 0o600
-    assert list(cfg_dir.glob("*.vnpm-partial")) == []
+    assert list(cfg_dir.glob("*.furokuya-partial")) == []
 
 
 def test_torn_config_save_leaves_the_previous_json(temp_config_dir):
@@ -78,10 +78,10 @@ def test_torn_config_save_leaves_the_previous_json(temp_config_dir):
     cm = ConfigManager()
     cm.config["mode"] = "smb"
     cm.config["local_path"] = "changed"
-    with patch("vnpatchmanager.config_manager.os.replace", side_effect=OSError("crash")):
+    with patch("furokuya.config_manager.os.replace", side_effect=OSError("crash")):
         assert cm.save_config() is False
     assert cfg_file.read_text() == original
-    assert list(cfg_dir.glob("*.vnpm-partial")) == []
+    assert list(cfg_dir.glob("*.furokuya-partial")) == []
 
 
 def test_config_save_write_failure_leaves_the_previous_json(temp_config_dir):
@@ -91,10 +91,10 @@ def test_config_save_write_failure_leaves_the_previous_json(temp_config_dir):
     cfg_file.write_text(original)
     cm = ConfigManager()
     cm.config["local_path"] = "changed"
-    with patch("vnpatchmanager.config_manager.os.fsync", side_effect=OSError("disk full")):
+    with patch("furokuya.config_manager.os.fsync", side_effect=OSError("disk full")):
         assert cm.save_config() is False
     assert cfg_file.read_text() == original
-    assert list(cfg_dir.glob("*.vnpm-partial")) == []
+    assert list(cfg_dir.glob("*.furokuya-partial")) == []
 
 
 def test_save_config_exception_handling(temp_config_dir, caplog):

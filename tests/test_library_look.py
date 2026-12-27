@@ -3,12 +3,12 @@
 import pytest
 
 from tests._window import make_game, only_dialog, open_window, pump, show_library
-from vnpatchmanager import places
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SEARCH, ACTION_SELECT
-from vnpatchmanager.gui import theme
-from vnpatchmanager.gui.views.poster_card import in_two_lines
-from vnpatchmanager.scan_status import FAILED, ScanStatus
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya import places
+from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SEARCH, ACTION_SELECT
+from furokuya.gui import theme
+from furokuya.gui.views.poster_card import in_two_lines
+from furokuya.scan_status import FAILED, ScanStatus
+from furokuya.steamos_helper import SteamOSHelper
 
 
 @pytest.fixture
@@ -99,7 +99,7 @@ def test_a_title_has_two_lines_and_says_when_it_goes_on(title, shown):
 # ------------------------------------------------------------ the lines at the bottom
 
 
-def test_the_line_above_the_bottom_bar_shows_only_while_vnpm_works(app):
+def test_the_line_above_the_bottom_bar_shows_only_while_furokuya_works(app):
     def drawn():
         app.update()
         bar = app.progress_bar
@@ -177,6 +177,7 @@ def test_the_first_page_fits_and_offers_the_share(app, size):
     app.refresh_data()
     settle(app)
     page = app.first_run
+    assert page._picture is not None and page._logo is not None
     for (control,) in page.rows:
         assert control.widget.winfo_ismapped()
         assert control.widget.winfo_rooty() + control.widget.winfo_height() <= app.hint_bar.winfo_rooty()

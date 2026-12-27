@@ -3,17 +3,17 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 import pytest
-from vnpatchmanager import PatchExecutionEngine, ConfigManager, SteamScanner, BackupManager
-from vnpatchmanager.exceptions import ProtonExecutionError
-from vnpatchmanager.patch_execution import resolve_tool
-from vnpatchmanager.types import Progress
+from furokuya import PatchExecutionEngine, ConfigManager, SteamScanner, BackupManager
+from furokuya.exceptions import ProtonExecutionError
+from furokuya.patch_execution import resolve_tool
+from furokuya.types import Progress
 
 
 def _empty_tool_bin(tmp_path):
     """Point tool lookup at an empty directory so PATH mocks stay in control."""
     empty = tmp_path / "empty-tool-bin"
     empty.mkdir(exist_ok=True)
-    return patch.dict("os.environ", {"VNPM_TOOL_BIN": str(empty)})
+    return patch.dict("os.environ", {"FUROKUYA_TOOL_BIN": str(empty)})
 
 
 def test_get_patch_status(tmp_path):
@@ -392,7 +392,7 @@ def test_apply_patch_run_proton_executable_success(temp_config_dir, mock_steam_s
     staged_linux = Path(staged_win[2:].replace("\\", "/"))
     assert staged_linux != live_game
     assert staged_linux.parent == live_game.parent
-    assert ".vnpm-stage-" in staged_linux.name
+    assert ".furokuya-stage-" in staged_linux.name
     assert (live_game / "game.exe").read_text() == "dummy game executable"
     assert (live_game / ".patch_applied.json").exists()
 
@@ -405,7 +405,7 @@ def test_apply_patch_run_proton_executable_success(temp_config_dir, mock_steam_s
     assert proton_meta["proton_action_ran"] is True
 
     # Assert CWD is the directory containing the exe in the staged temp dir
-    assert "vnpatch_900001" in str(executed_cwd)
+    assert "furokuya_900001" in str(executed_cwd)
 
 
 def test_apply_patch_run_proton_executable_failure_exit_code(temp_config_dir, mock_steam_structure, mock_patch_repo):
@@ -611,7 +611,7 @@ def test_apply_patch_cleans_up_temp_on_failure(temp_config_dir, mock_steam_struc
         assert not Path(created).exists()
     assert (game_data["path"] / "keep.txt").read_text() == "untouched"
     assert not (game_data["path"] / "missing.txt").exists()
-    assert not list(game_data["path"].parent.glob(f".{game_data['path'].name}.vnpm-stage-*"))
+    assert not list(game_data["path"].parent.glob(f".{game_data['path'].name}.furokuya-stage-*"))
 
 
 def test_rollback_patch_success(temp_config_dir, mock_steam_structure, mock_patch_repo):
@@ -838,7 +838,7 @@ def test_apply_patch_zip_slip_prevention(temp_config_dir, mock_steam_structure, 
         ]
     }
 
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
     with pytest.raises(PatchSecurityError, match=r"(?i)zip slip"):
         PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
 
@@ -897,7 +897,7 @@ def test_apply_patch_tar_slip_prevention(temp_config_dir, tmp_path):
     """Verifies that malicious tar archives with traversal paths (../) are blocked with PatchSecurityError."""
     import tarfile
     import io
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     cm = ConfigManager()
     cm.config["mode"] = "local"
@@ -941,7 +941,7 @@ def test_apply_patch_tar_slip_prevention(temp_config_dir, tmp_path):
 
 def test_apply_patch_subprocess_timeouts(temp_config_dir, mock_steam_structure, mock_patch_repo, monkeypatch):
     """Verifies that subprocess timeouts raise appropriate custom exceptions."""
-    from vnpatchmanager.exceptions import ProtonExecutionError
+    from furokuya.exceptions import ProtonExecutionError
 
     cm = ConfigManager()
     cm.config["mode"] = "local"
@@ -970,7 +970,7 @@ def _write_listed_file(cmd):
 
 
 def test_apply_patch_archive_tools_and_fallbacks(temp_config_dir, tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError, ProtonExecutionError
+    from furokuya.exceptions import PatchExtractionError, ProtonExecutionError
 
     cm = ConfigManager()
     cm.config["mode"] = "local"
@@ -1084,15 +1084,15 @@ def _write_fake_tool(directory: Path, name: str) -> Path:
     return path
 
 
-def test_archive_tools_prefer_vnpm_bin(temp_config_dir, tmp_path, monkeypatch):
-    """A fake 7z and innoextract in VNPM_TOOL_BIN win over a different PATH copy."""
-    from vnpatchmanager.exceptions import PatchExtractionError
+def test_archive_tools_prefer_furokuya_bin(temp_config_dir, tmp_path, monkeypatch):
+    """A fake 7z and innoextract in FUROKUYA_TOOL_BIN win over a different PATH copy."""
+    from furokuya.exceptions import PatchExtractionError
 
     tool_bin = tmp_path / "toolbin"
     tool_bin.mkdir()
     seven_zip = _write_fake_tool(tool_bin, "7z")
     innoextract = _write_fake_tool(tool_bin, "innoextract")
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(tool_bin))
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(tool_bin))
 
     ignored = tool_bin / "ignored"
     ignored.write_text("#!/bin/sh\nexit 0\n")
@@ -1150,7 +1150,7 @@ def test_archive_tools_prefer_vnpm_bin(temp_config_dir, tmp_path, monkeypatch):
 
     empty = tmp_path / "missing-tools"
     empty.mkdir()
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(empty))
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(empty))
     with patch("shutil.which", return_value=None):
         with pytest.raises(PatchExtractionError, match="7z was not found") as exc_info:
             PatchExecutionEngine.apply_patch(game_data, patch_7z, cm, lambda m: None)
@@ -1384,7 +1384,7 @@ def test_validate_extracted_tree_valid(tmp_path):
 
 
 def test_validate_extracted_tree_symlink_traversal(tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     extract_dir = tmp_path / "unsafe_extract"
     extract_dir.mkdir()
@@ -1401,7 +1401,7 @@ def test_validate_extracted_tree_symlink_traversal(tmp_path):
 
 
 def test_extract_archive_traversal_protection(tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     game_dir = tmp_path / "Game"
     game_dir.mkdir()
@@ -1475,14 +1475,14 @@ def _prepare_local_patch(tmp_path, source_name="payload.bin"):
 
 def _assert_live_tree_untouched(game_dir):
     assert (game_dir / "keep.txt").read_text() == "untouched"
-    assert not list(game_dir.parent.glob(f".{game_dir.name}.vnpm-stage-*"))
+    assert not list(game_dir.parent.glob(f".{game_dir.name}.furokuya-stage-*"))
 
 
 def test_apply_patch_rejects_absolute_destination_before_write(temp_config_dir, tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path)
-    sentinel = tmp_path.parent / f"vnpm-dest-sentinel-{tmp_path.name}"
+    sentinel = tmp_path.parent / f"furokuya-dest-sentinel-{tmp_path.name}"
     patch_data = {
         "steam_app_id": 900001,
         "patch_source_dir": str(source_dir),
@@ -1503,7 +1503,7 @@ def test_apply_patch_rejects_absolute_destination_before_write(temp_config_dir, 
 
 
 def test_apply_patch_rejects_relative_destination_escape(temp_config_dir, tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path)
     escaped = tmp_path.parent / "escaped_rel.txt"
@@ -1528,12 +1528,12 @@ def test_apply_patch_rejects_relative_destination_escape(temp_config_dir, tmp_pa
 
 def test_apply_patch_rejects_extract_destination_before_extract(temp_config_dir, tmp_path):
     import zipfile
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name="patch.zip")
     with zipfile.ZipFile(source_dir / "patch.zip", "w") as zf:
         zf.writestr("inner.txt", "content")
-    sentinel_dir = tmp_path.parent / f"vnpm-extract-sentinel-{tmp_path.name}"
+    sentinel_dir = tmp_path.parent / f"furokuya-extract-sentinel-{tmp_path.name}"
     patch_data = {
         "steam_app_id": 900001,
         "patch_source_dir": str(source_dir),
@@ -1563,11 +1563,11 @@ def _assert_archive_slip_rejected(
     list_stdout,
     match="escapes the extract directory",
 ):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name=f"patch{suffix}")
     (source_dir / f"patch{suffix}").write_bytes(b"dummy")
-    outside = tmp_path.parent / f"vnpm-slip-sentinel-{tmp_path.name}"
+    outside = tmp_path.parent / f"furokuya-slip-sentinel-{tmp_path.name}"
     extract_calls = []
 
     def runner(cmd, *args, **kwargs):
@@ -1661,7 +1661,7 @@ def test_apply_patch_rejects_unsafe_archive_member_names(
 
 
 def test_reject_archive_member_empty_name(tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     extract_dir = tmp_path / "extract"
     extract_dir.mkdir()
@@ -1672,7 +1672,7 @@ def test_reject_archive_member_empty_name(tmp_path):
 
 
 def _assert_archive_listing_failure(tmp_path, suffix, which_side_effect, list_token, returncode, stdout, match):
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name=f"patch{suffix}")
     (source_dir / f"patch{suffix}").write_bytes(b"dummy")
@@ -1722,11 +1722,11 @@ def test_apply_patch_archive_listing_failure_skips_extract(
 
 
 def test_apply_patch_stages_sources_under_cache_root(temp_config_dir, tmp_path):
-    import vnpatchmanager.patch_execution as patch_execution
+    import furokuya.patch_execution as patch_execution
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path)
     outer_mode = tmp_path.stat().st_mode & 0o777
-    parent = tmp_path / "vnpatchmanager"
+    parent = tmp_path / "furokuya"
     parent.mkdir()
     parent.chmod(0o755)
     cache_root = parent / "patch-sources"
@@ -1780,7 +1780,7 @@ def test_get_patch_status_skips_escaped_destination(tmp_path):
 
 def test_apply_patch_aborts_when_live_install_changes_during_staging(temp_config_dir, tmp_path):
     """A live-tree write during staging aborts the swap and leaves the clone behind nothing."""
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path)
     real_place = BackupManager._place_file
@@ -1799,19 +1799,19 @@ def test_apply_patch_aborts_when_live_install_changes_during_staging(temp_config
         }],
     }
     with patch.object(BackupManager, "_place_file", side_effect=tamper):
-        with pytest.raises(PatchExtractionError, match="The game folder changed while VNPM was preparing its new copy.*Nothing was changed by VNPM"):
+        with pytest.raises(PatchExtractionError, match="The game folder changed while Furokuya was preparing its new copy.*Nothing was changed by Furokuya"):
             PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
 
     assert (game_dir / "keep.txt").read_text() == "tampered"
     assert not (game_dir / "sub" / "payload.bin").exists()
     assert not (game_dir / ".patch_applied.json").exists()
-    assert not list(game_dir.parent.glob(f".{game_dir.name}.vnpm-stage-*"))
+    assert not list(game_dir.parent.glob(f".{game_dir.name}.furokuya-stage-*"))
 
 
 def test_apply_patch_innoextract_symlink_rejected_after_write(temp_config_dir, tmp_path):
     """innoextract may write first; a symlink that leaves the extract dir is not merged."""
-    import vnpatchmanager.patch_execution as patch_execution
-    from vnpatchmanager.exceptions import PatchSecurityError
+    import furokuya.patch_execution as patch_execution
+    from furokuya.exceptions import PatchSecurityError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name="setup.exe")
     cache_root = tmp_path / "cache-sources"
@@ -1856,7 +1856,7 @@ def test_apply_patch_zip_symlink_then_file_is_not_written(temp_config_dir, tmp_p
     """A zip symlink followed by a file through that name never creates the outside file."""
     import stat
     import zipfile
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name="patch.zip")
     outside = tmp_path / "outside-payload.txt"
@@ -1899,7 +1899,7 @@ def _write_tar_link_then_file(path, outside):
 
 def test_apply_patch_tar_symlink_then_file_is_not_written(temp_config_dir, tmp_path):
     """A tar symlink followed by a file through that name is rejected before extract."""
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name="patch.tar")
     outside = tmp_path / "outside-payload.txt"
@@ -1983,7 +1983,7 @@ def test_tar_extract_falls_back_when_filter_is_unsupported(temp_config_dir, tmp_
 def test_tar_hardlink_rejected_before_write(tmp_path):
     import io
     import tarfile
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     arc = tmp_path / "hard.tar"
     with tarfile.open(arc, "w") as tf:
@@ -2005,7 +2005,7 @@ def test_tar_hardlink_rejected_before_write(tmp_path):
 
 def test_tar_special_file_rejected_before_write(tmp_path):
     import tarfile
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     arc = tmp_path / "fifo.tar"
     with tarfile.open(arc, "w") as tf:
@@ -2033,7 +2033,7 @@ def test_tar_extractall_typeerror_without_filter_propagates(tmp_path):
 
 
 def test_member_destination_refuses_symlink_parent(tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     extract = tmp_path / "extract"
     extract.mkdir()
@@ -2046,7 +2046,7 @@ def test_member_destination_refuses_symlink_parent(tmp_path):
 
 
 def test_write_new_file_refuses_symlink(tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     outside = tmp_path / "outside-payload.txt"
     link = tmp_path / "looks_safe"
@@ -2084,8 +2084,8 @@ def test_apply_patch_7z_symlink_rejected_before_extract(temp_config_dir, tmp_pat
 
 
 def _assert_tool_wrote_escape_is_deleted(tmp_path, source_name, tool_name, plant):
-    import vnpatchmanager.patch_execution as patch_execution
-    from vnpatchmanager.exceptions import PatchSecurityError
+    import furokuya.patch_execution as patch_execution
+    from furokuya.exceptions import PatchSecurityError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name=source_name)
     cache_root = tmp_path / "cache-sources"
@@ -2172,7 +2172,7 @@ def test_restore_via_steam_skips_destination_outside_install(tmp_path):
 
 
 def _stage_siblings(directory: Path) -> list:
-    return [path.name for path in directory.iterdir() if ".vnpm-stage-" in path.name or path.name.endswith(".vnpm-old")]
+    return [path.name for path in directory.iterdir() if ".furokuya-stage-" in path.name or path.name.endswith(".furokuya-old")]
 
 
 def test_restore_via_steam_popen_failure_keeps_the_purge_and_says_to_verify(tmp_path):
@@ -2293,7 +2293,7 @@ def test_restore_via_steam_keeps_the_game_directory(tmp_path):
 
 
 def test_restore_via_steam_aborts_when_the_live_tree_changes(tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     game_dir = tmp_path / "SyntheticVN"
     game_dir.mkdir()
@@ -2311,7 +2311,7 @@ def test_restore_via_steam_aborts_when_the_live_tree_changes(tmp_path):
 
     with patch.object(PatchExecutionEngine, "_fingerprint_install", side_effect=changing), \
          patch("subprocess.Popen") as popen:
-        with pytest.raises(PatchExtractionError, match="Nothing was changed by VNPM"):
+        with pytest.raises(PatchExtractionError, match="Nothing was changed by Furokuya"):
             PatchExecutionEngine.restore_via_steam(game_data, None, lambda m: None)
         popen.assert_not_called()
 
@@ -2404,14 +2404,14 @@ def test_restore_via_steam_missing_install_launches_without_a_stage(tmp_path):
 
 
 def test_tool_bin_dir_uses_the_launcher_directory(monkeypatch):
-    from vnpatchmanager.patch_execution import tool_bin_dir
+    from furokuya.patch_execution import tool_bin_dir
 
-    monkeypatch.delenv("VNPM_TOOL_BIN", raising=False)
-    assert tool_bin_dir() == Path.home() / ".local" / "share" / "vnpm" / "bin"
+    monkeypatch.delenv("FUROKUYA_TOOL_BIN", raising=False)
+    assert tool_bin_dir() == Path.home() / ".local" / "share" / "furokuya" / "bin"
 
 
 def test_member_destination_rejects_parents_that_are_not_directories(tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     extract = tmp_path / "extract"
     extract.mkdir()
@@ -2431,7 +2431,7 @@ def test_member_destination_rejects_parents_that_are_not_directories(tmp_path):
 
 
 def test_write_new_file_replaces_a_regular_file_and_rejects_a_directory(tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError, PatchSecurityError
+    from furokuya.exceptions import PatchExtractionError, PatchSecurityError
 
     target = tmp_path / "payload.bin"
     target.write_bytes(b"old")
@@ -2443,7 +2443,7 @@ def test_write_new_file_replaces_a_regular_file_and_rejects_a_directory(tmp_path
     with pytest.raises(PatchSecurityError, match="escapes the extract directory"):
         PatchExecutionEngine._write_new_file(folder, b"x")
 
-    with patch("vnpatchmanager.patch_execution.os.write", return_value=0):
+    with patch("furokuya.patch_execution.os.write", return_value=0):
         with pytest.raises(PatchExtractionError, match="Failed to write"):
             PatchExecutionEngine._write_new_file(tmp_path / "short.bin", b"abc")
 
@@ -2467,7 +2467,7 @@ def test_safe_extract_zip_writes_directory_members(tmp_path):
 def test_extract_tar_manually_writes_directories_and_rejects_special_files(tmp_path):
     import io
     import tarfile
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     archive_path = tmp_path / "manual.tar"
     payload = b"hello"
@@ -2497,7 +2497,7 @@ def test_empty_destination_stays_at_the_install_root(tmp_path):
 
 
 def test_reject_archive_member_follows_a_symlink_parent(tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     extract = tmp_path / "extract"
     extract.mkdir()
@@ -2510,9 +2510,9 @@ def test_reject_archive_member_follows_a_symlink_parent(tmp_path):
 
 
 def test_run_archive_listing_wraps_oserror():
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
-    with patch("vnpatchmanager.patch_execution.subprocess.run", side_effect=OSError("missing")):
+    with patch("furokuya.patch_execution.subprocess.run", side_effect=OSError("missing")):
         with pytest.raises(PatchExtractionError, match="Failed to list archive patch.7z"):
             PatchExecutionEngine._run_archive_listing(["7z", "l", "patch.7z"], "patch.7z")
 
@@ -2557,7 +2557,7 @@ def test_snapshot_cache_files_skips_missing_roots_links_and_unreadable_files(tmp
 
 
 def test_reject_extract_escapes_ignores_an_internal_link_and_fails_a_broken_one(tmp_path):
-    from vnpatchmanager.exceptions import PatchSecurityError
+    from furokuya.exceptions import PatchSecurityError
 
     extract = tmp_path / "extract"
     extract.mkdir()
@@ -2660,7 +2660,7 @@ def test_merge_tree_replaces_directory_entries_that_are_symlinks(tmp_path):
     def walk_directories(top, followlinks=False, onerror=None):
         yield top, ["dir-over-dir", "dir-over-file"], []
 
-    with patch("vnpatchmanager.patch_execution.os.walk", side_effect=walk_directories):
+    with patch("furokuya.patch_execution.os.walk", side_effect=walk_directories):
         PatchExecutionEngine._merge_tree(src, dest)
     assert (dest / "dir-over-dir").is_symlink()
     assert (dest / "dir-over-dir").readlink() == Path("replacement-dir")
@@ -2723,7 +2723,7 @@ def test_get_patch_status_archive_and_copy_edges(tmp_path):
 
 
 def test_apply_patch_innoextract_missing_source_names_the_folder(temp_config_dir, tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name="readme.txt")
     patch_data = {
@@ -2744,7 +2744,7 @@ def test_apply_patch_innoextract_missing_source_names_the_folder(temp_config_dir
 def test_apply_patch_innoextract_chmod_then_timeout(temp_config_dir, tmp_path):
     import os
     import subprocess
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name="setup.exe")
     patch_data = {
@@ -2765,7 +2765,7 @@ def test_apply_patch_innoextract_chmod_then_timeout(temp_config_dir, tmp_path):
 
     with _empty_tool_bin(tmp_path), \
          patch("shutil.which", return_value="/usr/bin/innoextract"), \
-         patch("vnpatchmanager.patch_execution.os.access", side_effect=deny_setup), \
+         patch("furokuya.patch_execution.os.access", side_effect=deny_setup), \
          patch("subprocess.run", side_effect=subprocess.TimeoutExpired(["innoextract"], 300)):
         with pytest.raises(PatchExtractionError, match="timed out"):
             PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
@@ -2857,7 +2857,7 @@ def test_restore_via_steam_removes_archive_members_and_an_added_directory(tmp_pa
     assert not (game_dir / "from_tar.rpa").exists()
     # A patch applied without a recorded file list: guessed files are moved
     # aside, never deleted.
-    aside_dirs = list((game_dir / ".vnpm-moved-aside").iterdir())
+    aside_dirs = list((game_dir / ".furokuya-moved-aside").iterdir())
     assert len(aside_dirs) == 1
     aside = aside_dirs[0]
     assert (aside / "added" / "extra.txt").read_text() == "extra"
@@ -2906,20 +2906,20 @@ def test_hash_source_files_skips_symlinks(tmp_path):
 
 def test_apply_patch_sweeps_abandoned_stages(temp_config_dir, tmp_path):
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path)
-    dead = game_dir.parent / f".{game_dir.name}.vnpm-stage-dead"
+    dead = game_dir.parent / f".{game_dir.name}.furokuya-stage-dead"
     dead.mkdir()
     (dead / "leftover.txt").write_text("old")
-    stray = game_dir.parent / f".{game_dir.name}.vnpm-stage-file"
+    stray = game_dir.parent / f".{game_dir.name}.furokuya-stage-file"
     stray.write_text("stray")
-    other = game_dir.parent / ".OtherGame.vnpm-stage-keep"
+    other = game_dir.parent / ".OtherGame.furokuya-stage-keep"
     other.mkdir()
     (other / "keep.txt").write_text("keep")
     outside = tmp_path / "outside-stage"
     outside.mkdir()
     (outside / "marker.txt").write_text("safe")
-    link = game_dir.parent / f".{game_dir.name}.vnpm-stage-link"
+    link = game_dir.parent / f".{game_dir.name}.furokuya-stage-link"
     link.symlink_to(outside, target_is_directory=True)
-    old = game_dir.parent / f".{game_dir.name}.vnpm-old"
+    old = game_dir.parent / f".{game_dir.name}.furokuya-old"
     old.mkdir()
     (old / "previous.txt").write_text("previous")
     patch_data = {
@@ -2966,7 +2966,7 @@ def _zip_info(name, size, directory=False):
 
 
 def test_safe_extract_zip_refuses_declared_bounds_before_read(tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     extract = tmp_path / "out"
     extract.mkdir()
@@ -2982,7 +2982,7 @@ def test_safe_extract_zip_refuses_declared_bounds_before_read(tmp_path):
 
 
 def test_safe_extract_tar_refuses_declared_bounds_before_extract(tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     class _Member:
         def __init__(self, name, size, kind="file"):
@@ -3028,7 +3028,7 @@ def test_safe_extract_tar_refuses_declared_bounds_before_extract(tmp_path):
 
 
 def test_reject_7z_records_requires_size_and_bounds(tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     archive = tmp_path / "patch.7z"
     extract = tmp_path / "out"
@@ -3064,7 +3064,7 @@ def test_reject_7z_records_requires_size_and_bounds(tmp_path):
 
 def test_apply_patch_7z_listing_and_extract_time_out(temp_config_dir, tmp_path):
     import subprocess
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     def list_times_out(cmd, *args, **kwargs):
         assert kwargs.get("timeout") == PatchExecutionEngine._SEVEN_ZIP_LIST_TIMEOUT
@@ -3101,7 +3101,7 @@ def test_apply_patch_7z_listing_and_extract_time_out(temp_config_dir, tmp_path):
 
 
 def test_apply_patch_7z_refuses_oversize_listing_before_extract(temp_config_dir, tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name="patch.7z")
     patch_data = {
@@ -3147,7 +3147,7 @@ def test_apply_patch_7z_refuses_oversize_listing_before_extract(temp_config_dir,
 
 
 def test_reject_unpacked_tree_bounds(tmp_path):
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     extract = tmp_path / "out"
     extract.mkdir()
@@ -3184,7 +3184,7 @@ def test_reject_unpacked_tree_bounds(tmp_path):
 
 def test_apply_patch_refuses_unpacked_tree_before_merge(temp_config_dir, tmp_path):
     import zipfile
-    from vnpatchmanager.exceptions import PatchExtractionError
+    from furokuya.exceptions import PatchExtractionError
 
     cm, game_dir, source_dir, game_data = _prepare_local_patch(tmp_path, source_name="patch.zip")
     with zipfile.ZipFile(source_dir / "patch.zip", "w") as archive:

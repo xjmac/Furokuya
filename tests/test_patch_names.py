@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from vnpatchmanager.archive_types import first_volumes
-from vnpatchmanager.patch_titles import NO_MATCH, TitleIndex
+from furokuya.archive_types import first_volumes
+from furokuya.patch_titles import NO_MATCH, TitleIndex
 
 VN = "900001"
 OTHER = "900002"

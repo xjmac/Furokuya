@@ -3,12 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 import vdf
-import vnpatchmanager
+import furokuya
 
 from tests import _display
 
-# Autouse isolation from the real home, VNPM config, caches and Steam install.
-from tests._isolation import register_markers, vnpm_isolation  # noqa: F401
+# Autouse isolation from the real home, Furokuya config, caches and Steam install.
+from tests._isolation import register_markers, furokuya_isolation  # noqa: F401
 
 
 def pytest_configure(config):
@@ -82,7 +82,7 @@ def vndb_details(monkeypatch):
 
     ``test_vndb_details.py``, which tests that, has a fixture of its own with this name.
     """
-    from vnpatchmanager.vndb_scanner import VNDBScanner
+    from furokuya.vndb_scanner import VNDBScanner
 
     monkeypatch.setattr(VNDBScanner, "load_details", lambda self, vn_id: None)
 
@@ -109,11 +109,11 @@ def smb_scandir_of_the_fake_share(monkeypatch):
 
 @pytest.fixture
 def temp_config_dir(tmp_path, monkeypatch):
-    """Overrides CONFIG_DIR and CONFIG_FILE in vnpatchmanager with a temporary folder."""
-    cfg_dir = tmp_path / ".config" / "vnpatchmanager"
+    """Overrides CONFIG_DIR and CONFIG_FILE in furokuya with a temporary folder."""
+    cfg_dir = tmp_path / ".config" / "furokuya"
     cfg_file = cfg_dir / "config.json"
-    monkeypatch.setattr(vnpatchmanager, "CONFIG_DIR", cfg_dir)
-    monkeypatch.setattr(vnpatchmanager, "CONFIG_FILE", cfg_file)
+    monkeypatch.setattr(furokuya, "CONFIG_DIR", cfg_dir)
+    monkeypatch.setattr(furokuya, "CONFIG_FILE", cfg_file)
     return cfg_dir, cfg_file
 
 

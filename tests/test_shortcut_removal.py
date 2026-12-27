@@ -6,9 +6,9 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import steam_guard
-from vnpatchmanager.gui.app_window import VNPatchManagerApp
-from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
+from furokuya import steam_guard
+from furokuya.gui.app_window import FurokuyaApp
+from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
 
 A, B = "/games/a/start.exe", "/games/b/start.exe"
 COMPUTED_A = calculate_shortcut_appid(A, "Sample VN")[1]
@@ -39,7 +39,7 @@ def _left(steam) -> list:
 
 
 def test_a_computed_id_does_not_take_a_second_shortcut_along(steam):
-    """The first was added by VNPM; the second is a copy the user made in Steam."""
+    """The first was added by Furokuya; the second is a copy the user made in Steam."""
     _write(steam, (COMPUTED_A, "Sample VN", A), (77, "Sample VN", A))
     assert steam.manager.remove_non_steam_game("Sample VN", appid_32=COMPUTED_A)[0]
     assert _left(steam) == [(77, A)]
@@ -89,5 +89,5 @@ def test_the_window_names_the_executable_too(steam):
         steam_scanner=SimpleNamespace(get_steam_root=lambda: steam.root), non_steam_manager=steam.manager,
         _stop_progress=lambda: None, run_on_main_thread=lambda fn: fn(), _start_mutation=lambda task: task(),
     )
-    VNPatchManagerApp.run_remove_non_steam(app, "77", {"name": "Other VN", "exe_path": B})
+    FurokuyaApp.run_remove_non_steam(app, "77", {"name": "Other VN", "exe_path": B})
     assert _left(steam) == [(77, A)]

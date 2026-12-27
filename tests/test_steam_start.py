@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from tests._games import APP_ID, game_record, make_steam_game
-from vnpatchmanager import steam_app_state
-from vnpatchmanager.exceptions import SteamBusyError
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import steam_app_state
+from furokuya.exceptions import SteamBusyError
+from furokuya.ipc_service import FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
 
 URL = f"steam://validate/{APP_ID}"
 
@@ -68,7 +68,7 @@ def test_a_steam_that_fails_is_followed_by_the_desktop(programs, steam):
 def test_when_nothing_opens_steam_the_restore_says_so(tmp_path, programs, scripts):
     programs(**scripts)
     game = make_steam_game(tmp_path)
-    service = VNPMService()
+    service = FurokuyaService()
     result = service.restore_via_steam(APP_ID, game_data=game_record(game))
     assert result["success"] is False and result["validate_started"] is False
     assert "Steam could not be started" in result["logs"][-1]
@@ -82,6 +82,6 @@ def test_a_patch_right_after_the_restore_has_to_wait(tmp_path, programs):
     game = make_steam_game(tmp_path)
     manifest = game.parent.parent / f"appmanifest_{APP_ID}.acf"
     os.utime(manifest, (time.time() - 600,) * 2)
-    assert VNPMService().restore_via_steam(APP_ID, game_data=game_record(game))["validate_started"] is True
+    assert FurokuyaService().restore_via_steam(APP_ID, game_data=game_record(game))["validate_started"] is True
     with pytest.raises(SteamBusyError):
         steam_app_state.require_ready(game, APP_ID, "Sample VN")

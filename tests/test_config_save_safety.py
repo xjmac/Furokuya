@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager.config_manager import ConfigManager
+from furokuya.config_manager import ConfigManager
 
 REAL_VALUES = {
     "mode": "smb",
@@ -139,7 +139,7 @@ def test_concurrent_mutation_during_save_does_not_lose_the_save(temp_config_dir,
 
     worker = threading.Thread(target=mutate, daemon=True)
     worker.start()
-    caplog.set_level(logging.ERROR, logger="vnpatchmanager.config_manager")
+    caplog.set_level(logging.ERROR, logger="furokuya.config_manager")
     results = []
     try:
         for _ in range(10):
@@ -185,7 +185,7 @@ def test_mutation_while_file_is_written_saves_a_consistent_snapshot(temp_config_
             return self._inner.__exit__(*exc)
 
     cm.config["local_path"] = "/home/user/changed"
-    caplog.set_level(logging.ERROR, logger="vnpatchmanager.config_manager")
+    caplog.set_level(logging.ERROR, logger="furokuya.config_manager")
     with monkeypatch.context() as mp:
         mp.setattr(os, "fdopen", lambda fd, *a, **k: MutatingHandle(real_fdopen(fd, *a, **k)))
         assert cm.save_config() is True
@@ -215,7 +215,7 @@ def test_two_savers_never_tear_config(temp_config_dir, monkeypatch, caplog):
             release_a.wait(5)
         return real_fdopen(fd, *args, **kwargs)
 
-    caplog.set_level(logging.ERROR, logger="vnpatchmanager.config_manager")
+    caplog.set_level(logging.ERROR, logger="furokuya.config_manager")
     results = {}
     with monkeypatch.context() as mp:
         mp.setattr(os, "fdopen", gated_fdopen)
@@ -224,7 +224,7 @@ def test_two_savers_never_tear_config(temp_config_dir, monkeypatch, caplog):
         assert a_opened.wait(5)
 
         def saver_b():
-            cm.config["luna"] = {"installed": True, "path": "/home/user/.local/share/vnpm/" + "x" * 200}
+            cm.config["luna"] = {"installed": True, "path": "/home/user/.local/share/furokuya/" + "x" * 200}
             results["b"] = cm.save_config()
 
         b = threading.Thread(target=saver_b, name="saver-B")
@@ -263,14 +263,14 @@ def test_save_uses_a_unique_temp_file(temp_config_dir, monkeypatch):
     # Two writes per save (config.json and its .bak), every temp name different.
     assert len(sources) == 4
     assert len(set(sources)) == 4
-    assert "config.json.vnpm-partial" not in sources
+    assert "config.json.furokuya-partial" not in sources
 
 
 # ------------------------------------------------------------ GUI: Settings save reports failure
 
 
 def _settings_host(cm):
-    from vnpatchmanager.gui.settings_tab import SettingsTabMixin
+    from furokuya.gui.settings_tab import SettingsTabMixin
 
     host = SimpleNamespace(config_manager=cm, lbl_status=MagicMock(), _settings_save_error=None)
     host.save = lambda **changes: SettingsTabMixin._save_settings(host, changes)
@@ -278,7 +278,7 @@ def _settings_host(cm):
 
 
 def test_settings_save_writes_file(temp_config_dir, monkeypatch):
-    from vnpatchmanager.gui import settings_tab
+    from furokuya.gui import settings_tab
 
     _, cfg_file = temp_config_dir
     errors = []
@@ -290,13 +290,13 @@ def test_settings_save_writes_file(temp_config_dir, monkeypatch):
 
 
 def test_settings_save_failure_is_reported(temp_config_dir, monkeypatch):
-    from vnpatchmanager.gui import settings_tab
+    from furokuya.gui import settings_tab
 
     _, cfg_file = temp_config_dir
     errors = []
     monkeypatch.setattr(settings_tab.dialogs, "notify", lambda app, title, body, **k: errors.append((title, body)))
     host = _settings_host(ConfigManager())
-    with patch("vnpatchmanager.config_manager.os.fsync", side_effect=OSError("disk full")):
+    with patch("furokuya.config_manager.os.fsync", side_effect=OSError("disk full")):
         host.save(local_path="/home/user/patches")
     assert errors, "a failed Settings save must be shown"
     assert "could not be saved" in errors[0][1]
@@ -304,7 +304,7 @@ def test_settings_save_failure_is_reported(temp_config_dir, monkeypatch):
 
 
 def test_settings_save_overrides_damaged_file_guard(temp_config_dir, monkeypatch):
-    from vnpatchmanager.gui import settings_tab
+    from furokuya.gui import settings_tab
 
     cfg_dir, cfg_file = temp_config_dir
     cfg_dir.mkdir(parents=True)
@@ -322,9 +322,9 @@ def test_settings_save_overrides_damaged_file_guard(temp_config_dir, monkeypatch
 
 @pytest.fixture
 def luna_share(tmp_path, monkeypatch):
-    share = tmp_path / "vnpm-share"
+    share = tmp_path / "furokuya-share"
     share.mkdir()
-    monkeypatch.setenv("VNPM_SHARE_DIR", str(share))
+    monkeypatch.setenv("FUROKUYA_SHARE_DIR", str(share))
     return share
 
 
@@ -344,8 +344,8 @@ def _luna_fake_app(cm, main_queue):
 
 
 def test_luna_install_hands_config_change_to_main_thread(temp_config_dir, luna_share, monkeypatch):
-    from vnpatchmanager import luna
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya import luna
+    from furokuya.gui.app_window import FurokuyaApp
 
     _, cfg_file = temp_config_dir
     seen = {}
@@ -360,7 +360,7 @@ def test_luna_install_hands_config_change_to_main_thread(temp_config_dir, luna_s
     cm = ConfigManager()
     cm.config.update(REAL_VALUES)
     main_queue = []
-    VNPatchManagerApp._run_luna_managed_install(_luna_fake_app(cm, main_queue), update=False)
+    FurokuyaApp._run_luna_managed_install(_luna_fake_app(cm, main_queue), update=False)
 
     # The worker ran, but the live dict and the file are untouched until the main thread runs.
     assert seen["config"] is not cm.config
@@ -376,9 +376,9 @@ def test_luna_install_hands_config_change_to_main_thread(temp_config_dir, luna_s
 
 
 def test_luna_remove_hands_config_change_to_main_thread(temp_config_dir, luna_share, monkeypatch, tmp_path):
-    from vnpatchmanager import luna
-    from vnpatchmanager.gui import app_window as app_window_mod
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya import luna
+    from furokuya.gui import app_window as app_window_mod
+    from furokuya.gui.app_window import FurokuyaApp
 
     _, cfg_file = temp_config_dir
     monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda *a, **k: None)
@@ -391,7 +391,7 @@ def test_luna_remove_hands_config_change_to_main_thread(temp_config_dir, luna_sh
     main_queue = []
     fake = _luna_fake_app(cm, main_queue)
     fake.steam_scanner = SimpleNamespace(get_steam_root=lambda: tmp_path / "Steam")
-    VNPatchManagerApp.run_luna_remove(fake, wipe_userconfig=True)
+    FurokuyaApp.run_luna_remove(fake, wipe_userconfig=True)
 
     assert cm.config["luna"] == {"installed": True}
     assert json.loads(cfg_file.read_text(encoding="utf-8"))["luna"] == {"installed": True}
@@ -406,8 +406,8 @@ def test_luna_remove_hands_config_change_to_main_thread(temp_config_dir, luna_sh
 
 
 def test_app_warns_about_damaged_config(temp_config_dir, monkeypatch):
-    from vnpatchmanager.gui import app_window as app_window_mod
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya.gui import app_window as app_window_mod
+    from furokuya.gui.app_window import FurokuyaApp
 
     cfg_dir, cfg_file = temp_config_dir
     cfg_dir.mkdir(parents=True)
@@ -416,8 +416,8 @@ def test_app_warns_about_damaged_config(temp_config_dir, monkeypatch):
     monkeypatch.setattr(
         app_window_mod.dialogs, "notify", lambda app, title, body, **k: dialogs_opened.append(title)
     )
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        app = FurokuyaApp()
     try:
         app.withdraw()
         assert app.config_manager.load_warning

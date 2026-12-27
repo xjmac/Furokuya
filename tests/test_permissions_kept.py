@@ -11,8 +11,8 @@ from unittest.mock import patch
 import pytest
 
 from tests._games import APP_ID, apply, leftovers, make_game, make_patch, steam_restore
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.backup_manager import BackupManager
+from furokuya.patch_execution import PatchExecutionEngine
 
 
 def _mode(path: Path) -> int:
@@ -58,7 +58,7 @@ def _umask() -> int:
     return mask
 
 
-def test_a_game_folder_that_was_read_only_stays_usable_for_vnpm(tmp_path):
+def test_a_game_folder_that_was_read_only_stays_usable_for_furokuya(tmp_path):
     game = make_game(tmp_path)
     game.chmod(0o555)
     assert apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCH"})) is True
@@ -160,7 +160,7 @@ def test_a_drive_without_permissions_is_no_reason_to_stop(tmp_path, action):
     real = os.chmod
 
     def refuse(path, mode, **kwargs):
-        if str(game.parent) in str(path) and ".vnpm-stage-" in str(path):
+        if str(game.parent) in str(path) and ".furokuya-stage-" in str(path):
             raise PermissionError(1, "Operation not permitted")
         real(path, mode, **kwargs)
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from vnpatchmanager.utils import extract_part_numbers
+from furokuya.utils import extract_part_numbers
 
 
 @pytest.mark.parametrize("title, parts", [

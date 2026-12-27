@@ -1,4 +1,4 @@
-"""VNPM does not change a game while Steam works on it, and does not lock anyone out because an update waits."""
+"""Furokuya does not change a game while Steam works on it, and does not lock anyone out because an update waits."""
 
 import os
 import time
@@ -20,16 +20,16 @@ from tests._games import (
     write_app_manifest,
 )
 from tests._window import body, open_window, pump
-from vnpatchmanager import steam_app_state, steam_guard
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import SteamBusyError, SteamUpdateUnfinishedError
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.ipc_service import (
+from furokuya import steam_app_state, steam_guard
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import SteamBusyError, SteamUpdateUnfinishedError
+from furokuya.gui import dialogs, jobs
+from furokuya.ipc_service import (
     STEAM_UPDATE_UNFINISHED_ERROR_CODE,
     STEAM_UPDATING_ERROR_CODE,
-    VNPMService,
+    FurokuyaService,
 )
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.patch_execution import PatchExecutionEngine
 
 ACTIONS = ["patch", "restore", "steam restore"]
 
@@ -161,12 +161,12 @@ def test_a_linked_game_is_looked_up_where_steam_has_it(tmp_path, steam, game):
         _act("patch", tmp_path, game)
 
 
-# ------------------------------------------------------------ a file check that VNPM asked for
+# ------------------------------------------------------------ a file check that Furokuya asked for
 
 
 @pytest.fixture
 def asked(game):
-    """VNPM just asked Steam to check the files, and Steam has written nothing yet."""
+    """Furokuya just asked Steam to check the files, and Steam has written nothing yet."""
     manifest = write_app_manifest(game)
     os.utime(manifest, (time.time() - 600,) * 2)
     steam_app_state.remember_check(APP_ID, time.time())
@@ -174,7 +174,7 @@ def asked(game):
 
 
 @pytest.mark.parametrize("action", ACTIONS)
-def test_a_check_vnpm_asked_for_counts_as_running(tmp_path, steam, game, asked, action):
+def test_a_check_furokuya_asked_for_counts_as_running(tmp_path, steam, game, asked, action):
     _refused(action, tmp_path, game, SteamBusyError)
 
 
@@ -201,7 +201,7 @@ def test_a_clock_that_was_set_back_does_not_block(tmp_path, steam, game, asked):
 
 
 def test_the_service_names_both_cases(tmp_path, steam, game):
-    service = VNPMService()
+    service = FurokuyaService()
     patch_data = make_patch(tmp_path / "two", {"game.exe": b"PATCH-2"})
     write_app_manifest(game, flags="1026")
     for result in (

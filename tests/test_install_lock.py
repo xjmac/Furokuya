@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager import install_lock as module
-from vnpatchmanager.install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
+from furokuya import install_lock as module
+from furokuya.install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
 
 
 class _Holder:
@@ -118,7 +118,7 @@ def test_both_ways_to_a_linked_game_are_one_lock(tmp_path):
                 pytest.fail("two holders")
 
 
-def test_a_drive_that_renumbers_files_does_not_block_vnpm(tmp_path, monkeypatch, caplog):
+def test_a_drive_that_renumbers_files_does_not_block_furokuya(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(module, "_names_this_file", lambda *_a: False)
     with install_lock(tmp_path / "Sample VN", timeout=1):
         assert "Cannot tell whether the lock file" in caplog.text

@@ -1,4 +1,4 @@
-"""A LunaTranslator install with settings and history of the user, and runs of VNPM that are killed half-way."""
+"""A LunaTranslator install with settings and history of the user, and runs of Furokuya that are killed half-way."""
 
 import contextlib
 import hashlib
@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from vnpatchmanager import luna
+from furokuya import luna
 
 APP = "LunaTranslator_x64"
 # Everything that changes names on a drive.
@@ -67,7 +67,7 @@ def release(files=None):
              "browser_download_url": "https://example.invalid/luna.zip"}
     metadata = MagicMock(**{"json.return_value": {"tag_name": "v2", "assets": [asset]}})
     download = MagicMock(**{"iter_content.side_effect": lambda chunk_size: iter([data])})
-    with patch("vnpatchmanager.luna.requests.get", side_effect=lambda url, **_kw: metadata if "api." in url else download):
+    with patch("furokuya.luna.requests.get", side_effect=lambda url, **_kw: metadata if "api." in url else download):
         yield
 
 

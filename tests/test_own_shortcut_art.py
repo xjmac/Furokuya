@@ -1,4 +1,4 @@
-"""The art of VNPM's own Steam shortcut: a reinstall keeps what the user picked, an uninstall leaves nothing."""
+"""The art of Furokuya's own Steam shortcut: a reinstall keeps what the user picked, an uninstall leaves nothing."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,9 +7,9 @@ import pytest
 import vdf
 
 from scripts import add_to_steam
-from vnpatchmanager import steam_guard
+from furokuya import steam_guard
 
-LAUNCHER = Path("/home/user/vnpm/bin/vnpm")
+LAUNCHER = Path("/home/user/furokuya/bin/furokuya")
 SOURCES = {
     "steam_grid_portrait.jpg": "{}p.jpg", "steam_grid_landscape.jpg": "{}.jpg", "steam_hero.jpg": "{}_hero.jpg",
     "steam_logo.png": "{}_logo.png", "steam_icon.jpg": "{}_icon.jpg",
@@ -25,7 +25,7 @@ def steam(tmp_path, monkeypatch):
     assets = tmp_path / "assets"
     assets.mkdir()
     for name in SOURCES:
-        (assets / name).write_bytes(b"made by VNPM")
+        (assets / name).write_bytes(b"made by Furokuya")
     app_id = add_to_steam.calculate_shortcut_appid(str(LAUNCHER), add_to_steam.APP_NAME)[1]
     return SimpleNamespace(user=user, grid=grid, assets=assets, app_id=app_id)
 
@@ -40,7 +40,7 @@ def _art(steam) -> dict[str, bytes]:
 
 def test_a_first_install_fills_every_slot(steam):
     _install(steam)
-    assert _art(steam) == {name.format(steam.app_id): b"made by VNPM" for name in SOURCES.values()}
+    assert _art(steam) == {name.format(steam.app_id): b"made by Furokuya" for name in SOURCES.values()}
 
 
 @pytest.mark.parametrize("ending", ["p.jpg", "p.png", ".webp", "_hero.png", "_logo.png", "_icon.ico"])
@@ -59,7 +59,7 @@ def test_a_reinstall_fills_a_slot_that_is_empty(steam):
     _install(steam)
     (steam.grid / f"{steam.app_id}p.jpg").unlink()
     _install(steam)
-    assert _art(steam)[f"{steam.app_id}p.jpg"] == b"made by VNPM"
+    assert _art(steam)[f"{steam.app_id}p.jpg"] == b"made by Furokuya"
 
 
 @pytest.mark.parametrize("remove", [

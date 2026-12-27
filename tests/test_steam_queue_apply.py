@@ -10,11 +10,11 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import steam_files, steam_guard
-from vnpatchmanager.gui import steam_gate
-from vnpatchmanager.gui.app_window import VNPatchManagerApp
-from vnpatchmanager.ipc_service import IPCServer, VNPMClient, VNPMService
-from vnpatchmanager.non_steam_manager import NonSteamManager
+from furokuya import steam_files, steam_guard
+from furokuya.gui import steam_gate
+from furokuya.gui.app_window import FurokuyaApp
+from furokuya.ipc_service import IPCServer, FurokuyaClient, FurokuyaService
+from furokuya.non_steam_manager import NonSteamManager
 
 REPO = Path(__file__).resolve().parent.parent
 CLEAR = {"kind": "clear_luna", "wrapper_path": "/w/luna-launch"}
@@ -113,8 +113,8 @@ def test_a_change_withdrawn_meanwhile_is_not_tried(steam):
 CRASH = """
 import os, sys
 from pathlib import Path
-from vnpatchmanager import steam_guard
-from vnpatchmanager.cover_art_manager import CoverArtManager
+from furokuya import steam_guard
+from furokuya.cover_art_manager import CoverArtManager
 CoverArtManager.download_cover = lambda *a, **k: None  # no network
 steam_guard._done = lambda *a: os._exit(9)  # killed right after the write
 steam_guard.apply_pending_changes(steam_root=Path(sys.argv[1]))
@@ -182,12 +182,12 @@ def _status(app) -> str:
 
 def test_a_failure_in_the_daemon_at_start_is_shown_by_the_window_once(steam, tmp_path, notes):
     steam_guard.queue_change(_luna("900001"))
-    service = VNPMService(config_manager=MagicMock(config={"mode": "local", "local_path": str(tmp_path)}))
+    service = FurokuyaService(config_manager=MagicMock(config={"mode": "local", "local_path": str(tmp_path)}))
     service.steam_scanner = SimpleNamespace(get_steam_root=lambda: tmp_path / "Steam")
     server = IPCServer(service=service, socket_path=tmp_path / "s.sock")
     server.start(background=True)
     try:
-        client = VNPMClient(socket_path=tmp_path / "s.sock")
+        client = FurokuyaClient(socket_path=tmp_path / "s.sock")
         job = client.wait_job(client.list_jobs()[0]["job_id"], timeout=5)
         assert len(job["result"]["failed"]) == 1
         status = client.steam_changes_status()
@@ -196,10 +196,10 @@ def test_a_failure_in_the_daemon_at_start_is_shown_by_the_window_once(steam, tmp
         server.stop()
 
     app = _app(None)
-    VNPatchManagerApp._apply_pending_steam_changes(app)
+    FurokuyaApp._apply_pending_steam_changes(app)
     assert len(notes) == 1 and "No Steam profile was found." in notes[0] and "app 900001" in notes[0]
     assert "1 pending Steam change(s) failed" in _status(app)
-    VNPatchManagerApp._apply_pending_steam_changes(app)
+    FurokuyaApp._apply_pending_steam_changes(app)
     assert len(notes) == 1
 
 
@@ -209,7 +209,7 @@ def test_the_plugin_can_dismiss_a_failure_it_has_shown(steam, tmp_path):
     server = IPCServer(service=MagicMock(), socket_path=tmp_path / "s.sock")
     server.start(background=True)
     try:
-        client = VNPMClient(socket_path=tmp_path / "s.sock")
+        client = FurokuyaClient(socket_path=tmp_path / "s.sock")
         failed = client.steam_changes_status()["failed"]
         assert client.steam_failures_dismiss([failed[0]["id"], "unknown"]) == {"dismissed": 1}
         assert client.steam_changes_status()["failed"] == []
@@ -225,7 +225,7 @@ def test_the_window_shows_failures_also_while_steam_runs(steam, notes):
     steam_guard.apply_pending_changes(handlers={"luna_option": lambda c: (False, "No such app")})
     steam_guard.queue_change(_luna("3"))
     steam.running = True
-    VNPatchManagerApp._apply_pending_steam_changes(_app(None))
+    FurokuyaApp._apply_pending_steam_changes(_app(None))
     assert len(notes) == 1 and notes[0].count("No such app") == 2 and _queued() == ["3"]
 
 
@@ -235,7 +235,7 @@ def test_the_window_says_when_the_queue_cannot_be_read(steam, notes):
     path.chmod(0)
     try:
         app = _app(None)
-        VNPatchManagerApp._apply_pending_steam_changes(app)
+        FurokuyaApp._apply_pending_steam_changes(app)
     finally:
         path.chmod(0o600)
     assert len(notes) == 1 and "could not read the Steam changes" in notes[0] == _status(app)

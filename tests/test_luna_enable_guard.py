@@ -1,4 +1,4 @@
-"""When VNPM may add the LunaTranslator option to Steam, by every route.
+"""When Furokuya may add the LunaTranslator option to Steam, by every route.
 
 Routes: the window's switch, a change queued in Game Mode and applied later,
 and the text the daemon computes for the Decky plugin.
@@ -12,11 +12,11 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import luna, steam_guard, steam_paths
-from vnpatchmanager import steam_launch_options as slo
-from vnpatchmanager.gui import app_window
-from vnpatchmanager.gui.app_window import VNPatchManagerApp
-from vnpatchmanager.ipc_service import IPCServer
+from furokuya import luna, steam_guard, steam_paths
+from furokuya import steam_launch_options as slo
+from furokuya.gui import app_window
+from furokuya.gui.app_window import FurokuyaApp
+from furokuya.ipc_service import IPCServer
 
 APP = "900001"
 
@@ -30,12 +30,12 @@ def steam_state(monkeypatch):
 
 
 @pytest.fixture
-def share(vnpm_isolation) -> Path:
+def share(furokuya_isolation) -> Path:
     """The default share dir of the fake home, with LunaTranslator installed."""
     exe = luna.luna_exe_path()
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"MZ")
-    return vnpm_isolation.share_dir
+    return furokuya_isolation.share_dir
 
 
 @pytest.fixture
@@ -99,17 +99,17 @@ def _compute(root, enabled: bool, current: str = "") -> dict:
 
 
 @pytest.mark.parametrize("steam_running", [False, True])
-def test_window_refuses_to_enable_on_flatpak_steam(vnpm_isolation, share, steam_state, notes, steam_running):
-    root = _flatpak_root(vnpm_isolation.home)
+def test_window_refuses_to_enable_on_flatpak_steam(furokuya_isolation, share, steam_state, notes, steam_running):
+    root = _flatpak_root(furokuya_isolation.home)
     steam_state.running = steam_running
-    VNPatchManagerApp.run_luna_steam_option(_app(root), APP, {}, True)
+    FurokuyaApp.run_luna_steam_option(_app(root), APP, {}, True)
     assert _options(root) == ""
     assert steam_guard.load_pending() == []
     assert len(notes) == 1 and "Flatpak" in notes[0]
 
 
-def test_queued_enable_is_refused_on_flatpak_steam(vnpm_isolation, share, steam_state):
-    root = _flatpak_root(vnpm_isolation.home)
+def test_queued_enable_is_refused_on_flatpak_steam(furokuya_isolation, share, steam_state):
+    root = _flatpak_root(furokuya_isolation.home)
     _queue()
     # The daemon and the window pass the root they use; with none given the same one is resolved.
     summary = steam_guard.apply_pending_changes()
@@ -117,21 +117,21 @@ def test_queued_enable_is_refused_on_flatpak_steam(vnpm_isolation, share, steam_
     assert _options(root) == ""
 
 
-def test_daemon_does_not_compute_an_enabled_option_for_flatpak_steam(vnpm_isolation, share, steam_state):
-    root = _flatpak_root(vnpm_isolation.home)
+def test_daemon_does_not_compute_an_enabled_option_for_flatpak_steam(furokuya_isolation, share, steam_state):
+    root = _flatpak_root(furokuya_isolation.home)
     with pytest.raises(luna.LunaError, match="Flatpak"):
         _compute(root, True)
     assert _compute(root, False, f'"{luna.luna_wrapper_path()}" %command% -a') == {"launch_options": "%command% -a"}
 
 
-def test_switching_off_and_clearing_still_work_on_flatpak_steam(vnpm_isolation, share, steam_state, notes):
+def test_switching_off_and_clearing_still_work_on_flatpak_steam(furokuya_isolation, share, steam_state, notes):
     option = f'"{luna.luna_wrapper_path()}" %command% -a'
-    root = _flatpak_root(vnpm_isolation.home, option)
-    VNPatchManagerApp.run_luna_steam_option(_app(root), APP, {}, False)
+    root = _flatpak_root(furokuya_isolation.home, option)
+    FurokuyaApp.run_luna_steam_option(_app(root), APP, {}, False)
     assert _options(root) == "%command% -a" and notes == []
 
     shutil.rmtree(root)
-    _flatpak_root(vnpm_isolation.home, option)
+    _flatpak_root(furokuya_isolation.home, option)
     assert slo.clear_luna_launch_options(wrapper_path=luna.luna_wrapper_path())["success"] is True
     assert _options(root) == "%command% -a"
 
@@ -153,7 +153,7 @@ def test_queueing_an_enable_puts_the_wrapper_in_place_first(tmp_path, share, ste
     root = _root(tmp_path / "Steam")
     steam_state.running = True
     luna.write_passthrough_wrapper()  # left by an earlier removal
-    VNPatchManagerApp.run_luna_steam_option(_app(root), APP, {}, True)
+    FurokuyaApp.run_luna_steam_option(_app(root), APP, {}, True)
     assert [change["enabled"] for change in steam_guard.load_pending()] == [True]
     assert luna.wrapper_is_full()
 
@@ -162,7 +162,7 @@ def test_nothing_is_queued_when_the_wrapper_cannot_be_written(tmp_path, share, s
     root = _root(tmp_path / "Steam")
     steam_state.running = True
     (share / "bin").write_text("a file where the folder belongs", encoding="utf-8")
-    VNPatchManagerApp.run_luna_steam_option(_app(root), APP, {}, True)
+    FurokuyaApp.run_luna_steam_option(_app(root), APP, {}, True)
     assert steam_guard.load_pending() == []
     assert len(notes) == 1 and "could not be written" in notes[0]
 

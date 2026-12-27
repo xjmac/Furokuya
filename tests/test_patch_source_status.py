@@ -8,13 +8,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import cli
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.exceptions import PatchSourceError
-from vnpatchmanager.gui import patch_question
-from vnpatchmanager.ipc_service import IPCServer, VNPMClient, VNPMService
-from vnpatchmanager.patch_repository import PatchRepository
-from vnpatchmanager.scan_status import ScanStatus
+from furokuya import cli
+from furokuya.config_manager import ConfigManager
+from furokuya.exceptions import PatchSourceError
+from furokuya.gui import patch_question
+from furokuya.ipc_service import IPCServer, FurokuyaClient, FurokuyaService
+from furokuya.patch_repository import PatchRepository
+from furokuya.scan_status import ScanStatus
 
 SECRET = "-".join(["sample", "share", "credential"])
 SMB = {
@@ -132,7 +132,7 @@ def test_one_unreadable_folder_keeps_only_its_own_patches(repo, root, unreadable
     add(root / "Beta 2", "900003")
     repo.refresh_patches()
     assert repo.scan_status.state == "partial"
-    assert repo.scan_status.warnings == (f"VNPM could not read {root / 'Beta'}.",)
+    assert repo.scan_status.warnings == (f"Furokuya could not read {root / 'Beta'}.",)
     assert set(repo.available_patches) == {"900002", "900003"}
     (root / "Beta" / "patch.json").unlink()
     unreadable.clear()
@@ -150,7 +150,7 @@ def test_a_kept_patch_comes_back_in_its_old_place(repo, root, unreadable):
 
 def test_folders_beyond_a_limit_keep_their_patches(repo, monkeypatch):
     repo.refresh_patches()
-    monkeypatch.setattr("vnpatchmanager.patch_repository._LocalPatchSource.MAX_FOLDERS", 2)
+    monkeypatch.setattr("furokuya.patch_repository._LocalPatchSource.MAX_FOLDERS", 2)
     repo.refresh_patches()
     assert (repo.scan_status.state, repo.scan_status.reason) == ("partial", "limit")
     assert set(repo.available_patches) == {"900001", "900002"}
@@ -253,7 +253,7 @@ def service(temp_config_dir, root):
     manager = ConfigManager()
     manager.config["local_path"] = str(root)
     manager.save_config()
-    daemon = VNPMService()
+    daemon = FurokuyaService()
     daemon.steam_scanner = MagicMock()
     daemon.steam_scanner.get_steam_root.return_value = None
     daemon.steam_scanner.get_owned_games.return_value = {}
@@ -298,7 +298,7 @@ def test_the_scan_job_carries_the_state(service, root, tmp_path):
     root.rename(root.with_name("Away"))
     server.start(background=True)
     try:
-        client = VNPMClient(tmp_path / "s.sock")
+        client = FurokuyaClient(tmp_path / "s.sock")
         record = client.wait_job(client.submit("scan_games")["job_id"], timeout=20)
     finally:
         server.stop()
@@ -318,7 +318,7 @@ def test_the_line_in_the_window(repo, root, unreadable):
     unreadable[str(root)] = PermissionError(13, "x")
     repo.refresh_patches()
     assert patch_question.scan_note(repo) == (
-        f"VNPM may not read the patch folder {root}. The patches found before are still shown."
+        f"Furokuya may not read the patch folder {root}. The patches found before are still shown."
     )
     repo.scan_status = ScanStatus("partial", "limit", "One.", warnings=("One.", "Two."))
     assert patch_question.scan_note(repo) == "One. (1 more in the log.)"

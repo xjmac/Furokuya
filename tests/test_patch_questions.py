@@ -8,16 +8,16 @@ from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager import ConfigManager, VNPatchManagerApp, cli
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
-from vnpatchmanager.gui import patch_question
-from vnpatchmanager.gui.scroll_focus import is_in_view
-from vnpatchmanager.ipc_service import IPCServer, VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.patch_repository import PatchRepository
-from vnpatchmanager.scan_status import ScanStatus
+from furokuya import ConfigManager, FurokuyaApp, cli
+from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
+from furokuya.gui import patch_question
+from furokuya.gui.scroll_focus import is_in_view
+from furokuya.ipc_service import IPCServer, FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.patch_repository import PatchRepository
+from furokuya.scan_status import ScanStatus
 
-SCANNER = "vnpatchmanager.steam_scanner.SteamScanner."
+SCANNER = "furokuya.steam_scanner.SteamScanner."
 RED, BLUE = "900001", "900002"
 
 
@@ -80,7 +80,7 @@ def service(library, root, tmp_path, temp_config_dir):
     """The daemon's service on the library above; applying a patch only notes its source."""
     manager = ConfigManager()
     manager.update_and_save({"mode": "local", "local_path": str(root)})
-    daemon = VNPMService(manager)
+    daemon = FurokuyaService(manager)
     daemon.repo = PatchRepository(manager, bundled_db_path=root.parent / "db.json")
     daemon.steam_scanner = SimpleNamespace(
         get_installed_games=lambda: {k: dict(v) for k, v in library.items()},
@@ -116,8 +116,8 @@ def test_the_daemon_names_the_archives_it_did_not_install(service, root):
 
 @pytest.fixture
 def app(service):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        window = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        window = FurokuyaApp()
     window.withdraw()
     window.repo = service.repo
     window.service = service
@@ -367,7 +367,7 @@ def broken_red(library):
 def test_one_bad_game_does_not_hide_the_others(service, app, library, broken_red, capsys):
     assert set(service.scan_games()) == {BLUE}
     assert set(app._build_supported_games({k: dict(v) for k, v in library.items()})) == {BLUE}
-    with patch("vnpatchmanager.vndb_scanner.VNDBScanner.get_cached_vns", return_value=service.vndb_scanner.bundled_db):
+    with patch("furokuya.vndb_scanner.VNDBScanner.get_cached_vns", return_value=service.vndb_scanner.bundled_db):
         cli.cmd_list_games(None)
     assert "Sample VN Blue" in capsys.readouterr().out
 

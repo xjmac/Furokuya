@@ -2,7 +2,7 @@ from unittest.mock import patch, MagicMock
 
 import requests
 
-from vnpatchmanager.steamgriddb_client import SteamGridDBClient
+from furokuya.steamgriddb_client import SteamGridDBClient
 
 
 def _client_with_response(token, resp):
@@ -106,7 +106,7 @@ def test_steamgriddb_get_fallback_assets_uses_injected_cover_manager():
     cover_manager.fetch_vndb_cover.return_value = "https://t.vndb.org/cv/00/900001.jpg"
 
     with patch(
-        "vnpatchmanager.cover_art_manager.CoverArtManager",
+        "furokuya.cover_art_manager.CoverArtManager",
         side_effect=AssertionError("a default CoverArtManager was built"),
     ):
         fallbacks = client.get_fallback_assets(

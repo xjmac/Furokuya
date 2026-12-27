@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager import steam_guard
+from furokuya import steam_guard
 
 LUNA = {"kind": "luna_option", "app_id": "900001", "enabled": False, "wrapper_path": "/w/luna-launch"}
 CLEAR = {"kind": "clear_luna", "wrapper_path": "/w/luna-launch"}

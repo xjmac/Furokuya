@@ -7,9 +7,9 @@ from unittest.mock import patch
 import pytest
 
 from tests._games import APP_ID, apply, leftovers, make_game, make_patch, snapshot, steam_restore
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import BackupError
-from vnpatchmanager.types import UserNote
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import BackupError
+from furokuya.types import UserNote
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME
 
@@ -138,7 +138,7 @@ def test_restore_keeps_a_copy_of_an_original_file_the_player_changed(tmp_path):
 
 
 def test_restore_without_a_patch_record_keeps_every_changed_file(tmp_path):
-    # .patch_applied.json from an older VNPM does not say what the patch changed.
+    # .patch_applied.json from an older Furokuya does not say what the patch changed.
     game = make_game(tmp_path)
     BackupManager.create_backup(game, APP_ID, "Sample VN")
     (game / ".patch_applied.json").write_text('{"status": "success"}')
@@ -174,7 +174,7 @@ def test_restore_of_an_untouched_game_moves_nothing_aside(tmp_path):
     assert not [line for line in logs if isinstance(line, UserNote)]
 
 
-# ------------------------------------------------------------ a .backup folder that is not VNPM's
+# ------------------------------------------------------------ a .backup folder that is not Furokuya's
 
 
 def game_with_its_own_backup_folder(tmp_path):
@@ -182,12 +182,12 @@ def game_with_its_own_backup_folder(tmp_path):
     own = game / ".backup"
     (own / "slots").mkdir(parents=True)
     (own / "slots" / "autosave.dat").write_bytes(b"the game's own save backup")
-    (own / "slots" / "manifest.json").write_text("{}")  # not a VNPM manifest
+    (own / "slots" / "manifest.json").write_text("{}")  # not a Furokuya manifest
     (own / "index.txt").write_text("1")
     return game, snapshot(own)
 
 
-def test_apply_and_restore_keep_a_backup_folder_vnpm_did_not_make(tmp_path):
+def test_apply_and_restore_keep_a_backup_folder_furokuya_did_not_make(tmp_path):
     game, own = game_with_its_own_backup_folder(tmp_path)
     assert not BackupManager.has_backup(game)
 
@@ -210,9 +210,9 @@ def test_a_renamed_backup_is_still_used(tmp_path):
     assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"
 
 
-def test_steam_restore_keeps_a_backup_folder_vnpm_did_not_make(tmp_path):
+def test_steam_restore_keeps_a_backup_folder_furokuya_did_not_make(tmp_path):
     game, own = game_with_its_own_backup_folder(tmp_path)
-    # Next to it, a VNPM backup taken while an older patch was still in place.
+    # Next to it, a Furokuya backup taken while an older patch was still in place.
     made = BackupManager.create_backup(game, APP_ID, "Sample VN")
     manifest = json.loads((made / "manifest.json").read_text())
     manifest["is_clean_original"] = False

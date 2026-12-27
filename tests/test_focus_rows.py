@@ -3,7 +3,7 @@
 import pytest
 
 from tests._window import make_game, open_window, show_library
-from vnpatchmanager.controller_manager import (
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_LEFT,
@@ -12,7 +12,7 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from vnpatchmanager.gui.focus import Control, Section, ends_row, in_rows, step
+from furokuya.gui.focus import Control, Section, ends_row, in_rows, step
 
 UNEVEN = [["a", "b", "c"], ["d"], ["e", "f"]]
 

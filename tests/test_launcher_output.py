@@ -14,7 +14,7 @@ from tests.test_launcher_runtime import Install
 # Prints what it was started with, to both streams.
 TALKS = '''#!/bin/bash
 case "$1 $2" in
-  "-m vnpatchmanager") echo "OUT ${*:3}"; echo "ERR ${*:3}" >&2; exit 4 ;;
+  "-m furokuya") echo "OUT ${*:3}"; echo "ERR ${*:3}" >&2; exit 4 ;;
 esac
 exit 1
 '''
@@ -51,10 +51,10 @@ def test_a_repair_never_writes_into_the_output_of_a_command(tmp_path):
     first = Install(tmp_path)
     result = first.run("--list")
     assert result.returncode == 0 and "stub-pip" in first.log_text()
-    assert result.stdout == "" and "Preparing VNPM's Python environment" in result.stderr
+    assert result.stdout == "" and "Preparing Furokuya's Python environment" in result.stderr
 
 
-@pytest.mark.parametrize("args, window", [(("--list",), False), (("--vnpm-setup",), False), ((), True)])
+@pytest.mark.parametrize("args, window", [(("--list",), False), (("--furokuya-setup",), False), ((), True)])
 def test_only_the_window_shows_its_error_in_a_window(tmp_path, args, window):
     broken = Install(tmp_path)
     result = broken.run(*args, offline=True)
@@ -100,7 +100,7 @@ def _lines(path: Path) -> list:
     return path.read_text(encoding="utf-8").splitlines()
 
 
-def test_a_log_another_vnpm_writes_to_is_emptied_not_moved(install):
+def test_a_log_another_furokuya_writes_to_is_emptied_not_moved(install):
     install.log.write_text("x" * (1 << 20) + "\nlast old line\n", encoding="utf-8")
     writer = subprocess.Popen(["bash", "-c", 'exec >> "$1"; echo started; read -r _; echo "after the rotation"', "_", str(install.log)],
                               stdin=subprocess.PIPE)
@@ -111,5 +111,5 @@ def test_a_log_another_vnpm_writes_to_is_emptied_not_moved(install):
     finally:
         writer.communicate(b"\n", timeout=20)
     assert _lines(install.log)[-1] == "after the rotation" and "OUT" in _lines(install.log)[0]
-    assert _lines(install.log.with_name("vnpm.log.1"))[-2:] == ["last old line", "started"]
-    assert not list(install.dir.glob("*.vnpm-partial"))
+    assert _lines(install.log.with_name("furokuya.log.1"))[-2:] == ["last old line", "started"]
+    assert not list(install.dir.glob("*.furokuya-partial"))

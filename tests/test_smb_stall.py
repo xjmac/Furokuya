@@ -12,8 +12,8 @@ import pytest
 from tests._clock import Clock
 from tests._games import make_game, snapshot
 from tests.test_apply_source_staging import _FakeShare, _smb_apply
-from vnpatchmanager import patch_repository
-from vnpatchmanager.exceptions import NetworkError
+from furokuya import patch_repository
+from furokuya.exceptions import NetworkError
 
 SERVER = "nas.example"
 LIMIT = 0.3
@@ -72,7 +72,7 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def pool(monkeypatch, clock):
-    """The connections smbclient keeps, and what VNPM remembers about the server."""
+    """The connections smbclient keeps, and what Furokuya remembers about the server."""
     connections: dict = {}
     monkeypatch.setattr("smbclient._pool._SMB_CONNECTIONS", connections)
     monkeypatch.setattr(patch_repository, "SMB_STALL_TIMEOUT", LIMIT)

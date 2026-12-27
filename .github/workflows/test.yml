@@ -41,8 +41,8 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        uv export --frozen --extra dev --no-emit-project --output-file "${RUNNER_TEMP}/vnpm-dev-requirements.txt"
-        python -m pip install -r "${RUNNER_TEMP}/vnpm-dev-requirements.txt"
+        uv export --frozen --extra dev --no-emit-project --output-file "${RUNNER_TEMP}/furokuya-dev-requirements.txt"
+        python -m pip install -r "${RUNNER_TEMP}/furokuya-dev-requirements.txt"
         python -m pip install -e . --no-deps
 
     - name: Lint with ruff
@@ -60,7 +60,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y xvfb
         python -m pytest --version
-        xvfb-run -a python -m pytest -n 4 --cov=vnpatchmanager --cov-report=term-missing --cov-report=json --cov-fail-under=80 tests/
+        xvfb-run -a python -m pytest -n 4 --cov=furokuya --cov-report=term-missing --cov-report=json --cov-fail-under=80 tests/
         python scripts/check_coverage.py coverage.json
 
   shell-scripts:
@@ -91,8 +91,8 @@ jobs:
 
     - name: Install dependencies
       run: |
-        uv export --frozen --extra dev --no-emit-project --output-file "${RUNNER_TEMP}/vnpm-dev-requirements.txt"
-        python -m pip install -r "${RUNNER_TEMP}/vnpm-dev-requirements.txt"
+        uv export --frozen --extra dev --no-emit-project --output-file "${RUNNER_TEMP}/furokuya-dev-requirements.txt"
+        python -m pip install -r "${RUNNER_TEMP}/furokuya-dev-requirements.txt"
         python -m pip install -e . --no-deps
 
     - name: Run tests without a display
@@ -115,10 +115,10 @@ jobs:
 
     - name: Install the oldest dependencies
       run: |
-        uv export --frozen --extra dev --no-emit-project --output-file "${RUNNER_TEMP}/vnpm-dev-requirements.txt"
-        python -m pip install -r "${RUNNER_TEMP}/vnpm-dev-requirements.txt"
-        uv pip compile --python-version 3.10 --resolution lowest-direct --output-file "${RUNNER_TEMP}/vnpm-oldest.txt" requirements.txt
-        python -m pip install -r "${RUNNER_TEMP}/vnpm-oldest.txt"
+        uv export --frozen --extra dev --no-emit-project --output-file "${RUNNER_TEMP}/furokuya-dev-requirements.txt"
+        python -m pip install -r "${RUNNER_TEMP}/furokuya-dev-requirements.txt"
+        uv pip compile --python-version 3.10 --resolution lowest-direct --output-file "${RUNNER_TEMP}/furokuya-oldest.txt" requirements.txt
+        python -m pip install -r "${RUNNER_TEMP}/furokuya-oldest.txt"
         python -m pip install -e . --no-deps
         python -m pip check
 

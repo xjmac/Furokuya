@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from vnpatchmanager import steam_guard
-from vnpatchmanager.gui import dialogs, steam_gate
+from furokuya import steam_guard
+from furokuya.gui import dialogs, steam_gate
 
 CHANGE = {"kind": "clear_luna", "wrapper_path": "/w/luna-launch"}
 
@@ -47,7 +47,7 @@ def app(monkeypatch):
 
 
 def _waits() -> list:
-    return [thread for thread in threading.enumerate() if thread.name == "VNPMSteamShutdown"]
+    return [thread for thread in threading.enumerate() if thread.name == "FurokuyaSteamShutdown"]
 
 
 def _wait_for(predicate, timeout=30.0):

@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from vnpatchmanager import ipc_service, steam_guard
-from vnpatchmanager.ipc_service import IPCServer, VNPMClient, VNPMService
+from furokuya import ipc_service, steam_guard
+from furokuya.ipc_service import IPCServer, FurokuyaClient, FurokuyaService
 
 CLEAR = {"kind": "clear_luna", "wrapper_path": "/w/luna-launch"}
 
@@ -22,7 +22,7 @@ def _wait_for(predicate, timeout=30.0):
 
 
 @pytest.fixture
-def daemon(vnpm_isolation, tmp_path, monkeypatch):
+def daemon(furokuya_isolation, tmp_path, monkeypatch):
     """A server whose service records each run. ``state`` decides what Steam and the writers do."""
     state = SimpleNamespace(running=True, checks=0, runs=0, works=True, release=threading.Event())
     state.release.set()
@@ -37,14 +37,14 @@ def daemon(vnpm_isolation, tmp_path, monkeypatch):
         return state.works, "" if state.works else steam_guard.STEAM_RUNNING_MESSAGE
 
     monkeypatch.setattr(steam_guard, "is_steam_running", is_running)
-    service = MagicMock(spec=VNPMService)
+    service = MagicMock(spec=FurokuyaService)
     service.scan_games.return_value = {}
     service.apply_pending_steam_changes.side_effect = lambda log_callback=None: steam_guard.apply_pending_changes(
         handlers={kind: handler for kind in steam_guard.CHANGE_KINDS}
     )
     server = IPCServer(service=service, socket_path=tmp_path / "d.sock")
     server.steam_check_interval = 0.02
-    state.server, state.client = server, VNPMClient(socket_path=tmp_path / "d.sock")
+    state.server, state.client = server, FurokuyaClient(socket_path=tmp_path / "d.sock")
     yield state
     state.release.set()
     server.stop()
@@ -107,7 +107,7 @@ def test_the_same_problem_is_logged_once(daemon, monkeypatch, caplog):
         raise steam_guard.PendingQueueError("cannot be read")
 
     monkeypatch.setattr(steam_guard, "load_pending", broken)
-    with caplog.at_level(logging.ERROR, logger="vnpatchmanager.ipc_service"):
+    with caplog.at_level(logging.ERROR, logger="furokuya.ipc_service"):
         daemon.server.start(background=True)
         assert _wait_for(lambda: len(tries) >= 4)
     assert len([record for record in caplog.records if "cannot be read" in record.message]) == 1
@@ -119,7 +119,7 @@ def test_stop_does_not_wait_for_the_next_look(daemon):
     started = time.monotonic()
     daemon.server.stop()
     assert time.monotonic() - started < 5
-    assert not [thread for thread in threading.enumerate() if thread.name == "VNPMSteamCheck"]
+    assert not [thread for thread in threading.enumerate() if thread.name == "FurokuyaSteamCheck"]
 
 
 def test_the_daemon_does_not_look_before_a_steam_started_at_login_can_be_seen(daemon):

@@ -7,10 +7,10 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import luna
-from vnpatchmanager.codec_fixer import CodecFixer
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import luna
+from furokuya.codec_fixer import CodecFixer
+from furokuya.ipc_service import FurokuyaService
+from furokuya.steam_scanner import SteamScanner
 
 APP_ID = "900001"
 
@@ -73,7 +73,7 @@ def test_a_shortcut_listed_under_another_id_gets_the_prefix_steam_uses(steam, tm
     listed, stored = _prefix(steam.root, "3000000002"), _prefix(steam.root, "3000000001")
     folder = tmp_path / "Sample VN"
     folder.mkdir()
-    service = VNPMService(config_manager=MagicMock(config={}))
+    service = FurokuyaService(config_manager=MagicMock(config={}))
     service._scanned_game = lambda _app_id: {
         "name": "Sample VN", "path": str(folder), "is_non_steam": True, "shortcut_app_id": "3000000001",
     }

@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 from tests._games import APP_ID, apply, make_game, make_patch
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import BackupBuildMismatchError
-from vnpatchmanager.types import UserNote
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import BackupBuildMismatchError
+from furokuya.types import UserNote
 
 NEW = {"game.exe": b"EXE-V2", "data/script.dat": b"SCRIPT-V2", "new-in-v2.bin": b"ADDED"}
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME

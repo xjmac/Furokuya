@@ -5,8 +5,8 @@ Unit tests for modular GUI package structure, constants, and service layer downl
 import time
 from unittest.mock import patch, MagicMock
 
-from vnpatchmanager.gui import (
-    VNPatchManagerApp,
+from furokuya.gui import (
+    FurokuyaApp,
     APP_NAME,
     APP_VERSION,
     ACTION_UP,
@@ -16,25 +16,25 @@ from vnpatchmanager.gui import (
     ACTION_SELECT,
     ACTION_BACK,
 )
-from vnpatchmanager.gui import jobs
-from vnpatchmanager.gui.constants import (
+from furokuya.gui import jobs
+from furokuya.gui.constants import (
     COLOR_BG_BLACK,
     COLOR_SURFACE_DARK,
     COLOR_PRIMARY,
     THUMB_SIZE_CAPSULE,
     GRID_CARD_BANNER_SIZE,
 )
-from vnpatchmanager.steamgriddb_client import SteamGridDBClient
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.steamgriddb_client import SteamGridDBClient
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.patch_execution import PatchExecutionEngine
 
 from tests._window import pump
 
 
 def test_gui_package_exports():
-    """Verifies that vnpatchmanager.gui re-exports all required classes, constants, and actions."""
-    assert VNPatchManagerApp is not None
-    assert APP_NAME == "VN Patch Manager"
+    """Verifies that furokuya.gui re-exports all required classes, constants, and actions."""
+    assert FurokuyaApp is not None
+    assert APP_NAME == "Furokuya"
     assert APP_VERSION is not None
     assert ACTION_UP == "UP"
     assert ACTION_DOWN == "DOWN"
@@ -109,8 +109,8 @@ def test_cover_art_manager_download_and_set_specific_asset(tmp_path):
 
 def test_gui_patch_failure_logging(temp_config_dir, mock_steam_structure, mock_patch_repo):
     """Verifies that patch failure logs error with exc_info (H8)."""
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        app = FurokuyaApp()
     app.withdraw()
 
     installed_game = {
@@ -121,7 +121,7 @@ def test_gui_patch_failure_logging(temp_config_dir, mock_steam_structure, mock_p
     patch_data = mock_patch_repo["patch1_manifest"]
 
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=RuntimeError("Disk I/O error")), \
-         patch("vnpatchmanager.gui.app_window.logger.error") as mock_log:
+         patch("furokuya.gui.app_window.logger.error") as mock_log:
         app.run_patch(installed_game, patch_data)
         pump(app, lambda: not jobs.busy(app))
 
@@ -130,7 +130,7 @@ def test_gui_patch_failure_logging(temp_config_dir, mock_steam_structure, mock_p
         status = app.lbl_status.cget("text")
         assert "Patch Failed" in status
         assert "Disk I/O error" in status
-        assert "See ~/.local/share/vnpm/vnpm.log." in status
+        assert "See ~/.local/share/furokuya/furokuya.log." in status
 
     app.destroy()
 
@@ -141,8 +141,8 @@ def test_gui_run_remove_non_steam_threaded(temp_config_dir):
     refresh_data stays patched for the whole test: the success callback calls
     it, and the real one would start a library scan (audit A5-H1).
     """
-    with patch.object(VNPatchManagerApp, "refresh_data") as mock_refresh:
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data") as mock_refresh:
+        app = FurokuyaApp()
         app.withdraw()
         try:
             mock_game = {"name": "Sample VN", "is_installed": True, "is_non_steam": True}

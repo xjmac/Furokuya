@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests._games import apply, make_game, make_patch, snapshot
-from vnpatchmanager.exceptions import PatchExtractionError, PatchSecurityError
+from furokuya.exceptions import PatchExtractionError, PatchSecurityError
 
 WHOLE = [{"type": "copy_file", "source": ".", "destination": "{game_dir}/"}]
 FOLDER = [{"type": "copy_file", "source": "files", "destination": "{game_dir}/"}]
@@ -53,7 +53,7 @@ def test_a_linked_volume_of_a_split_archive_is_refused(tmp_path, private):
 
 
 def test_nothing_is_copied_when_a_later_folder_holds_such_a_link(tmp_path, private, monkeypatch):
-    from vnpatchmanager import patch_execution
+    from furokuya import patch_execution
 
     data, src = patch_with(tmp_path, [
         {"type": "copy_file", "source": "first", "destination": "{game_dir}/"},

@@ -12,13 +12,13 @@ import pytest
 
 from tests._games import APP_ID, apply, game_record, leftovers, make_game, make_patch, snapshot
 from tests._window import body, open_window, pump
-from vnpatchmanager import disk_space, patch_execution
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.disk_space import CACHE_DRIVE, GAME_DRIVE, SpaceCheck, can_hardlink
-from vnpatchmanager.exceptions import NotEnoughSpaceError, PatchExtractionError
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.ipc_service import NOT_ENOUGH_SPACE_ERROR_CODE, VNPMClient, IPCServer, VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya import disk_space, patch_execution
+from furokuya.backup_manager import BackupManager
+from furokuya.disk_space import CACHE_DRIVE, GAME_DRIVE, SpaceCheck, can_hardlink
+from furokuya.exceptions import NotEnoughSpaceError, PatchExtractionError
+from furokuya.gui import dialogs, jobs
+from furokuya.ipc_service import NOT_ENOUGH_SPACE_ERROR_CODE, FurokuyaClient, IPCServer, FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
 
 Usage = namedtuple("Usage", "total used free")
 GAME = len(b"ORIGINAL-EXE") + len(b"ORIGINAL-SCRIPT")
@@ -169,7 +169,7 @@ def test_the_sizes_on_a_share_come_from_its_listing(monkeypatch):
     source._client = SimpleNamespace(
         scandir=folders.__getitem__, stat=lambda path: SimpleNamespace(st_size=7 if path.endswith("a.dat") else 0)
     )
-    monkeypatch.setattr("vnpatchmanager.patch_repository.call_smb", lambda _s, func, *a, progress=None, **k: func(*a, **k))
+    monkeypatch.setattr("furokuya.patch_repository.call_smb", lambda _s, func, *a, progress=None, **k: func(*a, **k))
     assert source.size("", "dir") == 15
     assert source.size("a.dat", "file") == 7
 
@@ -180,7 +180,7 @@ def test_the_sizes_on_a_share_come_from_its_listing(monkeypatch):
 @pytest.fixture
 def service(tmp_path):
     with patch.object(patch_execution, "PATCH_SOURCE_ROOT", tmp_path / "cache" / "patch-sources"):
-        yield VNPMService()
+        yield FurokuyaService()
 
 
 @pytest.mark.parametrize("method", ["apply_patch", "restore_backup", "restore_via_steam"])
@@ -213,8 +213,8 @@ def test_an_older_backup_that_was_confirmed_stays_confirmed(tmp_path, drives, se
 @pytest.mark.parametrize("method", ["apply_patch", "restore_backup", "restore_via_steam"])
 def test_the_daemon_passes_the_confirmation_on(tmp_path, method):
     fake = MagicMock()
-    server = IPCServer(service=fake, socket_path=tmp_path / "vnpm.sock")
-    client = VNPMClient(socket_path=tmp_path / "vnpm.sock")
+    server = IPCServer(service=fake, socket_path=tmp_path / "furokuya.sock")
+    client = FurokuyaClient(socket_path=tmp_path / "furokuya.sock")
     sent = []
     client.submit = lambda name, params=None, **_kwargs: sent.append((name, params))
     getattr(client, method)(APP_ID)

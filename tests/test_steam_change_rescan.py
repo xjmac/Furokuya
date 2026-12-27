@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import VNPatchManagerApp, steam_guard
-from vnpatchmanager.gui import dialogs
-from vnpatchmanager.gui.action_state import game_action_blocked
+from furokuya import FurokuyaApp, steam_guard
+from furokuya.gui import dialogs
+from furokuya.gui.action_state import game_action_blocked
 
 CLEAR = {"kind": "clear_luna", "wrapper_path": "/w/luna-launch"}
 APPLIED = "Applied 1 pending Steam change(s)."
@@ -19,9 +19,9 @@ def app(temp_config_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: False)
     monkeypatch.setattr(steam_guard, "default_handlers", lambda *_a: {"clear_luna": lambda change: (True, "")})
     # The window also does both by itself soon after it opens. On a busy computer that is in the middle of a test.
-    with patch.object(VNPatchManagerApp, "refresh_data"), \
-         patch.object(VNPatchManagerApp, "_apply_pending_steam_changes"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"), \
+         patch.object(FurokuyaApp, "_apply_pending_steam_changes"):
+        instance = FurokuyaApp()
     instance.withdraw()
     game = {"name": "Sample VN", "path": str(tmp_path / "game"), "is_installed": True}
     instance.steam_scanner.get_steam_root = lambda: None

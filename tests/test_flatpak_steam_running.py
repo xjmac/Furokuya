@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager import steam_guard, steam_paths
+from furokuya import steam_guard, steam_paths
 
 SCRIPT = Path(__file__).resolve().parent.parent / "uninstall.sh"
 HOST_PID = 4242
@@ -47,7 +47,7 @@ def _pid_file(text=str(SANDBOX_PID), flatpak=True) -> Path:
 def _script_state(proc: Path) -> str:
     """What uninstall.sh finds without its Python helper, looking at the same process table."""
     text = SCRIPT.read_text(encoding="utf-8").replace("/proc/", f"{proc}/")
-    text = text.rsplit("{ vnpm_uninstall", 1)[0] + '\nHELPER_PYTHON=""\nread_steam_state\necho "${STEAM_STATE}"\n'
+    text = text.rsplit("{ furokuya_uninstall", 1)[0] + '\nHELPER_PYTHON=""\nread_steam_state\necho "${STEAM_STATE}"\n'
     env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin"}
     return subprocess.run(["bash"], input=text, env=env, capture_output=True, text=True, timeout=30).stdout.strip()
 

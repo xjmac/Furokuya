@@ -5,9 +5,9 @@ import re
 
 import pytest
 
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.patch_titles import find_title, without_edition
-from vnpatchmanager.steamgriddb_client import SteamGridDBClient, find_game
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.patch_titles import find_title, without_edition
+from furokuya.steamgriddb_client import SteamGridDBClient, find_game
 
 
 @pytest.mark.parametrize(

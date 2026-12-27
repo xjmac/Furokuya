@@ -1,4 +1,4 @@
-"""One lock covers every read-change-write of localconfig.vdf and shortcuts.vdf, in every VNPM process."""
+"""One lock covers every read-change-write of localconfig.vdf and shortcuts.vdf, in every Furokuya process."""
 
 import os
 import select
@@ -13,16 +13,16 @@ import pytest
 import vdf
 
 from scripts import add_to_steam
-from vnpatchmanager.exceptions import VNPatchError
-from vnpatchmanager.non_steam_manager import NonSteamManager
-from vnpatchmanager.shortcuts_vdf import load_shortcuts_vdf, shortcuts_write_lock
+from furokuya.exceptions import FurokuyaError
+from furokuya.non_steam_manager import NonSteamManager
+from furokuya.shortcuts_vdf import load_shortcuts_vdf, shortcuts_write_lock
 
 REPO = Path(__file__).resolve().parent.parent
 LOCK_NAME = "shortcuts-vdf.lock"
 
 HOLD = """
 import sys
-from vnpatchmanager.shortcuts_vdf import shortcuts_write_lock
+from furokuya.shortcuts_vdf import shortcuts_write_lock
 with shortcuts_write_lock():
     print("held", flush=True)
     sys.stdin.readline()
@@ -31,7 +31,7 @@ print("free", flush=True)
 
 NESTED = """
 import sys
-from vnpatchmanager.shortcuts_vdf import shortcuts_write_lock
+from furokuya.shortcuts_vdf import shortcuts_write_lock
 with shortcuts_write_lock():
     with shortcuts_write_lock():
         pass
@@ -44,8 +44,8 @@ WRITER = """
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from vnpatchmanager.non_steam_manager import NonSteamManager
-from vnpatchmanager.steam_launch_options import apply_luna_launch_option
+from furokuya.non_steam_manager import NonSteamManager
+from furokuya.steam_launch_options import apply_luna_launch_option
 
 job, root, games = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 user = root / "userdata" / "10001"
@@ -108,18 +108,18 @@ def test_changes_from_several_processes_at_once_all_land(tmp_path):
 
 
 @pytest.mark.parametrize("remover", ["window", "uninstaller"])
-def test_removing_a_shortcut_waits_for_the_lock_and_reads_the_file_after_it(vnpm_isolation, tmp_path, remover):
+def test_removing_a_shortcut_waits_for_the_lock_and_reads_the_file_after_it(furokuya_isolation, tmp_path, remover):
     root = tmp_path / "Steam"
     path = root / "userdata" / "10001" / "config" / "shortcuts.vdf"
     path.parent.mkdir(parents=True)
-    own = {"appid": 5, "AppName": "Mine", "Exe": '"/opt/vnpm/bin/vnpm"'}
+    own = {"appid": 5, "AppName": "Mine", "Exe": '"/opt/furokuya/bin/furokuya"'}
     path.write_bytes(vdf.binary_dumps({"shortcuts": {"0": own}}))
 
     def remove() -> None:
         if remover == "window":
             NonSteamManager(root, SimpleNamespace(bundled_db={}), SimpleNamespace()).remove_non_steam_game("Mine", 5)
         else:
-            add_to_steam.remove_shortcut(Path("/opt/vnpm/bin/vnpm"), userdata_dirs=[root / "userdata" / "10001"])
+            add_to_steam.remove_shortcut(Path("/opt/furokuya/bin/furokuya"), userdata_dirs=[root / "userdata" / "10001"])
 
     worker = threading.Thread(target=remove)
     with shortcuts_write_lock():
@@ -148,18 +148,18 @@ def test_a_thread_can_take_the_lock_again_and_releases_it_at_the_end():
             process.wait()
 
 
-def test_no_lock_file_means_no_write(vnpm_isolation, tmp_path):
-    vnpm_isolation.share_dir.parent.mkdir(parents=True)
-    vnpm_isolation.share_dir.write_text("a file where the folder belongs", encoding="utf-8")
-    with pytest.raises(VNPatchError, match="nothing was changed"):
+def test_no_lock_file_means_no_write(furokuya_isolation, tmp_path):
+    furokuya_isolation.share_dir.parent.mkdir(parents=True)
+    furokuya_isolation.share_dir.write_text("a file where the folder belongs", encoding="utf-8")
+    with pytest.raises(FurokuyaError, match="nothing was changed"):
         with shortcuts_write_lock():
             pytest.fail("runs without a lock")
 
 
-def test_a_waiter_does_not_trust_a_lock_file_the_uninstaller_deleted(vnpm_isolation):
+def test_a_waiter_does_not_trust_a_lock_file_the_uninstaller_deleted(furokuya_isolation):
     holder = _python(HOLD)
     assert holder.stdout.readline() == "held\n"
-    lock = vnpm_isolation.share_dir / LOCK_NAME
+    lock = furokuya_isolation.share_dir / LOCK_NAME
     seen = []
 
     def wait():

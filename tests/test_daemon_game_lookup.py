@@ -6,13 +6,13 @@ import threading
 import pytest
 
 from tests._games import APP_ID, make_patch, make_steam_game
-from vnpatchmanager import ipc_service
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.install_lock import install_lock
-from vnpatchmanager.ipc_service import GAME_NOT_INSTALLED_ERROR_CODE, GAME_NOT_LISTED_ERROR_CODE, VNPMService
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import ipc_service
+from furokuya.backup_manager import BackupManager
+from furokuya.config_manager import ConfigManager
+from furokuya.install_lock import install_lock
+from furokuya.ipc_service import GAME_NOT_INSTALLED_ERROR_CODE, GAME_NOT_LISTED_ERROR_CODE, FurokuyaService
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.steam_scanner import SteamScanner
 
 LISTED = {APP_ID: {"is_vn": True, "has_18plus_en_patch": True}}
 JOBS = ("apply_patch", "restore_backup", "restore_via_steam", "fix_codecs")
@@ -27,7 +27,7 @@ def game(tmp_path):
 def service(tmp_path, game, monkeypatch):
     """The real service on an invented Steam library with one listed game and its patch."""
     (tmp_path / "Steam" / "userdata").mkdir()
-    service = VNPMService()
+    service = FurokuyaService()
     monkeypatch.setattr(service.steam_scanner, "get_steam_root", lambda: tmp_path / "Steam")
     monkeypatch.setattr(type(service.steam_scanner), "get_steam_root", staticmethod(lambda: tmp_path / "Steam"))
     monkeypatch.setattr(PatchExecutionEngine, "_spawn_steam_validate", staticmethod(lambda *_a, **_kw: True))
@@ -62,7 +62,7 @@ def test_a_game_the_library_leaves_out(service, game, job):
     service.vndb_scanner.bundled_db = {}
     result = getattr(service, job)(APP_ID)
     assert (result["success"], result["error_code"]) == (False, GAME_NOT_LISTED_ERROR_CODE)
-    assert "Sample VN is installed, but VNPM does not list it" in result["error"]
+    assert "Sample VN is installed, but Furokuya does not list it" in result["error"]
     assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"
 
 
@@ -112,7 +112,7 @@ def _patches_in(folder):
 
 
 @pytest.fixture
-def configured(tmp_path, game, monkeypatch, vnpm_isolation):
+def configured(tmp_path, game, monkeypatch, furokuya_isolation):
     """The real service with a real patch folder in its settings."""
     (tmp_path / "Steam" / "userdata").mkdir()
     monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(lambda: tmp_path / "Steam"))
@@ -120,7 +120,7 @@ def configured(tmp_path, game, monkeypatch, vnpm_isolation):
     _patches_in(folder)
     window = ConfigManager()
     window.update_and_save({"mode": "local", "local_path": str(folder)})
-    service = VNPMService()
+    service = FurokuyaService()
     service.vndb_scanner.bundled_db = LISTED
     service.window = window
     return service

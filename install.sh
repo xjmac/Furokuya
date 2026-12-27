@@ -2,15 +2,15 @@
 set -e
 
 # ==============================================================================
-#  🎮 Visual Novel Patch Manager (VNPM) - Steam Deck & Linux Installer
+#  🎮 Furokuya - Steam Deck & Linux Installer
 # ==============================================================================
-#  Installs completely into user-space (~/.local/share/vnpm)
+#  Installs completely into user-space (~/.local/share/furokuya)
 #  100% persistent across SteamOS system updates (No sudo or read-only bypass required)
 #
 #  Order: everything that can fail (downloads, copies, the Python environment)
 #  happens beside the installed version. Then the daemon is stopped, and the new
 #  version is put in place by renames, which the launcher finishes at the next start
-#  when this is interrupted. Nothing is changed while a VNPM window is open.
+#  when this is interrupted. Nothing is changed while a Furokuya window is open.
 #
 #  Functions called as "if ! f" run without "set -e", so each step in them checks
 #  its own result.
@@ -19,17 +19,18 @@ set -e
 # Everything runs from one function called on the last line, so a download that
 # is cut off part-way does nothing. The body is not indented: it holds files
 # written word for word.
-vnpm_install() {
+furokuya_install() {
 
-INSTALL_DIR="${HOME}/.local/share/vnpm"
+INSTALL_DIR="${HOME}/.local/share/furokuya"
 BIN_DIR="${HOME}/.local/bin"
 APPS_DIR="${HOME}/.local/share/applications"
 DESKTOP_DIR="${HOME}/Desktop"
-LAUNCHER="${INSTALL_DIR}/bin/vnpm"
+LAUNCHER="${INSTALL_DIR}/bin/furokuya"
 STAGE=""          # the new version, beside the installed one
 COMMITTED=false   # the launcher puts STAGE in place from now on
 TMP_DIR=""
 SOURCE_COMMIT=""  # of a download
+SOURCE_FOLDER=""  # in its archive
 DAEMON_WAS=""     # "unit" or "hand" while the daemon is stopped for the swap
 HAND_STARTED_DAEMON=false
 PROBLEMS=()       # what failed after the new version was in place
@@ -73,48 +74,53 @@ fetch_checked() {
 # runtime and 7-Zip are compared with a SHA-256 that is part of this script.
 fetch_source_tree() {
     local dest_dir="$1"
-    local api="https://api.github.com/repos/xjmac/Visual-Novel-Patch-Manager/commits/main"
+    local api="https://api.github.com/repos/xjmac/Furokuya/commits/main"
     local sha tar_file
     if ! sha=$(curl -fsSL \
         -H "Accept: application/vnd.github+json" \
-        -H "User-Agent: vnpm-install" \
+        -H "User-Agent: furokuya-install" \
         "${api}" | "${BASE_PY}" -I -c 'import json,sys; print(json.load(sys.stdin)["sha"])'); then
-        echo "❌ Error: Could not resolve the VNPM source commit."
+        echo "❌ Error: Could not resolve the Furokuya source commit."
         return 1
     fi
     if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "❌ Error: Could not resolve the VNPM source commit."
+        echo "❌ Error: Could not resolve the Furokuya source commit."
         return 1
     fi
-    tar_file="${dest_dir}/vnpm-source.tar.gz"
-    if ! curl -fL -o "${tar_file}" "https://github.com/xjmac/Visual-Novel-Patch-Manager/archive/${sha}.tar.gz"; then
+    tar_file="${dest_dir}/furokuya-source.tar.gz"
+    if ! curl -fL -o "${tar_file}" "https://github.com/xjmac/Furokuya/archive/${sha}.tar.gz"; then
         rm -f "${tar_file}"
-        echo "❌ Error: Failed to download VNPM source."
+        echo "❌ Error: Failed to download Furokuya source."
         return 1
     fi
     # --- verify_source_archive ---
-    if ! "${BASE_PY}" -I - "${tar_file}" "${sha}" << 'VERIFY_SOURCE'
+    if ! SOURCE_FOLDER="$("${BASE_PY}" -I - "${tar_file}" "${sha}" << 'VERIFY_SOURCE'
+import re
 import sys
 import tarfile
 path, sha = sys.argv[1], sys.argv[2]
-prefix = "Visual-Novel-Patch-Manager-" + sha
 with tarfile.open(path, "r:gz") as archive:
     next(iter(archive))
     comment = archive.pax_headers.get("comment", "")
     names = archive.getnames()
 if comment != sha:
     raise SystemExit(1)
-if not names or not all(name == prefix or name.startswith(prefix + "/") for name in names):
+# One folder, called after the repository and the commit. The repository may be renamed.
+prefix = names[0].split("/")[0] if names else ""
+if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*-" + sha, prefix):
     raise SystemExit(1)
+if not all(name == prefix or name.startswith(prefix + "/") for name in names):
+    raise SystemExit(1)
+print(prefix)
 VERIFY_SOURCE
-    then
+    )"; then
         rm -f "${tar_file}"
-        echo "❌ Error: VNPM source archive failed the commit check."
+        echo "❌ Error: Furokuya source archive failed the commit check."
         return 1
     fi
     # --- end verify_source_archive ---
     if ! tar -xzf "${tar_file}" -C "${dest_dir}"; then
-        echo "❌ Error: The VNPM source could not be unpacked."
+        echo "❌ Error: The Furokuya source could not be unpacked."
         return 1
     fi
     rm -f "${tar_file}"
@@ -124,9 +130,9 @@ VERIFY_SOURCE
 
 # --- is_steamos ---
 # SteamOS replaces /usr on every update, so a venv built on the system Python
-# breaks after an update. On SteamOS VNPM always uses its own runtime.
+# breaks after an update. On SteamOS Furokuya always uses its own runtime.
 is_steamos() {
-    local release="${VNPM_OS_RELEASE:-/etc/os-release}"
+    local release="${FUROKUYA_OS_RELEASE:-/etc/os-release}"
     [ -r "${release}" ] || return 1
     grep -Eq '^ID="?steamos"?$|^VARIANT_ID="?steamdeck"?$' "${release}"
 }
@@ -136,7 +142,7 @@ is_steamos() {
 copy_innoextract() {
     local src="$1"
     if [ ! -f "${src}/innoextract" ] || [ ! -f "${src}/LICENSE" ] || [ ! -f "${src}/version" ]; then
-        echo "❌ Error: innoextract is not included in this VNPM source (${src})."
+        echo "❌ Error: innoextract is not included in this Furokuya source (${src})."
         return 1
     fi
     cp "${src}/innoextract" "${STAGE}/bin/innoextract" || return 1
@@ -150,20 +156,20 @@ copy_innoextract() {
 
 copy_source() {
     local src="$1" item
-    for item in vnpatchmanager assets scripts; do
+    for item in furokuya assets scripts; do
         if [ ! -d "${src}/${item}" ]; then
-            echo "❌ Error: ${item} is not included in this VNPM source (${src})."
+            echo "❌ Error: ${item} is not included in this Furokuya source (${src})."
             return 1
         fi
         cp -r "${src}/${item}" "${STAGE}/" || return 1
     done
-    for item in vnpatchmanager.py vndb_steam_database.json; do
+    for item in furokuya.py vndb_steam_database.json; do
         if [ -f "${src}/${item}" ]; then
             cp "${src}/${item}" "${STAGE}/" || return 1
         fi
     done
     # An installed copy has no git history to work its version out from.
-    "${BASE_PY}" -I "${STAGE}/vnpatchmanager/version.py" "${src}" "${STAGE}/vnpatchmanager/build_info.json" "${SOURCE_COMMIT}" || return 1
+    "${BASE_PY}" -I "${STAGE}/furokuya/version.py" "${src}" "${STAGE}/furokuya/build_info.json" "${SOURCE_COMMIT}" || return 1
     find "${STAGE}" -type d -name __pycache__ -prune -exec rm -rf {} + || return 1
     copy_innoextract "${src}/tools/innoextract"
 }
@@ -210,11 +216,11 @@ provide_7zip() {
     install_7zip && return 0
     for other in "${current}" "$(command -v 7z)"; do
         if [ -n "${other}" ] && seven_zip_works "${other}"; then
-            # VNPM takes its own copy before any other, so one that does not run has to go.
+            # Furokuya takes its own copy before any other, so one that does not run has to go.
             if [ "${other}" != "${current}" ] && [ -e "${current}" ]; then
                 rm -f "${current}" || return 1
             fi
-            echo "⚠️  7-Zip ${SEVEN_ZIP_VERSION} could not be downloaded. VNPM goes on using ${other}."
+            echo "⚠️  7-Zip ${SEVEN_ZIP_VERSION} could not be downloaded. Furokuya goes on using ${other}."
             return 0
         fi
     done
@@ -223,27 +229,27 @@ provide_7zip() {
 # --- end install_7zip ---
 
 # --- own_processes ---
-# Sets OWN_PIDS to this user's processes that run the VNPM in the folder $2: its
+# Sets OWN_PIDS to this user's processes that run the Furokuya in the folder $2: its
 # daemons when $1 is "daemon", and everything else (a window) when it is "window".
-# The launcher becomes <folder>/venv/bin/python3 -m vnpatchmanager; before that it
-# is bash with the launcher as its argument. Versions of VNPM since the first one
-# with this launcher look like that. VNPM_PROC_DIR is a test hook for a fake /proc.
+# The launcher becomes <folder>/venv/bin/python3 -m furokuya; before that it
+# is bash with the launcher as its argument. Versions of Furokuya since the first one
+# with this launcher look like that. FUROKUYA_PROC_DIR is a test hook for a fake /proc.
 own_processes() {
     local kind="$1" install="$2" real dir arg is
     local -a args
     real="$(readlink -f "${install}")"
     OWN_PIDS=()
-    for dir in "${VNPM_PROC_DIR:-/proc}"/[0-9]*; do
+    for dir in "${FUROKUYA_PROC_DIR:-/proc}"/[0-9]*; do
         [ -r "${dir}/cmdline" ] && [ -O "${dir}" ] && [ "${dir##*/}" != "$$" ] || continue
         args=()
         { mapfile -d '' -t args < "${dir}/cmdline"; } 2>/dev/null || continue
         case "${args[0]:-}" in
             "${install}/venv/bin/python3"|"${real}/venv/bin/python3")
-                [ "${args[1]:-} ${args[2]:-}" = "-m vnpatchmanager" ] || continue
+                [ "${args[1]:-} ${args[2]:-}" = "-m furokuya" ] || continue
                 args=("${args[@]:3}")
                 ;;
             bash|*/bash)
-                [ -n "${args[1]:-}" ] && [ "${args[1]}" -ef "${install}/bin/vnpm" ] || continue
+                [ -n "${args[1]:-}" ] && [ "${args[1]}" -ef "${install}/bin/furokuya" ] || continue
                 args=("${args[@]:2}")
                 ;;
             *) continue ;;
@@ -259,13 +265,13 @@ own_processes() {
     return 0
 }
 
-# Returns 1 while VNPM is open and the user gives up, or there is nobody to ask.
-wait_for_vnpm_to_close() {
+# Returns 1 while Furokuya is open and the user gives up, or there is nobody to ask.
+wait_for_furokuya_to_close() {
     local install="$1" answer
     while :; do
         own_processes window "${install}"
         [ "${#OWN_PIDS[@]}" -gt 0 ] || return 0
-        echo "⚠️  VNPM is open (process ${OWN_PIDS[*]}). Close it first, also when it is open in Game Mode."
+        echo "⚠️  Furokuya is open (process ${OWN_PIDS[*]}). Close it first, also when it is open in Game Mode."
         echo "    A patch or restore that runs in it is finished before it closes."
         [ -t 0 ] || return 1
         echo ""
@@ -290,7 +296,7 @@ stop_own_daemons() {
             esac
             HAND_STARTED_DAEMON=true
             asked="${asked}${pid} "
-            echo "Stopping the VNPM daemon that was started by hand (process ${pid}; waits for a running patch job to finish)..."
+            echo "Stopping the Furokuya daemon that was started by hand (process ${pid}; waits for a running patch job to finish)..."
             kill -TERM "${pid}" 2>/dev/null || true
         done
         sleep 0.5
@@ -298,8 +304,8 @@ stop_own_daemons() {
 }
 # --- end own_processes ---
 
-# --- vnpm_user_service ---
-# The Quick Access plugin talks to `vnpm --daemon` over its socket. A systemd
+# --- furokuya_user_service ---
+# The Quick Access plugin talks to `furokuya --daemon` over its socket. A systemd
 # *user* unit starts it with the session as the desktop user (the daemon
 # refuses to run as root) and restarts it after a crash. On stop or SIGTERM the
 # daemon first lets the running job finish, so TimeoutStopSec must cover the
@@ -307,19 +313,19 @@ stop_own_daemons() {
 # restore_via_steam) plus the 30 second stop grace; it is 4 h 1.5 min here.
 # KillMode=mixed sends SIGTERM to the daemon only, never to a patch installer
 # it is waiting for.
-VNPM_SERVICE_NAME="vnpm.service"
-vnpm_service_unit_path() {
-    printf '%s/systemd/user/%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}" "${VNPM_SERVICE_NAME}"
+FUROKUYA_SERVICE_NAME="furokuya.service"
+furokuya_service_unit_path() {
+    printf '%s/systemd/user/%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}" "${FUROKUYA_SERVICE_NAME}"
 }
 
-# Stop a VNPM daemon that was started by hand (not by the user unit) so that
+# Stop a Furokuya daemon that was started by hand (not by the user unit) so that
 # only the unit-managed daemon is left running. Only this user's own processes
-# whose command line is the VNPM launcher (or `-m vnpatchmanager`) with
-# --daemon are signalled, and never one that lives in the vnpm.service cgroup.
+# whose command line is the Furokuya launcher (or `-m furokuya`) with
+# --daemon are signalled, and never one that lives in the furokuya.service cgroup.
 # One with another HOME has a socket of its own and stays. SIGTERM only: the
-# daemon lets a running job finish. VNPM_PROC_DIR is a test hook for a fake /proc.
+# daemon lets a running job finish. FUROKUYA_PROC_DIR is a test hook for a fake /proc.
 stop_hand_started_daemon() {
-    local launcher="$1" proc="${VNPM_PROC_DIR:-/proc}" dir pid i arg matched has_daemon home
+    local launcher="$1" proc="${FUROKUYA_PROC_DIR:-/proc}" dir pid i arg matched has_daemon home
     local -a args
     local -a stopped=()
     for dir in "${proc}"/[0-9]*; do
@@ -333,13 +339,12 @@ stop_hand_started_daemon() {
         for i in "${!args[@]}"; do
             arg="${args[$i]}"
             [ "${arg}" = "--daemon" ] && has_daemon=1
-            if [ "${i}" -le 2 ] && { [ "${arg}" = "${launcher}" ] || [ "${arg##*/}" = "vnpm" ] \
-                || [ "${arg}" = "vnpatchmanager" ]; }; then
+            if [ "${i}" -le 2 ] && { [ "${arg}" = "${launcher}" ] || [ "${arg##*/}" = "furokuya" ]; }; then
                 matched=1
             fi
         done
         [ "${matched}" = 1 ] && [ "${has_daemon}" = 1 ] || continue
-        if [ -r "${dir}/cgroup" ] && [[ "$(< "${dir}/cgroup")" == *"${VNPM_SERVICE_NAME}"* ]]; then
+        if [ -r "${dir}/cgroup" ] && [[ "$(< "${dir}/cgroup")" == *"${FUROKUYA_SERVICE_NAME}"* ]]; then
             continue
         fi
         home="${HOME}"
@@ -354,7 +359,7 @@ stop_hand_started_daemon() {
         fi
     done
     [ "${#stopped[@]}" -gt 0 ] || return 0
-    echo "• Stopped a VNPM daemon that was started by hand (pid ${stopped[*]}); the user service takes over."
+    echo "• Stopped a Furokuya daemon that was started by hand (pid ${stopped[*]}); the user service takes over."
     for pid in "${stopped[@]}"; do
         for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
             kill -0 "${pid}" 2>/dev/null || break
@@ -383,20 +388,20 @@ unit_command() {
     printf '%s"%s"' "${env}" "${path//%/%%}"
 }
 
-install_vnpm_service() {
+install_furokuya_service() {
     local launcher="$1" unit
-    unit="$(vnpm_service_unit_path)"
+    unit="$(furokuya_service_unit_path)"
     if ! mkdir -p "$(dirname "${unit}")"; then
         echo "⚠️  Could not create $(dirname "${unit}"); start the daemon by hand with: ${launcher} --daemon"
         return 0
     fi
     if ! cat > "${unit}" << UNIT
 [Unit]
-Description=VN Patch Manager daemon (backend of the Steam Deck Quick Access plugin)
+Description=Furokuya daemon (backend of the Steam Deck Quick Access plugin)
 
 [Service]
 Type=simple
-Environment=VNPM_SERVICE=1
+Environment=FUROKUYA_SERVICE=1
 ExecStart=$(unit_command "${launcher}") --daemon
 Restart=on-failure
 RestartSec=10
@@ -417,30 +422,30 @@ UNIT
     stop_hand_started_daemon "${launcher}"
     # --no-block: a reinstall does not wait for a running job of the old daemon.
     if systemctl --user daemon-reload \
-        && systemctl --user enable "${VNPM_SERVICE_NAME}" \
-        && systemctl --user --no-block restart "${VNPM_SERVICE_NAME}"; then
+        && systemctl --user enable "${FUROKUYA_SERVICE_NAME}" \
+        && systemctl --user --no-block restart "${FUROKUYA_SERVICE_NAME}"; then
         DAEMON_WAS=""  # running again
-        echo "✓ VNPM daemon installed as the user service ${VNPM_SERVICE_NAME}"
+        echo "✓ Furokuya daemon installed as the user service ${FUROKUYA_SERVICE_NAME}"
     else
         echo "⚠️  The user service could not be enabled now. Enable it later with:"
-        echo "    systemctl --user enable --now ${VNPM_SERVICE_NAME}"
+        echo "    systemctl --user enable --now ${FUROKUYA_SERVICE_NAME}"
     fi
     return 0
 }
-# --- end vnpm_user_service ---
+# --- end furokuya_user_service ---
 
 # --- daemon_pause ---
 # The daemon would load new modules beside old ones. It lets a running job finish
 # before it stops, which can take as long as the job.
 pause_daemon() {
-    if [ -f "$(vnpm_service_unit_path)" ] && command -v systemctl >/dev/null 2>&1; then
-        case "$(systemctl --user is-active "${VNPM_SERVICE_NAME}" 2>/dev/null)" in
+    if [ -f "$(furokuya_service_unit_path)" ] && command -v systemctl >/dev/null 2>&1; then
+        case "$(systemctl --user is-active "${FUROKUYA_SERVICE_NAME}" 2>/dev/null)" in
             active|activating|reloading|deactivating)
                 DAEMON_WAS=unit
-                echo "Stopping the VNPM daemon (waits for a running patch job to finish)..."
+                echo "Stopping the Furokuya daemon (waits for a running patch job to finish)..."
                 ;;
         esac
-        systemctl --user stop "${VNPM_SERVICE_NAME}" >/dev/null 2>&1 || true
+        systemctl --user stop "${FUROKUYA_SERVICE_NAME}" >/dev/null 2>&1 || true
     fi
     stop_own_daemons "${INSTALL_DIR}"
     if [ "${HAND_STARTED_DAEMON}" = true ] && [ -z "${DAEMON_WAS}" ]; then
@@ -453,10 +458,10 @@ resume_daemon() {
     local was="${DAEMON_WAS}"
     DAEMON_WAS=""
     [ -n "${was}" ] || return 0
-    echo "Starting the VNPM daemon again."
+    echo "Starting the Furokuya daemon again."
     if [ "${was}" = unit ]; then
-        systemctl --user --no-block start "${VNPM_SERVICE_NAME}" >/dev/null 2>&1 \
-            || echo "⚠️  That did not work. Start it with: systemctl --user start ${VNPM_SERVICE_NAME}"
+        systemctl --user --no-block start "${FUROKUYA_SERVICE_NAME}" >/dev/null 2>&1 \
+            || echo "⚠️  That did not work. Start it with: systemctl --user start ${FUROKUYA_SERVICE_NAME}"
     elif [ -x "${LAUNCHER}" ]; then
         setsid "${LAUNCHER}" --daemon < /dev/null > /dev/null 2>&1 8>&- &
     fi
@@ -471,14 +476,14 @@ finish_or_undo() {
 
 echo ""
 echo "========================================================"
-echo "  🎮 Visual Novel Patch Manager (VNPM) Installer"
+echo "  🎮 Furokuya Installer"
 echo "========================================================"
 echo "  Target: ${INSTALL_DIR}"
 echo ""
 
 # 0. Nothing is changed while a window is open: it would go on with old and new
 #    modules side by side.
-if ! wait_for_vnpm_to_close "${INSTALL_DIR}"; then
+if ! wait_for_furokuya_to_close "${INSTALL_DIR}"; then
     echo ""
     echo "Nothing was changed."
     exit 1
@@ -486,9 +491,9 @@ fi
 
 mkdir -p "${INSTALL_DIR}"
 if command -v flock >/dev/null 2>&1; then
-    exec 8>> "${INSTALL_DIR}/.vnpm-install.lock"
+    exec 8>> "${INSTALL_DIR}/.furokuya-install.lock"
     if ! flock -n 8; then
-        echo "❌ Another VNPM installation is running. Nothing was changed."
+        echo "❌ Another Furokuya installation is running. Nothing was changed."
         exit 1
     fi
 fi
@@ -530,40 +535,40 @@ fi
 # 2. Create Directory Structure
 #    What an interrupted installation left goes, except a new version the launcher
 #    is still to finish: this installation replaces that one below.
-UNFINISHED="$(cat "${INSTALL_DIR}/.vnpm-update" 2>/dev/null || true)"
-for leftover in "${INSTALL_DIR}"/.vnpm-stage.*; do
+UNFINISHED="$(cat "${INSTALL_DIR}/.furokuya-update" 2>/dev/null || true)"
+for leftover in "${INSTALL_DIR}"/.furokuya-stage.*; do
     [ -d "${leftover}" ] && [ "${leftover##*/}" != "${UNFINISHED}" ] || continue
     rm -rf "${leftover}"
 done
 mkdir -p "${INSTALL_DIR}/bin" "${BIN_DIR}" "${APPS_DIR}"
-STAGE="$(mktemp -d "${INSTALL_DIR}/.vnpm-stage.XXXXXX")"
+STAGE="$(mktemp -d "${INSTALL_DIR}/.furokuya-stage.XXXXXX")"
 mkdir "${STAGE}/bin"
 
 # 3. Find the source: the folder of this script, or a download. Read from a pipe
-#    ("curl ... | bash") it has no folder, and what lies in the current one is not VNPM's.
+#    ("curl ... | bash") it has no folder, and what lies in the current one is not Furokuya's.
 SCRIPT_DIR=""
-if [ -n "${VNPM_INSTALLER}" ] && [ -f "${VNPM_INSTALLER}" ]; then
-    SCRIPT_DIR="$(cd "$(dirname "${VNPM_INSTALLER}")" && pwd)"
+if [ -n "${FUROKUYA_INSTALLER}" ] && [ -f "${FUROKUYA_INSTALLER}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${FUROKUYA_INSTALLER}")" && pwd)"
 fi
-if [ -n "${SCRIPT_DIR}" ] && [ -d "${SCRIPT_DIR}/vnpatchmanager" ] && [ -d "${SCRIPT_DIR}/assets" ]; then
+if [ -n "${SCRIPT_DIR}" ] && [ -d "${SCRIPT_DIR}/furokuya" ] && [ -d "${SCRIPT_DIR}/assets" ]; then
     echo "📂 Installing from local source..."
     SOURCE="${SCRIPT_DIR}"
 else
-    echo "🌐 Downloading the latest VNPM source (the newest commit on main) from GitHub..."
+    echo "🌐 Downloading the latest Furokuya source (the newest commit on main) from GitHub..."
     TMP_DIR="$(mktemp -d)"
     if ! fetch_source_tree "${TMP_DIR}"; then
         exit 1
     fi
-    SOURCE="${TMP_DIR}/Visual-Novel-Patch-Manager-${SOURCE_COMMIT}"
+    SOURCE="${TMP_DIR}/${SOURCE_FOLDER}"
 fi
 
 # 4. Make the new version complete, beside the installed one
 if ! copy_source "${SOURCE}"; then
-    echo "❌ Error: VNPM's files could not be copied. Nothing was changed."
+    echo "❌ Error: Furokuya's files could not be copied. Nothing was changed."
     exit 1
 fi
 if ! provide_7zip; then
-    echo "❌ Error: VNPM needs 7-Zip and could not get it. Nothing was changed."
+    echo "❌ Error: Furokuya needs 7-Zip and could not get it. Nothing was changed."
     exit 1
 fi
 
@@ -577,40 +582,40 @@ PY_SHA256="${PY_SHA256}"
 PY_DIR="${PY_DIR}"
 EOF
 cat >> "${LAUNCHER}" << 'EOF'
-# --- vnpm_launcher ---
-# Resolve the ~/.local/bin/vnpm symlink so SCRIPT_DIR is the install folder.
+# --- furokuya_launcher ---
+# Resolve the ~/.local/bin/furokuya symlink so SCRIPT_DIR is the install folder.
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)"
 export PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
 # "python -m" and "python -c" import from the current folder first, so a file
-# there named like one of VNPM's modules would be run. Python starts in the
-# install folder, and VNPM goes back to the user's folder before it does anything.
-export VNPM_START_DIR="${PWD}"
+# there named like one of Furokuya's modules would be run. Python starts in the
+# install folder, and Furokuya goes back to the user's folder before it does anything.
+export FUROKUYA_START_DIR="${PWD}"
 cd "${SCRIPT_DIR}" || exit 1
 
-# `vnpm --vnpm-prepare` (used by install.sh) runs from the folder beside the
+# `furokuya --furokuya-prepare` (used by install.sh) runs from the folder beside the
 # installed files that holds the new version. It builds the environment for that
 # one next to the current environment, which stays as it is.
-LOCK_FILE="${SCRIPT_DIR}/vnpatchmanager/requirements-lock.txt"
+LOCK_FILE="${SCRIPT_DIR}/furokuya/requirements-lock.txt"
 PREPARE=0
-if [ "${1:-}" = "--vnpm-prepare" ]; then
+if [ "${1:-}" = "--furokuya-prepare" ]; then
     PREPARE=1
     SCRIPT_DIR="${SCRIPT_DIR%/*}"
 fi
 
-LOG_FILE="${SCRIPT_DIR}/vnpm.log"
+LOG_FILE="${SCRIPT_DIR}/furokuya.log"
 VENV_DIR="${SCRIPT_DIR}/venv"
 RUNTIME_PY="${SCRIPT_DIR}/${PY_DIR}/bin/python3"
-UPDATE_MARKER="${SCRIPT_DIR}/.vnpm-update"
-NOTICE_SCRIPT="${SCRIPT_DIR}/vnpatchmanager/launch_notice.py"
-STAMP_NAME=".vnpm-stamp"
+UPDATE_MARKER="${SCRIPT_DIR}/.furokuya-update"
+NOTICE_SCRIPT="${SCRIPT_DIR}/furokuya/launch_notice.py"
+STAMP_NAME=".furokuya-stamp"
 REPAIR_ERROR=""
-REPAIR_HINT="Connect to the internet and start VNPM again."
+REPAIR_HINT="Connect to the internet and start Furokuya again."
 BASE_PY=""
 
-# `vnpm --vnpm-setup` (used by install.sh) puts a new version in place and
-# prepares the environment, and does not start VNPM.
+# `furokuya --furokuya-setup` (used by install.sh) puts a new version in place and
+# prepares the environment, and does not start Furokuya.
 SETUP_ONLY=0
-if [ "${1:-}" = "--vnpm-setup" ] || [ "${PREPARE}" = 1 ]; then
+if [ "${1:-}" = "--furokuya-setup" ] || [ "${PREPARE}" = 1 ]; then
     SETUP_ONLY=1
     shift
 fi
@@ -628,7 +633,7 @@ for arg in "$@"; do
 done
 
 is_steamos() {
-    local release="${VNPM_OS_RELEASE:-/etc/os-release}"
+    local release="${FUROKUYA_OS_RELEASE:-/etc/os-release}"
     [ -r "${release}" ] || return 1
     grep -Eq '^ID="?steamos"?$|^VARIANT_ID="?steamdeck"?$' "${release}"
 }
@@ -663,7 +668,7 @@ venv_is_current() {
     root="$(readlink -f "${SCRIPT_DIR}")" || return 1
     case "${want}" in
         "base=${root}/${PY_DIR}/"*) return 0 ;;
-        "base=${root}/python/"*|"base=${root}/python-"*) return 1 ;;  # an older runtime of VNPM
+        "base=${root}/python/"*|"base=${root}/python-"*) return 1 ;;  # an older runtime of Furokuya
     esac
     ! is_steamos
 }
@@ -721,11 +726,11 @@ pick_base_python() {
 # to be let go before the app or an error window, which can stay open for hours.
 lock_setup() {
     command -v flock >/dev/null 2>&1 || return 0
-    { : 9>> "${SCRIPT_DIR}/.vnpm-setup.lock"; } 2>/dev/null || return 0
-    exec 9>> "${SCRIPT_DIR}/.vnpm-setup.lock"
+    { : 9>> "${SCRIPT_DIR}/.furokuya-setup.lock"; } 2>/dev/null || return 0
+    exec 9>> "${SCRIPT_DIR}/.furokuya-setup.lock"
     flock -n 9 && return 0
-    echo "Another VNPM is preparing the Python environment. Waiting for it to finish..." >&2
-    log_line "Waiting for another VNPM that prepares the Python environment"
+    echo "Another Furokuya is preparing the Python environment. Waiting for it to finish..." >&2
+    log_line "Waiting for another Furokuya that prepares the Python environment"
     flock 9
 }
 
@@ -742,7 +747,7 @@ remove_old_runtimes() {
 }
 
 # Build the new venv next to the old one and swap only once it works, so a
-# failed repair (offline, full disk) never leaves VNPM without a venv.
+# failed repair (offline, full disk) never leaves Furokuya without a venv.
 make_venv() {
     local new="${VENV_DIR}.new"
     # Made by install.sh right before it put a new version in place. The stamp is
@@ -752,7 +757,7 @@ make_venv() {
     fi
     rm -rf "${new}"
     if [ ! -f "${LOCK_FILE}" ]; then
-        REPAIR_ERROR="the package list ${LOCK_FILE} is missing. Reinstall VNPM"
+        REPAIR_ERROR="the package list ${LOCK_FILE} is missing. Reinstall Furokuya"
         return 1
     fi
     if ! pick_base_python; then
@@ -767,7 +772,7 @@ make_venv() {
     fi
     if ! "${new}/bin/python3" -m pip install --disable-pip-version-check --no-input -r "${LOCK_FILE}"; then
         rm -rf "${new}"
-        REPAIR_ERROR="VNPM's Python packages could not be downloaded (no internet connection?)"
+        REPAIR_ERROR="Furokuya's Python packages could not be downloaded (no internet connection?)"
         return 1
     fi
     if ! venv_imports "${new}" || ! stamp_text "${new}" > "${new}/${STAMP_NAME}"; then
@@ -800,7 +805,7 @@ build_venv() {
 
 # Move one new file or folder over the installed one.
 put_in_place() {
-    local new="$1" place="$2" old="$2.vnpm-old"
+    local new="$1" place="$2" old="$2.furokuya-old"
     if [ ! -d "${new}" ]; then
         mv -fT "${new}" "${place}"
         return
@@ -827,18 +832,18 @@ finish_update() {
     stage="${SCRIPT_DIR}/${name}"
     case "${name}" in
         */*) name="" ;;
-        .vnpm-stage.?*) [ -d "${stage}" ] || name="" ;;
+        .furokuya-stage.?*) [ -d "${stage}" ] || name="" ;;
         *) name="" ;;
     esac
     if [ -n "${name}" ]; then
-        log_line "Putting the new version of VNPM in place"
+        log_line "Putting the new version of Furokuya in place"
         mkdir -p "${SCRIPT_DIR}/bin" || return 1
         for item in "${stage}"/* "${stage}"/bin/*; do
             [ -e "${item}" ] && [ "${item}" != "${stage}/bin" ] || continue
             put_in_place "${item}" "${SCRIPT_DIR}/${item#"${stage}/"}" || return 1
         done
-        for item in vnpatchmanager assets scripts bin/innoextract-licenses; do
-            rm -rf "${SCRIPT_DIR}/${item}.vnpm-old"
+        for item in furokuya assets scripts bin/innoextract-licenses; do
+            rm -rf "${SCRIPT_DIR}/${item}.furokuya-old"
         done
     fi
     rm -f "${UPDATE_MARKER}" || return 1
@@ -849,7 +854,7 @@ finish_update() {
 show_launch_error() {
     local msg="$1" py
     log_line "ERROR: ${msg}"
-    printf 'VNPM: %s\n' "${msg}" >&2
+    printf 'Furokuya: %s\n' "${msg}" >&2
     # A script that runs a command must never wait for a window to be closed.
     [ "${MODE}" = window ] || return 0
     for py in "${RUNTIME_PY}" "$(command -v python3 2>/dev/null)"; do
@@ -858,21 +863,21 @@ show_launch_error() {
             return 0
         fi
     done
-    if command -v zenity >/dev/null 2>&1 && zenity --error --title="VN Patch Manager" --text="${msg}"; then
+    if command -v zenity >/dev/null 2>&1 && zenity --error --title="Furokuya" --text="${msg}"; then
         return 0
     fi
-    if command -v kdialog >/dev/null 2>&1 && kdialog --title "VN Patch Manager" --error "${msg}"; then
+    if command -v kdialog >/dev/null 2>&1 && kdialog --title "Furokuya" --error "${msg}"; then
         return 0
     fi
     if command -v notify-send >/dev/null 2>&1; then
-        notify-send "VN Patch Manager" "${msg}"
+        notify-send "Furokuya" "${msg}"
     fi
     return 0
 }
-# --- end vnpm_launcher ---
+# --- end furokuya_launcher ---
 
-# --- rotate_vnpm_log ---
-# Keep one previous log once it passes 1 MiB. A file another VNPM still writes to
+# --- rotate_furokuya_log ---
+# Keep one previous log once it passes 1 MiB. A file another Furokuya still writes to
 # is copied and emptied: renamed, it would take that one's lines along for good.
 log_in_use() {
     local open_file
@@ -882,22 +887,22 @@ log_in_use() {
     return 1
 }
 
-rotate_vnpm_log() {
+rotate_furokuya_log() {
     local log="$1" size
     [ -f "${log}" ] || return 0
     size="$(stat -c%s "${log}")"
     [ "${size:-0}" -gt 1048576 ] || return 0
     if ! log_in_use "${log}"; then
         mv -f "${log}" "${log}.1"
-    elif cp "${log}" "${log}.1.vnpm-partial" && mv -f "${log}.1.vnpm-partial" "${log}.1"; then
+    elif cp "${log}" "${log}.1.furokuya-partial" && mv -f "${log}.1.furokuya-partial" "${log}.1"; then
         : > "${log}"
     else
-        rm -f "${log}.1.vnpm-partial"
+        rm -f "${log}.1.furokuya-partial"
     fi
 }
-# --- end rotate_vnpm_log ---
+# --- end rotate_furokuya_log ---
 
-# --- vnpm_launcher_main ---
+# --- furokuya_launcher_main ---
 # True when standard output is the journal of systemd. Programs started from the
 # desktop inherit JOURNAL_STREAM as well, so the variable alone says nothing.
 stdout_is_the_journal() {
@@ -910,15 +915,15 @@ stdout_is_the_journal() {
 }
 
 # Without a terminal nobody sees what the window (desktop entry, Steam shortcut)
-# or a daemon prints, so it goes to vnpm.log; the window's footer names that file.
+# or a daemon prints, so it goes to furokuya.log; the window's footer names that file.
 # The user unit's daemon has the journal. A command such as --list prints to
 # wherever its caller wants it.
-rotate_vnpm_log "${LOG_FILE}"
+rotate_furokuya_log "${LOG_FILE}"
 if [ ! -t 1 ] && { [ "${MODE}" = window ] || { [ "${MODE}" = daemon ] && ! stdout_is_the_journal; }; }; then
     exec >> "${LOG_FILE}" 2>&1
 fi
 
-# Sets VENV_PYTHON to a Python that can run VNPM. Returns 1 with REPAIR_ERROR.
+# Sets VENV_PYTHON to a Python that can run Furokuya. Returns 1 with REPAIR_ERROR.
 VENV_PYTHON=""
 find_environment() {
     if [ ! -d "${VENV_DIR}" ] && [ -x "${SCRIPT_DIR}/.venv/bin/python3" ]; then
@@ -946,14 +951,14 @@ ready_environment() {
     fi
     if ! finish_update 2>> "${LOG_FILE}"; then
         REPAIR_ERROR="the new version could not be put in place completely (see ${LOG_FILE})"
-        REPAIR_HINT="Run the VNPM installer again."
+        REPAIR_HINT="Run the Furokuya installer again."
         unlock_setup
         return 1
     fi
     # The one that had the lock may have done it. An installation that prepared a
     # new environment did so because the one in use is stale or damaged.
     if { [ "${SETUP_ONLY}" = 1 ] && venv_is_current "${VENV_DIR}.new"; } || ! find_environment; then
-        echo "Preparing VNPM's Python environment (details in ${LOG_FILE})..." >&2
+        echo "Preparing Furokuya's Python environment (details in ${LOG_FILE})..." >&2
         log_line "Python environment missing or out of date; rebuilding"
         if build_venv >> "${LOG_FILE}" 2>&1; then
             log_line "Python environment ready"
@@ -981,68 +986,94 @@ wait_for_environment() {
     return 1
 }
 
-RETRY_STEP="${VNPM_RETRY_STEP:-10}"  # a test hook
+RETRY_STEP="${FUROKUYA_RETRY_STEP:-10}"  # a test hook
 retry_after="${RETRY_STEP}"
 until ready_environment; do
     if [ "${SETUP_ONLY}" = 1 ]; then
         show_launch_error "${REPAIR_ERROR}"
     else
-        show_launch_error "VNPM could not start because ${REPAIR_ERROR}. ${REPAIR_HINT}"
+        show_launch_error "Furokuya could not start because ${REPAIR_ERROR}. ${REPAIR_HINT}"
     fi
-    if [ "${MODE}" != daemon ] || [ "${VNPM_SERVICE:-}" != 1 ]; then
+    if [ "${MODE}" != daemon ] || [ "${FUROKUYA_SERVICE:-}" != 1 ]; then
         exit 1
     fi
     log_line "The daemon tries again in ${retry_after} seconds"
     wait_for_environment "${retry_after}" && break
     retry_after=$((retry_after * 2))
     [ "${retry_after}" -le $((RETRY_STEP * 60)) ] || retry_after=$((RETRY_STEP * 60))
-    rotate_vnpm_log "${LOG_FILE}"
+    rotate_furokuya_log "${LOG_FILE}"
 done
 
 if [ "${SETUP_ONLY}" = 1 ]; then
     exit 0
 fi
-exec "${VENV_PYTHON}" -m vnpatchmanager "$@"
-# --- end vnpm_launcher_main ---
+exec "${VENV_PYTHON}" -m furokuya "$@"
+# --- end furokuya_launcher_main ---
 EOF
 chmod 755 "${LAUNCHER}" || return 1
 }
-if ! write_launcher "${STAGE}/bin/vnpm"; then
+if ! write_launcher "${STAGE}/bin/furokuya"; then
     echo "❌ Error: The launcher could not be written. Nothing was changed."
     exit 1
 fi
 
 # The virtual environment is built by the launcher from the pinned
-# vnpatchmanager/requirements-lock.txt, so install and repair share one code path.
+# furokuya/requirements-lock.txt, so install and repair share one code path.
 echo "📦 Setting up the isolated Python environment (pinned packages)..."
-if ! "${STAGE}/bin/vnpm" --vnpm-prepare; then
-    echo "❌ Error: The Python environment could not be set up. Nothing was changed. See ${INSTALL_DIR}/vnpm.log"
+if ! "${STAGE}/bin/furokuya" --furokuya-prepare; then
+    echo "❌ Error: The Python environment could not be set up. Nothing was changed. See ${INSTALL_DIR}/furokuya.log"
     exit 1
 fi
 
 # 5b. Put the new version in place
-# --- vnpm_commit ---
+# --- furokuya_commit ---
 commit_update() {
-    local marker="${INSTALL_DIR}/.vnpm-update"
+    local marker="${INSTALL_DIR}/.furokuya-update"
     sync -f "${STAGE}" 2>/dev/null || sync || true  # a power cut must not leave empty files behind the marker
-    printf '%s\n' "${STAGE##*/}" > "${marker}.vnpm-partial" || return 1
-    mv -fT "${marker}.vnpm-partial" "${marker}" || return 1
+    printf '%s\n' "${STAGE##*/}" > "${marker}.furokuya-partial" || return 1
+    mv -fT "${marker}.furokuya-partial" "${marker}" || return 1
     COMMITTED=true
     # Written beside and renamed: bash reads a running launcher from its file.
     # From here on the launcher finishes the update, now or at the next start.
-    cp "${STAGE}/bin/vnpm" "${LAUNCHER}.vnpm-partial" || return 1
-    mv -fT "${LAUNCHER}.vnpm-partial" "${LAUNCHER}" || return 1
+    cp "${STAGE}/bin/furokuya" "${LAUNCHER}.furokuya-partial" || return 1
+    mv -fT "${LAUNCHER}.furokuya-partial" "${LAUNCHER}" || return 1
 }
-# --- end vnpm_commit ---
+# --- end furokuya_commit ---
+# --- furokuya_move ---
+# Furokuya was called VNPM before. $1 is --check (can it be moved now?) or --move.
+move_from_vnpm() {
+    local python="$2" tree="$3" old found=false
+    for old in "${HOME}/.local/share/vnpm" "${HOME}/.config/vnpatchmanager" "${HOME}/.cache/vnpatchmanager" \
+        "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/vnpm.service"; do
+        if [ -e "${old}" ] || [ -L "${old}" ]; then
+            found=true
+        fi
+    done
+    [ "${found}" = true ] || return 0
+    (cd / && PYTHONPATH="${tree}" "${python}" "${tree}/scripts/move_from_vnpm.py" "$1")
+}
+# --- end furokuya_move ---
+PREPARED="${INSTALL_DIR}/venv.new"  # made above, unless the environment in use is up to date
+[ -x "${PREPARED}/bin/python3" ] || PREPARED="${INSTALL_DIR}/venv"
+if ! move_from_vnpm --check "${PREPARED}/bin/python3" "${STAGE}"; then
+    echo ""
+    echo "This installation moves VNPM to its new name, Furokuya. Nothing was changed yet. Run the installer again after that."
+    exit 1
+fi
 pause_daemon
 # Stopping the daemon can take long enough for a window to be opened.
-if ! wait_for_vnpm_to_close "${INSTALL_DIR}"; then
+if ! wait_for_furokuya_to_close "${INSTALL_DIR}"; then
     echo ""
     echo "Nothing was changed."
     exit 1
 fi
-if ! commit_update || ! "${LAUNCHER}" --vnpm-setup; then
-    echo "❌ Error: The new version could not be put in place. See ${INSTALL_DIR}/vnpm.log, then run the installer again."
+if ! commit_update || ! "${LAUNCHER}" --furokuya-setup; then
+    echo "❌ Error: The new version could not be put in place. See ${INSTALL_DIR}/furokuya.log, then run the installer again."
+    exit 1
+fi
+
+if ! move_from_vnpm --move "${INSTALL_DIR}/venv/bin/python3" "${INSTALL_DIR}"; then
+    echo "❌ Error: The move from VNPM is not finished. Nothing was lost. Run the installer again to finish it."
     exit 1
 fi
 
@@ -1051,13 +1082,13 @@ problem() {
     PROBLEMS+=("$1")
 }
 
-# Runs the installed Python with VNPM's modules, away from the user's folder:
+# Runs the installed Python with Furokuya's modules, away from the user's folder:
 # Python imports from the current folder first.
 run_installed() {
     (cd / && PYTHONPATH="${INSTALL_DIR}" "${INSTALL_DIR}/venv/bin/python3" "$@")
 }
 
-# Symlink into ~/.local/bin/vnpm for CLI access, unless that name is taken by
+# Symlink into ~/.local/bin/furokuya for CLI access, unless that name is taken by
 # something that does not start this install.
 # --- link_starts_launcher ---
 # True when the link starts this install's launcher, also after that is gone.
@@ -1069,21 +1100,21 @@ link_starts_launcher() {
     [ -n "${target}" ] && [ "${target}" = "$(readlink -f "${launcher}")" ]
 }
 # --- end link_starts_launcher ---
-# --- vnpm_cli_link ---
-CLI_COMMAND="${BIN_DIR}/vnpm"
+# --- furokuya_cli_link ---
+CLI_COMMAND="${BIN_DIR}/furokuya"
 if [ -e "${CLI_COMMAND}" ] || [ -L "${CLI_COMMAND}" ]; then
     if ! link_starts_launcher "${CLI_COMMAND}" "${LAUNCHER}"; then
-        echo "ℹ️  ${CLI_COMMAND} belongs to something else, so it was left alone. Start VNPM with ${LAUNCHER}"
+        echo "ℹ️  ${CLI_COMMAND} belongs to something else, so it was left alone. Start Furokuya with ${LAUNCHER}"
         CLI_COMMAND="${LAUNCHER}"
     fi
 fi
 if [ "${CLI_COMMAND}" != "${LAUNCHER}" ]; then
     ln -sfn "${LAUNCHER}" "${CLI_COMMAND}" || problem "The command ${CLI_COMMAND} could not be created."
 fi
-# --- end vnpm_cli_link ---
+# --- end furokuya_cli_link ---
 
 # 6. Create Desktop Shortcuts (.desktop)
-# --- vnpm_desktop_entry ---
+# --- furokuya_desktop_entry ---
 # A program path for Exec=. By the desktop entry rules one with anything special
 # is put in double quotes with \ before " ` $ and \, a % is doubled, and then each \
 # is doubled once more, as in every value of the file.
@@ -1104,50 +1135,50 @@ write_desktop_entry() {
     local file="$1" icon
     icon="${INSTALL_DIR}/assets/app_icon.png"
     icon="${icon//'\'/'\\'}"
-    cat << EOF > "${file}.vnpm-partial" || return 1
+    cat << EOF > "${file}.furokuya-partial" || return 1
 [Desktop Entry]
-Name=VN Patch Manager
+Name=Furokuya
 GenericName=Visual Novel Patch Manager
-Comment=Automated Visual Novel patch manager for Linux and Steam Deck
+Comment=Automated visual novel patch manager for Linux and Steam Deck
 Exec=$(desktop_exec "${LAUNCHER}")
 Icon=${icon}
 Terminal=false
 Type=Application
 Categories=Game;Utility;
 Keywords=visual;novel;patch;steam;vndb;
-StartupWMClass=VNPatchManager
+StartupWMClass=Furokuya
 EOF
-    chmod 755 "${file}.vnpm-partial" && mv -fT "${file}.vnpm-partial" "${file}"
+    chmod 755 "${file}.furokuya-partial" && mv -fT "${file}.furokuya-partial" "${file}"
 }
-# --- end vnpm_desktop_entry ---
-write_desktop_entry "${APPS_DIR}/vnpm.desktop" || problem "The application menu entry could not be written."
+# --- end furokuya_desktop_entry ---
+write_desktop_entry "${APPS_DIR}/furokuya.desktop" || problem "The application menu entry could not be written."
 if [ -d "${DESKTOP_DIR}" ]; then
-    write_desktop_entry "${DESKTOP_DIR}/vnpm.desktop" || problem "The desktop icon could not be written."
+    write_desktop_entry "${DESKTOP_DIR}/furokuya.desktop" || problem "The desktop icon could not be written."
 fi
 
 # 6b. Background daemon for the Quick Access plugin (systemd user unit).
-echo "🔧 Installing the VNPM daemon as a user service..."
-install_vnpm_service "${LAUNCHER}"
+echo "🔧 Installing the Furokuya daemon as a user service..."
+install_furokuya_service "${LAUNCHER}"
 
 # 6c. Steam starts games through the LunaTranslator wrapper, if there is one.
 if [ -f "${INSTALL_DIR}/bin/luna-launch" ]; then
-    run_installed -c 'import sys; from pathlib import Path; from vnpatchmanager.luna import refresh_wrapper; refresh_wrapper(Path(sys.argv[1]))' \
+    run_installed -c 'import sys; from pathlib import Path; from furokuya.luna import refresh_wrapper; refresh_wrapper(Path(sys.argv[1]))' \
         "${INSTALL_DIR}" || problem "The LunaTranslator wrapper could not be brought up to date."
 fi
 
 # 7. Add to Steam Game Mode with Custom Artwork. add_to_steam.py skips this
 #    step while Steam runs (Steam would undo it on exit) and prints how to
 #    rerun it once Steam is closed.
-echo "🎮 Registering VN Patch Manager into Steam Game Mode..."
+echo "🎮 Registering Furokuya into Steam Game Mode..."
 run_installed "${INSTALL_DIR}/scripts/add_to_steam.py" "${LAUNCHER}" "${INSTALL_DIR}/assets" \
-    || problem "VN Patch Manager could not be added to Steam."
+    || problem "Furokuya could not be added to Steam."
 
 # 8. Result
 echo ""
 if [ "${#PROBLEMS[@]}" -gt 0 ]; then
-    echo "⚠️  VN Patch Manager was installed, but not everything worked:"
+    echo "⚠️  Furokuya was installed, but not everything worked:"
     printf '  • %s\n' "${PROBLEMS[@]}"
-    echo "Fix these and run the installer again. Start VNPM with: ${CLI_COMMAND}"
+    echo "Fix these and run the installer again. Start Furokuya with: ${CLI_COMMAND}"
     echo ""
     return 1
 fi
@@ -1157,9 +1188,9 @@ echo "========================================================"
 echo "  • Launch in Steam Game Mode under 'Non-Steam' games"
 echo "  • Launch from Desktop icon or Application Menu"
 echo "  • Command line: ${CLI_COMMAND}"
-echo "  • Plugin daemon: systemctl --user status vnpm.service"
+echo "  • Plugin daemon: systemctl --user status furokuya.service"
 echo "========================================================"
 echo ""
 }
 
-{ VNPM_INSTALLER="${BASH_SOURCE[0]:-}" vnpm_install "$@"; exit $?; }
+{ FUROKUYA_INSTALLER="${BASH_SOURCE[0]:-}" furokuya_install "$@"; exit $?; }

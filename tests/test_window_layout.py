@@ -7,8 +7,8 @@ import customtkinter as ctk
 import pytest
 
 from tests._window import APP_ID, make_game, open_window, pump, show_library
-from vnpatchmanager.gui.page_layout import page_layout
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya.gui.page_layout import page_layout
+from furokuya.steamos_helper import SteamOSHelper
 
 LONG_TITLE = "Sample VN: The Long Road Home After Summer, Complete Edition"
 

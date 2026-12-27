@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from vnpatchmanager import luna
+from furokuya import luna
 
 HELPERS = (
     "proc_env_has",
@@ -33,7 +33,7 @@ def _script_fn(name: str) -> str:
     return match.group(0)
 
 
-def _run_helpers(tmp_path: Path, call: str, *, tag: str = "vnpm-luna-test") -> subprocess.CompletedProcess:
+def _run_helpers(tmp_path: Path, call: str, *, tag: str = "furokuya-luna-test") -> subprocess.CompletedProcess:
     body = "set -u\nLOG=/dev/null\nlog() { :; }\n" + f"LUNA_TAG={tag}\n"
     body += "".join(_script_fn(name) for name in HELPERS)
     body += call + "\n"
@@ -49,7 +49,7 @@ def _fake_proc(bin_dir: Path, name: str, env_extra: Optional[Dict[str, str]] = N
         sleep = shutil.which("sleep")
         assert sleep
         link.symlink_to(sleep)
-    env = {k: v for k, v in os.environ.items() if k not in ("STEAM_COMPAT_DATA_PATH", "WINEPREFIX", "VNPM_LUNA_TAG")}
+    env = {k: v for k, v in os.environ.items() if k not in ("STEAM_COMPAT_DATA_PATH", "WINEPREFIX", "FUROKUYA_LUNA_TAG")}
     env.update(env_extra or {})
     return subprocess.Popen([str(link), seconds], env=env)
 
@@ -120,17 +120,17 @@ def test_wrapper_no_longer_uses_argv_grep_or_newest_wineserver():
 def test_close_luna_closes_only_the_luna_this_wrapper_started(tmp_path):
     ours_prefix = tmp_path / "compatdata" / "900001"
     other_prefix = tmp_path / "compatdata" / "900002"
-    mine = _fake_proc(tmp_path / "game1", "LunaTranslator.exe", {"VNPM_LUNA_TAG": "vnpm-luna-ours"})
+    mine = _fake_proc(tmp_path / "game1", "LunaTranslator.exe", {"FUROKUYA_LUNA_TAG": "furokuya-luna-ours"})
     others = _fake_proc(
         tmp_path / "game2",
         "LunaTranslator.exe",
-        {"VNPM_LUNA_TAG": "vnpm-luna-other", "STEAM_COMPAT_DATA_PATH": str(other_prefix)},
+        {"FUROKUYA_LUNA_TAG": "furokuya-luna-other", "STEAM_COMPAT_DATA_PATH": str(other_prefix)},
     )
     starter = _fake_proc(tmp_path / "starter", "sleep-helper")
     try:
-        _wait_env_visible(mine, "vnpm-luna-ours")
-        _wait_env_visible(others, "vnpm-luna-other")
-        result = _run_helpers(tmp_path, f'close_luna {starter.pid} "{ours_prefix}"', tag="vnpm-luna-ours")
+        _wait_env_visible(mine, "furokuya-luna-ours")
+        _wait_env_visible(others, "furokuya-luna-other")
+        result = _run_helpers(tmp_path, f'close_luna {starter.pid} "{ours_prefix}"', tag="furokuya-luna-ours")
         assert result.returncode == 0, result.stderr
         starter.wait(3)
         mine.wait(3)
@@ -205,16 +205,16 @@ def test_steam_appid_launch_starts_luna_for_the_game_and_closes_only_it(tmp_path
     other_luna = _fake_proc(
         tmp_path / "game2",
         "LunaTranslator.exe",
-        {"STEAM_COMPAT_DATA_PATH": str(other_prefix), "VNPM_LUNA_TAG": "vnpm-luna-other"},
+        {"STEAM_COMPAT_DATA_PATH": str(other_prefix), "FUROKUYA_LUNA_TAG": "furokuya-luna-other"},
         seconds="60",
     )
-    env = {k: v for k, v in os.environ.items() if k not in ("WINEPREFIX", "VNPM_LUNA_TAG")}
+    env = {k: v for k, v in os.environ.items() if k not in ("WINEPREFIX", "FUROKUYA_LUNA_TAG")}
     env.update(
         {
             "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
             "LUNA_DELAY": "0",
             "LUNA_EXE": str(exe),
-            "VNPM_SHARE_DIR": str(share),
+            "FUROKUYA_SHARE_DIR": str(share),
             "STEAM_COMPAT_DATA_PATH": str(prefix),
             "XDG_CACHE_HOME": str(tmp_path / "cache"),
             "HOME": str(tmp_path),

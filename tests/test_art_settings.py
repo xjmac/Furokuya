@@ -1,4 +1,4 @@
-"""The settings for adult and animated art count for every picture VNPM fetches by itself."""
+"""The settings for adult and animated art count for every picture Furokuya fetches by itself."""
 
 import tkinter
 from unittest.mock import patch
@@ -6,11 +6,11 @@ from unittest.mock import patch
 import pytest
 
 from tests._window import artwork_page, searched
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.steamgriddb_client import SteamGridDBClient
+from furokuya import FurokuyaApp
+from furokuya.config_manager import ConfigManager
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.ipc_service import FurokuyaService
+from furokuya.steamgriddb_client import SteamGridDBClient
 
 EXPLICIT = "https://t.vndb.org/explicit.jpg"
 
@@ -75,8 +75,8 @@ def test_an_explicit_vndb_cover_is_left_out_when_adult_art_is_off(tmp_path, ask,
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     tkinter._default_root = instance
     yield instance
@@ -93,11 +93,11 @@ def test_the_window_and_new_shortcuts_follow_the_settings(app):
 
 
 def test_a_shortcut_the_daemon_adds_follows_the_settings(temp_config_dir, tmp_path, monkeypatch):
-    from vnpatchmanager import steam_guard
+    from furokuya import steam_guard
 
     config = ConfigManager()
     config.update_and_save({"steamgriddb_nsfw": False})
-    service = VNPMService(config_manager=config)
+    service = FurokuyaService(config_manager=config)
     made = []
     monkeypatch.setattr(steam_guard, "default_handlers", lambda _root, manager: made.append(manager()) or {})
     monkeypatch.setattr(steam_guard, "apply_pending_changes", lambda **_kwargs: {})

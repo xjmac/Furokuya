@@ -1,7 +1,7 @@
 import json
 import time
 from unittest.mock import MagicMock, patch
-from vnpatchmanager import VNDBScanner
+from furokuya import VNDBScanner
 
 
 def test_vndb_scanner_init_and_cache(tmp_path):
@@ -21,11 +21,11 @@ def test_vndb_scanner_init_and_cache(tmp_path):
 
 
 def test_scanner_restricts_named_cache_directory(tmp_path):
-    """A cache parent named vnpatchmanager is mode 0700. The directory above it is not."""
+    """A cache parent named furokuya is mode 0700. The directory above it is not."""
     outer = tmp_path / "outer"
     outer.mkdir()
     outer.chmod(0o755)
-    cache = outer / "vnpatchmanager"
+    cache = outer / "furokuya"
     cache.mkdir()
     cache.chmod(0o755)
 

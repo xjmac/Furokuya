@@ -10,9 +10,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import patch_execution
-from vnpatchmanager.exceptions import PatchSecurityError
-from vnpatchmanager.patch_execution import (
+from furokuya import patch_execution
+from furokuya.exceptions import PatchSecurityError
+from furokuya.patch_execution import (
     PatchExecutionEngine,
     _LocalPatchSource,
 )

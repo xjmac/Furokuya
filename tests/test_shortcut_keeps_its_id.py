@@ -10,8 +10,8 @@ import pytest
 import vdf
 
 from scripts import add_to_steam
-from vnpatchmanager import steam_guard
-from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
+from furokuya import steam_guard
+from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
 
 STEAMS_OWN_ID = 0x9ABCDEF0
 
@@ -91,8 +91,8 @@ def test_only_a_shortcut_without_an_id_gets_a_computed_one(steam, entry):
     assert [item["appid"] & 0xFFFFFFFF for item in _entries(steam)] == [computed] == [appid]
 
 
-def test_the_installer_keeps_the_id_of_vnpms_own_shortcut(steam, tmp_path):
-    launcher = tmp_path / "bin" / "vnpm"
+def test_the_installer_keeps_the_id_of_furokuyas_own_shortcut(steam, tmp_path):
+    launcher = tmp_path / "bin" / "furokuya"
     _write(steam, _entry(str(launcher), "Renamed by the user"))
     assets = tmp_path / "assets"
     assets.mkdir()

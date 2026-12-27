@@ -9,16 +9,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.gui.library_layout import RING_SPACE, layout_for
-from vnpatchmanager.gui.status import status_word
+from furokuya import FurokuyaApp
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.gui.library_layout import RING_SPACE, layout_for
+from furokuya.gui.status import status_word
 
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     try:
@@ -82,7 +82,7 @@ def test_widening_the_filter_reuses_old_cards_and_builds_only_new_ones(app, tmp_
     kept = _card_ids(app)["900001"]
 
     created = []
-    from vnpatchmanager.gui import games_tab
+    from furokuya.gui import games_tab
 
     real = games_tab.create_poster_card
 

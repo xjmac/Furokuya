@@ -16,8 +16,8 @@ import pytest
 from PIL import Image
 import customtkinter as ctk
 
-from vnpatchmanager.gui.button_names import KEYS
-from vnpatchmanager.gui.theme import (
+from furokuya.gui.button_names import KEYS
+from furokuya.gui.theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_1,
     COLOR_BORDER_1,
@@ -27,14 +27,14 @@ from vnpatchmanager.gui.theme import (
     POSTER_CARD_SIZE,
     MIN_TOUCH_TARGET,
 )
-from vnpatchmanager.gui.library_layout import layout_for
-from vnpatchmanager.gui.views.poster_card import create_poster_card
-from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
-from vnpatchmanager.codec_fixer import CodecFixer
-from vnpatchmanager import install_lock as install_lock_module
-from vnpatchmanager.install_lock import install_lock
-from vnpatchmanager.ipc_service import _LOCK_WAIT_MESSAGE, VNPMService, IPCServer, VNPMClient
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.gui.library_layout import layout_for
+from furokuya.gui.views.poster_card import create_poster_card
+from furokuya.gui.views.game_detail_view import show_game_detail_modal
+from furokuya.codec_fixer import CodecFixer
+from furokuya import install_lock as install_lock_module
+from furokuya.install_lock import install_lock
+from furokuya.ipc_service import _LOCK_WAIT_MESSAGE, FurokuyaService, IPCServer, FurokuyaClient
+from furokuya.patch_execution import PatchExecutionEngine
 
 
 def test_theme_system_tokens():
@@ -150,7 +150,7 @@ def test_game_detail_modal_lifecycle_and_controller(tmp_path):
     assert modal is not None
     assert len(modal._action_buttons) >= 4
 
-    from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_LEFT, ACTION_RIGHT, ACTION_SELECT
+    from furokuya.controller_manager import ACTION_BACK, ACTION_LEFT, ACTION_RIGHT, ACTION_SELECT
 
     # Move right then left
     modal._handle_controller_input(ACTION_RIGHT)
@@ -261,11 +261,11 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
 
 
 def test_ipc_service_methods(tmp_path):
-    """Tests VNPMService headless methods."""
+    """Tests FurokuyaService headless methods."""
     cm = MagicMock()
     cm.config = {"mode": "local", "local_path": str(tmp_path)}
 
-    service = VNPMService(config_manager=cm)
+    service = FurokuyaService(config_manager=cm)
 
     status = service.get_status()
     assert status["status"] == "running"
@@ -300,7 +300,7 @@ def test_scan_games_lists_visual_novels_not_the_steam_cache(tmp_path):
     """Ordinary Steam games and non-Steam shortcuts are not the visual novel library."""
     cm = MagicMock()
     cm.config = {"mode": "local", "local_path": str(tmp_path)}
-    service = VNPMService(config_manager=cm)
+    service = FurokuyaService(config_manager=cm)
     service.repo.refresh_patches = MagicMock()
     service.repo.available_patches = {
         "42": {"steam_app_id": "42", "game_name": "Local Patch VN", "actions": []},
@@ -314,8 +314,8 @@ def test_scan_games_lists_visual_novels_not_the_steam_cache(tmp_path):
         "42": {"name": "Steam App #42", "path": "", "is_installed": False},
         "77": {"name": "Steam App #77", "path": "", "is_installed": False},
         "88": {
-            "name": "VN Patch Manager",
-            "path": "/tmp/vnpm",
+            "name": "Furokuya",
+            "path": "/tmp/furokuya",
             "is_installed": True,
             "is_non_steam": True,
         },
@@ -372,7 +372,7 @@ def _steam_library_game(tmp_path, app_id="100"):
 def _service_for_games(tmp_path, app_id, games, patch_data):
     cm = MagicMock()
     cm.config = {"mode": "local", "local_path": str(tmp_path)}
-    service = VNPMService(config_manager=cm)
+    service = FurokuyaService(config_manager=cm)
     service.repo.refresh_patches = MagicMock()
     service.repo.available_patches = {str(app_id): patch_data}
     service.steam_scanner.get_installed_games = MagicMock(return_value=games)
@@ -429,7 +429,7 @@ def test_fix_codecs_calls_apply_video_fixes(tmp_path):
     mock_fix.assert_called_once_with(str(app_id))
 
 
-def test_install_lock_blocks_second_caller(tmp_path, vnpm_isolation):
+def test_install_lock_blocks_second_caller(tmp_path, furokuya_isolation):
     """A second apply_patch for the same install waits until the first releases."""
     _steam_root, install, app_id, games, patch_data = _steam_library_game(tmp_path, app_id="333")
     first = _service_for_games(tmp_path, app_id, games, patch_data)
@@ -482,21 +482,21 @@ def test_install_lock_blocks_second_caller(tmp_path, vnpm_isolation):
     assert all(item["success"] is True for item in results)
 
     lock_dir = install_lock_module.LOCK_DIR
-    assert lock_dir == vnpm_isolation.cache_dir / "locks"
+    assert lock_dir == furokuya_isolation.cache_dir / "locks"
     digest_path = lock_dir / f"{hashlib.sha256(str(Path(install).resolve()).encode()).hexdigest()}.lock"
     assert digest_path.exists()
     assert os.stat(digest_path).st_mode & 0o777 == 0o600
 
 
 def test_install_lock_restricts_the_cache_directory(tmp_path, monkeypatch):
-    """The cache directory named vnpatchmanager is mode 0700. Its parent stays put."""
+    """The cache directory named furokuya is mode 0700. Its parent stays put."""
     outer = tmp_path / "outer"
     outer.mkdir()
     outer.chmod(0o755)
-    cache = outer / "vnpatchmanager"
+    cache = outer / "furokuya"
     cache.mkdir()
     cache.chmod(0o755)
-    monkeypatch.setattr("vnpatchmanager.install_lock.LOCK_DIR", cache / "locks")
+    monkeypatch.setattr("furokuya.install_lock.LOCK_DIR", cache / "locks")
 
     with install_lock(tmp_path / "Example Visual Novel"):
         pass
@@ -575,15 +575,15 @@ def test_ipc_client_failure_paths(tmp_path):
     """Missing socket, RPC errors, a closed connection, and a short timeout."""
     missing = tmp_path / "missing.sock"
     with pytest.raises(ConnectionError, match="not found"):
-        VNPMClient(socket_path=missing).call("get_status")
+        FurokuyaClient(socket_path=missing).call("get_status")
 
-    sock_path = tmp_path / "vnpm.sock"
+    sock_path = tmp_path / "furokuya.sock"
     service = MagicMock()
     service.get_status.side_effect = RuntimeError("disk failed")
     server = IPCServer(service=service, socket_path=sock_path)
     server.start(background=True)
     try:
-        client = VNPMClient(socket_path=sock_path)
+        client = FurokuyaClient(socket_path=sock_path)
         with pytest.raises(RuntimeError, match="Method 'nope' not found"):
             client.call("nope")
         with pytest.raises(RuntimeError, match="disk failed"):
@@ -605,7 +605,7 @@ def test_ipc_client_failure_paths(tmp_path):
     close_thread.start()
     try:
         with pytest.raises(RuntimeError, match="Connection closed without response"):
-            VNPMClient(socket_path=close_path).call("get_status")
+            FurokuyaClient(socket_path=close_path).call("get_status")
     finally:
         close_thread.join(timeout=3)
         closer.close()
@@ -625,7 +625,7 @@ def test_ipc_client_failure_paths(tmp_path):
     hang_thread.start()
     try:
         with pytest.raises(socket.timeout):
-            VNPMClient(socket_path=hang_path).call("get_status", timeout=0.2)
+            FurokuyaClient(socket_path=hang_path).call("get_status", timeout=0.2)
     finally:
         hanger.close()
         for conn in held:
@@ -635,7 +635,7 @@ def test_ipc_client_failure_paths(tmp_path):
 
 def test_ipc_server_client_roundtrip(tmp_path):
     """Tests full JSON-RPC 2.0 communication over UNIX domain socket."""
-    sock_path = tmp_path / "test_vnpm.sock"
+    sock_path = tmp_path / "test_furokuya.sock"
 
     service = MagicMock()
     service.get_status.return_value = {"status": "ok", "version": "0.2.0"}
@@ -648,7 +648,7 @@ def test_ipc_server_client_roundtrip(tmp_path):
     try:
         assert sock_path.exists()
 
-        client = VNPMClient(socket_path=sock_path)
+        client = FurokuyaClient(socket_path=sock_path)
         status_res = client.get_status()
         assert status_res["status"] == "ok"
         assert status_res["version"] == "0.2.0"
@@ -679,7 +679,7 @@ def _job_server(tmp_path, service, name="jobs.sock"):
     deadline = time.monotonic() + 2
     while not sock_path.exists() and time.monotonic() < deadline:
         time.sleep(0.01)
-    return server, VNPMClient(socket_path=sock_path)
+    return server, FurokuyaClient(socket_path=sock_path)
 
 
 def test_ipc_job_returns_before_the_service_call(tmp_path):
@@ -848,15 +848,15 @@ def test_ipc_incoming_queue_stops_at_64(tmp_path):
 
 
 def test_ipc_cache_dir_is_private(tmp_path):
-    """A socket parent named vnpatchmanager becomes mode 0700. Its parent does not."""
+    """A socket parent named furokuya becomes mode 0700. Its parent does not."""
     outer = tmp_path / "outer"
     outer.mkdir()
     outer.chmod(0o755)
-    cache = outer / "vnpatchmanager"
+    cache = outer / "furokuya"
     cache.mkdir()
     cache.chmod(0o755)
     outer_mode = tmp_path.stat().st_mode & 0o777
-    sock_path = cache / "vnpm.sock"
+    sock_path = cache / "furokuya.sock"
     service = MagicMock()
     service.get_status.return_value = {"status": "ok"}
     server = IPCServer(service=service, socket_path=sock_path)
@@ -869,17 +869,17 @@ def test_ipc_cache_dir_is_private(tmp_path):
         assert sock_path.stat().st_mode & 0o777 == 0o600
         assert outer.stat().st_mode & 0o777 == 0o755
         assert (tmp_path.stat().st_mode & 0o777) == outer_mode
-        assert VNPMClient(socket_path=sock_path).get_status()["status"] == "ok"
+        assert FurokuyaClient(socket_path=sock_path).get_status()["status"] == "ok"
     finally:
         server.stop()
 
 
 def test_ipc_logs_socket_chmod_failure(tmp_path, caplog):
     """A failed socket chmod is logged and the server still answers."""
-    cache = tmp_path / "vnpatchmanager"
+    cache = tmp_path / "furokuya"
     cache.mkdir()
     cache.chmod(0o755)
-    sock_path = cache / "vnpm.sock"
+    sock_path = cache / "furokuya.sock"
     service = MagicMock()
     service.get_status.return_value = {"status": "ok"}
     server = IPCServer(service=service, socket_path=sock_path)
@@ -890,14 +890,14 @@ def test_ipc_logs_socket_chmod_failure(tmp_path, caplog):
             raise OSError("chmod denied")
         return real_chmod(path, mode)
 
-    with caplog.at_level(logging.WARNING, logger="vnpatchmanager.ipc_service"):
-        with patch("vnpatchmanager.ipc_service.os.chmod", side_effect=flaky):
+    with caplog.at_level(logging.WARNING, logger="furokuya.ipc_service"):
+        with patch("furokuya.ipc_service.os.chmod", side_effect=flaky):
             server.start(background=True)
         deadline = time.monotonic() + 2
         while not sock_path.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         try:
-            assert VNPMClient(socket_path=sock_path).get_status()["status"] == "ok"
+            assert FurokuyaClient(socket_path=sock_path).get_status()["status"] == "ok"
         finally:
             server.stop()
     assert cache.stat().st_mode & 0o777 == 0o700
@@ -909,8 +909,8 @@ def test_ipc_logs_socket_chmod_failure(tmp_path, caplog):
 
 def test_scan_games_reloads_local_path(temp_config_dir, tmp_path):
     """A daemon that started before the folder was chosen sees the new config."""
-    from vnpatchmanager import CONFIG_FILE
-    from vnpatchmanager.config_manager import ConfigManager
+    from furokuya import CONFIG_FILE
+    from furokuya.config_manager import ConfigManager
 
     folder = tmp_path / "patches"
     folder.mkdir()
@@ -919,7 +919,7 @@ def test_scan_games_reloads_local_path(temp_config_dir, tmp_path):
     cm.config["mode"] = "local"
     cm.config["local_path"] = ""
     cm.save_config()
-    service = VNPMService(config_manager=cm)
+    service = FurokuyaService(config_manager=cm)
     CONFIG_FILE.write_text(json.dumps({
         "mode": "local",
         "local_path": str(folder),
@@ -933,18 +933,18 @@ def test_scan_games_reloads_local_path(temp_config_dir, tmp_path):
 
 
 def test_wait_job_times_out_while_the_job_is_still_running(tmp_path):
-    client = VNPMClient(socket_path=tmp_path / "missing.sock")
+    client = FurokuyaClient(socket_path=tmp_path / "missing.sock")
     clock = iter((0.0, 0.0, 5.0))
     with patch.object(client, "get_job", return_value={"job_id": "job-1", "status": "running"}), \
-         patch("vnpatchmanager.ipc_service.time.monotonic", side_effect=lambda: next(clock)), \
-         patch("vnpatchmanager.ipc_service.time.sleep") as slept:
+         patch("furokuya.ipc_service.time.monotonic", side_effect=lambda: next(clock)), \
+         patch("furokuya.ipc_service.time.sleep") as slept:
         with pytest.raises(TimeoutError, match="still running"):
             client.wait_job("job-1", timeout=1.0, poll_interval=0.25)
     slept.assert_called_once_with(0.25)
 
 
 def test_ipc_server_stop_ignores_close_and_unlink_errors(tmp_path):
-    sock = tmp_path / "vnpm.sock"
+    sock = tmp_path / "furokuya.sock"
     sock.write_text("")
     server = IPCServer(service=MagicMock(), socket_path=sock)
     server._server_sock = MagicMock()
@@ -978,7 +978,7 @@ def test_ipc_server_stop_ignores_close_and_unlink_errors(tmp_path):
 def test_fix_video_and_reapply_ask_before_running():
     from types import SimpleNamespace
 
-    from vnpatchmanager.gui.views.game_detail_view import GamePage
+    from furokuya.gui.views.game_detail_view import GamePage
 
     calls = []
     confirms = []

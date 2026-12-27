@@ -1,4 +1,4 @@
-"""The suite never reaches the real home, VNPM config, caches or Steam install.
+"""The suite never reaches the real home, Furokuya config, caches or Steam install.
 
 These tests guard ``tests/_isolation.py`` (audit A4-H1, A5-H1, A4-M2, A4-M3,
 A5-M5). Every test that creates files first checks that HOME is a temp dir,
@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-import vnpatchmanager
+import furokuya
 from tests._isolation import REAL_HOME, REPO_ROOT
 
 
@@ -49,7 +49,7 @@ def test_home_is_a_fresh_temp_dir(tmp_path_factory):
 
 def test_config_is_read_and_written_inside_fake_home(tmp_path_factory):
     home = _fake_home(tmp_path_factory)
-    from vnpatchmanager.config_manager import ConfigManager, _get_config_dir, _get_config_file
+    from furokuya.config_manager import ConfigManager, _get_config_dir, _get_config_file
 
     assert _get_config_dir().resolve().is_relative_to(home)
     assert _get_config_file().resolve().is_relative_to(home)
@@ -65,10 +65,10 @@ def test_config_is_read_and_written_inside_fake_home(tmp_path_factory):
 
 def test_cache_share_lock_and_socket_paths_are_inside_fake_home(tmp_path_factory):
     home = _fake_home(tmp_path_factory)
-    from vnpatchmanager import install_lock, ipc_service, patch_execution
-    from vnpatchmanager.cover_art_manager import CoverArtManager
-    from vnpatchmanager.luna import vnpm_share_dir
-    from vnpatchmanager.vndb_scanner import VNDBScanner
+    from furokuya import install_lock, ipc_service, patch_execution
+    from furokuya.cover_art_manager import CoverArtManager
+    from furokuya.luna import furokuya_share_dir
+    from furokuya.vndb_scanner import VNDBScanner
 
     paths = {
         "covers": CoverArtManager.CACHE_DIR,
@@ -78,7 +78,7 @@ def test_cache_share_lock_and_socket_paths_are_inside_fake_home(tmp_path_factory
         "tool bin": patch_execution.tool_bin_dir(),
         "locks": install_lock.LOCK_DIR,
         "socket": ipc_service.DEFAULT_SOCKET_PATH,
-        "share dir": vnpm_share_dir(),
+        "share dir": furokuya_share_dir(),
     }
     outside = {name: p for name, p in paths.items() if not Path(p).resolve().is_relative_to(home)}
     assert outside == {}
@@ -86,20 +86,20 @@ def test_cache_share_lock_and_socket_paths_are_inside_fake_home(tmp_path_factory
 
 def test_install_lock_writes_only_inside_fake_home(tmp_path_factory, tmp_path):
     home = _fake_home(tmp_path_factory)
-    from vnpatchmanager import install_lock
+    from furokuya import install_lock
 
     with install_lock.install_lock(tmp_path / "Sample VN"):
         pass
 
-    locks = list((home / ".cache" / "vnpatchmanager" / "locks").glob("*.lock"))
+    locks = list((home / ".cache" / "furokuya" / "locks").glob("*.lock"))
     assert len(locks) == 1
 
 
 def test_steam_root_is_hidden_even_when_home_has_steam(tmp_path_factory):
     home = _fake_home(tmp_path_factory)
     _make_steam_under(home)
-    from vnpatchmanager.non_steam_manager import NonSteamManager
-    from vnpatchmanager.steam_scanner import SteamScanner
+    from furokuya.non_steam_manager import NonSteamManager
+    from furokuya.steam_scanner import SteamScanner
 
     assert SteamScanner.get_steam_root() is None
     assert NonSteamManager().steam_root is None
@@ -110,7 +110,7 @@ def test_grid_writers_get_no_steam_root(tmp_path_factory, tmp_path):
     home = _fake_home(tmp_path_factory)
     steam = _make_steam_under(home)
     grid = steam / "userdata" / "10001" / "config" / "grid"
-    from vnpatchmanager.cover_art_manager import CoverArtManager
+    from furokuya.cover_art_manager import CoverArtManager
 
     mgr = CoverArtManager(cache_dir=tmp_path / "covers")
     assert mgr.set_specific_grid_asset("900001", "hero", _jpeg_bytes()) is True
@@ -125,14 +125,14 @@ def test_grid_writers_get_no_steam_root(tmp_path_factory, tmp_path):
 @pytest.mark.steam_root_lookup
 def test_steam_root_lookup_marker_searches_only_the_fake_home(tmp_path_factory):
     home = _fake_home(tmp_path_factory)
-    from vnpatchmanager.steam_scanner import SteamScanner
+    from furokuya.steam_scanner import SteamScanner
 
     assert SteamScanner.get_steam_root() is None
     steam = _make_steam_under(home)
     assert SteamScanner.get_steam_root().resolve() == steam.resolve()
 
 
-def test_inet_connect_is_blocked_and_recorded(vnpm_isolation):
+def test_inet_connect_is_blocked_and_recorded(furokuya_isolation):
     import socket
 
     from tests._isolation import NetworkBlockedError
@@ -150,28 +150,28 @@ def test_inet_connect_is_blocked_and_recorded(vnpm_isolation):
     with pytest.raises(NetworkBlockedError):
         socket.create_connection(("192.0.2.1", 80), timeout=1)
 
-    assert len(vnpm_isolation.blocked_network) == 4
+    assert len(furokuya_isolation.blocked_network) == 4
     # Expected here; anything left in the list fails the test at teardown.
-    vnpm_isolation.blocked_network.clear()
+    furokuya_isolation.blocked_network.clear()
 
 
-def test_real_requests_session_is_blocked_before_any_lookup(vnpm_isolation):
+def test_real_requests_session_is_blocked_before_any_lookup(furokuya_isolation):
     import requests
 
     with pytest.raises(requests.exceptions.ConnectionError):
         requests.Session().get("https://example.invalid/", timeout=1)
-    assert vnpm_isolation.blocked_network
-    vnpm_isolation.blocked_network.clear()
+    assert furokuya_isolation.blocked_network
+    furokuya_isolation.blocked_network.clear()
 
 
-def test_swallowed_network_error_is_still_recorded(vnpm_isolation, tmp_path):
+def test_swallowed_network_error_is_still_recorded(furokuya_isolation, tmp_path):
     """A client with a real session and a broad except still shows up in the record."""
-    from vnpatchmanager.cover_art_manager import CoverArtManager
+    from furokuya.cover_art_manager import CoverArtManager
 
     mgr = CoverArtManager(cache_dir=tmp_path / "covers")
     assert mgr.fetch_vndb_cover(vn_id="v1") is None
-    assert vnpm_isolation.blocked_network
-    vnpm_isolation.blocked_network.clear()
+    assert furokuya_isolation.blocked_network
+    furokuya_isolation.blocked_network.clear()
 
 
 def test_unix_sockets_still_work(tmp_path):
@@ -191,7 +191,7 @@ def test_unix_sockets_still_work(tmp_path):
 
 def test_joystick_lookup_stays_inside_fake_home(tmp_path_factory):
     home = _fake_home(tmp_path_factory)
-    from vnpatchmanager.controller_manager import GamepadControllerManager
+    from furokuya.controller_manager import GamepadControllerManager
 
     mgr = GamepadControllerManager()
     assert Path(mgr.JOYSTICK_GLOB).parent.resolve().is_relative_to(home)
@@ -213,17 +213,17 @@ def test_tk_root_without_display_skips(monkeypatch):
 
 
 def test_app_without_display_skips(monkeypatch):
-    from vnpatchmanager import VNPatchManagerApp
+    from furokuya import FurokuyaApp
 
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     with pytest.raises(pytest.skip.Exception):
-        VNPatchManagerApp()
+        FurokuyaApp()
 
 
 def _module_paths():
-    """Every Path held by a vnpatchmanager module or one of its classes."""
-    for info in pkgutil.walk_packages(vnpatchmanager.__path__, prefix="vnpatchmanager."):
+    """Every Path held by a furokuya module or one of its classes."""
+    for info in pkgutil.walk_packages(furokuya.__path__, prefix="furokuya."):
         if info.name.endswith("__main__"):
             continue
         module = importlib.import_module(info.name)
@@ -239,7 +239,7 @@ def _module_paths():
 def test_no_module_path_points_into_the_real_home(tmp_path_factory):
     home = _fake_home(tmp_path_factory)
     # Paths inside the source tree (bundled DB) are package data, not user data.
-    package_root = Path(vnpatchmanager.__file__).resolve().parents[1]
+    package_root = Path(furokuya.__file__).resolve().parents[1]
     leaks = {}
     for name, value in _module_paths():
         expanded = value.expanduser()

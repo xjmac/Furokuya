@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.patch_manifest import MAX_MANIFEST_BYTES, ManifestError, parse_manifest
-from vnpatchmanager.patch_repository import PatchRepository
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.patch_manifest import MAX_MANIFEST_BYTES, ManifestError, parse_manifest
+from furokuya.patch_repository import PatchRepository
 
-SCANNER = "vnpatchmanager.steam_scanner.SteamScanner."
+SCANNER = "furokuya.steam_scanner.SteamScanner."
 
 
 def raw(**data) -> bytes:

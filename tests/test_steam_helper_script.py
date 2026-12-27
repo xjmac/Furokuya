@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import vdf
 
-from vnpatchmanager.shortcuts_vdf import load_shortcuts_vdf
+from furokuya.shortcuts_vdf import load_shortcuts_vdf
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -17,9 +17,9 @@ REPO = Path(__file__).resolve().parent.parent
 @pytest.fixture
 def install(tmp_path) -> Path:
     """An install folder holding the helper and the package."""
-    root = tmp_path / "home" / ".local" / "share" / "vnpm"
+    root = tmp_path / "home" / ".local" / "share" / "furokuya"
     shutil.copytree(REPO / "scripts", root / "scripts")
-    shutil.copytree(REPO / "vnpatchmanager", root / "vnpatchmanager", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO / "furokuya", root / "furokuya", ignore=shutil.ignore_patterns("__pycache__"))
     return root
 
 
@@ -47,14 +47,14 @@ def test_helper_finds_its_own_package_without_pythonpath(install):
 
 def test_a_helper_that_cannot_work_never_answers_yes_or_no(install):
     # -S hides site-packages, so the vdf package is missing.
-    for args in (("--steam-running",), ("--remove", "/x/vnpm"), ("--clear-luna", "/x/luna-launch")):
+    for args in (("--steam-running",), ("--remove", "/x/furokuya"), ("--clear-luna", "/x/luna-launch")):
         result = _run(install, *args, python_args=("-S",))
         assert result.returncode == 3, (args, result.stdout, result.stderr)
         assert "could not run" in result.stderr
 
 
 def test_a_failed_steam_check_is_not_an_answer(install):
-    (install / "vnpatchmanager" / "steam_guard.py").open("a", encoding="utf-8").write(
+    (install / "furokuya" / "steam_guard.py").open("a", encoding="utf-8").write(
         "\n\ndef is_steam_running(**_kw):\n    raise PermissionError('no access')\n"
     )
     assert _run(install, "--steam-running").returncode == 3
@@ -68,25 +68,25 @@ def _entry(name: str, exe: str, **extra) -> dict:
 
 
 def test_all_profiles_removes_only_entries_that_start_this_launcher(install):
-    launcher = install / "bin" / "vnpm"
+    launcher = install / "bin" / "furokuya"
     launcher.parent.mkdir()
     launcher.write_text("#!/bin/sh\n", encoding="utf-8")
-    link = install.parents[2] / ".local" / "bin" / "vnpm"
+    link = install.parents[2] / ".local" / "bin" / "furokuya"
     link.parent.mkdir()
     link.symlink_to(launcher)
     app_id = 0x80000001
     others = [
-        _entry("VN Patch Manager", '"/home/user/other/vnpm"'),
+        _entry("Furokuya", '"/home/user/other/furokuya"'),
         _entry("Edited", '"/usr/bin/true"', appid=app_id - 0x100000000),
         _entry("Longer", f'"{launcher}-old"'),
     ]
     first, second = _profile(install, "10001"), _profile(install, "10002")
-    entries = [others[0], _entry("VN Patch Manager", f'"{launcher}"', appid=app_id - 0x100000000), *others[1:]]
+    entries = [others[0], _entry("Furokuya", f'"{launcher}"', appid=app_id - 0x100000000), *others[1:]]
     (first / "shortcuts.vdf").write_bytes(vdf.binary_dumps({"shortcuts": {str(i): e for i, e in enumerate(entries)}}))
     (second / "shortcuts.vdf").write_bytes(vdf.binary_dumps({"shortcuts": {"0": {"appname": "Mine", "exe": str(link)}}}))
     art = first / "grid" / f"{app_id}p.jpg"
     art.parent.mkdir()
-    art.write_bytes(b"vnpm art")
+    art.write_bytes(b"furokuya art")
     (first / "grid" / "900001p.jpg").write_bytes(b"other art")
 
     result = _run(install, "--remove", str(launcher), "--all-profiles")
@@ -99,7 +99,7 @@ def test_all_profiles_removes_only_entries_that_start_this_launcher(install):
 
 
 def test_all_profiles_reports_a_shortcut_it_could_not_remove(install):
-    launcher = install / "bin" / "vnpm"
+    launcher = install / "bin" / "furokuya"
     with_arguments, damaged = _profile(install, "10001"), _profile(install, "10002")
     data = vdf.binary_dumps({"shortcuts": {"0": _entry("Mine", f'"{launcher}" --list')}})
     (with_arguments / "shortcuts.vdf").write_bytes(data)
@@ -113,9 +113,9 @@ def test_all_profiles_reports_a_shortcut_it_could_not_remove(install):
 
 
 def test_plain_remove_still_changes_only_the_active_profile(install):
-    launcher = install / "bin" / "vnpm"
+    launcher = install / "bin" / "furokuya"
     for account in ("10001", "10002"):
-        data = {"shortcuts": {"0": _entry("VN Patch Manager", f'"{launcher}"')}}
+        data = {"shortcuts": {"0": _entry("Furokuya", f'"{launcher}"')}}
         (_profile(install, account) / "shortcuts.vdf").write_bytes(vdf.binary_dumps(data))
     before = (_profile(install, "10002") / "shortcuts.vdf").read_bytes()
     result = _run(install, "--remove", str(launcher))

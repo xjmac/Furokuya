@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 import vdf
 
-from vnpatchmanager import safe_write, steam_guard
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.safe_write import atomic_write_bytes
-from vnpatchmanager.steam_launch_options import apply_luna_launch_option
+from furokuya import safe_write, steam_guard
+from furokuya.config_manager import ConfigManager
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.safe_write import atomic_write_bytes
+from furokuya.steam_launch_options import apply_luna_launch_option
 
 APP = "900001"
 
@@ -80,7 +80,7 @@ def test_a_linked_localconfig_stays_linked(tmp_path, monkeypatch):
 
 def test_a_linked_config_stays_linked_also_after_a_damaged_one_is_moved_aside(temp_config_dir, tmp_path):
     cfg_dir, cfg_file = temp_config_dir
-    real = tmp_path / "dotfiles" / "vnpm.json"
+    real = tmp_path / "dotfiles" / "furokuya.json"
     real.parent.mkdir()
     real.write_text('{"mode": "local", "local_path": "/home/user/patches"}', encoding="utf-8")
     _link(cfg_file, real)

@@ -17,8 +17,8 @@ from tests._games import (
     steam_restore,
     without_backup,
 )
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import BackupError, PatchExtractionError
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import BackupError, PatchExtractionError
 
 # ------------------------------------------------------------ unreadable folders
 
@@ -165,7 +165,7 @@ def test_the_longest_file_name_can_be_backed_up_patched_and_restored(tmp_path):
     assert (game / long_name).read_bytes() == b"TRANSLATED"
     assert BackupManager.restore_backup(game) is True
     assert (game / long_name).read_bytes() == b"ORIGINAL"
-    assert not list(game.rglob("*.vnpm-partial"))
+    assert not list(game.rglob("*.furokuya-partial"))
 
 
 # ------------------------------------------------------------ a patch file named like a folder
@@ -316,7 +316,7 @@ def test_steam_restore_leaves_the_games_own_links_in_place(tmp_path):
 
 
 def make_older_backup(game: Path) -> Path:
-    """A backup as older VNPM versions wrote it: no links or empty folders listed,
+    """A backup as older Furokuya versions wrote it: no links or empty folders listed,
     linked files stored as plain copies."""
     backup = BackupManager.create_backup(game, APP_ID, "Sample VN")
     manifest = json.loads((backup / "manifest.json").read_text())
@@ -350,7 +350,7 @@ def test_an_older_backup_restores_without_moving_folder_links_aside(tmp_path):
     assert (game / "voices").is_symlink()
     assert (game / "data" / "missing.cfg").is_symlink()
     assert (game / "movie").is_dir()
-    assert not (game / ".vnpm-moved-aside").exists()
+    assert not (game / ".furokuya-moved-aside").exists()
 
 
 def test_steam_restore_with_an_older_backup_leaves_folder_links_in_place(tmp_path):
@@ -361,7 +361,7 @@ def test_steam_restore_with_an_older_backup_leaves_folder_links_in_place(tmp_pat
     )
     assert steam_restore(game) is True
     assert (game / "voices").is_symlink()
-    assert not (game / ".vnpm-moved-aside").exists()
+    assert not (game / ".furokuya-moved-aside").exists()
 
 
 # ------------------------------------------------------------ the live install before the swap
@@ -405,7 +405,7 @@ def test_an_install_below_a_backup_folder_is_checked_for_changes(tmp_path, monke
         (game / "savedata" / "slot.dat").write_bytes(b"progress")
 
     monkeypatch.setattr(BackupManager, "replace_stage_backup", staticmethod(save_meanwhile))
-    with pytest.raises(PatchExtractionError, match="The game folder changed while VNPM was preparing its new copy.*Nothing was changed by VNPM"):
+    with pytest.raises(PatchExtractionError, match="The game folder changed while Furokuya was preparing its new copy.*Nothing was changed by Furokuya"):
         apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCHED"}))
     assert (game / "savedata" / "slot.dat").read_bytes() == b"progress"
     assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"

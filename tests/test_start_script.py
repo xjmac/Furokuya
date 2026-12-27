@@ -1,4 +1,4 @@
-"""start.sh runs VNPM from a source folder and looks after its .venv.
+"""start.sh runs Furokuya from a source folder and looks after its .venv.
 
 The Pythons are one small script that keeps its "packages" in a file, and curl
 is a stand-in, so nothing is downloaded and no real environment is built.
@@ -34,7 +34,7 @@ case "$*" in
     "-m pip install "*--dry-run*) grep -qxF "$(sha256sum < "${{@: -1}}")" "$venv/packages"; exit ;;
     "-m pip --disable-pip-version-check install "*) [ -e "{offline}" ] && exit 1; sha256sum < "${{@: -1}}" > "$venv/packages"; exit ;;
     "-m pip list "*) echo "requests==1"; echo "typing_extensions==1"; echo "pip==1"; cat "$venv/extra" 2>/dev/null; exit ;;
-    *vnpatchmanager.py*) shift; echo "APP $*"; {app} ;;
+    *furokuya.py*) shift; echo "APP $*"; {app} ;;
 esac
 exit 1
 """
@@ -46,10 +46,10 @@ class Source:
         self.dir = tmp_path / "source dir"
         self.dir.mkdir()
         shutil.copy(ROOT / "start.sh", self.dir)
-        shutil.copy(ROOT / "vnpatchmanager.py", self.dir)
-        self.lock = self.dir / "vnpatchmanager" / "requirements-lock.txt"
+        shutil.copy(ROOT / "furokuya.py", self.dir)
+        self.lock = self.dir / "furokuya" / "requirements-lock.txt"
         self.lock.parent.mkdir()
-        shutil.copy(ROOT / "vnpatchmanager" / "requirements-lock.txt", self.lock)
+        shutil.copy(ROOT / "furokuya" / "requirements-lock.txt", self.lock)
         self.venv = self.dir / ".venv"
         self.calls = tmp_path / "calls"
         self.offline = tmp_path / "offline"
@@ -93,7 +93,7 @@ def _assert_app_ran(result, *args) -> None:
     assert (result.stdout, result.returncode) == (f"APP {' '.join(args)}\n", 5), result.stderr
 
 
-def test_the_first_start_builds_the_environment_and_runs_vnpm(source):
+def test_the_first_start_builds_the_environment_and_runs_furokuya(source):
     _assert_app_ran(source.run("--list", "a b"), "--list", "a b")
     assert source.built() and source.leftovers() == []
     # The commands of the environment work under its final name.
@@ -148,7 +148,7 @@ def test_without_internet_and_environment_it_fails(source):
 def test_a_developers_own_environment_is_used_as_it_is(source):
     """Made by hand, without a stamp, with all packages of the list and more."""
     source.run()
-    (source.venv / ".vnpm-stamp").unlink()
+    (source.venv / ".furokuya-stamp").unlink()
     (source.venv / "extra").write_text("pytest==1\n", encoding="utf-8")
     _assert_app_ran(source.run())
     assert not source.built() and (source.venv / "extra").exists()
@@ -156,11 +156,11 @@ def test_a_developers_own_environment_is_used_as_it_is(source):
 
 def test_extra_packages_that_get_lost_are_named_and_the_old_environment_is_kept(source):
     source.run()
-    (source.venv / "extra").write_text("pytest==1\nvnpatchmanager @ file:///x\n", encoding="utf-8")
+    (source.venv / "extra").write_text("pytest==1\nfurokuya @ file:///x\n", encoding="utf-8")
     source.lock.write_text("requests==2\ntyping-extensions==4\n", encoding="utf-8")
     result = source.run()
     _assert_app_ran(result)
-    assert "the new one does not: pytest vnpatchmanager \n" in result.stderr
+    assert "the new one does not: pytest furokuya \n" in result.stderr
     assert (source.dir / ".venv.old" / "extra").exists()
 
 
@@ -189,19 +189,19 @@ def test_a_start_cut_off_between_the_renames_is_finished(source, state):
         shutil.copytree(source.dir / ".venv.old", source.dir / ".venv.new", symlinks=True)
         (source.dir / ".venv.new" / "new").touch()
     if state == "old and unfinished new":
-        (source.dir / ".venv.new" / ".vnpm-stamp").unlink()
+        (source.dir / ".venv.new" / ".furokuya-stamp").unlink()
     _assert_app_ran(source.run())
     assert not source.built() and (source.venv / "new").exists() is (state == "old and finished new")
 
 
-def test_stopping_the_script_stops_vnpm(tmp_path):
+def test_stopping_the_script_stops_furokuya(tmp_path):
     source = Source(tmp_path, app="exec sleep 60")
     process = subprocess.Popen([str(source.dir / "start.sh")], env={"PATH": f"{source.tools}:/usr/bin"}, stdout=subprocess.PIPE)
     try:
         assert process.stdout.readline() == b"APP \n"
         end = time.monotonic() + 10
         while Path(f"/proc/{process.pid}/comm").read_text().strip() != "sleep":
-            assert time.monotonic() < end, "VNPM is not in the place of the script"
+            assert time.monotonic() < end, "Furokuya is not in the place of the script"
             time.sleep(0.02)
         process.send_signal(signal.SIGTERM)
         assert process.wait(10) == -signal.SIGTERM
@@ -211,8 +211,8 @@ def test_stopping_the_script_stops_vnpm(tmp_path):
         process.stdout.close()
 
 
-def test_a_source_folder_without_vnpm_is_refused(source):
-    (source.dir / "vnpatchmanager.py").unlink()
+def test_a_source_folder_without_furokuya_is_refused(source):
+    (source.dir / "furokuya.py").unlink()
     result = source.run()
     assert result.returncode == 1 and "is missing" in result.stderr and not source.built()
 
@@ -248,7 +248,7 @@ def test_an_older_runtime_is_replaced_by_the_new_one(tmp_path, extra):
     for link in ("python", "python3"):
         (source.venv / "bin" / link).unlink(missing_ok=True)
         (source.venv / "bin" / link).symlink_to(old / "bin/python3")
-    stamp = source.venv / ".vnpm-stamp"
+    stamp = source.venv / ".furokuya-stamp"
     stamp.write_text(stamp.read_text().replace(str(_runtime(source)), str(old)), encoding="utf-8")
     if extra:
         (source.venv / "extra").write_text("pytest==1\n", encoding="utf-8")
@@ -291,7 +291,7 @@ def test_a_runtime_that_did_not_arrive_is_not_said_to_be_there(tmp_path, problem
 # ------------------------------------------------------------------ the question it asks pip
 
 
-@pytest.mark.parametrize("wanted, there", [("requests=={}", True), ("requests==0.0.1", False), ("no-such-package-vnpm==1", False)])
+@pytest.mark.parametrize("wanted, there", [("requests=={}", True), ("requests==0.0.1", False), ("no-such-package-furokuya==1", False)])
 def test_pip_says_without_internet_whether_all_packages_are_there(tmp_path, wanted, there):
     import requests
 

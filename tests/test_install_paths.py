@@ -1,4 +1,4 @@
-"""install.sh: which source it takes, and entries that start VNPM from a folder with special characters."""
+"""install.sh: which source it takes, and entries that start Furokuya from a folder with special characters."""
 
 import os
 import re
@@ -20,7 +20,7 @@ def computer(tmp_path):
 
 def test_a_piped_installer_does_not_install_what_lies_in_the_current_folder(computer):
     computer.serve_source(computer.source("published", app=True))
-    for planted in ("vnpatchmanager", "assets"):
+    for planted in ("furokuya", "assets"):
         (computer.tmp / "here" / planted).mkdir(parents=True)
     (computer.tmp / "here" / "json.py").write_text(f"open({str(computer.tmp / 'ran')!r}, 'w')\n", encoding="utf-8")
     (computer.tmp / "here" / "main").write_text("", encoding="utf-8")  # what bash calls a piped script
@@ -54,7 +54,7 @@ def _program_of(unit: Path) -> str:
             ["systemd-analyze", "--user", "verify", str(unit)], capture_output=True, text=True, timeout=30,
             env={"PATH": os.environ["PATH"], "XDG_RUNTIME_DIR": str(unit.parent), "HOME": str(unit.parent)},
         )
-        assert "vnpm.service: Unit configuration has fatal error" not in checked.stderr, checked.stderr
+        assert "furokuya.service: Unit configuration has fatal error" not in checked.stderr, checked.stderr
     return path
 
 
@@ -65,7 +65,7 @@ def test_the_start_entries_name_the_launcher_in_any_folder(tmp_path, home):
     try:
         result = computer.install(computer.source("only", app=True))
         assert result.returncode == 0, result.stdout
-        menu, desktop = computer.home / ".local/share/applications/vnpm.desktop", computer.home / "Desktop/vnpm.desktop"
+        menu, desktop = computer.home / ".local/share/applications/furokuya.desktop", computer.home / "Desktop/furokuya.desktop"
         assert _exec_of(menu) == [str(computer.launcher)] and menu.read_bytes() == desktop.read_bytes()
         assert ("Exec=/" in menu.read_text()) is (home == "home")
         icon = re.search(r"^Icon=(.*)$", menu.read_text(encoding="utf-8"), re.M).group(1).replace("\\\\", "\\")

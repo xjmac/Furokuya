@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from tests._games import apply, make_game, make_patch, snapshot, steam_restore, without_backup
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import PatchExtractionError, PatchSecurityError
-from vnpatchmanager.installed_names import windows_key
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import PatchExtractionError, PatchSecurityError
+from furokuya.installed_names import windows_key
+from furokuya.patch_execution import PatchExecutionEngine
 
 # ---------------------------------------------------------------- backslashes in patch.json
 

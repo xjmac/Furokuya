@@ -1,5 +1,5 @@
 """
-End-to-End Integration Test for Visual Novel Patch Manager (VNPM).
+End-to-End Integration Test for Furokuya.
 
 Tests the full lifecycle:
 Vanilla Installation -> Backup Creation -> Patch Application -> Status Verification -> Rollback Restoration
@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager import (
+from furokuya import (
     BackupManager,
     PatchExecutionEngine,
     ConfigManager,
 )
-from vnpatchmanager.exceptions import PatchExtractionError
+from furokuya.exceptions import PatchExtractionError
 
 
 def _snapshot_tree(root: Path) -> dict:
@@ -198,8 +198,8 @@ def test_apply_failure_leaves_pre_patch_tree_unchanged(tmp_path, temp_config_dir
     assert not (game_dir / ".patch_applied.json").exists()
     assert not (game_dir / ".backup").exists()
     parent = game_dir.parent
-    assert not (parent / f".{game_dir.name}.vnpm-old").exists()
-    assert not list(parent.glob(f".{game_dir.name}.vnpm-stage-*"))
+    assert not (parent / f".{game_dir.name}.furokuya-old").exists()
+    assert not list(parent.glob(f".{game_dir.name}.furokuya-stage-*"))
 
 
 def test_restore_preserves_saves_created_after_backup(tmp_path):

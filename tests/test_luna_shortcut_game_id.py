@@ -5,9 +5,9 @@ import subprocess
 
 import pytest
 
-from vnpatchmanager import luna
-from vnpatchmanager.exceptions import LunaError
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya import luna
+from furokuya.exceptions import LunaError
+from furokuya.steam_scanner import SteamScanner
 
 # (app id << 32) | 0x02000000 for a shortcut, worked out apart from the script (Python integers do not overflow).
 GAME_IDS = [("900001", "900001"), ("2596069104", "11150031899869577216"), ("4294967289", "18446744043678334976")]

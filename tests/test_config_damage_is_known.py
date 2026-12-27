@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager import config_manager
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.ipc_service import VNPMService
+from furokuya import config_manager
+from furokuya.config_manager import ConfigManager
+from furokuya.ipc_service import FurokuyaService
 
 GOOD = {"mode": "local", "local_path": "/home/user/patches"}
 
@@ -38,7 +38,7 @@ def _aside(cfg_file):
 
 def test_a_window_that_starts_after_the_daemon_found_the_damage_knows_it(cfg_file):
     _damage(cfg_file)
-    daemon = VNPMService(config_manager=ConfigManager())
+    daemon = FurokuyaService(config_manager=ConfigManager())
     assert "default settings are in use" in daemon.get_status()["config_warning"]
     assert daemon.dismiss_config_warning() == {"dismissed": True}  # does not hide it from the window
 
@@ -117,7 +117,7 @@ def test_the_message_about_the_backup_is_shown_until_someone_dismissed_it(cfg_fi
     cfg_file.write_text(json.dumps(GOOD))
     ConfigManager().save_config()
     _damage(cfg_file)
-    daemon = VNPMService(config_manager=ConfigManager())
+    daemon = FurokuyaService(config_manager=ConfigManager())
     window = ConfigManager()
     assert "loaded from the backup config.json.bak" in window.load_warning
     assert daemon.get_status()["config_warning"] == window.load_warning
@@ -139,7 +139,7 @@ def test_a_new_damage_is_said_again(cfg_file):
         assert len(_aside(cfg_file)) == number
 
 
-def test_vnpm_ended_right_after_the_move(cfg_file):
+def test_furokuya_ended_right_after_the_move(cfg_file):
     def ended(*_args):
         raise SystemExit
 
@@ -177,12 +177,12 @@ def test_two_processes_that_find_the_damage_do_not_undo_each_other(cfg_file, mon
     assert len(_aside(cfg_file)) == 1
 
 
-def test_a_real_second_process_says_it_too(cfg_file, vnpm_isolation):
-    home = vnpm_isolation.home
-    real = home / ".config" / "vnpatchmanager" / "config.json"
+def test_a_real_second_process_says_it_too(cfg_file, furokuya_isolation):
+    home = furokuya_isolation.home
+    real = home / ".config" / "furokuya" / "config.json"
     real.parent.mkdir(parents=True, exist_ok=True)
     _damage(real)
-    ask = "from vnpatchmanager.config_manager import ConfigManager; print(ConfigManager().load_warning)"
+    ask = "from furokuya.config_manager import ConfigManager; print(ConfigManager().load_warning)"
     said = [
         subprocess.run([sys.executable, "-c", ask], cwd=Path(__file__).resolve().parents[1],
                        capture_output=True, text=True, timeout=30).stdout

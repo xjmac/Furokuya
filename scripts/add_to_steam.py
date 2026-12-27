@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Steam Game Mode Shortcut & Artwork Registration Helper for VN Patch Manager.
+"""Steam Game Mode Shortcut & Artwork Registration Helper for Furokuya.
 
-Safely registers VNPM into the active Steam account's shortcuts.vdf and deploys
+Safely registers Furokuya into the active Steam account's shortcuts.vdf and deploys
 custom grid artwork (vertical capsule, wide capsule, hero banner, and app icon).
 """
 
@@ -28,19 +28,19 @@ def _unavailable(reason: object) -> NoReturn:
 try:
     import vdf
 
-    from vnpatchmanager import steam_guard, steam_paths
-    from vnpatchmanager.exceptions import SteamFileError
-    from vnpatchmanager.grid_art import remove_art, slot_files
-    from vnpatchmanager.launch_option_words import names_wrapper
-    from vnpatchmanager.safe_write import atomic_write_bytes
-    from vnpatchmanager.shortcuts_vdf import (
+    from furokuya import steam_guard, steam_paths
+    from furokuya.exceptions import SteamFileError
+    from furokuya.grid_art import remove_art, slot_files
+    from furokuya.launch_option_words import names_wrapper
+    from furokuya.safe_write import atomic_write_bytes
+    from furokuya.shortcuts_vdf import (
         appids_in_use,
         edit_shortcuts,
         entry_appid32,
         field,
         find_conflicting_entries,
         find_entry_by_exe,
-        merge_vnpm_entry,
+        merge_furokuya_entry,
         next_shortcut_index,
         normalize_exe,
         quote_path,
@@ -50,13 +50,13 @@ try:
         signed_appid,
         stored_appid,
     )
+    from furokuya.version import APP_NAME
 except ImportError as exc:
     _unavailable(exc)
 
 if getattr(vdf, "binary_dumps", None) is None:
     _unavailable("the 'vdf' package is not usable")
 
-APP_NAME = "VN Patch Manager"
 
 
 def steam_running_skip(step: str, rerun: str) -> bool:
@@ -92,7 +92,7 @@ def calculate_shortcut_appid(exe_path: str, app_name: str) -> tuple[int, str]:
 
 
 def find_steam_userdata_dirs(all_roots: bool = False) -> List[Path]:
-    """Steam profile folders of the Steam root VNPM uses (the same resolver as the app).
+    """Steam profile folders of the Steam root Furokuya uses (the same resolver as the app).
 
     ``all_roots`` takes every native and Flatpak tree. Only clean-up uses it
     (the LunaTranslator clear and ``remove_own_shortcuts``), so no copy is
@@ -102,7 +102,7 @@ def find_steam_userdata_dirs(all_roots: bool = False) -> List[Path]:
 
 
 def find_active_userdata_dir() -> Optional[Path]:
-    """The active Steam account's profile folder of the Steam root VNPM uses, or None.
+    """The active Steam account's profile folder of the Steam root Furokuya uses, or None.
 
     The same choice the app makes for cover art and game shortcuts
     (``steam_paths.active_userdata_dir``): the most recently logged-in account.
@@ -117,7 +117,7 @@ def _active_profile(step: str, rerun: str) -> Optional[Path]:
         return user_dir
     if find_steam_userdata_dirs():
         print(f"⚠️  Could not tell which Steam account is in use, so {step} was skipped.")
-        print("    VNPM only changes the active account's Steam profile, never every profile.")
+        print("    Furokuya only changes the active account's Steam profile, never every profile.")
         print(f"    Log in to Steam with the account you play on, exit Steam, then run: {rerun}")
     else:
         print(f"ℹ️ No Steam profiles found in userdata, so {step} was skipped.")
@@ -129,7 +129,7 @@ def register_shortcut(
     assets_dir: Path,
     userdata_dirs: Optional[List[Path]] = None
 ) -> int:
-    """Registers VNPM as a Non-Steam Game and deploys its grid artwork.
+    """Registers Furokuya as a Non-Steam Game and deploys its grid artwork.
 
     Only the active Steam account's profile is written (``userdata_dirs``
     overrides the lookup). Only empty art slots are filled: art that is there
@@ -137,12 +137,12 @@ def register_shortcut(
     """
     rerun = _rerun_command(str(exe_path), str(assets_dir))
     if userdata_dirs is None:
-        active = _active_profile("adding VN Patch Manager to Steam", rerun)
+        active = _active_profile("adding Furokuya to Steam", rerun)
         if active is None:
             return 0
         userdata_dirs = [active]
 
-    if steam_running_skip("adding VN Patch Manager to Steam", rerun):
+    if steam_running_skip("adding Furokuya to Steam", rerun):
         return 0
 
     _, appid_32 = calculate_shortcut_appid(str(exe_path), APP_NAME)
@@ -166,8 +166,8 @@ def register_shortcut(
         def _change(data: Dict[str, Any]) -> bool:
             nonlocal others, id_taken_by, art_id
             shortcuts = data[shortcuts_key(data)]
-            # Only VNPM's own entry (same launcher path) is updated. An older
-            # "VN Patch Manager" shortcut that points elsewhere is left alone.
+            # Only Furokuya's own entry (same launcher path) is updated. An older
+            # "Furokuya" shortcut that points elsewhere is left alone.
             existing_idx = find_entry_by_exe(shortcuts, str(exe_path), APP_NAME)
             clashing = [] if existing_idx is not None else [
                 shortcuts[idx] for idx in find_conflicting_entries(shortcuts, APP_NAME, str(exe_path), int(appid_32))
@@ -175,13 +175,13 @@ def register_shortcut(
             others = [normalize_exe(field(entry, "Exe")) for entry in clashing]
             id_taken_by = others[0] if clashing and stored_appid(clashing[0]) == int(appid_32) else ""
             if id_taken_by:
-                return False  # VNPM's own shortcut, made to start something else in Steam
+                return False  # Furokuya's own shortcut, made to start something else in Steam
             target_idx = existing_idx if existing_idx is not None else next_shortcut_index(shortcuts)
             existing = shortcuts[existing_idx] if existing_idx is not None else None
             # Steam finds the prefix, art and settings by the stored id, so a shortcut keeps it.
             entry_id = (stored_appid(existing) if existing is not None else None) or int(appid_32)
             art_id = str(entry_id)
-            shortcuts[target_idx] = merge_vnpm_entry(
+            shortcuts[target_idx] = merge_furokuya_entry(
                 existing,
                 {
                     "appid": signed_appid(entry_id),
@@ -247,15 +247,15 @@ def register_shortcut(
 
 
 def default_launcher_path() -> Path:
-    """The launcher install.sh registers: <install dir>/bin/vnpm next to this script's folder."""
-    return Path(__file__).resolve().parent.parent / "bin" / "vnpm"
+    """The launcher install.sh registers: <install dir>/bin/furokuya next to this script's folder."""
+    return Path(__file__).resolve().parent.parent / "bin" / "furokuya"
 
 
 def remove_shortcut(exe_path: Optional[Path] = None, userdata_dirs: Optional[List[Path]] = None) -> int:
-    """Remove VNPM's own shortcut (exact launcher ``Exe`` or its appid) and its grid artwork.
+    """Remove Furokuya's own shortcut (exact launcher ``Exe`` or its appid) and its grid artwork.
 
     Only the active Steam account's profile is changed (``userdata_dirs``
-    overrides the lookup). Another shortcut named "VN Patch Manager" that
+    overrides the lookup). Another shortcut named "Furokuya" that
     starts something else is left alone.
     """
     exe = Path(exe_path) if exe_path is not None else default_launcher_path()
@@ -369,7 +369,7 @@ def remove_own_shortcuts(
         shortcuts_file = user_dir / "config" / "shortcuts.vdf"
         if not shortcuts_file.is_file():
             continue
-        problem = "it is used in a way VNPM does not edit"
+        problem = "it is used in a way Furokuya does not edit"
         try:
             dropped, ids_left = _drop_own_entries(shortcuts_file, exe)
         except (SteamFileError, OSError) as exc:
@@ -391,11 +391,11 @@ def remove_own_shortcuts(
 
 
 def clear_luna_launch_option(wrapper_path: Path, userdata_dirs: Optional[List[Path]] = None) -> bool:
-    """Strip the VNPM LunaTranslator wrapper from every Steam launch option.
+    """Strip the Furokuya LunaTranslator wrapper from every Steam launch option.
 
     Returns True when every Steam file that named the wrapper was cleared.
     """
-    from vnpatchmanager.steam_launch_options import clear_luna_launch_options
+    from furokuya.steam_launch_options import clear_luna_launch_options
 
     if steam_running_skip(
         "clearing the LunaTranslator launch option",
@@ -440,9 +440,9 @@ def main():
         return
 
     if len(sys.argv) < 3:
-        print("Usage: python3 add_to_steam.py <path_to_vnpm_executable> <path_to_assets_dir>")
-        print("       python3 add_to_steam.py --remove [path_to_vnpm_executable]")
-        print("       python3 add_to_steam.py --remove <path_to_vnpm_executable> --all-profiles")
+        print("Usage: python3 add_to_steam.py <path_to_furokuya_executable> <path_to_assets_dir>")
+        print("       python3 add_to_steam.py --remove [path_to_furokuya_executable]")
+        print("       python3 add_to_steam.py --remove <path_to_furokuya_executable> --all-profiles")
         print("       python3 add_to_steam.py --clear-luna <path_to_luna-launch>")
         print("       python3 add_to_steam.py --steam-running")
         sys.exit(1)

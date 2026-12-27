@@ -10,13 +10,13 @@ import pytest
 import requests
 
 from tests._window import APP_ID, make_game, only_dialog, open_window, pump
-from vnpatchmanager import steam_guard
-from vnpatchmanager.controller_manager import ACTION_DOWN
-from vnpatchmanager.gui import dialogs
-from vnpatchmanager.gui.views import game_detail_view
-from vnpatchmanager.ipc_service import VNPMService
-from vnpatchmanager.vndb_details import plain_text, read_details
-from vnpatchmanager.vndb_scanner import VNDBScanner
+from furokuya import steam_guard
+from furokuya.controller_manager import ACTION_DOWN
+from furokuya.gui import dialogs
+from furokuya.gui.views import game_detail_view
+from furokuya.ipc_service import FurokuyaService
+from furokuya.vndb_details import plain_text, read_details
+from furokuya.vndb_scanner import VNDBScanner
 
 DAY = 86400
 NOVEL = {
@@ -36,7 +36,7 @@ def vndb_details():
 
 @pytest.fixture(autouse=True)
 def no_waiting(monkeypatch):
-    monkeypatch.setattr("vnpatchmanager.vndb_scanner.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("furokuya.vndb_scanner.time.sleep", lambda _seconds: None)
 
 
 def record(vn_id="v1", age=0.0, **values):
@@ -217,7 +217,7 @@ def test_stored_details_of_the_wrong_kind_are_left_out(make):
 
 def test_scan_games_has_them_and_asks_nothing(monkeypatch):
     game = {"name": "Sample VN", "path": "", "is_installed": False}
-    service = VNPMService()
+    service = FurokuyaService()
     service.steam_scanner = MagicMock()
     service.steam_scanner.get_installed_games.return_value = {APP_ID: game}
     service.steam_scanner.get_owned_games.return_value = {}

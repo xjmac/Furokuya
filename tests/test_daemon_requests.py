@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests._daemon import quiet_service
-from vnpatchmanager import steam_guard
-from vnpatchmanager.ipc_service import _CONFIRM_PARAMS, IPCServer
+from furokuya import steam_guard
+from furokuya.ipc_service import _CONFIRM_PARAMS, IPCServer
 
 PARSE, REQUEST, METHOD, PARAMS, SERVER = -32700, -32600, -32601, -32602, -32000
 WRAPPER = "/w/luna-launch"

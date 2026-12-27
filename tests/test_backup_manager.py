@@ -5,14 +5,14 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 import pytest
-from vnpatchmanager import BackupManager
-from vnpatchmanager.exceptions import BackupError
-from vnpatchmanager.types import Progress
+from furokuya import BackupManager
+from furokuya.exceptions import BackupError
+from furokuya.types import Progress
 
 
 def test_compute_sha256(tmp_path):
     test_file = tmp_path / "test.txt"
-    content = b"VN Patch Manager Automated Backup System"
+    content = b"Furokuya Automated Backup System"
     test_file.write_bytes(content)
 
     expected_hash = hashlib.sha256(content).hexdigest()
@@ -136,7 +136,7 @@ def test_restore_backup_atomic_success(tmp_path):
     orig_exe_hash = hashlib.sha256(b"original brindlewood binary").hexdigest()
     assert BackupManager.compute_sha256(game_dir / "brindlewood.exe") == orig_exe_hash
 
-    # The tracking file is deleted. Without a file list in it, VNPM does not know
+    # The tracking file is deleted. Without a file list in it, Furokuya does not know
     # who made the added files: they are moved aside, not deleted.
     assert not (game_dir / "patch_hd.xp3").exists()
     assert not (game_dir / "data" / "extra_patch.dat").exists()
@@ -223,9 +223,9 @@ def test_restore_backup_post_restore_checksum_mismatch(tmp_path):
 
 
 def test_restore_crash_between_renames_keeps_previous_tree(tmp_path):
-    """A failed second rename must leave the previous tree intact at .vnpm-old.
+    """A failed second rename must leave the previous tree intact at .furokuya-old.
 
-    Here both renames back fail too, but VNPM lives on and cleans up. For a process
+    Here both renames back fail too, but Furokuya lives on and cleans up. For a process
     that is really killed see test_killed_at_every_step.py.
     """
     game_dir = tmp_path / "CrashGame"
@@ -249,7 +249,7 @@ def test_restore_crash_between_renames_keeps_previous_tree(tmp_path):
             return real_replace(src, dst, *args, **kwargs)
         raise OSError("crash between renames")
 
-    old_tree = game_dir.parent / f".{game_dir.name}.vnpm-old"
+    old_tree = game_dir.parent / f".{game_dir.name}.furokuya-old"
     with patch("os.replace", side_effect=crash_between_renames):
         with pytest.raises(OSError, match="crash between renames"):
             BackupManager.restore_backup(game_dir)
@@ -257,7 +257,7 @@ def test_restore_crash_between_renames_keeps_previous_tree(tmp_path):
     assert not game_dir.exists()
     assert (old_tree / "marker.txt").read_text() == "patched"
     assert (old_tree / "game" / "saves" / "slot.save").read_text() == "keep-me"
-    assert not list(game_dir.parent.glob(f".{game_dir.name}.vnpm-stage-*"))
+    assert not list(game_dir.parent.glob(f".{game_dir.name}.furokuya-stage-*"))
 
     BackupManager.recover_interrupted_swap(game_dir)
     assert not old_tree.exists()
@@ -292,7 +292,7 @@ def test_commit_directory_swap_rejects_different_filesystem(tmp_path):
 
     assert (install / "keep.txt").read_text() == "original"
     assert (staging / "keep.txt").read_text() == "staged"
-    assert not (install.parent / f".{install.name}.vnpm-old").exists()
+    assert not (install.parent / f".{install.name}.furokuya-old").exists()
 
 
 def test_commit_directory_swap_restores_install_when_second_rename_fails(tmp_path):
@@ -315,7 +315,7 @@ def test_commit_directory_swap_restores_install_when_second_rename_fails(tmp_pat
             raise OSError("second rename failed")
         return real_replace(src, dst, *args, **kwargs)
 
-    old_tree = game_dir.parent / f".{game_dir.name}.vnpm-old"
+    old_tree = game_dir.parent / f".{game_dir.name}.furokuya-old"
     with patch("os.replace", side_effect=fail_second_directory_replace):
         with pytest.raises(OSError, match="second rename failed"):
             BackupManager.commit_directory_swap(staging, game_dir)
@@ -371,8 +371,8 @@ def test_restore_rejects_manifest_paths_that_leave_the_stage(tmp_path):
 
         assert not outside.exists()
         assert story.read_bytes() == b"ORIGINAL"
-        assert not list(tmp_path.glob(f".{game_dir.name}.vnpm-old"))
-        assert not list(tmp_path.glob(f".{game_dir.name}.vnpm-stage-*"))
+        assert not list(tmp_path.glob(f".{game_dir.name}.furokuya-old"))
+        assert not list(tmp_path.glob(f".{game_dir.name}.furokuya-stage-*"))
 
 
 def test_replace_stage_backup_unlinks_symlink_without_deleting_target(tmp_path):
@@ -427,7 +427,7 @@ def test_recover_interrupted_swap_drops_old_tree_only_after_a_finished_swap(tmp_
     install.mkdir()
     (install / "live.txt").write_text("live")
     (install / BackupManager.SWAP_MARKER_NAME).write_text("")
-    old = install.parent / ".Game.vnpm-old"
+    old = install.parent / ".Game.furokuya-old"
     old.mkdir()
     (old / "stale.txt").write_text("stale")
 
@@ -443,7 +443,7 @@ def test_recover_interrupted_swap_keeps_old_tree_when_the_swap_is_unproven(tmp_p
     install = tmp_path / "Game"
     install.mkdir()
     (install / "live.txt").write_text("live")
-    old = install.parent / ".Game.vnpm-old"
+    old = install.parent / ".Game.furokuya-old"
     old.mkdir()
     (old / "stale.txt").write_text("stale")
 
@@ -477,7 +477,7 @@ def test_commit_directory_swap_removes_an_old_tree_recover_could_not_delete(tmp_
     (install / "live.txt").write_text("live")
     # The last swap finished, so the leftover may go.
     (install / BackupManager.SWAP_MARKER_NAME).write_text("")
-    old = install.parent / ".Game.vnpm-old"
+    old = install.parent / ".Game.furokuya-old"
     old.mkdir()
     (old / "stale.txt").write_text("stale")
     staging = tmp_path / "stage"
@@ -493,7 +493,7 @@ def test_commit_directory_swap_removes_an_old_tree_recover_could_not_delete(tmp_
             return None
         return real_rmtree(path, *args, **kwargs)
 
-    with patch("vnpatchmanager.backup_manager.shutil.rmtree", side_effect=leave_the_first_old_tree):
+    with patch("furokuya.backup_manager.shutil.rmtree", side_effect=leave_the_first_old_tree):
         BackupManager.commit_directory_swap(staging, install)
 
     assert skipped["done"]
@@ -527,7 +527,7 @@ def test_create_backup_logs_start_progress_and_file_count(tmp_path, caplog):
     (game_dir / "a.txt").write_text("a")
     (game_dir / "b.txt").write_text("b")
     logs = []
-    caplog.set_level(logging.INFO, logger="vnpatchmanager.backup_manager")
+    caplog.set_level(logging.INFO, logger="furokuya.backup_manager")
     BackupManager.create_backup(
         game_dir,
         "900001",
@@ -546,21 +546,21 @@ def test_create_backup_logs_start_progress_and_file_count(tmp_path, caplog):
 def test_sweep_abandoned_stages_removes_only_this_install(tmp_path, caplog):
     install = tmp_path / "Game"
     install.mkdir()
-    dead = tmp_path / ".Game.vnpm-stage-dead"
+    dead = tmp_path / ".Game.furokuya-stage-dead"
     dead.mkdir()
     (dead / "leftover.txt").write_text("old")
-    stray = tmp_path / ".Game.vnpm-stage-file"
+    stray = tmp_path / ".Game.furokuya-stage-file"
     stray.write_text("stray")
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "marker.txt").write_text("safe")
-    link = tmp_path / ".Game.vnpm-stage-link"
+    link = tmp_path / ".Game.furokuya-stage-link"
     link.symlink_to(outside, target_is_directory=True)
-    other = tmp_path / ".Other.vnpm-stage-keep"
+    other = tmp_path / ".Other.furokuya-stage-keep"
     other.mkdir()
-    old = tmp_path / ".Game.vnpm-old"
+    old = tmp_path / ".Game.furokuya-old"
     old.mkdir()
-    caplog.set_level(logging.INFO, logger="vnpatchmanager.backup_manager")
+    caplog.set_level(logging.INFO, logger="furokuya.backup_manager")
     BackupManager.sweep_abandoned_stages(install)
     assert not dead.exists()
     assert not stray.exists()
@@ -568,16 +568,16 @@ def test_sweep_abandoned_stages_removes_only_this_install(tmp_path, caplog):
     assert (outside / "marker.txt").read_text() == "safe"
     assert other.is_dir()
     assert old.is_dir()
-    assert "Removed abandoned stage .Game.vnpm-stage-dead" in caplog.text
+    assert "Removed abandoned stage .Game.furokuya-stage-dead" in caplog.text
 
 
 def test_sweep_abandoned_stages_logs_removal_failures(tmp_path, caplog):
     install = tmp_path / "Game"
     install.mkdir()
-    dead = tmp_path / ".Game.vnpm-stage-dead"
+    dead = tmp_path / ".Game.furokuya-stage-dead"
     dead.mkdir()
-    caplog.set_level(logging.WARNING, logger="vnpatchmanager.backup_manager")
-    with patch("vnpatchmanager.backup_manager.shutil.rmtree", side_effect=OSError("busy")):
+    caplog.set_level(logging.WARNING, logger="furokuya.backup_manager")
+    with patch("furokuya.backup_manager.shutil.rmtree", side_effect=OSError("busy")):
         BackupManager.sweep_abandoned_stages(install)
     assert dead.exists()
     assert "Failed to remove abandoned stage" in caplog.text

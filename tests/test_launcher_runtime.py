@@ -1,6 +1,6 @@
 """Installed launcher, start-up setup and protontricks detection on SteamOS.
 
-The launcher is the bash script install.sh writes to ~/.local/share/vnpm/bin/vnpm.
+The launcher is the bash script install.sh writes to ~/.local/share/furokuya/bin/furokuya.
 These tests cut it out of install.sh and run it under tmp_path with stub
 Pythons, a stub curl and a fake /etc/os-release. Nothing is downloaded and no
 real Python environment is built.
@@ -21,7 +21,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = (ROOT / "install.sh").read_text(encoding="utf-8")
-LOCK = ROOT / "vnpatchmanager" / "requirements-lock.txt"
+LOCK = ROOT / "furokuya" / "requirements-lock.txt"
 
 STEAMOS_RELEASE = 'NAME="SteamOS"\nID=steamos\nID_LIKE=arch\nVARIANT_ID=steamdeck\n'
 DESKTOP_RELEASE = 'NAME="Some Linux"\nID=somelinux\nID_LIKE="arch steamos-like"\n'
@@ -54,7 +54,7 @@ case "$1" in
         echo "stub-pip: installed $*"
         touch "$here/.stub-packages"
         exit 0 ;;
-      vnpatchmanager)
+      furokuya)
         shift 2
         echo "APP-RAN $*" >> "$STUB_LOG"
         exit 0 ;;
@@ -97,13 +97,13 @@ def _stub(path: Path, text: str) -> Path:
 
 
 class Install:
-    """An installed VNPM folder under tmp_path plus the stub environment."""
+    """An installed Furokuya folder under tmp_path plus the stub environment."""
 
     def __init__(self, tmp_path: Path, *, steamos: bool = True, runtime: bool = True):
         self.tmp = tmp_path
-        self.dir = tmp_path / "home" / "user" / ".local" / "share" / "vnpm"
-        self.launcher = _stub(self.dir / "bin" / "vnpm", _launcher_text())
-        pkg = self.dir / "vnpatchmanager"
+        self.dir = tmp_path / "home" / "user" / ".local" / "share" / "furokuya"
+        self.launcher = _stub(self.dir / "bin" / "furokuya", _launcher_text())
+        pkg = self.dir / "furokuya"
         pkg.mkdir(parents=True)
         shutil.copy(LOCK, pkg / "requirements-lock.txt")
         (pkg / "launch_notice.py").write_text("# stub\n", encoding="utf-8")
@@ -122,7 +122,7 @@ class Install:
         self.os_release = tmp_path / "os-release"
         self.os_release.write_text(STEAMOS_RELEASE if steamos else DESKTOP_RELEASE, encoding="utf-8")
         self.venv = self.dir / "venv"
-        self.log = self.dir / "vnpm.log"
+        self.log = self.dir / "furokuya.log"
 
     def add_system_python(self) -> Path:
         return _stub(self.tmp / "sysbin" / "python3", STUB_PYTHON)
@@ -139,7 +139,7 @@ class Install:
             "HOME": str(self.tmp / "home" / "user"),
             "PATH": str(self.tools) + (f":{path_extra}" if path_extra else ""),
             "STUB_LOG": str(self.stub_log),
-            "VNPM_OS_RELEASE": str(self.os_release),
+            "FUROKUYA_OS_RELEASE": str(self.os_release),
         }
         if offline:
             env["STUB_OFFLINE"] = "1"
@@ -164,12 +164,12 @@ def test_first_launch_builds_a_pinned_venv_on_the_bundled_runtime(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     calls = inst.calls()
     assert f"{inst.runtime} -m venv {inst.venv}.new" in calls
-    assert f"-m pip install --disable-pip-version-check --no-input -r {inst.dir}/vnpatchmanager/requirements-lock.txt" in calls
+    assert f"-m pip install --disable-pip-version-check --no-input -r {inst.dir}/furokuya/requirements-lock.txt" in calls
     assert "APP-RAN --list" in calls
-    stamp = (inst.venv / ".vnpm-stamp").read_text(encoding="utf-8")
+    stamp = (inst.venv / ".furokuya-stamp").read_text(encoding="utf-8")
     assert stamp.startswith(f"base={inst.runtime.resolve()}\nlock=")
     assert not (inst.dir / "venv.new").exists()
-    # Repair output goes to vnpm.log, not to a terminal nobody sees.
+    # Repair output goes to furokuya.log, not to a terminal nobody sees.
     log = inst.log_text()
     assert "stub-pip: installed" in log
     assert "Python environment ready" in log
@@ -185,7 +185,7 @@ def test_current_venv_starts_without_a_python_import_check(tmp_path):
     calls = inst.calls().strip().splitlines()
     # The stamp replaces the import check: the only Python start is the app.
     assert len(calls) == 2, calls
-    assert calls[0].endswith("-m vnpatchmanager --list")
+    assert calls[0].endswith("-m furokuya --list")
     assert calls[1] == "APP-RAN --list"
 
 
@@ -215,10 +215,10 @@ def test_offline_repair_without_a_working_venv_fails_visibly(tmp_path):
     assert "APP-RAN" not in calls
     notice = [line for line in calls.splitlines() if line.startswith("NOTICE ")]
     assert len(notice) == 1
-    assert f"{inst.dir}/vnpatchmanager/launch_notice.py" in notice[0]
+    assert f"{inst.dir}/furokuya/launch_notice.py" in notice[0]
     assert "internet" in notice[0]
     assert str(inst.log) in notice[0]
-    assert "ERROR: VNPM could not start because VNPM's Python packages could not be downloaded" in inst.log_text()
+    assert "ERROR: Furokuya could not start because Furokuya's Python packages could not be downloaded" in inst.log_text()
     # The broken venv is left as it was; nothing was deleted.
     assert (inst.venv / "bin" / "python3").is_symlink()
 
@@ -230,7 +230,7 @@ def test_offline_without_the_runtime_on_steamos_fails_visibly_and_keeps_the_venv
 
     result = inst.run(offline=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    # The old venv still imports, so VNPM starts with it after a logged failure.
+    # The old venv still imports, so Furokuya starts with it after a logged failure.
     assert "APP-RAN" in inst.calls()
     assert "the Python runtime could not be downloaded" in inst.log_text()
     assert (inst.venv / "keep-me").exists()
@@ -300,10 +300,10 @@ def test_an_older_runtime_is_replaced_by_the_new_one(tmp_path, name, steamos):
     inst = Install(tmp_path, runtime=False, steamos=steamos)
     old = _stub(inst.dir / name / "bin" / "python3", STUB_PYTHON)
     inst.old_working_venv(old)
-    lock = subprocess.run(["sha256sum", str(inst.dir / "vnpatchmanager/requirements-lock.txt")], capture_output=True, text=True)
-    (inst.venv / ".vnpm-stamp").write_text(f"base={old.resolve()}\nlock={lock.stdout.split()[0]}\n", encoding="utf-8")
+    lock = subprocess.run(["sha256sum", str(inst.dir / "furokuya/requirements-lock.txt")], capture_output=True, text=True)
+    (inst.venv / ".furokuya-stamp").write_text(f"base={old.resolve()}\nlock={lock.stdout.split()[0]}\n", encoding="utf-8")
 
-    # Without internet VNPM goes on with what is there.
+    # Without internet Furokuya goes on with what is there.
     result = inst.run("--list", offline=True)
     assert result.returncode == 0 and "APP-RAN --list" in inst.calls(), result.stderr
     assert old.exists() and (inst.venv / "keep-me").exists()
@@ -321,7 +321,7 @@ def test_an_older_runtime_is_replaced_by_the_new_one(tmp_path, name, steamos):
 
 def test_start_script_installs_the_pinned_lock():
     text = (ROOT / "start.sh").read_text(encoding="utf-8")
-    assert "vnpatchmanager/requirements-lock.txt" in text
+    assert "furokuya/requirements-lock.txt" in text
     assert 'install -r "$LOCK_FILE"' in text
 
 
@@ -331,14 +331,14 @@ def test_steamos_rebuilds_a_venv_made_on_the_system_python(tmp_path):
     # Off SteamOS without a runtime, the system python3 with Tkinter is used.
     (inst.dir / "python-2").rename(tmp_path / "runtime-aside")
     assert inst.run(path_extra=sysbin.parent).returncode == 0
-    assert (inst.venv / ".vnpm-stamp").read_text(encoding="utf-8").startswith(f"base={sysbin.resolve()}\n")
+    assert (inst.venv / ".furokuya-stamp").read_text(encoding="utf-8").startswith(f"base={sysbin.resolve()}\n")
     (tmp_path / "runtime-aside").rename(inst.dir / "python-2")
 
     inst.os_release.write_text(STEAMOS_RELEASE, encoding="utf-8")
     inst.stub_log.write_text("", encoding="utf-8")
     assert inst.run(path_extra=sysbin.parent).returncode == 0
     assert f"{inst.runtime} -m venv {inst.venv}.new" in inst.calls()
-    assert (inst.venv / ".vnpm-stamp").read_text(encoding="utf-8").startswith(f"base={inst.runtime.resolve()}\n")
+    assert (inst.venv / ".furokuya-stamp").read_text(encoding="utf-8").startswith(f"base={inst.runtime.resolve()}\n")
 
 
 def test_missing_base_python_after_an_os_update_triggers_a_rebuild(tmp_path):
@@ -359,7 +359,7 @@ def test_missing_base_python_after_an_os_update_triggers_a_rebuild(tmp_path):
 def test_a_new_lock_file_triggers_a_rebuild(tmp_path):
     inst = Install(tmp_path)
     assert inst.run().returncode == 0
-    lock = inst.dir / "vnpatchmanager" / "requirements-lock.txt"
+    lock = inst.dir / "furokuya" / "requirements-lock.txt"
     lock.write_text(lock.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
     inst.stub_log.write_text("", encoding="utf-8")
     assert inst.run().returncode == 0
@@ -368,13 +368,13 @@ def test_a_new_lock_file_triggers_a_rebuild(tmp_path):
 
 def test_setup_mode_prepares_the_venv_and_does_not_start_the_app(tmp_path):
     inst = Install(tmp_path)
-    result = inst.run("--vnpm-setup")
+    result = inst.run("--furokuya-setup")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (inst.venv / ".vnpm-stamp").is_file()
+    assert (inst.venv / ".furokuya-stamp").is_file()
     assert "APP-RAN" not in inst.calls()
 
     shutil.rmtree(inst.venv)
-    failed = inst.run("--vnpm-setup", offline=True)
+    failed = inst.run("--furokuya-setup", offline=True)
     assert failed.returncode == 1
     assert not inst.venv.exists()
     # The installer shows the terminal message; no window in setup mode.
@@ -385,11 +385,11 @@ def test_launcher_found_through_the_bin_symlink_uses_the_install_folder(tmp_path
     inst = Install(tmp_path)
     link_dir = tmp_path / "home" / "user" / ".local" / "bin"
     link_dir.mkdir(parents=True)
-    link = link_dir / "vnpm"
+    link = link_dir / "furokuya"
     os.symlink(inst.launcher, link)
     result = inst.run("--list", launcher=link)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (inst.venv / ".vnpm-stamp").is_file()
+    assert (inst.venv / ".furokuya-stamp").is_file()
     assert not (tmp_path / "home" / "user" / ".local" / "venv").exists()
 
 
@@ -414,7 +414,7 @@ def test_is_steamos_reads_id_and_variant_strictly(tmp_path, text, expected):
         func = block if block.lstrip().startswith("#") else "is_steamos() {" + block + "\n}\n"
         script = tmp_path / "check.sh"
         script.write_text(func + "\nis_steamos\n", encoding="utf-8")
-        env = {"PATH": os.environ.get("PATH", ""), "VNPM_OS_RELEASE": str(release)}
+        env = {"PATH": os.environ.get("PATH", ""), "FUROKUYA_OS_RELEASE": str(release)}
         result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
         assert (result.returncode == 0) is expected, (text, block)
 
@@ -424,7 +424,7 @@ def test_installer_never_picks_the_system_python_on_steamos():
     system_branch = step[step.index('BASE_PY="python3"') - 200:step.index('BASE_PY="python3"')]
     assert "! is_steamos" in system_branch
     # The installer builds the venv through the launcher, so both share one path.
-    assert '"${LAUNCHER}" --vnpm-setup' in INSTALL
+    assert '"${LAUNCHER}" --furokuya-setup' in INSTALL
     assert "pip\" install customtkinter" not in INSTALL
 
 
@@ -440,7 +440,7 @@ def test_lock_file_pins_the_runtime_packages_of_uv_lock():
         by_name.setdefault(pkg["name"], []).append(pkg)
 
     wanted: set = set()
-    todo = [dep for pkg in by_name["vnpatchmanager"] for dep in pkg.get("dependencies", [])]
+    todo = [dep for pkg in by_name["furokuya"] for dep in pkg.get("dependencies", [])]
     while todo:
         dep = todo.pop()
         versions = [dep["version"]] if "version" in dep else [p["version"] for p in by_name[dep["name"]]]
@@ -494,7 +494,7 @@ def test_lock_file_installs_what_uv_lock_installs_on_every_python():
     from packaging.requirements import Requirement
 
     packages = _toml(ROOT / "uv.lock")["package"]
-    (project,) = [package for package in packages if package["name"] == "vnpatchmanager"]
+    (project,) = [package for package in packages if package["name"] == "furokuya"]
     pins = [Requirement(text) for line in LOCK.read_text(encoding="utf-8").splitlines() if (text := line.split("#")[0].strip())]
     for environment in _environments():
         wanted, todo = set(), list(project["dependencies"])
@@ -529,7 +529,7 @@ def test_requirements_txt_is_the_runtime_list_of_pyproject():
 
 
 def test_no_argument_start_sets_up_logging_and_dark_theme_before_the_app(monkeypatch):
-    import vnpatchmanager.__main__ as entry
+    import furokuya.__main__ as entry
 
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -537,7 +537,7 @@ def test_no_argument_start_sets_up_logging_and_dark_theme_before_the_app(monkeyp
     for handler in saved_handlers:
         root.removeHandler(handler)
     try:
-        monkeypatch.setattr(sys, "argv", ["vnpatchmanager"])
+        monkeypatch.setattr(sys, "argv", ["furokuya"])
         app = MagicMock()
 
         def build_app():
@@ -546,7 +546,7 @@ def test_no_argument_start_sets_up_logging_and_dark_theme_before_the_app(monkeyp
 
         with patch("customtkinter.set_appearance_mode", side_effect=lambda mode: order.append(f"mode:{mode}")), \
              patch("customtkinter.set_default_color_theme"), \
-             patch("vnpatchmanager.gui.VNPatchManagerApp", side_effect=build_app):
+             patch("furokuya.gui.FurokuyaApp", side_effect=build_app):
             entry.main()
         added = [h for h in root.handlers if h not in saved_handlers]
         assert added, "no log handler was set up"
@@ -567,7 +567,7 @@ def test_no_argument_start_sets_up_logging_and_dark_theme_before_the_app(monkeyp
 def test_desktop_entry_window_class_matches_the_tk_class():
     wm_class = re.search(r"^StartupWMClass=(.*)$", INSTALL, re.M)
     assert wm_class
-    window = (ROOT / "vnpatchmanager" / "gui" / "app_window.py").read_text(encoding="utf-8")
+    window = (ROOT / "furokuya" / "gui" / "app_window.py").read_text(encoding="utf-8")
     tk_class = re.search(r'className="([^"]+)"', window)
     assert tk_class
     assert wm_class.group(1) == tk_class.group(1)
@@ -578,7 +578,7 @@ def test_desktop_entry_window_class_matches_the_tk_class():
 
 @pytest.fixture
 def pt_env(tmp_path, monkeypatch):
-    from vnpatchmanager import luna
+    from furokuya import luna
 
     home = tmp_path / "home" / "user"
     home.mkdir(parents=True)
@@ -595,7 +595,7 @@ def _flatpak_app(home: Path) -> None:
 
 
 def test_protontricks_found_in_local_bin_when_not_on_path(pt_env):
-    from vnpatchmanager import luna
+    from furokuya import luna
 
     home, _ = pt_env
     assert luna.protontricks_launch_command() is None
@@ -606,7 +606,7 @@ def test_protontricks_found_in_local_bin_when_not_on_path(pt_env):
 
 
 def test_protontricks_found_as_flatpak(pt_env, tmp_path):
-    from vnpatchmanager import luna
+    from furokuya import luna
 
     home, path_dir = pt_env
     flatpak = _stub(path_dir / "flatpak", "#!/bin/sh\n")
@@ -628,7 +628,7 @@ def test_protontricks_found_as_flatpak(pt_env, tmp_path):
 
 @pytest.mark.parametrize("missing", ["LunaTranslator", "protontricks", "prefix", "app id", None])
 def test_the_luna_button_needs_everything_the_launch_needs(pt_env, tmp_path, missing):
-    from vnpatchmanager import luna
+    from furokuya import luna
 
     home, _ = pt_env
     library = tmp_path / "Steam"
@@ -646,7 +646,7 @@ def test_the_luna_button_needs_everything_the_launch_needs(pt_env, tmp_path, mis
 
 
 def test_protontricks_on_path_wins(pt_env):
-    from vnpatchmanager import luna
+    from furokuya import luna
 
     home, path_dir = pt_env
     _flatpak_app(home)
@@ -657,7 +657,7 @@ def test_protontricks_on_path_wins(pt_env):
 
 
 def _wrapper_run(tmp_path, home: Path, path_dir: Path):
-    from vnpatchmanager import luna
+    from furokuya import luna
 
     share = tmp_path / "share"
     wrapper = luna.write_wrapper(share)
@@ -674,7 +674,7 @@ def _wrapper_run(tmp_path, home: Path, path_dir: Path):
         "HOME": str(home),
         "LUNA_DELAY": "0",
         "LUNA_EXE": str(exe),
-        "VNPM_SHARE_DIR": str(share),
+        "FUROKUYA_SHARE_DIR": str(share),
         "STEAM_COMPAT_DATA_PATH": str(tmp_path / "compat" / "900001"),
         "XDG_CACHE_HOME": str(tmp_path / "cache"),
     }
@@ -689,12 +689,12 @@ def test_wrapper_starts_luna_with_protontricks_from_local_bin(tmp_path):
     record = tmp_path / "started.txt"
     _stub(
         home / ".local" / "bin" / "protontricks-launch",
-        f'#!/bin/sh\necho "$* tag=${{VNPM_LUNA_TAG:-}}" > "{record}"\n',
+        f'#!/bin/sh\necho "$* tag=${{FUROKUYA_LUNA_TAG:-}}" > "{record}"\n',
     )
     result, exe = _wrapper_run(tmp_path, home, path_dir)
     assert result.returncode == 0, result.stderr
     started = record.read_text(encoding="utf-8")
-    assert started.startswith(f"--appid 900001 {exe} tag=vnpm-luna-")
+    assert started.startswith(f"--appid 900001 {exe} tag=furokuya-luna-")
 
 
 def test_wrapper_starts_luna_through_the_protontricks_flatpak(tmp_path):
@@ -718,13 +718,13 @@ def test_wrapper_starts_luna_through_the_protontricks_flatpak(tmp_path):
 
 def test_settings_names_the_protontricks_form_found(temp_config_dir, tmp_path, monkeypatch):
     from tests._window import texts
-    from vnpatchmanager import VNPatchManagerApp, luna
+    from furokuya import FurokuyaApp, luna
 
     exe = luna.luna_exe_path()
     exe.parent.mkdir(parents=True, exist_ok=True)
     exe.write_bytes(b"MZ")
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        app = FurokuyaApp()
     app.withdraw()
     home = tmp_path / "home" / "user"
     home.mkdir(parents=True)

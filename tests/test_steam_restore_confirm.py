@@ -4,8 +4,8 @@ from collections import namedtuple
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from vnpatchmanager.gui.views import game_detail_view
-from vnpatchmanager.gui.views.game_detail_view import GamePage
+from furokuya.gui.views import game_detail_view
+from furokuya.gui.views.game_detail_view import GamePage
 
 _Usage = namedtuple("_Usage", "total used free")
 
@@ -39,7 +39,7 @@ def test_steam_restore_button_asks_before_running(tmp_path):
     page._show_confirm_extra = lambda token, text: shown.append((token, text))
 
     with patch(
-        "vnpatchmanager.patch_execution.PatchExecutionEngine.steam_restore_space",
+        "furokuya.patch_execution.PatchExecutionEngine.steam_restore_space",
         side_effect=AssertionError("measured on the calling thread"),
     ):
         GamePage._steam_restore(page)
@@ -86,8 +86,8 @@ def test_steam_restore_confirm_without_a_path_still_asks():
 
 
 def test_run_steam_restore_keeps_caller_game_data(tmp_path, monkeypatch):
-    from vnpatchmanager.gui import app_window
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya.gui import app_window
+    from furokuya.gui.app_window import FurokuyaApp
 
     # The confirm lives on the game page; the runner itself opens no dialog.
     for name in ("confirm", "choose"):
@@ -107,7 +107,7 @@ def test_run_steam_restore_keeps_caller_game_data(tmp_path, monkeypatch):
     fake._start_mutation = lambda task: task()
     game_data = {"name": "Sample VN", "path": str(game)}
 
-    VNPatchManagerApp.run_steam_restore(fake, game_data, app_id="900001")
+    FurokuyaApp.run_steam_restore(fake, game_data, app_id="900001")
 
     assert service.restore_via_steam.call_count == 1
     passed = service.restore_via_steam.call_args.kwargs["game_data"]

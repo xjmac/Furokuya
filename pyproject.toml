@@ -3,14 +3,14 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vnpatchmanager"
+name = "furokuya"
 version = "0.2.0"
-description = "A lightweight, automated Visual Novel patch manager for Linux and Steam Deck."
+description = "A lightweight, automated visual novel patch manager for Linux and Steam Deck."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [
-    { name = "VNPM Contributors" }
+    { name = "Furokuya Contributors" }
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -42,14 +42,14 @@ dev = [
 ]
 
 [project.scripts]
-vnpm = "vnpatchmanager:main"
+furokuya = "furokuya:main"
 
 [tool.setuptools.packages.find]
-include = ["vnpatchmanager*"]
+include = ["furokuya*"]
 
 # The other files a wheel needs are outside the package; setup.py adds them.
 [tool.setuptools.package-data]
-vnpatchmanager = ["requirements-lock.txt", "gui/fonts/*", "gui/pictures/*"]
+furokuya = ["requirements-lock.txt", "gui/fonts/*", "gui/pictures/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -65,8 +65,8 @@ ignore = ["E501"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["vnpatchmanager"]
-exclude = ["^vnpatchmanager/gui/"]
+files = ["furokuya"]
+exclude = ["^furokuya/gui/"]
 check_untyped_defs = true
 follow_imports = "silent"
 mypy_path = "typings"
@@ -82,7 +82,7 @@ pythonVersion = "3.10"
 pythonPlatform = "Linux"
 typeCheckingMode = "basic"
 stubPath = "typings"
-include = ["vnpatchmanager"]
+include = ["furokuya"]
 exclude = [
     "**/node_modules",
     "**/__pycache__",

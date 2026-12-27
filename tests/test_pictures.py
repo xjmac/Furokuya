@@ -13,11 +13,11 @@ import requests
 import urllib3
 from PIL import Image
 
-from vnpatchmanager import cover_art_manager, pictures
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.gui.look import letter_cover
-from vnpatchmanager.pictures import NotAPicture, UnreachableHosts, http_session, open_picture, picture_size
-from vnpatchmanager.steamgriddb_client import SteamGridDBClient
+from furokuya import cover_art_manager, pictures
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.gui.look import letter_cover
+from furokuya.pictures import NotAPicture, UnreachableHosts, http_session, open_picture, picture_size
+from furokuya.steamgriddb_client import SteamGridDBClient
 
 APP_ID = "900001"
 pytestmark = pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
@@ -447,7 +447,7 @@ def test_the_store_header_is_preferred_and_noted_as_wide(make):
 
 
 def test_a_wide_picture_from_the_steam_grid_is_noted_as_well(make, steam, monkeypatch):
-    monkeypatch.setattr("vnpatchmanager.steam_scanner.SteamScanner.get_steam_root", staticmethod(lambda: steam))
+    monkeypatch.setattr("furokuya.steam_scanner.SteamScanner.get_steam_root", staticmethod(lambda: steam))
     (steam / "grid/900001.jpg").write_bytes(_picture((920, 430)))
     manager = make()
     assert manager.download_cover(APP_ID) is True

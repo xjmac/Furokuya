@@ -13,9 +13,9 @@ import pytest
 
 from tests._games import apply, make_game, make_patch, snapshot
 from tests._rar5 import HARD_LINK, UNIX_LINK, Member, write_rar5
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.exceptions import PatchExtractionError, PatchSecurityError
-from vnpatchmanager.patch_execution import PatchExecutionEngine
+from furokuya.backup_manager import BackupManager
+from furokuya.exceptions import PatchExtractionError, PatchSecurityError
+from furokuya.patch_execution import PatchExecutionEngine
 
 needs_7z = pytest.mark.skipif(shutil.which("7z") is None, reason="7z is not installed")
 
@@ -47,7 +47,7 @@ def tools(tmp_path, monkeypatch):
     """Puts shell scripts in the place of ``7z`` and ``innoextract``."""
     folder = tmp_path / "tools"
     folder.mkdir()
-    monkeypatch.setenv("VNPM_TOOL_BIN", str(folder))
+    monkeypatch.setenv("FUROKUYA_TOOL_BIN", str(folder))
 
     def write(name: str, body: str) -> None:
         (folder / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
@@ -236,7 +236,7 @@ def assert_asks_for_no_password(tmp_path: Path, data: dict, name: str) -> None:
     before = snapshot(game)
     with pytest.raises(PatchExtractionError) as caught:
         apply(tmp_path, game, data)
-    assert str(caught.value).startswith(f"{name} needs a password, and VNPM cannot enter one.")
+    assert str(caught.value).startswith(f"{name} needs a password, and Furokuya cannot enter one.")
     assert snapshot(game) == before
 
 

@@ -8,9 +8,9 @@ import pytest
 from PIL import Image
 
 from tests._window import artwork_page, pump, searched
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.cover_art_manager import CoverArtManager
-from vnpatchmanager.steamgriddb_client import SteamGridDBClient
+from furokuya import FurokuyaApp
+from furokuya.cover_art_manager import CoverArtManager
+from furokuya.steamgriddb_client import SteamGridDBClient
 
 APP_ID = "900001"
 
@@ -64,8 +64,8 @@ def test_an_animated_picture_is_written_unchanged(tmp_path, slot, fmt):
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     tkinter._default_root = instance
     yield instance

@@ -1,6 +1,6 @@
 """Non-Steam shortcuts are matched by their executable, never by name alone.
 
-Register updates only the fields VNPM owns, a different shortcut with the same
+Register updates only the fields Furokuya owns, a different shortcut with the same
 name is left alone unless the user agreed to replace it, remove deletes only
 the shortcut with the matching appid or Exe, new entries use max+1, bad entries
 are skipped, shortcuts.vdf is backed up first, and writes run one at a time.
@@ -14,16 +14,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._window import add_page
-from vnpatchmanager import steam_guard
-from vnpatchmanager.non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from vnpatchmanager.shortcuts_vdf import (
+from furokuya import steam_guard
+from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
+from furokuya.shortcuts_vdf import (
     ShortcutRef,
     load_shortcuts_vdf,
     shortcuts_write_lock,
     write_shortcuts_vdf,
 )
 
-LUNA_OPTION = '"/home/user/.local/share/vnpm/bin/luna-launch" %command%'
+LUNA_OPTION = '"/home/user/.local/share/furokuya/bin/luna-launch" %command%'
 
 
 def _manager(steam_root: Path) -> NonSteamManager:
@@ -96,7 +96,7 @@ def test_register_replaces_same_name_shortcut_only_when_confirmed(tmp_path):
     assert len(_backups(path)) == 1
 
 
-def test_register_same_exe_updates_only_vnpm_fields_and_backs_up(tmp_path):
+def test_register_same_exe_updates_only_furokuya_fields_and_backs_up(tmp_path):
     steam_root = tmp_path / "Steam"
     game = _game(tmp_path)
     exe = game / "Sample.exe"
@@ -325,7 +325,7 @@ def test_installer_register_uses_max_plus_one_and_keeps_user_fields(tmp_path):
     from scripts import add_to_steam
 
     user = tmp_path / "Steam" / "userdata" / "10001"
-    launcher = Path("/home/user/.local/share/vnpm/bin/vnpm")
+    launcher = Path("/home/user/.local/share/furokuya/bin/furokuya")
     signed, _ = add_to_steam.calculate_shortcut_appid(str(launcher), add_to_steam.APP_NAME)
     path = user / "config" / "shortcuts.vdf"
     path.parent.mkdir(parents=True)
@@ -358,10 +358,10 @@ def test_installer_register_leaves_other_same_name_shortcut(tmp_path, capsys):
     user = tmp_path / "Steam" / "userdata" / "10001"
     path = user / "config" / "shortcuts.vdf"
     path.parent.mkdir(parents=True)
-    old = {"appid": -1, "AppName": add_to_steam.APP_NAME, "Exe": '"/home/user/old/vnpm"', "LaunchOptions": "-x"}
+    old = {"appid": -1, "AppName": add_to_steam.APP_NAME, "Exe": '"/home/user/old/furokuya"', "LaunchOptions": "-x"}
     write_shortcuts_vdf(path, {"shortcuts": {"0": dict(old), "1": "not an entry"}})
 
-    launcher = Path("/home/user/.local/share/vnpm/bin/vnpm")
+    launcher = Path("/home/user/.local/share/furokuya/bin/furokuya")
     assert add_to_steam.register_shortcut(launcher, tmp_path / "assets", [user]) == 1
     entries = load_shortcuts_vdf(path)["shortcuts"]
     assert entries["0"] == old
@@ -376,12 +376,12 @@ def test_installer_remove_deletes_only_this_launcher(tmp_path):
     user = tmp_path / "Steam" / "userdata" / "10001"
     path = user / "config" / "shortcuts.vdf"
     path.parent.mkdir(parents=True)
-    launcher = Path("/home/user/.local/share/vnpm/bin/vnpm")
+    launcher = Path("/home/user/.local/share/furokuya/bin/furokuya")
     signed, aid = add_to_steam.calculate_shortcut_appid(str(launcher), add_to_steam.APP_NAME)
-    _, other_aid = add_to_steam.calculate_shortcut_appid("/home/user/old/vnpm", add_to_steam.APP_NAME)
+    _, other_aid = add_to_steam.calculate_shortcut_appid("/home/user/old/furokuya", add_to_steam.APP_NAME)
     write_shortcuts_vdf(path, {"shortcuts": {
         "0": {"appid": signed, "AppName": add_to_steam.APP_NAME, "Exe": f'"{launcher}"'},
-        "1": {"appid": -1, "AppName": add_to_steam.APP_NAME, "Exe": '"/home/user/old/vnpm"'},
+        "1": {"appid": -1, "AppName": add_to_steam.APP_NAME, "Exe": '"/home/user/old/furokuya"'},
         "2": "not an entry",
     }})
     grid = user / "config" / "grid"
@@ -393,7 +393,7 @@ def test_installer_remove_deletes_only_this_launcher(tmp_path):
     assert add_to_steam.remove_shortcut(launcher, userdata_dirs=[user]) == 1
     entries = load_shortcuts_vdf(path)["shortcuts"]
     assert entries == {
-        "0": {"appid": -1, "AppName": add_to_steam.APP_NAME, "Exe": '"/home/user/old/vnpm"'},
+        "0": {"appid": -1, "AppName": add_to_steam.APP_NAME, "Exe": '"/home/user/old/furokuya"'},
         "1": "not an entry",
     }
     assert not (grid / f"{aid}p.jpg").exists()
@@ -407,14 +407,14 @@ def test_installer_remove_cli_passes_the_launcher(monkeypatch):
 
     seen = []
     monkeypatch.setattr(add_to_steam, "remove_shortcut", lambda exe=None: seen.append(exe))
-    monkeypatch.setattr(sys, "argv", ["add_to_steam.py", "--remove", "/home/user/.local/share/vnpm/bin/vnpm"])
+    monkeypatch.setattr(sys, "argv", ["add_to_steam.py", "--remove", "/home/user/.local/share/furokuya/bin/furokuya"])
     add_to_steam.main()
-    assert seen == [Path("/home/user/.local/share/vnpm/bin/vnpm")]
+    assert seen == [Path("/home/user/.local/share/furokuya/bin/furokuya")]
 
 
 def test_uninstall_removes_only_this_installs_shortcut():
     text = (Path(__file__).resolve().parent.parent / "uninstall.sh").read_text(encoding="utf-8")
-    assert '"${STEAM_HELPER}" --remove "${INSTALL_DIR}/bin/vnpm"' in text
+    assert '"${STEAM_HELPER}" --remove "${INSTALL_DIR}/bin/furokuya"' in text
 
 
 # ------------------------------------------------------------------ GUI
@@ -422,10 +422,10 @@ def test_uninstall_removes_only_this_installs_shortcut():
 
 @pytest.fixture
 def gui_app(temp_config_dir):
-    from vnpatchmanager.gui import VNPatchManagerApp
+    from furokuya.gui import FurokuyaApp
 
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        app = FurokuyaApp()
     app.withdraw()
     yield app
     try:
@@ -444,8 +444,8 @@ def _wait_until(app, condition, timeout=30.0):
 
 
 def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
-    from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
-    from vnpatchmanager.gui import dialogs
+    from furokuya.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
+    from furokuya.gui import dialogs
 
     steam_root = tmp_path / "Steam"
     path = _shortcuts(steam_root, {"0": {

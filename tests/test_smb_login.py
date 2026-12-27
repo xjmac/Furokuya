@@ -6,10 +6,10 @@ from unittest.mock import patch
 import pytest
 
 from tests._games import make_game, snapshot
-from vnpatchmanager import VNPatchManagerApp, patch_repository
-from vnpatchmanager.exceptions import PatchSourceError
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.patch_repository import PatchRepository, smb_session
+from furokuya import FurokuyaApp, patch_repository
+from furokuya.exceptions import PatchSourceError
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.patch_repository import PatchRepository, smb_session
 
 SERVER = "nas.example"
 SECRET = "-".join(["sample", "share", "credential"])
@@ -20,7 +20,7 @@ CONFIG = {
 
 @pytest.fixture
 def client(monkeypatch):
-    """What VNPM asks of smbclient, in order."""
+    """What Furokuya asks of smbclient, in order."""
     for name, empty in (("_smb_failed", set()), ("_smb_last_used", {}), ("_smb_logins", {}), ("_smb_in_use", 0)):
         monkeypatch.setattr(patch_repository, name, empty)
     calls: list = []
@@ -159,8 +159,8 @@ def test_a_server_that_takes_a_wrong_name_for_a_guest(client):
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        window = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        window = FurokuyaApp()
     window.withdraw()
     yield window
     window.destroy()

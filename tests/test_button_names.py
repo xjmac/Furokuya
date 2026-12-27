@@ -5,10 +5,10 @@ import struct
 import pytest
 
 from tests._window import open_window
-from vnpatchmanager import controller_manager as cm
-from vnpatchmanager.controller_manager import ACTION_DOWN, PLAYSTATION, XBOX, GamepadControllerManager
-from vnpatchmanager.gui.button_names import KEYS, button_name
-from vnpatchmanager.steamos_helper import SteamOSHelper
+from furokuya import controller_manager as cm
+from furokuya.controller_manager import ACTION_DOWN, PLAYSTATION, XBOX, GamepadControllerManager
+from furokuya.gui.button_names import KEYS, button_name
+from furokuya.steamos_helper import SteamOSHelper
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def said(app):
 
 
 def test_the_hints_follow_what_is_pressed(app, monkeypatch):
-    monkeypatch.setattr("vnpatchmanager.gui.navigation._PAD_ECHO_S", 0)
+    monkeypatch.setattr("furokuya.gui.navigation._PAD_ECHO_S", 0)
     assert app.held() == KEYS and said(app) == "Enter"
     app._handle_pad_action(ACTION_DOWN)
     assert app.held() == XBOX and said(app) == "A"
@@ -72,7 +72,7 @@ def test_every_key_in_the_hints_does_what_it_says(app):
 
 
 def test_a_dialog_uses_the_same_names(app):
-    from vnpatchmanager.gui import dialogs
+    from furokuya.gui import dialogs
 
     dialogs.notify(app, "Title", "Text")
     (dialog,) = dialogs.open_dialogs(app)

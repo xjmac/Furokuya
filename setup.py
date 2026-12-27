@@ -1,4 +1,4 @@
-"""Build step: puts the files VNPM reads at run time into the package of a wheel.
+"""Build step: puts the files Furokuya reads at run time into the package of a wheel.
 
 They live beside the package in the repository and in a copy made by install.sh.
 Everything else about the build is in pyproject.toml.
@@ -20,7 +20,7 @@ RUNTIME_FILES = {
 
 class BuildWithRuntimeFiles(build_py):
     def _copies(self) -> dict:
-        package = Path(self.build_lib) / "vnpatchmanager"
+        package = Path(self.build_lib) / "furokuya"
         return {str(package / inside): str(ROOT / name) for name, inside in RUNTIME_FILES.items()}
 
     def run(self) -> None:

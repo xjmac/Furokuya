@@ -7,25 +7,25 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vnpatchmanager import VNPatchManagerApp
-from vnpatchmanager.controller_manager import (
+from furokuya import FurokuyaApp
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_QUICK_ACTION,
     ACTION_RIGHT,
     ACTION_SELECT,
 )
-from vnpatchmanager.gui.action_state import BUSY_MESSAGE, RESCAN_BUSY_MESSAGE
-from vnpatchmanager.gui.theme import COLOR_SUCCESS, COLOR_WARNING
-from vnpatchmanager.gui.views.game_detail_view import GamePage
-from vnpatchmanager.patch_execution import STEAM_VALIDATE_STARTED_MESSAGE
+from furokuya.gui.action_state import BUSY_MESSAGE, RESCAN_BUSY_MESSAGE
+from furokuya.gui.theme import COLOR_SUCCESS, COLOR_WARNING
+from furokuya.gui.views.game_detail_view import GamePage
+from furokuya.patch_execution import STEAM_VALIDATE_STARTED_MESSAGE
 
 APP_ID = "900001"
 
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     yield instance
     try:
@@ -224,7 +224,7 @@ def _restore_fake(result):
         _show_mutation_failure=lambda title, detail: events.append(("fail", title, detail)),
     )
     fake.service.restore_via_steam.return_value = result
-    fake._mutation_detail = lambda r, f: VNPatchManagerApp._mutation_detail(fake, r, f)
+    fake._mutation_detail = lambda r, f: FurokuyaApp._mutation_detail(fake, r, f)
     fake._start_mutation = lambda task: task()
     return fake, events
 
@@ -237,7 +237,7 @@ def test_steam_restore_with_leftovers_is_a_warning(tmp_path):
         {"success": False, "logs": ["Launching...", STEAM_VALIDATE_STARTED_MESSAGE, leftover]}
     )
 
-    VNPatchManagerApp.run_steam_restore(fake, {"name": "Sample VN", "path": str(game)}, app_id=APP_ID)
+    FurokuyaApp.run_steam_restore(fake, {"name": "Sample VN", "path": str(game)}, app_id=APP_ID)
 
     assert len(events) == 1
     kind, message, warning = events[0]
@@ -255,7 +255,7 @@ def test_steam_restore_that_never_reached_steam_is_a_failure(tmp_path):
         {"success": False, "logs": ["Patch files were removed, but Steam could not be started."]}
     )
 
-    VNPatchManagerApp.run_steam_restore(fake, {"name": "Sample VN", "path": str(game)}, app_id=APP_ID)
+    FurokuyaApp.run_steam_restore(fake, {"name": "Sample VN", "path": str(game)}, app_id=APP_ID)
 
     assert [e[:2] for e in events] == [("fail", "Steam Restore Failed")]
 

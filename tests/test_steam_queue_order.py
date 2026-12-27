@@ -9,21 +9,21 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import luna, steam_files, steam_guard, steam_paths
-from vnpatchmanager.gui import app_window
-from vnpatchmanager.gui.app_window import VNPatchManagerApp
-from vnpatchmanager.non_steam_manager import NonSteamManager
+from furokuya import luna, steam_files, steam_guard, steam_paths
+from furokuya.gui import app_window
+from furokuya.gui.app_window import FurokuyaApp
+from furokuya.non_steam_manager import NonSteamManager
 
 APP = "900001"
 
 
 @pytest.fixture
-def steam(vnpm_isolation, monkeypatch):
+def steam(furokuya_isolation, monkeypatch):
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: False)
     exe = luna.luna_exe_path()
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"MZ")
-    root = vnpm_isolation.home / ".local" / "share" / "Steam"
+    root = furokuya_isolation.home / ".local" / "share" / "Steam"
     for account in ("10001", "10002"):
         config = root / "userdata" / account / "config"
         config.mkdir(parents=True)
@@ -68,8 +68,8 @@ def _app(root: Path) -> SimpleNamespace:
     )
 
 
-def _start_vnpm_again(root: Path) -> None:
-    VNPatchManagerApp._apply_pending_steam_changes(_app(root))
+def _start_furokuya_again(root: Path) -> None:
+    FurokuyaApp._apply_pending_steam_changes(_app(root))
 
 
 # ------------------------------------------------------------------ direct writes in the window
@@ -79,9 +79,9 @@ def _start_vnpm_again(root: Path) -> None:
 def test_a_direct_switch_wins_over_an_older_waiting_one(steam, older, newer):
     _queue(steam, _luna(older))
     _queue(steam, _luna(True, "900002"))
-    VNPatchManagerApp.run_luna_steam_option(_app(steam), APP, {}, newer)
+    FurokuyaApp.run_luna_steam_option(_app(steam), APP, {}, newer)
     assert _is_on(steam) is newer
-    _start_vnpm_again(steam)
+    _start_furokuya_again(steam)
     assert _is_on(steam) is newer
     assert _is_on(steam, app_id="900002"), "the other waiting change was applied"
     assert steam_guard.load_pending() == []
@@ -92,11 +92,11 @@ def test_removing_a_shortcut_wins_over_an_older_waiting_add(steam, tmp_path):
     game.mkdir()
     (game / "start.exe").write_bytes(b"MZ")
     _queue(steam, {"kind": "add_shortcut", "game_path": str(game), "app_name": "Sample VN"})
-    from vnpatchmanager.non_steam_manager import calculate_shortcut_appid
+    from furokuya.non_steam_manager import calculate_shortcut_appid
 
     _, appid = calculate_shortcut_appid(str(game / "start.exe"), "Sample VN")
-    VNPatchManagerApp.run_remove_non_steam(_app(steam), str(appid), {"name": "Sample VN"})
-    _start_vnpm_again(steam)
+    FurokuyaApp.run_remove_non_steam(_app(steam), str(appid), {"name": "Sample VN"})
+    _start_furokuya_again(steam)
     shortcuts = vdf.binary_loads((steam / "userdata" / "10001" / "config" / "shortcuts.vdf").read_bytes())
     assert shortcuts == {"shortcuts": {}}
 
@@ -104,7 +104,7 @@ def test_removing_a_shortcut_wins_over_an_older_waiting_add(steam, tmp_path):
 def test_removing_luna_wins_over_an_older_waiting_switch_of_another_account(steam):
     _queue(steam, _luna(True))
     _log_in(steam, "10002")
-    VNPatchManagerApp.run_luna_remove(_app(steam), wipe_userconfig=True)
+    FurokuyaApp.run_luna_remove(_app(steam), wipe_userconfig=True)
     assert steam_guard.load_pending() == []
 
 
@@ -112,7 +112,7 @@ def test_an_older_change_that_fails_is_shown_and_does_not_stop_the_new_one(steam
     shown = []
     monkeypatch.setattr(app_window.dialogs, "notify", lambda app, title, body, **kw: shown.append(body))
     _queue(steam, _luna(True, "999999"))
-    VNPatchManagerApp.run_luna_steam_option(_app(steam), APP, {}, True)
+    FurokuyaApp.run_luna_steam_option(_app(steam), APP, {}, True)
     assert _is_on(steam) and len(shown) == 1 and "999999" in shown[0]
 
 
@@ -164,7 +164,7 @@ def test_nothing_new_is_written_while_older_changes_cannot_be(steam, monkeypatch
     assert wrote == [] and len(_ids()) == 1
 
 
-def test_a_new_change_waits_for_a_vnpm_that_is_working_through_the_queue(steam, monkeypatch):
+def test_a_new_change_waits_for_a_furokuya_that_is_working_through_the_queue(steam, monkeypatch):
     _queue(steam, _luna(True))
     started, release, order = threading.Event(), threading.Event(), []
 

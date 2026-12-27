@@ -21,8 +21,8 @@ from unittest.mock import patch
 import pytest
 
 from tests._window import add_page, artwork_page
-from vnpatchmanager import VNPatchManagerApp, luna, steam_guard
-from vnpatchmanager.controller_manager import (
+from furokuya import FurokuyaApp, luna, steam_guard
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_NEXT_TAB,
@@ -32,17 +32,17 @@ from vnpatchmanager.controller_manager import (
     ACTION_SEARCH,
     ACTION_SELECT,
 )
-from vnpatchmanager.gui import dialogs, steam_gate
-from vnpatchmanager.gui.file_picker import PathPicker
-from vnpatchmanager.gui.action_state import WAITING_FOR_STEAM_MESSAGE, game_action_blocked
+from furokuya.gui import dialogs, steam_gate
+from furokuya.gui.file_picker import PathPicker
+from furokuya.gui.action_state import WAITING_FOR_STEAM_MESSAGE, game_action_blocked
 
 APP_ID = "900001"
 
 
 @pytest.fixture
 def app(temp_config_dir):
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        instance = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        instance = FurokuyaApp()
     instance.withdraw()
     # Window focus is the window manager's business; the app counts as focused.
     instance._app_has_focus = lambda: True
@@ -229,7 +229,7 @@ def test_not_installed_warning_is_an_overlay_on_the_window(app):
 def test_remove_from_steam_asks_once_on_the_game_page_only(app):
     game = {"name": "Sample VN", "is_installed": True, "is_non_steam": True}
     started = []
-    with patch("vnpatchmanager.gui.app_window.gate_steam_write", side_effect=lambda a, c, start, **kw: start()), \
+    with patch("furokuya.gui.app_window.gate_steam_write", side_effect=lambda a, c, start, **kw: start()), \
          patch.object(app, "_start_mutation", side_effect=started.append):
         app.run_remove_non_steam(APP_ID, game)
     assert dialogs.open_dialogs(app) == []

@@ -9,17 +9,17 @@ from unittest.mock import patch
 
 import pytest
 
-from vnpatchmanager import cli, patch_repository
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.ipc_service import EXIT_NO_SOCKET
-from vnpatchmanager.steam_scanner import SteamScanner
-from vnpatchmanager.vndb_scanner import VNDBScanner
+from furokuya import cli, patch_repository
+from furokuya.config_manager import ConfigManager
+from furokuya.ipc_service import EXIT_NO_SOCKET
+from furokuya.steam_scanner import SteamScanner
+from furokuya.vndb_scanner import VNDBScanner
 
 OWNED = {"900001": {"name": "Sample VN", "path": "", "is_installed": False}}
 
 
 def _code(*argv):
-    with patch("vnpatchmanager.gui.VNPatchManagerApp", side_effect=AssertionError("the window opened")):
+    with patch("furokuya.gui.FurokuyaApp", side_effect=AssertionError("the window opened")):
         try:
             cli.main(list(argv))
         except SystemExit as ended:
@@ -45,7 +45,7 @@ def _code(*argv):
     ],
 )
 def test_a_mistake_is_said_and_starts_nothing(argv, capsys, monkeypatch):
-    monkeypatch.setattr("vnpatchmanager.ipc_service.run_ipc_server", lambda: pytest.fail("the daemon started"))
+    monkeypatch.setattr("furokuya.ipc_service.run_ipc_server", lambda: pytest.fail("the daemon started"))
     assert _code(*argv) == 2
     captured = capsys.readouterr()
     assert "error:" in captured.err and captured.out == ""
@@ -112,7 +112,7 @@ def test_list_without_steam(capsys):
 
 
 def test_the_window_still_opens_without_a_mode():
-    with patch("vnpatchmanager.gui.VNPatchManagerApp") as window, \
+    with patch("furokuya.gui.FurokuyaApp") as window, \
             patch("customtkinter.set_appearance_mode"), patch("customtkinter.set_default_color_theme"):
         cli.main(["--debug"])
     window.return_value.mainloop.assert_called_once()
@@ -136,7 +136,7 @@ def test_the_window_without_a_display_says_so_in_one_line(tmp_path, display):
     if display:
         env["DISPLAY"] = display  # there is none with that number
     done = subprocess.run(
-        [sys.executable, "-m", "vnpatchmanager"], env=env, cwd=Path(__file__).parents[1],
+        [sys.executable, "-m", "furokuya"], env=env, cwd=Path(__file__).parents[1],
         capture_output=True, text=True, timeout=60,
     )
     said = [line for line in done.stderr.splitlines() if " [INFO] " not in line]
@@ -145,7 +145,7 @@ def test_the_window_without_a_display_says_so_in_one_line(tmp_path, display):
 
 
 def test_another_fault_of_the_window_is_not_blamed_on_the_display():
-    with patch("vnpatchmanager.gui.VNPatchManagerApp", side_effect=tkinter.TclError("bad option")):
+    with patch("furokuya.gui.FurokuyaApp", side_effect=tkinter.TclError("bad option")):
         with pytest.raises(tkinter.TclError, match="bad option"):
             cli.main([])
 
@@ -153,10 +153,10 @@ def test_another_fault_of_the_window_is_not_blamed_on_the_display():
 # ------------------------------------------------------------------ a home folder that cannot be used
 
 
-def _vnpm(home: Path, *argv: str) -> subprocess.CompletedProcess:
+def _furokuya(home: Path, *argv: str) -> subprocess.CompletedProcess:
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
     return subprocess.run(
-        [sys.executable, "-m", "vnpatchmanager", *argv], env=env, cwd=home.parent, capture_output=True, text=True, timeout=60
+        [sys.executable, "-m", "furokuya", *argv], env=env, cwd=home.parent, capture_output=True, text=True, timeout=60
     )
 
 
@@ -169,18 +169,18 @@ def test_a_home_folder_that_cannot_be_used_is_said_in_one_line(tmp_path, argv, f
     else:
         home.mkdir()
         (home / ".cache").write_text("", encoding="utf-8")
-    result = _vnpm(home, *argv)
+    result = _furokuya(home, *argv)
     assert result.returncode == cli.EXIT_NO_USER_FOLDER == EXIT_NO_SOCKET, result.stderr
     assert result.stdout == ""
-    assert len(result.stderr.splitlines()) == 1 and str(home / ".cache" / "vnpatchmanager") in result.stderr
+    assert len(result.stderr.splitlines()) == 1 and str(home / ".cache" / "furokuya") in result.stderr
 
 
 def test_the_window_needs_the_folder_of_the_pictures_too(tmp_path):
     home = tmp_path / "home"
-    covers = home / ".cache" / "vnpatchmanager" / "covers"
+    covers = home / ".cache" / "furokuya" / "covers"
     covers.parent.mkdir(parents=True)
     covers.write_text("", encoding="utf-8")
-    result = _vnpm(home)
+    result = _furokuya(home)
     assert result.returncode == cli.EXIT_NO_USER_FOLDER, result.stderr
     assert len(result.stderr.splitlines()) == 1 and str(covers) in result.stderr
-    assert _vnpm(home, "--list").returncode == 1  # no Steam here; the list needs no pictures
+    assert _furokuya(home, "--list").returncode == 1  # no Steam here; the list needs no pictures

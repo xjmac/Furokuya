@@ -1,7 +1,7 @@
 """Steam files, Proton prefixes and big installs are read and written off the Tk thread.
 
 Covers the game page (Luna row, hero search, Restore via Steam confirm), the
-launch-option toggle write, the Luna launch while VNPM waits for Steam, the
+launch-option toggle write, the Luna launch while Furokuya waits for Steam, the
 launch-option read cache and the stored protontricks-launch command.
 Placeholders only: app id 900001, "Sample VN", Steam user 10001, tmp_path.
 """
@@ -20,16 +20,16 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from vnpatchmanager import luna, steam_launch_options
+from furokuya import luna, steam_launch_options
 
 APP_ID = "900001"
 
 
 @pytest.fixture
 def luna_share(tmp_path, monkeypatch):
-    share = tmp_path / "vnpm-share"
+    share = tmp_path / "furokuya-share"
     share.mkdir()
-    monkeypatch.setenv("VNPM_SHARE_DIR", str(share))
+    monkeypatch.setenv("FUROKUYA_SHARE_DIR", str(share))
     return share
 
 
@@ -108,7 +108,7 @@ _STATUS = {"is_patched": True, "has_local_patch": False, "has_clean_backup": Fal
 
 
 def test_game_page_reads_launch_options_off_the_tk_thread(luna_share, tmp_path, monkeypatch):
-    from vnpatchmanager.gui.views.game_detail_view import LUNA_SWITCH_CHECKING, show_game_detail_modal
+    from furokuya.gui.views.game_detail_view import LUNA_SWITCH_CHECKING, show_game_detail_modal
 
     _fake_luna_install(luna_share)
     steam_root = tmp_path / "Steam"
@@ -133,8 +133,8 @@ def test_game_page_reads_launch_options_off_the_tk_thread(luna_share, tmp_path, 
 def test_game_page_searches_the_steam_hero_off_the_tk_thread(tmp_path, monkeypatch):
     from PIL import Image
 
-    from vnpatchmanager.cover_art_manager import CoverArtManager
-    from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
+    from furokuya.cover_art_manager import CoverArtManager
+    from furokuya.gui.views.game_detail_view import show_game_detail_modal
 
     steam_root = tmp_path / "Steam"
     cache = steam_root / "appcache" / "librarycache" / APP_ID
@@ -174,7 +174,7 @@ def test_hero_found_in_the_grid_folder_is_copied_without_manager_state(tmp_path)
 
     from PIL import Image
 
-    from vnpatchmanager.cover_art_manager import CoverArtManager
+    from furokuya.cover_art_manager import CoverArtManager
 
     steam_root = tmp_path / "Steam"
     grid = steam_root / "userdata" / "10001" / "config" / "grid"
@@ -190,8 +190,8 @@ def test_hero_found_in_the_grid_folder_is_copied_without_manager_state(tmp_path)
 
 
 def test_steam_restore_confirm_measures_the_install_off_the_tk_thread(tmp_path, monkeypatch):
-    from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
-    from vnpatchmanager.patch_execution import PatchExecutionEngine
+    from furokuya.gui.views.game_detail_view import show_game_detail_modal
+    from furokuya.patch_execution import PatchExecutionEngine
 
     game_dir = tmp_path / "SampleVN"
     game_dir.mkdir()
@@ -224,7 +224,7 @@ def test_steam_restore_confirm_measures_the_install_off_the_tk_thread(tmp_path, 
 
 
 def test_measurement_after_the_confirm_closed_changes_nothing(tmp_path):
-    from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
+    from furokuya.gui.views.game_detail_view import show_game_detail_modal
 
     game_dir = tmp_path / "SampleVN"
     game_dir.mkdir()
@@ -248,7 +248,7 @@ def test_measurement_after_the_confirm_closed_changes_nothing(tmp_path):
 
 
 def _fake_app(steam_root: Path) -> SimpleNamespace:
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya.gui.app_window import FurokuyaApp
 
     queued: list = []
     fake = SimpleNamespace(
@@ -261,7 +261,7 @@ def _fake_app(steam_root: Path) -> SimpleNamespace:
         queued=queued,
     )
     # The real single-flight worker start, not an inline stand-in.
-    fake._start_mutation = lambda task: VNPatchManagerApp._start_mutation(fake, task)
+    fake._start_mutation = lambda task: FurokuyaApp._start_mutation(fake, task)
     return fake
 
 
@@ -275,9 +275,9 @@ def _drain(fake, timeout: float = 10.0) -> None:
 
 
 def test_launch_option_toggle_writes_on_a_worker_thread(luna_share, tmp_path, monkeypatch):
-    from vnpatchmanager import steam_guard
-    from vnpatchmanager.gui import app_window
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+    from furokuya import steam_guard
+    from furokuya.gui import app_window
+    from furokuya.gui.app_window import FurokuyaApp
 
     monkeypatch.setattr(steam_guard, "PROC_ROOT", tmp_path / "proc")
     _fake_luna_install(luna_share)
@@ -288,7 +288,7 @@ def test_launch_option_toggle_writes_on_a_worker_thread(luna_share, tmp_path, mo
     monkeypatch.setattr(app_window.dialogs, "notify", MagicMock())
     fake = _fake_app(steam_root)
 
-    VNPatchManagerApp.run_luna_steam_option(fake, APP_ID, {"name": "Sample VN"}, True)
+    FurokuyaApp.run_luna_steam_option(fake, APP_ID, {"name": "Sample VN"}, True)
     _drain(fake)
 
     assert seen == [False], "localconfig.vdf must be written on a worker thread"
@@ -298,9 +298,9 @@ def test_launch_option_toggle_writes_on_a_worker_thread(luna_share, tmp_path, mo
     app_window.dialogs.notify.assert_not_called()
 
 
-def test_luna_launch_is_refused_while_vnpm_waits_for_steam(luna_share, tmp_path, monkeypatch):
-    from vnpatchmanager.gui.action_state import WAITING_FOR_STEAM_MESSAGE
-    from vnpatchmanager.gui.app_window import VNPatchManagerApp
+def test_luna_launch_is_refused_while_furokuya_waits_for_steam(luna_share, tmp_path, monkeypatch):
+    from furokuya.gui.action_state import WAITING_FOR_STEAM_MESSAGE
+    from furokuya.gui.app_window import FurokuyaApp
 
     _fake_luna_install(luna_share)
     launches: list = []
@@ -312,14 +312,14 @@ def test_luna_launch_is_refused_while_vnpm_waits_for_steam(luna_share, tmp_path,
     game = {"name": "Sample VN", "steam_app_id": APP_ID}
 
     fake._steam_gate_busy = True
-    VNPatchManagerApp.run_luna_launch(fake, APP_ID, game)
+    FurokuyaApp.run_luna_launch(fake, APP_ID, game)
     time.sleep(0.2)
     assert launches == []
     assert fake.lbl_status.configure.call_args.kwargs["text"] == WAITING_FOR_STEAM_MESSAGE
 
     # Allowed again once the wait has ended or was cancelled, and off the Tk thread.
     fake._steam_gate_busy = False
-    VNPatchManagerApp.run_luna_launch(fake, APP_ID, game)
+    FurokuyaApp.run_luna_launch(fake, APP_ID, game)
     _drain(fake)
     assert launches == [(False, APP_ID)]
     assert "Launching Sample VN" in fake.lbl_status.configure.call_args.kwargs["text"]
@@ -330,7 +330,7 @@ def test_luna_launch_is_refused_while_vnpm_waits_for_steam(luna_share, tmp_path,
 
 def test_launch_option_reads_parse_localconfig_only_after_it_changed(tmp_path, monkeypatch):
     steam_root = tmp_path / "Steam"
-    wrapper = Path("/home/user/.local/share/vnpm/bin/luna-launch")
+    wrapper = Path("/home/user/.local/share/furokuya/bin/luna-launch")
     cfg = _localconfig(steam_root / "userdata" / "10001", f'"{wrapper}" %command%')
     parses: list = []
     original = steam_launch_options._parse_localconfig
@@ -341,7 +341,7 @@ def test_launch_option_reads_parse_localconfig_only_after_it_changed(tmp_path, m
     assert read(APP_ID, wrapper_path=wrapper, steam_root=steam_root) is True
     assert len(parses) == 1
 
-    # Steam (or VNPM) rewrote the file: it is parsed again.
+    # Steam (or Furokuya) rewrote the file: it is parsed again.
     assert _localconfig(steam_root / "userdata" / "10001", "%command% -windowed") == cfg
     assert read(APP_ID, wrapper_path=wrapper, steam_root=steam_root) is False
     assert len(parses) == 2
@@ -390,7 +390,7 @@ def _run_wrapper(tmp_path: Path, home: Path, share: Path):
         "HOME": str(home),
         "LUNA_DELAY": "0",
         "LUNA_EXE": str(luna.luna_exe_path(share)),
-        "VNPM_SHARE_DIR": str(share),
+        "FUROKUYA_SHARE_DIR": str(share),
         "STEAM_COMPAT_DATA_PATH": str(tmp_path / "compat" / APP_ID),
         "XDG_CACHE_HOME": str(tmp_path / "cache"),
     }

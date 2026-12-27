@@ -20,9 +20,9 @@ from tests._games import (
     without_backup,
     write_app_manifest,
 )
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.patch_execution import PatchExecutionEngine
-from vnpatchmanager.types import UserNote
+from furokuya.backup_manager import BackupManager
+from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.types import UserNote
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME
 
@@ -115,7 +115,7 @@ def test_an_original_file_stays_when_a_patch_was_copied_in_by_hand(tmp_path):
 
 
 @pytest.mark.parametrize("build", ["111", "222"])
-def test_a_patch_of_an_older_vnpm_is_cleaned_up_but_no_original(tmp_path, build):
+def test_a_patch_of_an_older_furokuya_is_cleaned_up_but_no_original(tmp_path, build):
     """Its record has no file list."""
     game = make_steam_game(tmp_path)
     (game / "patch.exe").write_bytes(b"THE PUBLISHER'S UPDATER")

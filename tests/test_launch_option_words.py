@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from vnpatchmanager.launch_option_words import names_wrapper, split_words, strip_wrapper
-from vnpatchmanager.steam_launch_options import insert_wrapper
+from furokuya.launch_option_words import names_wrapper, split_words, strip_wrapper
+from furokuya.steam_launch_options import insert_wrapper
 
-W = Path("/srv/sample/vnpm/bin/luna-launch")
+W = Path("/srv/sample/furokuya/bin/luna-launch")
 
 
 @pytest.mark.parametrize(
@@ -60,12 +60,12 @@ def test_text_without_the_wrapper_is_never_changed(text):
 
 def test_home_spellings_are_recognised(monkeypatch):
     monkeypatch.setenv("HOME", "/srv/sample")
-    for spelling in ('"$HOME/vnpm/bin/luna-launch"', "${HOME}/vnpm/bin/luna-launch", "~/vnpm/bin/luna-launch"):
+    for spelling in ('"$HOME/furokuya/bin/luna-launch"', "${HOME}/furokuya/bin/luna-launch", "~/furokuya/bin/luna-launch"):
         assert strip_wrapper(f"{spelling} %command% -a", W) == "%command% -a"
         assert insert_wrapper(f"{spelling} %command%", W) == f"{spelling} %command%"
         assert names_wrapper(f'bash -c "{spelling} %command%', W)
     # The shell does not fill in $HOME or ~ here, so this is another file.
-    assert strip_wrapper("'$HOME/vnpm/bin/luna-launch' %command% -a", W) == "'$HOME/vnpm/bin/luna-launch' %command% -a"
+    assert strip_wrapper("'$HOME/furokuya/bin/luna-launch' %command% -a", W) == "'$HOME/furokuya/bin/luna-launch' %command% -a"
 
 
 def test_a_similar_path_does_not_stop_the_wrapper_from_being_added():

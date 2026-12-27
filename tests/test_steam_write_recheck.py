@@ -1,4 +1,4 @@
-"""Right before a Steam file is replaced, VNPM checks again: Steam is closed and the file is the one it read."""
+"""Right before a Steam file is replaced, Furokuya checks again: Steam is closed and the file is the one it read."""
 
 import tempfile
 from pathlib import Path
@@ -8,21 +8,21 @@ import pytest
 import vdf
 
 from scripts import add_to_steam
-from vnpatchmanager import steam_guard
-from vnpatchmanager import steam_launch_options as slo
-from vnpatchmanager.non_steam_manager import NonSteamManager
-from vnpatchmanager.shortcuts_vdf import load_shortcuts_vdf
+from furokuya import steam_guard
+from furokuya import steam_launch_options as slo
+from furokuya.non_steam_manager import NonSteamManager
+from furokuya.shortcuts_vdf import load_shortcuts_vdf
 
 APP = "900001"
 SHORTCUT = "1234"
 WRAPPER = Path("/w/luna-launch")
 OPTION = f'"{WRAPPER}" %command%'
-LAUNCHER = Path("/vnpm/bin/vnpm")
+LAUNCHER = Path("/furokuya/bin/furokuya")
 GAME = "/games/sample/start.exe"
 
 
 class Steam:
-    """One profile with a localconfig.vdf and a shortcuts.vdf, and every writer VNPM has for them."""
+    """One profile with a localconfig.vdf and a shortcuts.vdf, and every writer Furokuya has for them."""
 
     def __init__(self, tmp_path: Path):
         self.root = tmp_path / "Steam"
@@ -35,7 +35,7 @@ class Steam:
         cover = SimpleNamespace(download_cover=lambda *a, **k: None)
         self.manager = NonSteamManager(self.root, SimpleNamespace(bundled_db={}), cover)
         self.write({"0": {"appid": int(SHORTCUT), "AppName": "Sample VN", "Exe": f'"{GAME}"', "LaunchOptions": OPTION},
-                    "1": {"appid": 5, "AppName": "VN Patch Manager", "Exe": f'"{LAUNCHER}"'}}, OPTION)
+                    "1": {"appid": 5, "AppName": "Furokuya", "Exe": f'"{LAUNCHER}"'}}, OPTION)
 
     def write(self, shortcuts=None, options=None) -> None:
         if shortcuts is not None:
@@ -75,8 +75,8 @@ WRITERS = {
         lambda s: f'"{GAME}"' not in _own(s),
     ),
     "script register": (
-        "shortcuts.vdf", lambda s: add_to_steam.register_shortcut(Path("/new/vnpm"), s.root, [s.user]) == 1,
-        lambda s: '"/new/vnpm"' in _own(s),
+        "shortcuts.vdf", lambda s: add_to_steam.register_shortcut(Path("/new/furokuya"), s.root, [s.user]) == 1,
+        lambda s: '"/new/furokuya"' in _own(s),
     ),
     "script remove": (
         "shortcuts.vdf", lambda s: add_to_steam.remove_shortcut(LAUNCHER, [s.user]) == 1,
@@ -146,7 +146,7 @@ def test_a_file_that_changed_meanwhile_is_read_again(case, monkeypatch):
         assert '"/x"' in _own(case.steam)
     else:
         assert '"playtime" "2"' in case.path.read_text(encoding="utf-8")
-    assert len(list(case.path.parent.glob(f"{case.path.name}.vnpm-*"))) == 1
+    assert len(list(case.path.parent.glob(f"{case.path.name}.furokuya-*"))) == 1
 
 
 def test_a_file_that_keeps_changing_is_left_alone(case, monkeypatch, capsys):
@@ -167,7 +167,7 @@ def test_a_file_that_keeps_changing_is_left_alone(case, monkeypatch, capsys):
     assert not case.run(case.steam)
     assert 1 < len(count) < 20
     assert case.path.read_bytes()[: -len(marker)] == original[: -len(marker)]
-    assert list(case.path.parent.glob(f"{case.path.name}.vnpm-*")) == []
+    assert list(case.path.parent.glob(f"{case.path.name}.furokuya-*")) == []
 
 
 def test_the_window_is_told_that_steam_runs(tmp_path, monkeypatch):

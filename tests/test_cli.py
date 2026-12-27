@@ -5,11 +5,11 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 import pytest
 
-from vnpatchmanager.cli import main as cli_main
+from furokuya.cli import main as cli_main
 
 
 def test_cli_export_licenses_logic(tmp_path):
-    from vnpatchmanager.steam_scanner import SteamScanner
+    from furokuya.steam_scanner import SteamScanner
 
     raw_file = tmp_path / "raw_licenses.txt"
     raw_file.write_text("PackageID 123: AppID 900001\nPackageID 456: AppID 900002\nPackageID 789: AppID 999999\n")
@@ -32,7 +32,7 @@ def test_cli_version_flag(capsys):
         cli_main(["--version"])
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
-    assert "vnpm" in captured.out or "vnpm" in captured.err
+    assert "furokuya" in captured.out or "furokuya" in captured.err
 
 
 def test_cli_help_flag(capsys):
@@ -40,7 +40,7 @@ def test_cli_help_flag(capsys):
         cli_main(["--help"])
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
-    assert "Visual Novel Patch Manager" in captured.out
+    assert "Furokuya" in captured.out
 
 
 def test_cli_cmd_list_games(capsys):
@@ -53,10 +53,10 @@ def test_cli_cmd_list_games(capsys):
         "900002": {"vn_title": "Sample VN Two", "rating": 9.0, "is_vn": True, "has_18plus_en_patch": True},
     }
 
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value=mock_owned), \
-         patch("vnpatchmanager.vndb_scanner.VNDBScanner.get_cached_vns", return_value=mock_vndb), \
-         patch("vnpatchmanager.patch_repository.PatchRepository.refresh_patches"), \
-         patch("vnpatchmanager.patch_execution.PatchExecutionEngine.get_patch_status", return_value=True):
+    with patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value=mock_owned), \
+         patch("furokuya.vndb_scanner.VNDBScanner.get_cached_vns", return_value=mock_vndb), \
+         patch("furokuya.patch_repository.PatchRepository.refresh_patches"), \
+         patch("furokuya.patch_execution.PatchExecutionEngine.get_patch_status", return_value=True):
         cli_main(["--list"])
 
     captured = capsys.readouterr()
@@ -68,7 +68,7 @@ def test_cli_cmd_list_games(capsys):
 
 
 def test_cli_cmd_sync_vndb(capsys):
-    with patch("vnpatchmanager.vndb_scanner.VNDBScanner.sync_vndb_snapshot", return_value=True) as mock_sync:
+    with patch("furokuya.vndb_scanner.VNDBScanner.sync_vndb_snapshot", return_value=True) as mock_sync:
         cli_main(["--sync-vndb"])
         mock_sync.assert_called_once_with(force=True)
 
@@ -83,7 +83,7 @@ def test_cli_cmd_export_licenses(tmp_path):
 
     mock_owned = {"123456": {"name": "Sample VN"}}
 
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value=mock_owned):
+    with patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value=mock_owned):
         cli_main(["--export-licenses", str(raw_file), "-o", str(out_file)])
 
     assert out_file.exists()
@@ -91,10 +91,10 @@ def test_cli_cmd_export_licenses(tmp_path):
 
 
 def test_package_main_delegates_to_cli():
-    import vnpatchmanager.__main__
-    with patch.object(sys, "argv", ["vnpatchmanager", "--version"]), \
-         patch("vnpatchmanager.__main__.cli_main") as mock_cli:
-        vnpatchmanager.__main__.main()
+    import furokuya.__main__
+    with patch.object(sys, "argv", ["furokuya", "--version"]), \
+         patch("furokuya.__main__.cli_main") as mock_cli:
+        furokuya.__main__.main()
         mock_cli.assert_called_once()
 
 
@@ -102,40 +102,40 @@ def test_package_main_entrypoint():
     # With no arguments (the installed launcher and the Steam shortcut) the
     # GUI is still started through the CLI router, so it gets logging and the
     # Dark theme. The app class is the only stub.
-    import vnpatchmanager.__main__
+    import furokuya.__main__
 
-    with patch.object(sys, "argv", ["vnpatchmanager"]), \
-         patch("vnpatchmanager.__main__.cli_main", wraps=cli_main) as routed, \
+    with patch.object(sys, "argv", ["furokuya"]), \
+         patch("furokuya.__main__.cli_main", wraps=cli_main) as routed, \
          patch("customtkinter.set_appearance_mode"), \
          patch("customtkinter.set_default_color_theme"), \
-         patch("vnpatchmanager.gui.VNPatchManagerApp") as mock_app_class:
+         patch("furokuya.gui.FurokuyaApp") as mock_app_class:
         mock_instance = MagicMock()
         mock_app_class.return_value = mock_instance
-        vnpatchmanager.__main__.main()
+        furokuya.__main__.main()
         routed.assert_called_once_with([])
         mock_app_class.assert_called_once()
         mock_instance.mainloop.assert_called_once()
 
 
 def test_headless_import_safety():
-    """Verify that importing vnpatchmanager modules does not fail even if GUI cannot be launched."""
-    import vnpatchmanager
+    """Verify that importing furokuya modules does not fail even if GUI cannot be launched."""
+    import furokuya
 
     # In a new process: this one has imported the window long ago.
     code = (
-        "import pkgutil, sys, vnpatchmanager\n"
+        "import pkgutil, sys, furokuya\n"
         "assert 'tkinter' not in sys.modules and 'customtkinter' not in sys.modules, 'the window is loaded too early'\n"
-        "for module in pkgutil.walk_packages(vnpatchmanager.__path__, 'vnpatchmanager.'):\n"
+        "for module in pkgutil.walk_packages(furokuya.__path__, 'furokuya.'):\n"
         "    if not module.name.endswith('__main__'): __import__(module.name)\n"
-        "print(vnpatchmanager.VNPatchManagerApp.__name__, vnpatchmanager.SteamScanner.__name__)\n"
+        "print(furokuya.FurokuyaApp.__name__, furokuya.SteamScanner.__name__)\n"
     )
     env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
     done = subprocess.run(
         [sys.executable, "-c", code], env=env, cwd=Path(__file__).resolve().parents[1],
         capture_output=True, text=True, timeout=60,
     )
-    assert (done.returncode, done.stdout.split()) == (0, ["VNPatchManagerApp", "SteamScanner"]), done.stderr
-    assert hasattr(vnpatchmanager, "VNPatchManagerApp")
-    assert hasattr(vnpatchmanager, "SteamScanner")
-    assert hasattr(vnpatchmanager, "main")
+    assert (done.returncode, done.stdout.split()) == (0, ["FurokuyaApp", "SteamScanner"]), done.stderr
+    assert hasattr(furokuya, "FurokuyaApp")
+    assert hasattr(furokuya, "SteamScanner")
+    assert hasattr(furokuya, "main")
 

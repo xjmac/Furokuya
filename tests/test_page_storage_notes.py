@@ -1,4 +1,4 @@
-"""The page of a game says what the user should know about the backup and the copies VNPM left on the drive."""
+"""The page of a game says what the user should know about the backup and the copies Furokuya left on the drive."""
 
 import errno
 import os
@@ -10,8 +10,8 @@ import pytest
 
 from tests._games import apply, make_game as make_files, make_patch
 from tests._window import APP_ID, open_window, pump, show_library
-from vnpatchmanager.backup_manager import BackupManager
-from vnpatchmanager.gui.views import game_detail_view
+from furokuya.backup_manager import BackupManager
+from furokuya.gui.views import game_detail_view
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def test_a_page_without_notes_shows_none(app, tmp_path):
 
 
 def _kept_copy(game: Path, size: int) -> Path:
-    kept = game.with_name(".SampleVN.vnpm-old-kept-20260102_030405")
+    kept = game.with_name(".SampleVN.furokuya-old-kept-20260102_030405")
     kept.mkdir()
     (kept / "game.exe").write_bytes(b"K" * size)
     return kept
@@ -89,8 +89,8 @@ def test_the_page_lists_moved_files_and_kept_copies_with_their_size(app, tmp_pat
     kept, moved = _explained(page)
     assert kept[:2] == ["An earlier copy of the whole game", "3.0 MB"] and moved[:2] == ["Files moved out of the way", "21.0 KB"]
     assert "check them before you delete it" in kept[2]
-    assert kept[3] == ".SampleVN.vnpm-old-kept-20260102_030405, next to the game's folder"
-    assert moved[3].startswith(".vnpm-moved-aside, in the game's folder: 20260106_000000 (6.0 KB), 20260105_000000 (5.0 KB)")
+    assert kept[3] == ".SampleVN.furokuya-old-kept-20260102_030405, next to the game's folder"
+    assert moved[3].startswith(".furokuya-moved-aside, in the game's folder: 20260106_000000 (6.0 KB), 20260105_000000 (5.0 KB)")
     assert moved[3].endswith("and 2 older (3.0 KB)")
 
     assert page._btn_copies.cget("text") == "Hide"
@@ -101,7 +101,7 @@ def test_the_page_lists_moved_files_and_kept_copies_with_their_size(app, tmp_pat
 @pytest.mark.parametrize("finished", [True, False])
 def test_the_page_explains_an_old_copy(app, tmp_path, finished):
     game = make_files(tmp_path)
-    old = game.with_name(".SampleVN.vnpm-old")
+    old = game.with_name(".SampleVN.furokuya-old")
     old.mkdir()
     (old / "game.exe").write_bytes(b"O" * 2048)
     if finished:
@@ -110,12 +110,12 @@ def test_the_page_explains_an_old_copy(app, tmp_path, finished):
     assert _texts(page._lines) == ["One older copy of this game's files takes up 2.0 KB.", "What is it?"]
     page._btn_copies.invoke()
     ((_title, size, text, where),) = _explained(page)
-    assert size == "2.0 KB" and where == ".SampleVN.vnpm-old, next to the game's folder"
+    assert size == "2.0 KB" and where == ".SampleVN.furokuya-old, next to the game's folder"
     assert ("not needed any more" in text) is finished and ("Do not delete it before" in text) is not finished
 
 
 def test_the_copies_are_measured_off_the_tk_thread(app, tmp_path, monkeypatch):
-    from vnpatchmanager import left_copies
+    from furokuya import left_copies
 
     threads = []
     monkeypatch.setattr(left_copies, "tree_size", lambda folder: threads.append(threading.current_thread()) or 1)
@@ -141,10 +141,10 @@ def test_a_folder_that_cannot_be_read_does_not_break_the_page(app, tmp_path, mon
 
 def test_the_kept_copy_of_an_unclear_crash_is_on_the_page_after_the_next_action(app, tmp_path):
     game = make_files(tmp_path)
-    old = game.with_name(".SampleVN.vnpm-old")
+    old = game.with_name(".SampleVN.furokuya-old")
     old.mkdir()
     (old / "game.exe").write_bytes(b"ANOTHER VERSION")
     assert apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCH"})) is True
     page = _open(app, game)
     page._btn_copies.invoke()
-    assert any(text.startswith(".SampleVN.vnpm-old-kept-") for text in _texts(page._story))
+    assert any(text.startswith(".SampleVN.furokuya-old-kept-") for text in _texts(page._story))

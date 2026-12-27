@@ -6,8 +6,8 @@ import customtkinter as ctk
 import pytest
 
 from tests._window import APP_ID, make_game, open_window, pump
-from vnpatchmanager import luna
-from vnpatchmanager.gui import dialogs
+from furokuya import luna
+from furokuya.gui import dialogs
 
 
 @pytest.fixture

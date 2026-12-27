@@ -21,7 +21,7 @@ def test_coverage_gate_passes_at_ninety(tmp_path, capsys):
 
 def test_coverage_gate_fails_under_ninety(tmp_path, capsys):
     percents = {name: FLOOR for name in REQUIRED}
-    percents["vnpatchmanager/patch_execution.py"] = 89.9
+    percents["furokuya/patch_execution.py"] = 89.9
     path = tmp_path / "coverage.json"
     path.write_text(json.dumps(_report(percents)), encoding="utf-8")
     assert main(["check_coverage.py", str(path)]) == 1
@@ -42,16 +42,16 @@ def test_coverage_gate_covers_steam_and_config_writers():
         "codec_fixer",
         "luna",
     ):
-        assert f"vnpatchmanager/{name}.py" in REQUIRED
+        assert f"furokuya/{name}.py" in REQUIRED
 
 
 def test_coverage_gate_fails_when_a_writer_drops_under_its_floor(tmp_path, capsys):
     percents = {name: FLOORS[name] for name in REQUIRED}
-    percents["vnpatchmanager/steam_launch_options.py"] = FLOORS["vnpatchmanager/steam_launch_options.py"] - 0.1
+    percents["furokuya/steam_launch_options.py"] = FLOORS["furokuya/steam_launch_options.py"] - 0.1
     path = tmp_path / "coverage.json"
     path.write_text(json.dumps(_report(percents)), encoding="utf-8")
     assert main(["check_coverage.py", str(path)]) == 1
-    below = FLOORS["vnpatchmanager/steam_launch_options.py"] - 0.1
+    below = FLOORS["furokuya/steam_launch_options.py"] - 0.1
     assert f"steam_launch_options.py: {below:.1f}%" in capsys.readouterr().out
 
 
@@ -63,7 +63,7 @@ def test_coverage_gate_passes_at_each_floor(tmp_path):
 
 def test_coverage_gate_fails_when_a_file_is_missing(tmp_path, capsys):
     percents = {name: FLOOR for name in REQUIRED}
-    del percents["vnpatchmanager/ipc_service.py"]
+    del percents["furokuya/ipc_service.py"]
     path = tmp_path / "coverage.json"
     path.write_text(json.dumps(_report(percents)), encoding="utf-8")
     assert main(["check_coverage.py", str(path)]) == 1

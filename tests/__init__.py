@@ -1,1 +1,1 @@
-# Test package for VN Patch Manager
+# Test package for Furokuya

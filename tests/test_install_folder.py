@@ -7,15 +7,15 @@ import pytest
 import vdf
 
 from tests._games import apply, make_patch, snapshot
-from vnpatchmanager import install_folder
-from vnpatchmanager.config_manager import ConfigManager
-from vnpatchmanager.ipc_service import (
+from furokuya import install_folder
+from furokuya.config_manager import ConfigManager
+from furokuya.ipc_service import (
     FOLDER_REFUSED_ERROR_CODE,
     FOLDER_UNCONFIRMED_ERROR_CODE,
     NOT_A_STEAM_GAME_ERROR_CODE,
-    VNPMService,
+    FurokuyaService,
 )
-from vnpatchmanager.steam_scanner import SteamScanner
+from furokuya.steam_scanner import SteamScanner
 
 
 def record(folder: Path, name: str = "Sample VN", exe: str = "game.exe") -> dict:
@@ -58,20 +58,20 @@ def test_shared_folders_on_any_drive_are_refused(tmp_path, relative):
     "relative",
     ["", "..", "Downloads", "downloads", "Desktop", "Documents", "Games", "Pictures", "bin", ".local", ".wine"],
 )
-def test_home_and_its_well_known_folders_are_refused(vnpm_isolation, relative):
-    assert reason_for(vnpm_isolation.home / relative)
+def test_home_and_its_well_known_folders_are_refused(furokuya_isolation, relative):
+    assert reason_for(furokuya_isolation.home / relative)
 
 
-def test_a_translated_downloads_folder_is_refused(vnpm_isolation):
-    config = vnpm_isolation.home / ".config"
+def test_a_translated_downloads_folder_is_refused(furokuya_isolation):
+    config = furokuya_isolation.home / ".config"
     config.mkdir(exist_ok=True)
     (config / "user-dirs.dirs").write_text('# comment\nXDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n', encoding="utf-8")
-    assert reason_for(vnpm_isolation.home / "Téléchargements")
-    assert reason_for(vnpm_isolation.home / "Romans") is None
+    assert reason_for(furokuya_isolation.home / "Téléchargements")
+    assert reason_for(furokuya_isolation.home / "Romans") is None
 
 
-def test_a_link_to_a_shared_folder_is_refused(vnpm_isolation, tmp_path):
-    downloads = vnpm_isolation.home / "Downloads"
+def test_a_link_to_a_shared_folder_is_refused(furokuya_isolation, tmp_path):
+    downloads = furokuya_isolation.home / "Downloads"
     downloads.mkdir()
     link = tmp_path / "MyGame"
     link.symlink_to(downloads, target_is_directory=True)
@@ -92,9 +92,9 @@ def test_a_relative_folder_is_refused():
     assert reason_for(Path("game"))
 
 
-def test_a_folder_of_its_own_is_allowed_also_inside_shared_folders(vnpm_isolation, tmp_path):
-    assert reason_for(vnpm_isolation.home / "Downloads" / "Sample VN") is None
-    assert reason_for(vnpm_isolation.home / "Games" / "Sample VN") is None
+def test_a_folder_of_its_own_is_allowed_also_inside_shared_folders(furokuya_isolation, tmp_path):
+    assert reason_for(furokuya_isolation.home / "Downloads" / "Sample VN") is None
+    assert reason_for(furokuya_isolation.home / "Games" / "Sample VN") is None
     assert reason_for(Path("/opt/sample-vn")) is None
     # The home folder and drives of an image-based system are below /var.
     assert reason_for(Path("/var").joinpath("media", "card", "Sample VN")) is None
@@ -163,7 +163,7 @@ def library(tmp_path):
         return app_id
 
     with patch.object(SteamScanner, "get_steam_root", return_value=steam):
-        service = VNPMService()
+        service = FurokuyaService()
         with patch.object(service, "_include_in_library", return_value=True), \
              patch.object(service.repo, "refresh_patches"):
             yield service, add_game
@@ -186,9 +186,9 @@ def assert_not_a_steam_game(result):
     assert "is not a Steam game" in result["error"] and "folder" not in result
 
 
-def test_the_daemon_refuses_a_game_in_downloads(library, vnpm_isolation, tmp_path):
+def test_the_daemon_refuses_a_game_in_downloads(library, furokuya_isolation, tmp_path):
     service, add_game = library
-    downloads = vnpm_isolation.home / "Downloads"
+    downloads = furokuya_isolation.home / "Downloads"
     app_id = add_game(downloads)
     (downloads / "taxes.pdf").write_bytes(b"not a game file")
     before = snapshot(downloads)
@@ -234,5 +234,5 @@ def test_a_steam_game_needs_no_confirmation(tmp_path):
     game = tmp_path / "SampleVN"
     game.mkdir()
     (game / "game.exe").write_bytes(b"ORIGINAL-EXE")
-    assert VNPMService()._folder_refusal({"name": "Sample VN", "path": str(game)}) is None
+    assert FurokuyaService()._folder_refusal({"name": "Sample VN", "path": str(game)}) is None
     assert apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCHED"})) is True

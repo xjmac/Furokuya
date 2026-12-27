@@ -8,8 +8,8 @@ import pytest
 from PIL import Image
 
 from tests._window import APP_ID, artwork_page, footer, open_window, only_dialog, pump, searched, texts
-from vnpatchmanager import steam_guard
-from vnpatchmanager.controller_manager import (
+from furokuya import steam_guard
+from furokuya.controller_manager import (
     ACTION_BACK,
     ACTION_DOWN,
     ACTION_LEFT,
@@ -19,10 +19,10 @@ from vnpatchmanager.controller_manager import (
     ACTION_SELECT,
     ACTION_UP,
 )
-from vnpatchmanager.gui import artwork_page as module
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.gui.artwork_page import KINDS
-from vnpatchmanager.gui.column_page import COLUMN, ITEMS, STRIP
+from furokuya.gui import artwork_page as module
+from furokuya.gui import dialogs, jobs
+from furokuya.gui.artwork_page import KINDS
+from furokuya.gui.column_page import COLUMN, ITEMS, STRIP
 
 CAPSULE, WIDE, HERO, LOGO, ICON = KINDS
 
@@ -411,7 +411,7 @@ def test_a_file_that_is_no_picture(app, tmp_path):
 
 
 @pytest.mark.parametrize("source", ["local file", "download"])
-@pytest.mark.parametrize("kind, start", [(WIDE, "Saved only in VNPM"), (LOGO, "Not applied")], ids=["wide", "logo"])
+@pytest.mark.parametrize("kind, start", [(WIDE, "Saved only in Furokuya"), (LOGO, "Not applied")], ids=["wide", "logo"])
 def test_an_unknown_steam_account_is_not_shown_as_applied(app, tmp_path, monkeypatch, source, kind, start):
     root = tmp_path / "Steam"  # two profiles and no recorded login
     for account in ("10001", "10002"):

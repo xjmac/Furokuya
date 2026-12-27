@@ -8,9 +8,9 @@ import pytest
 import vdf
 
 from tests._window import add_page
-from vnpatchmanager import steam_guard
-from vnpatchmanager.controller_manager import ACTION_DOWN, ACTION_SELECT
-from vnpatchmanager.non_steam_manager import NonSteamManager
+from furokuya import steam_guard
+from furokuya.controller_manager import ACTION_DOWN, ACTION_SELECT
+from furokuya.non_steam_manager import NonSteamManager
 
 
 @pytest.fixture
@@ -57,10 +57,10 @@ def test_an_uninstaller_in_a_subfolder_is_not_the_game(steam):
 
 @pytest.fixture
 def window(steam, temp_config_dir):
-    from vnpatchmanager.gui import VNPatchManagerApp
+    from furokuya.gui import FurokuyaApp
 
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"):
+        app = FurokuyaApp()
         app.withdraw()
         app.non_steam_manager = steam.manager
         app._start_mutation = lambda task: task()
@@ -72,7 +72,7 @@ def window(steam, temp_config_dir):
 
 
 def _picker(window):
-    from vnpatchmanager.gui import dialogs
+    from furokuya.gui import dialogs
 
     window.modal.add()
     return dialogs.open_dialogs(window.app)[-1]

@@ -4,20 +4,20 @@ import time
 import pytest
 from unittest.mock import patch, MagicMock
 import customtkinter as ctk
-from vnpatchmanager import VNPatchManagerApp, PatchExecutionEngine, BackupManager
-from vnpatchmanager.gui import dialogs, jobs, theme
+from furokuya import FurokuyaApp, PatchExecutionEngine, BackupManager
+from furokuya.gui import dialogs, jobs, theme
 
 from tests._window import pump
 
 
 @pytest.fixture
 def app_instance(temp_config_dir, mock_steam_structure, mock_patch_repo):
-    """Instantiates VNPatchManagerApp with harmless initial setup."""
-    orig_refresh = VNPatchManagerApp.refresh_data
-    with patch.object(VNPatchManagerApp, "refresh_data"):
-        app = VNPatchManagerApp()
+    """Instantiates FurokuyaApp with harmless initial setup."""
+    orig_refresh = FurokuyaApp.refresh_data
+    with patch.object(FurokuyaApp, "refresh_data"):
+        app = FurokuyaApp()
     # Restore real refresh_data method on the app instance
-    app.refresh_data = orig_refresh.__get__(app, VNPatchManagerApp)
+    app.refresh_data = orig_refresh.__get__(app, FurokuyaApp)
     app.withdraw()
     yield app
     try:
@@ -43,7 +43,7 @@ def run_refresh(app, timeout=30.0):
 def test_app_init_and_layout(app_instance):
     assert app_instance.header is not None
     assert app_instance.settings_host is not None
-    # The bar, the library, the line that moves while VNPM works, the bottom bar. The rest only when it is needed.
+    # The bar, the library, the line that moves while Furokuya works, the bottom bar. The rest only when it is needed.
     rows = [app_instance.header, app_instance.body, app_instance.progress_bar, app_instance.hint_bar]
     assert [part.grid_info().get("row") for part in rows] == [0, 2, 4, 5]
     assert not app_instance.search_row.grid_info() and not app_instance.notices.grid_info()
@@ -80,13 +80,13 @@ def test_steam_deck_screen_aware_geometry(app_instance):
     ],
 )
 def test_the_window_size_follows_the_screen(temp_config_dir, game_mode, screen, limit, size):
-    with patch.object(VNPatchManagerApp, "refresh_data"), \
-         patch("vnpatchmanager.gui.app_window.SteamOSHelper.is_game_mode", return_value=game_mode), \
-         patch.object(VNPatchManagerApp, "winfo_screenwidth", return_value=screen[0]), \
-         patch.object(VNPatchManagerApp, "winfo_screenheight", return_value=screen[1]), \
-         patch.object(VNPatchManagerApp, "geometry", autospec=True) as geometry, \
-         patch.object(VNPatchManagerApp, "minsize", autospec=True) as minsize:
-        app = VNPatchManagerApp()
+    with patch.object(FurokuyaApp, "refresh_data"), \
+         patch("furokuya.gui.app_window.SteamOSHelper.is_game_mode", return_value=game_mode), \
+         patch.object(FurokuyaApp, "winfo_screenwidth", return_value=screen[0]), \
+         patch.object(FurokuyaApp, "winfo_screenheight", return_value=screen[1]), \
+         patch.object(FurokuyaApp, "geometry", autospec=True) as geometry, \
+         patch.object(FurokuyaApp, "minsize", autospec=True) as minsize:
+        app = FurokuyaApp()
     try:
         assert (app._min_width, app._min_height) == limit
         minsize.assert_called_once_with(app, *limit)
@@ -118,7 +118,7 @@ def test_settings_button_opens_sheet_and_stays_in_header(app_instance):
     app_instance.update()
     page = app_instance._settings_page
     assert all(item.widget.winfo_ismapped() for item in [*page.items, *page.column, *page.buttons])
-    from vnpatchmanager.version import __version__
+    from furokuya.version import __version__
     assert __version__ in page.strip.lines[1].cget("text")
 
 
@@ -214,7 +214,7 @@ def test_refresh_data_matches_scan_games(app_instance, tmp_path):
         "900010": {"name": "Ordinary Game", "path": "", "is_installed": False},
         "900077": {"name": "Steam App #900077", "path": "", "is_installed": False},
         "900088": {
-            "name": "VN Patch Manager",
+            "name": "Furokuya",
             "path": str(tmp_path),
             "is_installed": True,
             "is_non_steam": True,
@@ -533,8 +533,8 @@ def test_vndb_missing_18plus_patch_card_and_link(app_instance, mock_steam_struct
     app_instance.open_game_detail("900004", games["900004"])
     vndb_btn = next(b for b in app_instance._game_page._action_buttons if b.cget("text") == "Open on VNDB")
 
-    with patch("vnpatchmanager.gui.links.webbrowser.open") as mock_open, \
-         patch("vnpatchmanager.gui.links.SteamOSHelper.is_game_mode", return_value=False):
+    with patch("furokuya.gui.links.webbrowser.open") as mock_open, \
+         patch("furokuya.gui.links.SteamOSHelper.is_game_mode", return_value=False):
         vndb_btn.invoke()
         mock_open.assert_called_once_with("https://vndb.org/v90004")
 
@@ -566,18 +566,18 @@ def test_uninstalled_game_badges_and_actions(app_instance):
     assert "Not installed." in app_instance.stage.scene.facts
 
     # Test that run_patch on uninstalled game warns and aborts
-    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
+    with patch("furokuya.gui.dialogs.notify") as mock_warn:
         app_instance.run_patch(uninstalled_game["900005"], {})
         mock_warn.assert_called_once()
         assert "Cannot patch" in app_instance.lbl_status.cget("text")
 
     # Test run_rollback on uninstalled game warns and aborts
-    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
+    with patch("furokuya.gui.dialogs.notify") as mock_warn:
         app_instance.run_rollback(uninstalled_game["900005"])
         mock_warn.assert_called_once()
 
     # Test run_steam_restore on uninstalled game warns and aborts
-    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
+    with patch("furokuya.gui.dialogs.notify") as mock_warn:
         app_instance.run_steam_restore(uninstalled_game["900005"], {})
         mock_warn.assert_called_once()
 
@@ -649,7 +649,7 @@ def test_run_patch_failure(app_instance, mock_steam_structure, mock_patch_repo):
         status = app_instance.lbl_status.cget("text")
         assert "Patch Failed" in status
         assert "Failed patch" in status
-        assert "See ~/.local/share/vnpm/vnpm.log." in status
+        assert "See ~/.local/share/furokuya/furokuya.log." in status
         (dialog,) = dialogs.open_dialogs(app_instance)
         assert dialog.title == "Patch Failed"
         assert not app_instance._mutation_in_flight
@@ -671,13 +671,13 @@ def test_run_patch_failure_on_a_tty_points_at_the_terminal(app_instance, mock_st
 
     with patch("threading.Thread", side_effect=sync_thread), \
          patch.object(PatchExecutionEngine, "apply_patch", side_effect=Exception("Failed patch")), \
-         patch("vnpatchmanager.gui.app_window.sys.stdout", fake_out):
+         patch("furokuya.gui.app_window.sys.stdout", fake_out):
         app_instance.run_patch(game_data, patch_data)
         app_instance.update()
         status = app_instance.lbl_status.cget("text")
         assert "Failed patch" in status
         assert "Check the terminal." in status
-        assert "vnpm.log" not in status
+        assert "furokuya.log" not in status
 
 
 def test_second_apply_does_not_start_another_call(app_instance, mock_steam_structure, mock_patch_repo):
@@ -744,7 +744,7 @@ def test_run_rollback_failure(app_instance, mock_steam_structure):
         status = app_instance.lbl_status.cget("text")
         assert "Rollback Failed" in status
         assert "Rollback error" in status
-        assert "See ~/.local/share/vnpm/vnpm.log." in status
+        assert "See ~/.local/share/furokuya/furokuya.log." in status
 
 
 def _sync_thread(target, daemon=None):
@@ -753,7 +753,7 @@ def _sync_thread(target, daemon=None):
 
 
 def _mismatch(*_args, **kwargs):
-    from vnpatchmanager.exceptions import BackupBuildMismatchError
+    from furokuya.exceptions import BackupBuildMismatchError
 
     if kwargs.get("allow_build_mismatch"):
         return True
@@ -767,7 +767,7 @@ def test_run_rollback_build_mismatch_offers_restore_via_steam(app_instance, mock
         "library_path": mock_steam_structure["game1"]["library_path"],
         "steam_app_id": "900001",
     }
-    from vnpatchmanager.gui import dialogs
+    from furokuya.gui import dialogs
 
     with patch("threading.Thread", side_effect=_sync_thread), \
          patch.object(PatchExecutionEngine, "rollback_patch", side_effect=_mismatch) as rollback, \
@@ -792,7 +792,7 @@ def test_run_rollback_build_mismatch_restores_only_after_explicit_confirm(app_in
         "library_path": mock_steam_structure["game1"]["library_path"],
         "steam_app_id": "900001",
     }
-    from vnpatchmanager.gui import dialogs
+    from furokuya.gui import dialogs
 
     # Declined Steam, then confirmed restoring the older backup.
     with patch("threading.Thread", side_effect=_sync_thread), \
@@ -859,7 +859,7 @@ def test_run_steam_restore_failure(app_instance, mock_steam_structure):
         status = app_instance.lbl_status.cget("text")
         assert "Steam Restore Failed" in status
         assert "Steam error" in status
-        assert "See ~/.local/share/vnpm/vnpm.log." in status
+        assert "See ~/.local/share/furokuya/furokuya.log." in status
 
 
 def test_run_steam_restore_single_argument_and_codec_fix(app_instance, mock_steam_structure):
@@ -1121,7 +1121,7 @@ def test_controller_card_navigation_and_visual_focus(app_instance, mock_steam_st
     assert ring0.cget("border_color") == theme.COLOR_BORDER_FOCUSED
 
     # Move Right -> Focus moves to card 1
-    from vnpatchmanager.controller_manager import ACTION_RIGHT, ACTION_LEFT, ACTION_UP
+    from furokuya.controller_manager import ACTION_RIGHT, ACTION_LEFT, ACTION_UP
     app_instance._handle_controller_action(ACTION_RIGHT)
     assert app_instance._focused_card_idx == 1
     assert (ring0.cget("border_width"), ring1.cget("border_width")) == (0, 4)
@@ -1136,8 +1136,8 @@ def test_controller_card_navigation_and_visual_focus(app_instance, mock_steam_st
 
 
 def test_controller_search_bar_osk_trigger(app_instance, mock_steam_structure):
-    from vnpatchmanager.controller_manager import ACTION_SEARCH
-    from vnpatchmanager.steamos_helper import SteamOSHelper
+    from furokuya.controller_manager import ACTION_SEARCH
+    from furokuya.steamos_helper import SteamOSHelper
 
     with patch.object(SteamOSHelper, "show_onscreen_keyboard") as mock_osk:
         # Trigger quick search via Y button action
@@ -1147,7 +1147,7 @@ def test_controller_search_bar_osk_trigger(app_instance, mock_steam_structure):
 
 
 def test_controller_bumper_tab_switching(app_instance):
-    from vnpatchmanager.controller_manager import ACTION_NEXT_TAB, ACTION_PREV_TAB
+    from furokuya.controller_manager import ACTION_NEXT_TAB, ACTION_PREV_TAB
 
     assert app_instance.filter_var.get() == "all"
     app_instance._handle_controller_action(ACTION_NEXT_TAB)
@@ -1160,7 +1160,7 @@ def test_controller_bumper_tab_switching(app_instance):
 
 
 def test_controller_quick_action_x_button(app_instance, mock_steam_structure, mock_patch_repo):
-    from vnpatchmanager.controller_manager import ACTION_QUICK_ACTION, ACTION_RIGHT, ACTION_SELECT
+    from furokuya.controller_manager import ACTION_QUICK_ACTION, ACTION_RIGHT, ACTION_SELECT
 
     app_instance.repo.available_patches = {"900001": mock_patch_repo["patch1_manifest"]}
     games = {
@@ -1188,11 +1188,11 @@ def test_controller_quick_action_x_button(app_instance, mock_steam_structure, mo
 
 
 def test_gui_run_patch_uninstalled_and_execution_flows(app_instance, mock_steam_structure, mock_patch_repo):
-    from vnpatchmanager.patch_execution import PatchExecutionEngine
+    from furokuya.patch_execution import PatchExecutionEngine
 
     # 1. Uninstalled Game -> Warning
     uninstalled_game = {"name": "Uninstalled VN", "path": "", "is_installed": False}
-    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
+    with patch("furokuya.gui.dialogs.notify") as mock_warn:
         app_instance.run_patch(uninstalled_game, {})
         mock_warn.assert_called_once()
         assert "Game not installed" in app_instance.lbl_status.cget("text")
@@ -1219,15 +1219,15 @@ def test_gui_run_patch_uninstalled_and_execution_flows(app_instance, mock_steam_
         status = app_instance.lbl_status.cget("text")
         assert "Patch Failed" in status
         assert "Disk full" in status
-        assert "See ~/.local/share/vnpm/vnpm.log." in status
+        assert "See ~/.local/share/furokuya/furokuya.log." in status
 
 
 def test_gui_run_rollback_uninstalled_and_execution_flows(app_instance, mock_steam_structure):
-    from vnpatchmanager.patch_execution import PatchExecutionEngine
+    from furokuya.patch_execution import PatchExecutionEngine
 
     # 1. Uninstalled Game -> Warning
     uninstalled_game = {"name": "Uninstalled VN", "path": "", "is_installed": False}
-    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
+    with patch("furokuya.gui.dialogs.notify") as mock_warn:
         app_instance.run_rollback(uninstalled_game)
         mock_warn.assert_called_once()
 
@@ -1251,15 +1251,15 @@ def test_gui_run_rollback_uninstalled_and_execution_flows(app_instance, mock_ste
         status = app_instance.lbl_status.cget("text")
         assert "Rollback Failed" in status
         assert "Rollback error" in status
-        assert "See ~/.local/share/vnpm/vnpm.log." in status
+        assert "See ~/.local/share/furokuya/furokuya.log." in status
 
 
 def test_gui_run_steam_restore_uninstalled_and_execution_flows(app_instance, mock_steam_structure):
-    from vnpatchmanager.patch_execution import PatchExecutionEngine
+    from furokuya.patch_execution import PatchExecutionEngine
 
     # 1. Uninstalled Game -> Warning
     uninstalled_game = {"name": "Uninstalled VN", "path": "", "is_installed": False}
-    with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
+    with patch("furokuya.gui.dialogs.notify") as mock_warn:
         app_instance.run_steam_restore(uninstalled_game, {})
         mock_warn.assert_called_once()
 
@@ -1283,11 +1283,11 @@ def test_gui_run_steam_restore_uninstalled_and_execution_flows(app_instance, moc
         status = app_instance.lbl_status.cget("text")
         assert "Steam Restore Failed" in status
         assert "Steam API failed" in status
-        assert "See ~/.local/share/vnpm/vnpm.log." in status
+        assert "See ~/.local/share/furokuya/furokuya.log." in status
 
 
 def test_gui_controller_toolbar_and_button_navigation(app_instance, mock_steam_structure, mock_patch_repo):
-    from vnpatchmanager.controller_manager import (
+    from furokuya.controller_manager import (
         ACTION_LEFT,
         ACTION_RIGHT,
         ACTION_DOWN,
@@ -1324,7 +1324,7 @@ def test_gui_controller_toolbar_and_button_navigation(app_instance, mock_steam_s
     assert app_instance._focused_card_idx == 0
 
     with patch.object(app_instance, "run_patch") as mock_p:
-        from vnpatchmanager.controller_manager import ACTION_QUICK_ACTION
+        from furokuya.controller_manager import ACTION_QUICK_ACTION
         app_instance._handle_controller_action(ACTION_QUICK_ACTION)
         # X asks first on the game page; B cancels without applying.
         assert app_instance._focused_zone == "CONFIRM"
@@ -1341,7 +1341,7 @@ def test_gui_controller_toolbar_and_button_navigation(app_instance, mock_steam_s
 
 
 def test_gui_controller_grid_multi_card_navigation(app_instance, mock_steam_structure, mock_patch_repo):
-    from vnpatchmanager.controller_manager import (
+    from furokuya.controller_manager import (
         ACTION_RIGHT,
         ACTION_UP,
         ACTION_DOWN
@@ -1398,12 +1398,12 @@ def test_gui_refresh_banner_and_search_handlers(app_instance, mock_steam_structu
     app_instance._refresh_banner("900001")
 
     # 2. Test search focus and submit handlers
-    with patch("vnpatchmanager.steamos_helper.SteamOSHelper.show_onscreen_keyboard") as mock_show:
+    with patch("furokuya.steamos_helper.SteamOSHelper.show_onscreen_keyboard") as mock_show:
         app_instance._on_search_focused()
         assert app_instance._focused_name() == "search"
         mock_show.assert_called_once()
 
-    with patch("vnpatchmanager.steamos_helper.SteamOSHelper.hide_onscreen_keyboard") as mock_hide:
+    with patch("furokuya.steamos_helper.SteamOSHelper.hide_onscreen_keyboard") as mock_hide:
         app_instance._on_search_submit()
         assert app_instance._focused_zone == "LIBRARY"
         mock_hide.assert_called_once()
@@ -1423,7 +1423,7 @@ def test_gui_destroy_and_refresh_error_handling(app_instance):
 
 
 def test_gui_controller_filter_and_sort_selection(app_instance, mock_steam_structure):
-    from vnpatchmanager.controller_manager import (
+    from furokuya.controller_manager import (
         ACTION_RIGHT,
         ACTION_SELECT
     )
@@ -1460,7 +1460,7 @@ def test_gui_controller_filter_and_sort_selection(app_instance, mock_steam_struc
 
 
 def test_gui_controller_tab_bar_spatial_navigation(app_instance, mock_steam_structure):
-    from vnpatchmanager.controller_manager import (
+    from furokuya.controller_manager import (
         ACTION_LEFT,
         ACTION_RIGHT,
         ACTION_UP,
@@ -1497,7 +1497,7 @@ def test_gui_controller_tab_bar_spatial_navigation(app_instance, mock_steam_stru
 
 def test_gui_controller_header_scan_button_navigation(app_instance):
     from unittest.mock import patch
-    from vnpatchmanager.controller_manager import (
+    from furokuya.controller_manager import (
         ACTION_LEFT,
         ACTION_DOWN,
         ACTION_SELECT
@@ -1569,7 +1569,7 @@ def test_is_entry_widget(app_instance):
 
 def test_on_key_event_filtering(app_instance):
     from unittest.mock import MagicMock
-    from vnpatchmanager.controller_manager import ACTION_SELECT, ACTION_BACK, ACTION_UP
+    from furokuya.controller_manager import ACTION_SELECT, ACTION_BACK, ACTION_UP
 
     # 1. When focus is NOT on entry widget
     with patch.object(app_instance, "focus_get", return_value=app_instance):

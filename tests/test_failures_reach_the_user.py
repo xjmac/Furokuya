@@ -6,10 +6,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests._window import APP_ID, body, footer, make_game, only_dialog, open_window, pump
-from vnpatchmanager import luna, steam_guard, steam_launch_options
-from vnpatchmanager.gui import dialogs, jobs
-from vnpatchmanager.gui.app_window import CONFIG_NOT_SAVED_NOTE
-from vnpatchmanager.gui.theme import COLOR_SUCCESS
+from furokuya import luna, steam_guard, steam_launch_options
+from furokuya.gui import dialogs, jobs
+from furokuya.gui.app_window import CONFIG_NOT_SAVED_NOTE
+from furokuya.gui.theme import COLOR_SUCCESS
 
 CLEAR = {"kind": "clear_luna", "wrapper_path": "/w/luna-launch"}
 
@@ -136,9 +136,9 @@ def test_a_shortcut_that_cannot_be_removed(app, tmp_path, how):
 # ------------------------------------------------------------ settings
 
 
-def test_settings_that_cannot_be_read(vnpm_isolation):
+def test_settings_that_cannot_be_read(furokuya_isolation):
     """The file is there, but reading it fails. It must not be taken for no settings at all."""
-    settings = vnpm_isolation.config_file
+    settings = furokuya_isolation.config_file
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.mkdir()
     with open_window() as app:
@@ -151,8 +151,8 @@ def test_settings_that_cannot_be_read(vnpm_isolation):
     assert settings.is_dir()
 
 
-def test_damaged_settings(vnpm_isolation):
-    settings = vnpm_isolation.config_file
+def test_damaged_settings(furokuya_isolation):
+    settings = furokuya_isolation.config_file
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text("{broken", encoding="utf-8")
     with open_window() as app:

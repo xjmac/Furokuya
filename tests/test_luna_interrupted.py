@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from tests._luna_copies import APP, OWN, app_dir, install, make_install, own_files, read, remove, replace_os_call, write
-from vnpatchmanager import luna
-from vnpatchmanager.exceptions import LunaError
+from furokuya import luna
+from furokuya.exceptions import LunaError
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -55,7 +55,7 @@ def test_a_reinstall_after_a_removal_has_the_history(share):
 
 def test_deleting_the_settings_deletes_every_copy_of_them(share):
     make_install(share)
-    write(share, {"lunatranslator-userconfig.vnpm-keep/other.json": b"1", "lunatranslator-settings.vnpm-found/cache/a": b"2"})
+    write(share, {"lunatranslator-userconfig.furokuya-keep/other.json": b"1", "lunatranslator-settings.furokuya-found/cache/a": b"2"})
     luna.remove_luna(share_dir=share, wipe_userconfig=True)
     assert _names(share) == []
 
@@ -98,7 +98,7 @@ def test_a_removal_that_fails_keeps_the_settings_and_can_be_repeated(share):
 # ------------------------------------------------------------------ what older versions left
 
 
-KEEP = "lunatranslator-userconfig.vnpm-keep"
+KEEP = "lunatranslator-userconfig.furokuya-keep"
 USERCONFIG = {name.split("/", 1)[1]: data for name, data in OWN.items() if name.startswith("userconfig")}
 
 
@@ -109,7 +109,7 @@ USERCONFIG = {name.split("/", 1)[1]: data for name, data in OWN.items() if name.
     {"userconfig/config.json": b'{"the'},  # ... in the middle of a file
     {"LunaTranslator.exe": b"MZ", "userconfig/config.json": b'{"theme": "dark"}'},  # ... while it was deleted
 ])
-def test_a_removal_an_older_vnpm_did_not_finish(share, action, live):
+def test_a_removal_an_older_furokuya_did_not_finish(share, action, live):
     share.mkdir()
     write(app_dir(share), live)
     write(share / KEEP, USERCONFIG)
@@ -133,7 +133,7 @@ def test_the_history_only_an_old_copy_has_comes_back(share, action):
     """An older update copied userconfig and was killed while it deleted the rest."""
     make_install(share)
     app = app_dir(share)
-    old = share / "lunatranslator.vnpm-old" / APP
+    old = share / "lunatranslator.furokuya-old" / APP
     old.mkdir(parents=True)
     (app / "cache").rename(old / "cache")
     action(share)
@@ -144,13 +144,13 @@ def test_the_history_only_an_old_copy_has_comes_back(share, action):
 def test_different_settings_are_both_kept_and_the_user_is_told(share, action):
     make_install(share)
     write(share / KEEP, {"config.json": b"other settings", "only-here.json": b"1"})
-    write(share / "lunatranslator.vnpm-old" / APP, {
+    write(share / "lunatranslator.furokuya-old" / APP, {
         "userconfig/config.json": b"even older", "cache/history.db": b"other history", "cache/history.db-wal": b"journal",
         "files/plugin.dll": b"x",
     })
     result = action(share)
     assert own_files(share) == {**OWN, "userconfig/only-here.json": b"1"}
-    found, second = share / "lunatranslator-settings.vnpm-found", share / "lunatranslator-settings.vnpm-found-2"
+    found, second = share / "lunatranslator-settings.furokuya-found", share / "lunatranslator-settings.furokuya-found-2"
     assert read(found) == {
         "userconfig/config.json": b"other settings",
         "cache/history.db": b"other history", "cache/history.db-wal": b"journal",
@@ -175,6 +175,6 @@ def test_a_linked_install_is_left_alone(share, tmp_path, action, link):
 def test_a_link_an_older_update_renamed_is_kept(share, tmp_path):
     make_install(share)
     write(tmp_path / "real", {"LunaTranslator_x64/userconfig/a": b"1"})
-    (share / "lunatranslator.vnpm-old").symlink_to(tmp_path / "real")
+    (share / "lunatranslator.furokuya-old").symlink_to(tmp_path / "real")
     assert len(install(share)["notes"]) == 1
-    assert (share / "lunatranslator-settings.vnpm-found" / "lunatranslator" / "LunaTranslator_x64/userconfig/a").read_bytes() == b"1"
+    assert (share / "lunatranslator-settings.furokuya-found" / "lunatranslator" / "LunaTranslator_x64/userconfig/a").read_bytes() == b"1"

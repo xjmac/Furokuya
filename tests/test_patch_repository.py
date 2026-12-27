@@ -2,8 +2,8 @@ import io
 import json
 import logging
 from unittest.mock import patch, MagicMock
-from vnpatchmanager import PatchRepository, ConfigManager
-from vnpatchmanager.patch_repository import SMB_CONNECT_TIMEOUT
+from furokuya import PatchRepository, ConfigManager
+from furokuya.patch_repository import SMB_CONNECT_TIMEOUT
 
 
 def test_refresh_patches_dispatches(temp_config_dir):
@@ -51,7 +51,7 @@ def test_blank_local_path_does_not_walk_cwd(temp_config_dir, tmp_path, monkeypat
     cm.config["mode"] = "local"
     cm.config["local_path"] = "  "
     repo = PatchRepository(cm)
-    with caplog.at_level(logging.INFO, logger="vnpatchmanager.patch_repository"):
+    with caplog.at_level(logging.INFO, logger="furokuya.patch_repository"):
         repo.refresh_patches()
         repo.refresh_patches()
     assert repo.available_patches == {}
@@ -293,7 +293,7 @@ def test_scan_smb_missing_module(temp_config_dir, caplog):
     cm.config["smb_share"] = "Share"
 
     repo = PatchRepository(cm)
-    with patch("vnpatchmanager.patch_repository.smbclient", None):
+    with patch("furokuya.patch_repository.smbclient", None):
         repo._scan_smb()
         assert "SMB mode requires 'smbprotocol' package" in caplog.text
 
@@ -398,8 +398,8 @@ def test_match_installed_steam_game_takes_precedence(temp_config_dir, tmp_path):
     fake_db = tmp_path / "vndb_empty.json"
     fake_db.write_text(json.dumps({}))
 
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value=mock_installed), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value=mock_installed), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
         aid, title = repo.match_title_to_app_id("Sample Saga Part I")
         assert aid == "900301"
@@ -414,8 +414,8 @@ def test_match_roman_numeral_and_arabic_digit_variants(temp_config_dir, tmp_path
     fake_db = tmp_path / "vndb_empty.json"
     fake_db.write_text(json.dumps({}))
 
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value=mock_installed), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value=mock_installed), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
 
         # Query with Arabic numeral '1' instead of Roman 'I'
@@ -440,8 +440,8 @@ def test_patch_release_18plus_regex_stripping(temp_config_dir, tmp_path):
     }))
 
     cm = ConfigManager()
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
 
         # Exact clean title without '18+ DLC'
@@ -472,8 +472,8 @@ def test_multi_release_no_blind_overwrite(temp_config_dir, tmp_path):
     }))
 
     cm = ConfigManager()
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
 
         aid_1, _ = repo.match_title_to_app_id("Sample Saga Part I")
@@ -556,8 +556,8 @@ def _write_saga_db(path):
 def test_sample_saga_all_parts_match_and_number_variants(temp_config_dir, tmp_path):
     cm = ConfigManager()
     fake_db = _write_saga_db(tmp_path / "vndb_saga.json")
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
 
         # Roman numeral tests
@@ -595,8 +595,8 @@ def test_sample_saga_no_cross_part_contamination(temp_config_dir, tmp_path):
     }))
 
     cm = ConfigManager()
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
 
         # Part IV must NOT be hijacked by 900303
@@ -626,8 +626,8 @@ def test_readme_metadata_inspection_utf16_crbd2(temp_config_dir, tmp_path):
     cm.config["local_path"] = str(tmp_path)
 
     fake_db = _write_saga_db(tmp_path / "vndb_saga.json")
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
         repo.refresh_patches()
 
@@ -640,10 +640,10 @@ def test_readme_metadata_inspection_utf16_crbd2(temp_config_dir, tmp_path):
 def test_title_map_logs_steam_and_database_failures(tmp_path, temp_config_dir, caplog):
     bad_db = tmp_path / "vndb.json"
     bad_db.write_text("{")
-    caplog.set_level(logging.DEBUG, logger="vnpatchmanager.patch_repository")
+    caplog.set_level(logging.DEBUG, logger="furokuya.patch_repository")
     repo = PatchRepository(ConfigManager(), bundled_db_path=bad_db)
     with patch(
-        "vnpatchmanager.steam_scanner.SteamScanner.get_installed_games",
+        "furokuya.steam_scanner.SteamScanner.get_installed_games",
         side_effect=OSError("steam down"),
     ):
         assert repo.match_title_to_app_id("Example Novel") == (None, None)
@@ -657,8 +657,8 @@ def test_match_title_returns_an_exact_token_set(tmp_path, temp_config_dir):
         "900001": {"vn_title": "The Example Novel", "patch_releases": []},
     }))
     repo = PatchRepository(ConfigManager(), bundled_db_path=fake_db)
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         aid, title = repo.match_title_to_app_id("example novel")
     assert aid == "900001"
     assert title == "The Example Novel"
@@ -666,7 +666,7 @@ def test_match_title_returns_an_exact_token_set(tmp_path, temp_config_dir):
 
 def _ordered_local_listing(rank):
     """Force sibling directory order. readdir order is not stable."""
-    from vnpatchmanager.patch_repository import _LocalPatchSource
+    from furokuya.patch_repository import _LocalPatchSource
 
     real = _LocalPatchSource.list_children
 
@@ -735,8 +735,8 @@ def test_subset_title_does_not_assign_archive(temp_config_dir, tmp_path):
     cm = ConfigManager()
     cm.config["mode"] = "local"
     cm.config["local_path"] = str(root)
-    with patch("vnpatchmanager.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
-         patch("vnpatchmanager.steam_scanner.SteamScanner.get_owned_games", return_value={}):
+    with patch("furokuya.steam_scanner.SteamScanner.get_installed_games", return_value={}), \
+         patch("furokuya.steam_scanner.SteamScanner.get_owned_games", return_value={}):
         repo = PatchRepository(cm, bundled_db_path=fake_db)
         repo.refresh_patches()
 

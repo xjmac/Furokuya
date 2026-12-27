@@ -18,11 +18,11 @@ from tests._window import (
     pump,
     texts,
 )
-from vnpatchmanager import steam_guard
-from vnpatchmanager.controller_manager import ACTION_BACK, ACTION_NEXT_TAB
-from vnpatchmanager.gui import add_page as add_module
-from vnpatchmanager.gui import closing, dialogs, jobs
-from vnpatchmanager.gui.artwork_page import KINDS
+from furokuya import steam_guard
+from furokuya.controller_manager import ACTION_BACK, ACTION_NEXT_TAB
+from furokuya.gui import add_page as add_module
+from furokuya.gui import closing, dialogs, jobs
+from furokuya.gui.artwork_page import KINDS
 
 
 CAPSULE, WIDE, HERO, LOGO, _ICON = KINDS
@@ -250,7 +250,7 @@ def test_a_failure_does_not_stop_the_next_one_and_a_new_browser_waits_too(app, s
     assert slots.log == [("hero", "broken"), ("hero", "second")] and slots.overlaps == 1
 
 
-def test_closing_vnpm_waits_for_every_picture(app, slots):
+def test_closing_furokuya_waits_for_every_picture(app, slots):
     browser = artwork_page(app)
     browser.use("first", HERO)
     browser.use("second", LOGO)

@@ -20,8 +20,8 @@ import pytest
 import requests
 import vdf
 
-from vnpatchmanager.exceptions import LunaError
-from vnpatchmanager.luna import (
+from furokuya.exceptions import LunaError
+from furokuya.luna import (
     LUNA_ASSET_NAME,
     fetch_release_asset,
     install_luna,
@@ -36,8 +36,8 @@ from vnpatchmanager.luna import (
     update_luna,
     write_wrapper,
 )
-from vnpatchmanager.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
-from vnpatchmanager.steam_launch_options import (
+from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
+from furokuya.steam_launch_options import (
     apply_luna_launch_option,
     insert_wrapper,
     strip_wrapper,
@@ -93,9 +93,9 @@ def _release_payload(size: int, sha256: str, tag: str = "v9.0.0") -> dict:
 
 @pytest.fixture
 def luna_share(tmp_path, monkeypatch):
-    share = tmp_path / "vnpm-share"
+    share = tmp_path / "furokuya-share"
     share.mkdir()
-    monkeypatch.setenv("VNPM_SHARE_DIR", str(share))
+    monkeypatch.setenv("FUROKUYA_SHARE_DIR", str(share))
     return share
 
 
@@ -104,7 +104,7 @@ def _mock_github(zip_bytes: bytes, sha256: str | None = None, size: int | None =
     asset_size = size if size is not None else len(zip_bytes)
     api = FakeResponse(_release_payload(asset_size, digest, tag=tag))
     download = FakeResponse(content=zip_bytes)
-    return patch("vnpatchmanager.luna.requests.get", side_effect=[api, download])
+    return patch("furokuya.luna.requests.get", side_effect=[api, download])
 
 
 def test_parse_asset_digest_requires_sha256():
@@ -163,7 +163,7 @@ def test_install_refuses_missing_digest(luna_share):
             ],
         }
     )
-    with patch("vnpatchmanager.luna.requests.get", return_value=api):
+    with patch("furokuya.luna.requests.get", return_value=api):
         with pytest.raises(LunaError, match="digest"):
             fetch_release_asset()
     assert not luna_is_installed(luna_share)
@@ -221,7 +221,7 @@ def test_wrapper_dry_run_prints_plan_and_starts_nothing(luna_share, tmp_path):
     env = os.environ.copy()
     env["LUNA_DRY_RUN"] = "1"
     env["LUNA_EXE"] = str(luna_exe_path(luna_share))
-    env["VNPM_SHARE_DIR"] = str(luna_share)
+    env["FUROKUYA_SHARE_DIR"] = str(luna_share)
     env["STEAM_COMPAT_DATA_PATH"] = str(tmp_path / "compat" / "900001")
     env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
     completed = subprocess.run(
@@ -242,7 +242,7 @@ def test_wrapper_missing_prefix_skips_luna(luna_share, tmp_path):
     wrapper = write_wrapper(luna_share)
     env = os.environ.copy()
     env["LUNA_DRY_RUN"] = "1"
-    env["VNPM_SHARE_DIR"] = str(luna_share)
+    env["FUROKUYA_SHARE_DIR"] = str(luna_share)
     env.pop("STEAM_COMPAT_DATA_PATH", None)
     env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
     completed = subprocess.run(
@@ -260,7 +260,7 @@ def test_wrapper_luna_off_runs_only_the_game(luna_share, tmp_path):
     wrapper = write_wrapper(luna_share)
     env = os.environ.copy()
     env["LUNA_OFF"] = "1"
-    env["VNPM_SHARE_DIR"] = str(luna_share)
+    env["FUROKUYA_SHARE_DIR"] = str(luna_share)
     env["STEAM_COMPAT_DATA_PATH"] = str(tmp_path / "compat" / "900001")
     env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
     completed = subprocess.run(
@@ -291,7 +291,7 @@ def test_wrapper_skips_luna_when_protontricks_missing(luna_share, tmp_path):
     env = os.environ.copy()
     env["PATH"] = str(bin_dir)
     env["LUNA_DELAY"] = "0"
-    env["VNPM_SHARE_DIR"] = str(luna_share)
+    env["FUROKUYA_SHARE_DIR"] = str(luna_share)
     env["LUNA_EXE"] = str(exe)
     env["STEAM_COMPAT_DATA_PATH"] = str(tmp_path / "compat" / "900001")
     env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
@@ -317,7 +317,7 @@ def test_launch_dry_run_uses_wrapper(luna_share, tmp_path):
     prefix = library / "steamapps" / "compatdata" / "900001"
     prefix.mkdir(parents=True)
     game_data = {"library_path": library, "name": "Example Visual Novel"}
-    with patch("vnpatchmanager.luna.protontricks_available", return_value=True):
+    with patch("furokuya.luna.protontricks_available", return_value=True):
         result = launch_game_with_luna("900001", game_data, share_dir=luna_share, dry_run=True)
     assert result.returncode == 0
     assert "steam://rungameid/900001" in result.stdout
@@ -362,7 +362,7 @@ def test_write_launch_option_backs_up_and_updates_existing_app(tmp_path):
     localconfig = profile / "config" / "localconfig.vdf"
     _write_localconfig(localconfig, "900001", "PROTON_LOG=1 %command%")
     original = localconfig.read_bytes()
-    wrapper = tmp_path / "vnpm" / "bin" / "luna-launch"
+    wrapper = tmp_path / "furokuya" / "bin" / "luna-launch"
     wrapper.parent.mkdir(parents=True)
     wrapper.write_text("#!/bin/sh\n", encoding="utf-8")
     result = apply_luna_launch_option(
@@ -411,7 +411,7 @@ def test_corrupt_localconfig_is_left_unchanged(tmp_path):
     assert localconfig.read_bytes() == original
     # Nothing is written, so no MB-sized backup piles up in Steam's config folder.
     assert result["backups"] == []
-    assert list(localconfig.parent.glob("localconfig.vdf.vnpm-*.bak")) == []
+    assert list(localconfig.parent.glob("localconfig.vdf.furokuya-*.bak")) == []
 
 
 def test_write_launch_option_updates_existing_shortcut(tmp_path):
@@ -487,7 +487,7 @@ def test_missing_app_is_not_created(tmp_path):
 
 
 def test_config_luna_key_is_optional(temp_config_dir):
-    from vnpatchmanager import ConfigManager
+    from furokuya import ConfigManager
 
     manager = ConfigManager()
     assert "luna" not in manager.config
@@ -510,7 +510,7 @@ def _wait_luna_state(root, page, timeout: float = 10.0) -> None:
 
 def test_game_detail_launch_button_disabled_without_install(luna_share):
     import customtkinter as ctk
-    from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
+    from furokuya.gui.views.game_detail_view import show_game_detail_modal
 
     root = ctk.CTk()
     root.held = lambda: "keys"
@@ -534,7 +534,7 @@ def test_game_detail_launch_button_disabled_without_install(luna_share):
         "is_installed": True,
         "vn_info": {},
     }
-    with patch("vnpatchmanager.luna.requests.get") as mocked_get:
+    with patch("furokuya.luna.requests.get") as mocked_get:
         page = show_game_detail_modal(root, "900001", game_data, status_info)
         _wait_luna_state(root, page)
         texts = [button.cget("text") for button in page._action_buttons]
@@ -551,7 +551,7 @@ def test_game_detail_launch_button_disabled_without_install(luna_share):
 
 def test_game_detail_launch_button_enabled_when_ready(luna_share, tmp_path):
     import customtkinter as ctk
-    from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
+    from furokuya.gui.views.game_detail_view import show_game_detail_modal
 
     payload = _luna_zip_bytes()
     with _mock_github(payload):
@@ -579,7 +579,7 @@ def test_game_detail_launch_button_enabled_when_ready(luna_share, tmp_path):
         "is_installed": True,
         "vn_info": {},
     }
-    with patch("vnpatchmanager.luna.protontricks_available", return_value=True):
+    with patch("furokuya.luna.protontricks_available", return_value=True):
         page = show_game_detail_modal(root, "900001", game_data, status_info)
         _wait_luna_state(root, page)
         launch = next(button for button in page._action_buttons if button.cget("text") == "Launch with LunaTranslator")
@@ -592,7 +592,7 @@ def test_game_detail_launch_button_enabled_when_ready(luna_share, tmp_path):
 
 def test_launch_option_toggle_confirms_before_write(luna_share, tmp_path):
     import customtkinter as ctk
-    from vnpatchmanager.gui.views.game_detail_view import show_game_detail_modal
+    from furokuya.gui.views.game_detail_view import show_game_detail_modal
 
     payload = _luna_zip_bytes()
     with _mock_github(payload):
@@ -620,7 +620,7 @@ def test_launch_option_toggle_confirms_before_write(luna_share, tmp_path):
         "is_installed": True,
         "vn_info": {},
     }
-    with patch("vnpatchmanager.luna.protontricks_available", return_value=True):
+    with patch("furokuya.luna.protontricks_available", return_value=True):
         page = show_game_detail_modal(root, "900001", game_data, status_info)
         _wait_luna_state(root, page)
         page._luna_toggle_guard = False
@@ -675,14 +675,14 @@ def test_write_wrapper_replaces_file_atomically(luna_share):
     before = path.stat().st_ino
     write_wrapper(luna_share)
     assert path.stat().st_ino != before  # renamed into place, not rewritten in place
-    assert not path.with_name(path.name + ".vnpm-partial").exists()
+    assert not path.with_name(path.name + ".furokuya-partial").exists()
     assert os.access(path, os.X_OK)
 
 
 def test_remove_refuses_while_luna_runs(luna_share):
     with _mock_github(_luna_zip_bytes()):
         install_luna(share_dir=luna_share)
-    with patch("vnpatchmanager.luna.luna_is_running", return_value=True):
+    with patch("furokuya.luna.luna_is_running", return_value=True):
         with pytest.raises(LunaError):
             remove_luna(share_dir=luna_share, wipe_userconfig=True)
     assert luna_exe_path(luna_share).is_file()
