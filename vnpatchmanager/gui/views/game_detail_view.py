@@ -10,7 +10,7 @@ from PIL import Image
 
 from ...disk_space import format_bytes
 from ...left_copies import LeftCopies, find_left_copies, in_one_line
-from ...types import LibraryGame, LibraryStatusInfo, PatchData, PatchQuestion, VNInfo
+from ...types import LibraryGame, LibraryStatusInfo, PatchData, PatchQuestion
 from ...vndb_scanner import VNDBScanner
 
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
@@ -26,7 +26,7 @@ from ..page_questions import CoverChoice, StripQuestion
 from ..patch_run import PatchRun
 from ..parts import Hint
 from ..scroll_focus import FittedScrollFrame, is_in_view, scroll_into_view
-from ..status import status_word, strip_colors, strip_text
+from ..status import facts, status_lines, status_word, strip_colors, strip_text, vndb_url
 from ..theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_2,
@@ -103,17 +103,6 @@ def _steam_restore_space_text(install_path: Any) -> str:
     if free < needed:
         space += " That may not be enough if the drive cannot hardlink files (exFAT, FAT)."
     return space
-
-
-def _vndb_url(status_info: LibraryStatusInfo) -> Optional[str]:
-    vn_info: VNInfo = status_info.get("vn_info") or {}
-    url = vn_info.get("vndb_url")
-    if url:
-        return url
-    vn_id = vn_info.get("vn_id")
-    if vn_id:
-        return f"https://vndb.org/{vn_id}"
-    return None
 
 
 class PageView(NamedTuple):
@@ -406,24 +395,7 @@ class GamePage(ctk.CTkFrame):
         primary = self._primary_spec(word)
         look = {"Patched": OUTLINE, "Missing": LIGHT}.get(word)
         buttons = [StripButton(primary[0], primary[0], primary[1], *([look] if look else []))] if primary else []
-        self._strip.show(strip_colors(word), strip_text(word), self._status_lines(word), buttons)
-
-    def _status_lines(self, word: str) -> Tuple[str, ...]:
-        saved = "A backup of the original game is saved."
-        backup = bool(self.status_info.get("has_clean_backup"))
-        if word == "Ready":
-            if not self.status_info.get("is_installed", True):
-                return "Your patch is in the folder.", "Install the game in Steam first."
-            return "Your patch is in the folder.", saved if backup else "The first patch also saves a full backup of the game."
-        if word == "Patched":
-            return "Nothing to do. The patch is in place.", saved if backup else "There is no backup of the original game."
-        if word == "Missing":
-            return "You don't have a patch for this game yet.", "VNDB lists one. Save it to your patch folder, then scan."
-        if word == "Backup":
-            return "The original game is in place.", saved
-        if word == "Checking":
-            return ("VNPM looks for a patch.",)
-        return "VNDB lists no patch for this game.", "If you have one, save it to your patch folder, then scan."
+        self._strip.show(strip_colors(word), strip_text(word), status_lines(self.status_info), buttons)
 
     def patch_moved_on(self) -> None:
         """The window heard from the patch that is being applied."""
@@ -689,14 +661,7 @@ class GamePage(ctk.CTkFrame):
 
     def _facts(self) -> str:
         """Who made it and when, how long it is, and what VNDB's readers think."""
-        novel = self._novel()
-        made = ", ".join(part for part in (novel.get("developer"), (novel.get("released") or "")[:4]) if part)
-        length = (novel.get("length_str") or "").split(" (")[0]
-        rating = (self.status_info.get("vn_info") or {}).get("rating") or self.status_info.get("rating")
-        liked = f"rated {float(rating):.1f}{self.layout.sized(1, 0) * ' on VNDB'}" if rating else ""
-        read = ", ".join(part for part in (f"{length} length" if length else "", liked) if part)
-        rest = "" if self.status_info.get("is_installed", True) else "Not installed"
-        return " ".join(f"{part[0].upper()}{part[1:]}." for part in (made, read, rest) if part)
+        return facts(self._novel(), self.status_info, on_vndb=not self.layout.compact)
 
     def _toggle_synopsis(self) -> None:
         self._synopsis_expanded = not self._synopsis_expanded
@@ -739,7 +704,7 @@ class GamePage(ctk.CTkFrame):
             return (APPLY, self._apply)
         if word == "Patched":
             return ("Re-apply", self._reapply)
-        if word == "Missing" and _vndb_url(self.status_info):
+        if word == "Missing" and vndb_url(self.status_info):
             return ("Get the patch", self._open_vndb)
         return None
 
@@ -789,7 +754,7 @@ class GamePage(ctk.CTkFrame):
             self._side_button("Restore via Steam", self._steam_restore)
         self._side_button("Fix video", self._fix_video)
         self._side_button("Artwork", self._artwork)
-        if _vndb_url(self.status_info):
+        if vndb_url(self.status_info):
             self._side_button("Open on VNDB", self._open_vndb)
         for question in self._questions():
             if question["answer"] is not None:
@@ -1069,7 +1034,7 @@ class GamePage(ctk.CTkFrame):
             runner(self.game_data, patch_data=self._patch_data(), app_id=self.app_id)
 
     def _open_vndb(self):
-        url = _vndb_url(self.status_info)
+        url = vndb_url(self.status_info)
         if url:
             open_link(self.parent, url)
 

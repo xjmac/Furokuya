@@ -42,6 +42,7 @@ class StatusStrip(ctk.CTkFrame):
         size: int = 13,
         width: int = 0,
         height: int = 0,
+        bare: bool = False,  # only the status
     ):
         word = status_info.get("status_word") or status_word(status_info)
         strip, ink = strip_colors(word)
@@ -51,7 +52,7 @@ class StatusStrip(ctk.CTkFrame):
         text, bold, light = strip_text(word), ctk.CTkFont(size=size, weight="bold"), ctk.CTkFont(size=size - 1)
         # Packed from the right end: the rating comes last.
         details = [f"{float(rating):.1f}"] if rating else []
-        if status_info.get("show_backup_mark") or show_backup_mark(status_info):
+        if not bare and (status_info.get("show_backup_mark") or show_backup_mark(status_info)):
             details.append("Backup")
         if width and text_width(bold, text) + sum(text_width(light, detail) + 8 for detail in details) > width - 24:
             text = word  # the short one

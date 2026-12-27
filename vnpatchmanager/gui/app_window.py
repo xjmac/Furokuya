@@ -894,7 +894,8 @@ class VNPatchManagerApp(
                 if is_new:
                     self.run_on_main_thread(lambda aid=app_id: self._refresh_banner(aid))
                 if hasattr(self.cover_manager, "download_hero") and not _cancelled():
-                    self.cover_manager.download_hero(app_id, game_data=cast(dict, gdata))
+                    if self.cover_manager.download_hero(app_id, game_data=cast(dict, gdata)):
+                        self.run_on_main_thread(self._follow_on_stage)
             except Exception as exc:
                 logger.warning("Cover prefetch failed for app %s: %s", app_id, exc, exc_info=True)
 
@@ -1106,6 +1107,8 @@ class VNPatchManagerApp(
         page = self._game_page
         if page is not None and (page.run is not None or (run is not None and run.app_id == page.app_id)) and before is not run:
             self._remount_game_page()
+        if before is not run:
+            self._follow_on_stage()
 
     def _run_over(self, run: PatchRun) -> None:
         """Main thread, after the result was shown. With a refresh on its way the page waits for that."""

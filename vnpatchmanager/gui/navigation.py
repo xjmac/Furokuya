@@ -572,6 +572,7 @@ class NavigationMixin(MixinHost):
             if current is not None:
                 self._apply_card_visual(current, is_focused=True)
         self._prev_focused_card_idx = current
+        self._follow_on_stage()
 
     def _apply_card_visual(self, idx: int, is_focused: bool):
         if not (0 <= idx < len(self._card_entries)):

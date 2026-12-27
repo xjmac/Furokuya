@@ -66,7 +66,7 @@ A lightweight, automated Visual Novel patch manager designed to streamline patch
 
 - **📱 Steam Deck & Touch-Friendly UI**
   - Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.
-  - The library shows what can be patched now first, and the status of every game on its cover.
+  - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step.
   - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
 - **🔌 Game Mode Daemon**

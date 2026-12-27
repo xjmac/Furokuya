@@ -4,7 +4,7 @@ Library toolbar, filtering, sorting, and poster/list rendering.
 
 import logging
 from functools import partial
-from typing import Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import customtkinter as ctk
 
@@ -19,11 +19,12 @@ from . import jobs, patch_question
 from .action_state import game_action_blocked
 from .focus import Control, Section, in_rows
 from .icons import icon
-from .library_layout import RING_SPACE, layout_for
+from .library_layout import RING_SPACE, LibraryLayout, layout_for
 from .links import open_link
-from .look import text_width
+from .look import letter_cover, text_width
 from .mixin_host import MixinHost
-from .status import ready_first, show_backup_mark, status_word
+from .stage import Scene, Stage
+from .status import facts, ready_first, show_backup_mark, status_lines, status_word, strip_colors, strip_text, vndb_url
 from .theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_2,
@@ -33,10 +34,16 @@ from .theme import (
     MIN_TOUCH_TARGET,
     PLAIN_BUTTON,
     SELECTED_BUTTON,
+    STRIP_MISSING,
+    STRIP_NOTICE,
+    STRIP_OTHER,
+    STRIP_READY,
 )
 from .views import FirstRunPage, create_poster_card
 
 logger = logging.getLogger(__name__)
+
+_POINT_MS = 120  # so long the mouse rests on a card before the stage shows its game
 
 # A filter that is not chosen: only its text shows.
 FILTER_BUTTON = {**PLAIN_BUTTON, "fg_color": COLOR_CANVAS, "hover_color": COLOR_ELEVATION_2, "text_color": COLOR_TEXT_SECONDARY}
@@ -76,14 +83,25 @@ class GamesTabMixin(MixinHost):
 
     def _setup_games_tab(self):
         """Builds the scrollable library and the page shown until there is a patch folder."""
-        self.library_host.grid_rowconfigure(0, weight=1)
+        self.library_host.grid_rowconfigure(1, weight=1)
         self.library_host.grid_columnconfigure(0, weight=1)
         self.scrollable_games = ctk.CTkScrollableFrame(
             self.library_host,
             fg_color=COLOR_CANVAS,
             corner_radius=0,
         )
-        self.scrollable_games.grid(row=0, column=0, sticky="nsew")
+        self.scrollable_games.grid(row=1, column=0, sticky="nsew")
+        self.stage = Stage(
+            self.library_host,
+            self,
+            [self.header, self._filter_frame, self._header_actions, self.search_row],
+            picture_of=self._stage_picture_of,
+            on_ground=self._paint_ground,
+            press=self._press_stage,
+        )
+        self.library_host.bind("<Configure>", lambda _event: self.stage.fit(), add="+")
+        self._point_job: Optional[str] = None
+        self._pointed_at = ""
         self._library_layout = layout_for(0)
         self._place_after_render: Optional[float] = None
 
@@ -94,7 +112,7 @@ class GamesTabMixin(MixinHost):
             add_game=self.open_add_game,
             open_settings=self._open_settings,
         )
-        self.first_run.grid(row=0, column=0, sticky="nsew")
+        self.first_run.grid(row=0, column=0, rowspan=2, sticky="nsew")
         self.first_run.grid_remove()
         self.btn_choose_folder = self.first_run.btn_choose
 
@@ -204,6 +222,7 @@ class GamesTabMixin(MixinHost):
         self._empty_folder = True
         if self._focused_zone == "HEADER":  # it is hidden now
             self._focused_zone = "LIBRARY"
+        self._show_stage(False)
         self.scrollable_games.grid_remove()
         self.first_run.grid()
         jobs.library_status(self, "", COLOR_TEXT_MUTED)
@@ -309,9 +328,16 @@ class GamesTabMixin(MixinHost):
             width = self.winfo_width()
         return width / self.library_host._get_widget_scaling()
 
+    def _fitting_layout(self) -> LibraryLayout:
+        """The sizes for the window as it is now. The list has no stage: it is for seeing many games at once."""
+        if "List" in self.view_var.get():
+            return layout_for(self._library_width())
+        height = self.winfo_height() / self.library_host._get_widget_scaling()
+        return layout_for(self._library_width(), height if height > 100 else 0)
+
     def _other_sizes_needed(self) -> bool:
         """Whether the covers or rows fit another width than the library has now."""
-        new, drawn = layout_for(self._library_width()), self._library_layout
+        new, drawn = self._fitting_layout(), self._library_layout
         if "List" in self.view_var.get():
             return new.compact != drawn.compact  # its rows stretch by themselves
         return new != drawn
@@ -391,7 +417,7 @@ class GamesTabMixin(MixinHost):
         if getattr(self, "_empty_folder", False):
             return
         self._place_after_render = place
-        self._library_layout = layout_for(self._library_width())
+        self._library_layout = self._fitting_layout()
         if self._active_render_job:
             try:
                 self.after_cancel(self._active_render_job)
@@ -418,6 +444,7 @@ class GamesTabMixin(MixinHost):
                 font=ctk.CTkFont(size=15),
                 text_color=COLOR_TEXT_MUTED,
             ).pack(pady=40)
+            self._show_stage(False)
             jobs.library_status(self, "Scan complete. No patchable visual novels found.", COLOR_TEXT_MUTED)
             self._card_order = []
             self._sync_card_pool({})
@@ -447,6 +474,7 @@ class GamesTabMixin(MixinHost):
                 font=ctk.CTkFont(size=15),
                 text_color=COLOR_TEXT_MUTED,
             ).pack(pady=40)
+            self._show_stage(False)
             jobs.library_status(self, "Filter active: 0 matches.", COLOR_TEXT_MUTED)
             self._card_order = []
             self._sync_card_pool({})
@@ -484,6 +512,7 @@ class GamesTabMixin(MixinHost):
         moved_from = self._restore_card_focus(anchor, previous_order, order)
 
         self._sync_card_pool(sorted_games)
+        self._show_stage(self._library_layout.staged)
         if "List" in view_mode:
             self._render_list_view(sorted_games)
         else:
@@ -634,6 +663,8 @@ class GamesTabMixin(MixinHost):
                         layout=layout,
                         row_idx=idx // col_count,
                         col_idx=idx % col_count,
+                        ground=self.stage.ground if layout.staged else COLOR_CANVAS,
+                        on_point=self._point_at if layout.staged else None,
                     ),
                 )
                 if reused:
@@ -685,6 +716,102 @@ class GamesTabMixin(MixinHost):
 
         render_batch(0)
 
+    # ------------------------------------------------------------ the stage
+
+    def _show_stage(self, shown: bool) -> None:
+        if shown != self.stage.shown:
+            self.stage.set_shown(shown)
+            for button in (
+                *self._chip_buttons, self.btn_search, self._sort_frame, self.btn_view, self.btn_refresh,
+                self.btn_add_non_steam, self.btn_settings,
+            ):
+                button.configure(corner_radius=0 if shown else 4)  # the picture cannot show in a cut-off corner
+        self._paint_ground(self.stage.ground if shown else COLOR_CANVAS)
+
+    def _paint_ground(self, color: str) -> None:
+        """The colour around the covers comes from the picture on the stage."""
+        if self.scrollable_games.cget("fg_color") != color:
+            self.library_host.configure(fg_color=color)
+            self.scrollable_games.configure(fg_color=color)
+        for entry in self._card_entries:
+            if entry.get("ground", color) != color:
+                entry["ground"] = color
+                entry["card"].configure(fg_color=color)
+                if entry["ring"] is not entry["card"]:
+                    entry["ring"].configure(fg_color=color)
+
+    def _follow_on_stage(self) -> None:
+        if self.stage.shown:
+            self.stage.follow(self._scene)
+
+    def _selected_entry(self) -> Optional[Dict[str, Any]]:
+        index = self._focused_card_idx
+        return self._card_entries[index] if 0 <= index < len(self._card_entries) else None
+
+    def _scene(self) -> Optional[Scene]:
+        """What the stage says about the selected game. None while its card is still to come."""
+        entry = self._selected_entry()
+        if entry is None:
+            return None
+        app_id, game_data = str(entry["app_id"]), entry["game_data"]
+        info = self._get_game_status_info(app_id, game_data)
+        word = info.get("status_word") or status_word(info)
+        vn_info = info.get("vn_info") or {}
+        novel = self.vndb_scanner.stored_details(str(vn_info["vn_id"])) if vn_info.get("vn_id") else {}
+        strip, says, line, button = strip_colors(word), strip_text(word), status_lines(info)[0], "Open"
+        if self._patch_run is not None and self._patch_run.app_id == app_id:
+            strip, says, line = STRIP_READY, "Patching", "The page of the game shows how far it is."
+        elif word == "Ready":
+            if info.get("is_installed", True):
+                button = "Apply patch"
+            else:
+                line = status_lines(info)[1]
+        elif word != "Patched" and any(asked["answer"] is None for asked in self.repo.questions_for(app_id)):
+            strip, says, line = STRIP_NOTICE, "Is this your patch?", "A patch may be for this game."
+        elif word == "Missing" and vndb_url(info):
+            button = "Get the patch"
+        return Scene(
+            app_id, game_data.get("name", ""), facts(novel or vn_info, info, on_vndb=False), strip, says, line, button,
+            light_button=strip in (STRIP_MISSING, STRIP_OTHER),
+        )
+
+    def _stage_picture_of(self, app_id: str, title: str, size: Tuple[int, int]) -> Tuple[Any, Callable[[], Any]]:
+        state = self.cover_manager.banner_state(app_id)
+        if not any(state):  # the title is on the left
+            return state, partial(letter_cover, title, size, across=0.8)
+        return state, partial(self.cover_manager.banner_picture, app_id, title=title, size=size)
+
+    def _press_stage(self, app_id: str) -> None:
+        """The button on the strip. It is for the game the stage shows, also when the focus has just moved on."""
+        scene = self.stage.scene
+        game_data = self._all_supported_games.get(app_id)
+        if scene is None or game_data is None:
+            return
+        if scene.button == "Open":
+            self.press_card(app_id, game_data)
+        else:
+            self._run_card_primary(app_id, game_data)
+
+    def _point_at(self, app_id: str) -> None:
+        """The mouse moves over a card. It is selected when the pointer stays: on the way to the button it is not."""
+        if app_id == self._pointed_at:
+            return
+        self._pointed_at = app_id
+        if self._point_job is not None:
+            self.after_cancel(self._point_job)
+        self._point_job = self.after(_POINT_MS, self._select_pointed)
+
+    def _select_pointed(self) -> None:
+        self._point_job, app_id, self._pointed_at = None, self._pointed_at, ""
+        if self._visible_view() != "LIBRARY" or self._modal_controller_stack or self._search_has_keyboard():
+            return
+        entry = self._selected_entry()
+        if self._focused_zone == "LIBRARY" and entry is not None and str(entry["app_id"]) == app_id:
+            return
+        self._focus_card_of(app_id)
+        self._focused_zone = "LIBRARY"
+        self._apply_focus_visuals()
+
     def _run_card_primary(self, app_id: str, game_data: LibraryGame):
         """X on a card: apply, re-apply, or open VNDB. Clean cards do nothing noisy.
 
@@ -700,7 +827,6 @@ class GamesTabMixin(MixinHost):
             if page is not None:
                 page.confirm_primary()
         elif word == "Missing":
-            vn_info = status_info.get("vn_info") or {}
-            url = vn_info.get("vndb_url") or (f"https://vndb.org/{vn_info['vn_id']}" if vn_info.get("vn_id") else None)
+            url = vndb_url(status_info)
             if url:
                 open_link(self, url)

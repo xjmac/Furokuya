@@ -95,10 +95,12 @@ class GameCardMixin(MixinHost):
             for lbl, title, sz in self._banner_widgets[app_id]:
                 try:
                     if lbl.winfo_exists():
-                        new_img = self.cover_manager.get_cover_image(app_id, title=title, size=sz)
+                        titled = {"titled": True} if self._library_layout.staged else {}
+                        new_img = self.cover_manager.get_cover_image(app_id, title=title, size=sz, **titled)
                         lbl.configure(image=new_img)
                 except Exception:
                     pass
+        self._follow_on_stage()  # it may show this game
 
     def _create_list_row(
         self, parent: Any, app_id: str, game_data: LibraryGame, row_idx: int, layout: LibraryLayout

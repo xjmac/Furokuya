@@ -176,11 +176,12 @@ def test_the_covers_fill_the_library_and_stay_inside(width):
 
 
 def test_other_widths_with_the_same_covers_build_nothing_again(app, tmp_path, monkeypatch):
-    app._library_width = lambda: 1280
+    app._library_width = lambda: 1281
     app._populate_game_list(_games(tmp_path))
+    assert _pump(app, lambda: getattr(app, "_resize_job", None) is None and not app._other_sizes_needed())
     _settle(app)
     before = _card_ids(app)
-    app._library_width = lambda: 1281
+    app._library_width = lambda: 1282
     app._on_games_area_resized(None)
     assert not getattr(app, "_resize_job", None)
     app._library_width = lambda: 1000
@@ -281,7 +282,7 @@ def test_smb_saved_view_shows_checking_then_the_real_status(app, tmp_path):
 
     app.refresh_data()
     assert _pump(app, lambda: "900001" in app._all_supported_games)
-    assert _pump(app, lambda: "Checking" in _card_texts(app))
+    assert _pump(app, lambda: app.stage.word.cget("text") == "Checking")
     assert app._all_supported_games["900001"]["status_info"]["status_word"] == "Checking"
     assert "No patch known" not in _card_texts(app)
     # Only the number of games is certain so far.
@@ -293,7 +294,8 @@ def test_smb_saved_view_shows_checking_then_the_real_status(app, tmp_path):
     word = app._all_supported_games["900001"]["status_info"]["status_word"]
     assert word == "Missing"
     texts = _card_texts(app)
-    assert "Checking" not in texts and "Patch missing" in texts
+    assert "Checking" not in texts
+    assert _pump(app, lambda: app.stage.word.cget("text") == "Patch missing")
 
 
 def test_smb_connect_failure_falls_back_to_the_normal_offline_view(app, tmp_path):

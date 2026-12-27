@@ -1,14 +1,16 @@
 """Gives customtkinter VNPM's colours and font, for everything a widget does not say itself."""
 
 import filecmp
+import functools
 import logging
+import re
 import shutil
 from pathlib import Path
 from tkinter import font as tkfont
 from typing import Any, Dict, List, Tuple
 
 import customtkinter as ctk
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from .theme import (
     COLOR_BORDER_2,
@@ -169,17 +171,42 @@ def shortened(font: Any, text: str, width: float) -> str:
     return f"{text[:least].rstrip()}…{end}"
 
 
-def letter_cover(title: str, size: Tuple[int, int]) -> Image.Image:
+def letter_cover(title: str, size: Tuple[int, int], across: float = 0.5) -> Image.Image:
     """Stands in for missing art: the first letter of the title, large on plum."""
     width, height = (max(side, 10) for side in size)
     picture = Image.new("RGB", (width, height), COLOR_ELEVATION_2)
     words = title[4:] if title.lower().startswith("the ") else title
     letter = next((char for char in words if char.isalnum()), "").upper()[:1]
     upright = height > width
-    font = ImageFont.truetype(str(FONT_FOLDER / "ZenKakuGothicNew-Bold.ttf"), round(width * 0.8 if upright else height * 0.55))
+    bold = str(FONT_FOLDER / "ZenKakuGothicNew-Bold.ttf")
+    font = ImageFont.truetype(bold, round(width * 0.8 if upright else height * 0.55))
     # The status strip covers the lower end of an upright cover.
-    middle = (width / 2, (height - 42 if upright else height) / 2)
+    middle = (width * across, (height - 42 if upright else height) / 2)
     ImageDraw.Draw(picture).text(middle, letter, fill=COLOR_TRACK, font=font, anchor="mm")
+    return picture
+
+
+def titled_cover(title: str, size: Tuple[int, int]) -> Image.Image:
+    """The same with the whole title at the top, for a cover without a line of text below it."""
+    width, height = size
+    picture = Image.new("RGB", size, COLOR_ELEVATION_2)
+    draw, bold = ImageDraw.Draw(picture), str(FONT_FOLDER / "ZenKakuGothicNew-Bold.ttf")
+    font, edge = ImageFont.truetype(bold, max(round(width * 0.105), 10)), round(width * 0.08)
+    lines, line = [], ""
+    for word in re.findall(r"\S+\s*", title):
+        # Japanese has no spaces, so a word can be longer than the line.
+        for piece in [word] if draw.textlength(word.rstrip(), font) <= width - 2 * edge else word:
+            if line and draw.textlength((line + piece).rstrip(), font) > width - 2 * edge:
+                lines.append(line.rstrip())
+                line = ""
+            line += piece
+    lines.append(line.rstrip())
+    if len(lines) > 4:
+        lines = [*lines[:3], lines[3].rstrip(" ,.:;-") + "…"]
+    draw.multiline_text((edge, edge), "\n".join(lines), fill=COLOR_TEXT_PRIMARY, font=font, spacing=round(width * 0.02))
+    letter = next((char for char in (title[4:] if title.lower().startswith("the ") else title) if char.isalnum()), "").upper()[:1]
+    large = ImageFont.truetype(bold, round(width * 0.6))
+    draw.text((width / 2, height * 0.62), letter, fill=COLOR_TRACK, font=large, anchor="mm")
     return picture
 
 
@@ -197,3 +224,35 @@ def in_front_of_itself(picture: Image.Image, size: Tuple[int, int]) -> Image.Ima
 def dimmed(picture: Image.Image, share: float = 0.62) -> Image.Image:
     """The picture while something in front of it asks a question."""
     return Image.blend(picture, Image.new("RGB", picture.size, COLOR_CANVAS), share)
+
+
+def stage_ground(picture: Image.Image) -> str:
+    """The colour a picture has most of, so dark that light text shows on it."""
+    small = ImageEnhance.Color(picture.convert("RGB").resize((24, 24), Image.Resampling.BOX)).enhance(1.6)
+    raw = small.tobytes()
+    sums = [0.0, 0.0, 0.0]
+    for at in range(0, len(raw), 3):
+        pixel = raw[at : at + 3]
+        weight = max(pixel) - min(pixel) + 1  # a grey one says little about the colour
+        for channel in range(3):
+            sums[channel] += pixel[channel] * weight
+    least, spread = min(sums), max(sums) - min(sums) or 1
+    return "#" + "".join(f"{round(24 + 38 * (part - least) / spread):02X}" for part in sums)
+
+
+@functools.lru_cache(maxsize=2)
+def _stage_mask(size: Tuple[int, int]) -> Image.Image:
+    """Where the picture of the stage shows: less at the left, behind the title, and not at the lower end."""
+    def ramp(start: float, end: float, least: float) -> List[int]:
+        shares = (min(max((step / 255 - start) / (end - start), 0), 1) for step in range(256))
+        return [round(255 * (least + (1 - least) * share**1.3)) for share in shares]
+
+    from_top = Image.linear_gradient("L")
+    left = from_top.rotate(90).point(ramp(0.12, 0.6, 0.25))
+    lower = ImageChops.invert(from_top.point(ramp(0.55, 1, 0)))
+    return ImageChops.multiply(left, lower).resize(size, Image.Resampling.BILINEAR)
+
+
+def stage_picture(picture: Image.Image, ground: str) -> Image.Image:
+    """The picture behind the title of the selected game. It ends in the colour around the covers."""
+    return Image.composite(picture, Image.new("RGB", picture.size, ground), _stage_mask(picture.size))

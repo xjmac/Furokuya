@@ -113,6 +113,7 @@
 
 ### Window and gamepad
 
+- The selected game fills the top of the library with its picture, its title, its status and the button for the next step, and the colour around the covers comes from that picture. The covers below it are smaller and without text: only games with a patch keep the strip with their status. The mouse selects a cover by resting on it. A cover without art shows the title. The list, and a window too low for this, look as before.
 - Closing the window while a job runs no longer cuts the job off. VNPM offers to close when the job is finished, and stays open if it fails or has a question. A closed terminal, a logout or Ctrl-C lets the job finish too.
 - A failed patch, restore, video fix or shortcut change opens a dialog instead of only a line in the footer, and the game's status is read again.
 - Scans, cover downloads and jobs no longer get in each other's way: slow covers do not hold up a scan or a patch, a scan that began before a patch does not show the old status, and the messages in the footer stay until you could read them. Pressing Scan during a scan says that another one follows.

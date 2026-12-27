@@ -561,18 +561,9 @@ def test_uninstalled_game_badges_and_actions(app_instance):
     cards = app_instance.scrollable_games.winfo_children()
     assert len(cards) == 1
 
-    # Check for "Not Installed" label
-    def find_labels(widget):
-        lbls = []
-        for child in widget.winfo_children():
-            if isinstance(child, ctk.CTkLabel):
-                lbls.append(child)
-            lbls.extend(find_labels(child))
-        return lbls
-
-    from vnpatchmanager.gui.theme import COLOR_TEXT_MUTED
-    title = next(lbl for lbl in find_labels(cards[0]) if lbl.cget("text").split() == ["Synthetic", "VN", "Epsilon"])
-    assert title.cget("text_color") == COLOR_TEXT_MUTED
+    # The stage says so.
+    assert app_instance.stage.scene.title == "Synthetic VN Epsilon"
+    assert "Not installed." in app_instance.stage.scene.facts
 
     # Test that run_patch on uninstalled game warns and aborts
     with patch("vnpatchmanager.gui.dialogs.notify") as mock_warn:
@@ -1015,7 +1006,7 @@ def test_ui_button_presence_all_vn_states(app_instance, mock_steam_structure, mo
 
 
 def test_the_library_and_its_cards_use_the_theme(app_instance, mock_steam_structure):
-    """Covers lie on the canvas; the one with the focus has a line around it."""
+    """Covers lie on the ground of the stage; the one with the focus has a line around it."""
     games = {
         "900001": {
             "name": "Synthetic VN Alpha",
@@ -1028,12 +1019,13 @@ def test_the_library_and_its_cards_use_the_theme(app_instance, mock_steam_struct
     app_instance._populate_game_list(games)
     app_instance.update()
 
-    assert app_instance.scrollable_games.cget("fg_color") == theme.COLOR_CANVAS
+    ground = app_instance.stage.ground
+    assert app_instance.scrollable_games.cget("fg_color") == ground
 
     cards = app_instance.scrollable_games.winfo_children()
     assert len(cards) == 1
     ring = app_instance._card_entries[0]["ring"]
-    assert cards[0].cget("fg_color") == ring.cget("fg_color") == theme.COLOR_CANVAS
+    assert cards[0].cget("fg_color") == ring.cget("fg_color") == ground
     assert ring.cget("border_color") == theme.COLOR_BORDER_FOCUSED
     assert ring.cget("border_width") == 4
 

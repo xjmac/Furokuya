@@ -944,10 +944,15 @@ class CoverArtManager:
             centering = (0.5, 0.35 if flat else 0.5)
             return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=centering)
 
-    def get_cover_image(self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125)):
-        """Retrieves a CTkImage for the given AppID, from disk cache or procedural fallback."""
+    def get_cover_image(
+        self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125), titled: bool = False
+    ):
+        """Retrieves a CTkImage for the given AppID, from disk cache or procedural fallback.
+
+        ``titled`` puts the title on the one that stands in for missing art.
+        """
         import customtkinter as ctk
-        from .gui.look import letter_cover
+        from .gui.look import letter_cover, titled_cover
 
         cache_key = (str(app_id), size)
         cache_path = self.get_cached_path(str(app_id))
@@ -967,12 +972,12 @@ class CoverArtManager:
                 logger.warning(f"Failed to process cached image {cache_path}: {e}")
 
         # Fallback image with memory caching
-        fallback_key = (str(app_id), title or "", size)
+        fallback_key = (str(app_id), (title or "") + "\n" * titled, size)
         known = self._fallback_cache.get(fallback_key)
         if known is not None:
             return known
 
-        pil_img = letter_cover(title or str(app_id), size)
+        pil_img = (titled_cover if titled else letter_cover)(title or str(app_id), size)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img
@@ -997,6 +1002,16 @@ class CoverArtManager:
         from .gui.look import letter_cover
 
         return letter_cover(title or str(app_id), size)
+
+    def banner_state(self, app_id: str) -> tuple[int, ...]:
+        """Another value once ``banner_picture`` would show another picture."""
+        found = []
+        for path in (self.get_cached_hero_path(str(app_id)), self.get_cached_path(str(app_id))):
+            try:
+                found.append(path.stat().st_mtime_ns)
+            except OSError:
+                found.append(0)
+        return tuple(found)
 
     @staticmethod
     def _across(path: Path, size: tuple[int, int]) -> "Image.Image":
