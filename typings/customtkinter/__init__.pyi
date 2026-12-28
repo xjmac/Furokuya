@@ -82,6 +82,7 @@ class CTkImage:
 
 class CTkFont:
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+    def metrics(self, option: str) -> int: ...
 
 
 class StringVar:

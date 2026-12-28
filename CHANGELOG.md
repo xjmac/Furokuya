@@ -22,6 +22,7 @@
 ### Library
 
 - You can hide a game: "Hide from library" on its page. The new filter "Hidden" is there while any game is hidden, and "Show in library" puts a game back.
+- Settings has a new section, "Library": show Japanese and Western visual novels together, only one kind, or each in a library of its own. Separate libraries have a row above the filters to switch between them. Furokuya goes by the language a visual novel was written in, as VNDB knows it.
 
 ### Playing
 

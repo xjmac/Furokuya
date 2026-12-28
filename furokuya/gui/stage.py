@@ -219,8 +219,14 @@ class Stage(ctk.CTkFrame):
             lines = wrapped(large, first_lines(large, scene.title, room, 2), room)
         small = ctk.CTkFont(size=15 if compact else 17, weight="bold")
         under = top - gap
-        self._put(self._facts, scene.facts, small, margin, under)
-        self._put(self._title, "\n".join(lines), large, margin, under - (28 if compact else 34) * bool(scene.facts))
+        made, above_facts = scene.facts, 28 if compact else 34
+        if made and under - above_facts < len(lines) * large.metrics("linespace"):
+            made = ""  # with two rows and the search above there is only room for the title
+        if not made and under < len(lines) * large.metrics("linespace"):
+            large = ctk.CTkFont(size=22, weight="bold")
+            lines = [first_lines(large, scene.title, room, 1)]
+        self._put(self._facts, made, small, margin, under)
+        self._put(self._title, "\n".join(lines), large, margin, under - above_facts * bool(made))
 
     def _put(self, item: int, text: str, font: Any, x: float, y: float) -> None:
         scale, canvas = self._get_widget_scaling(), self._canvas_area

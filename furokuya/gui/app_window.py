@@ -72,6 +72,7 @@ from .dialogs import open_overlays
 from .icons import icon
 from .outcomes import handle_refusal, show_notes
 from .library_layout import is_compact
+from .library_tabs import LibraryTabs
 from .clear_button import ClearButton, ClearMenu
 from .parts import ButtonHints, NoticeStrip, StatusLine
 from .theme import (
@@ -238,6 +239,7 @@ class FurokuyaApp(
         self._focused_app_id: Optional[str] = None
         self._card_order: list = []
         self._focused_header_idx = 0
+        self._focused_tab_idx = 0
         self._focused_notice_idx = 0
         self._focused_first_run_idx = 1  # "Choose folder"
         self._filter_counts: Dict[str, int] = {}
@@ -359,14 +361,15 @@ class FurokuyaApp(
         self.header.grid(row=0, column=0, sticky="ew")
         self.header.grid_columnconfigure(1, weight=1)
         self._filter_frame = ctk.CTkFrame(self.header, fg_color="transparent")
-        self._filter_frame.grid(row=0, column=0, sticky="w")
+        self._filter_frame.grid(row=1, column=0, sticky="w")
+        self.library_tabs = LibraryTabs(self, self.header)  # row 0, for separate libraries
         self._chip_buttons = [
             ClearButton(self._filter_frame, height=MIN_TOUCH_TARGET, command=partial(self._select_filter, fid))
             for fid in FILTER_ORDER
         ]
 
         actions = self._header_actions = ctk.CTkFrame(self.header, fg_color="transparent")
-        actions.grid(row=0, column=2, sticky="e")
+        actions.grid(row=1, column=2, sticky="e")
 
         def _button(name: str, command: Callable[[], Any]) -> ClearButton:
             return ClearButton(
@@ -536,6 +539,8 @@ class FurokuyaApp(
         for button in self._chip_buttons:
             button.configure(text="")  # another font: its width is measured again
         self._label_filters()
+        self.library_tabs.fit(compact)
+        self.library_tabs.refresh(self._without_hidden, self._all_supported_games)
         self.lbl_status.grid(padx=margin)
         for strip in (self.status_strip, self.config_banner):
             strip.set_margin(margin)
@@ -671,7 +676,7 @@ class FurokuyaApp(
             hints = self._settings_page.hints()
         elif active_zone in ("DETAIL", "CONFIRM") and page is not None:
             hints = page.hints()
-        elif active_zone == "HEADER":
+        elif active_zone in ("LIBRARIES", "HEADER"):
             press = "Settings" if self._focused_name(active_zone) == "settings" else "Select"
             hints = [("A", press), ("B", "Back"), ("Y", "Search"), ("L1 R1", "Filter")]
         elif active_zone == "NOTICE":

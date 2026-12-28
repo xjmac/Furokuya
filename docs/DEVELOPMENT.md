@@ -90,6 +90,7 @@ Furokuya/
 │   ├── steam_files.py        # The one way to change localconfig.vdf and shortcuts.vdf
 │   ├── steam_paths.py        # Which Steam install and which account is used
 │   ├── shortcuts_vdf.py      # Reads and writes shortcuts.vdf
+│   ├── origin.py             # Japanese or Western, by the original language on VNDB
 │   ├── steamos_helper.py     # Game Mode, the on-screen keyboard and opening links
 │   ├── qr.py                 # QR codes for links in Game Mode
 │   ├── launch_notice.py      # The window that says why an installed Furokuya cannot start

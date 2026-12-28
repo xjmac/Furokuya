@@ -28,6 +28,7 @@ WITH steam_releases AS (
         COALESCE(rel.released, 20100101) AS steam_released,
         v.id AS vn_id,
         v.title AS vn_title,
+        v.olang,
         v.c_rating,
         v.c_votecount
     FROM extlinks e
@@ -62,6 +63,7 @@ SELECT
     sr.steam_released,
     sr.vn_id,
     sr.vn_title,
+    sr.olang,
     sr.c_rating,
     sr.c_votecount,
     pr.patch_release_id,
@@ -84,6 +86,7 @@ _EDITION_OF_RELEASE = re.compile(
 _ROW_TYPES: dict[str, tuple[type, ...]] = {
     "vn_id": (str,),
     "vn_title": (str,),
+    "olang": (str,),
     "steam_rel_title": (str,),
     "steam_minage": (int,),
     "steam_uncensored": (bool,),
@@ -102,6 +105,7 @@ _RECORD_TYPES: dict[str, tuple[type, ...]] = {
     "vn_title": (str,),
     "steam_title": (str,),
     "vndb_url": (str,),
+    "original_language": (str,),
     "rating": (int, float),
     "votecount": (int,),
     "patch_releases": (list,),
@@ -221,6 +225,7 @@ class VNDBScanner:
         self._session = session or requests.Session()
         ensure_private_cache_dir(self.cache_file.parent)
         self.bundled_db = self._load_bundled_db()
+        self._bundled_languages: Optional[dict[str, str]] = None
         # Calls that change ``cache`` in place now. It is not replaced under them.
         self._updates = 0
         self._unsaved = False
@@ -488,7 +493,7 @@ class VNDBScanner:
             data = self._post_query_all({
                 "filters": ["or"] + [["extlink", "=", ["steam", int(a)]] for a in batch],
                 "fields": "id, title, minage, uncensored, patch, released, extlinks.id, extlinks.name, "
-                          "vns.id, vns.title, vns.rating, vns.votecount",
+                          "vns.id, vns.title, vns.olang, vns.rating, vns.votecount",
                 "results": 50
             })
             if data and "results" in data:
@@ -544,6 +549,7 @@ class VNDBScanner:
                         "steam_released": _date_number(release.get("released")),
                         "vn_id": novel.get("id"),
                         "vn_title": novel.get("title"),
+                        "olang": novel.get("olang"),
                         "c_rating": rating * 10 if _is_number(rating) else rating,
                         "c_votecount": novel.get("votecount"),
                     })
@@ -605,6 +611,20 @@ class VNDBScanner:
         title = (row.get("steam_rel_title") or "").strip()
         return _EDITION_OF_RELEASE.sub("", title).strip() or title
 
+    def original_language(self, record: Mapping[str, Any]) -> Optional[str]:
+        """The language a novel was written in, as VNDB's code for it. None when it is not known.
+
+        A record that was stored before Furokuya asked for the language takes it from the bundled database.
+        """
+        if language := record.get("original_language"):
+            return language
+        if self._bundled_languages is None:
+            self._bundled_languages = {
+                entry["vn_id"]: entry["original_language"] for entry in self.bundled_db.values()
+                if isinstance(entry, dict) and entry.get("vn_id") and entry.get("original_language")
+            }
+        return self._bundled_languages.get(record.get("vn_id") or "")
+
     def _known_record(self, app_id: str) -> VNInfo:
         """What Furokuya knew about a visual novel before."""
         for source in (self.cache, self.bundled_db):
@@ -641,6 +661,7 @@ class VNDBScanner:
             "vndb_url": f"https://vndb.org/{novel['vn_id']}",
             "rating": round(rating / 100.0, 1) if rating else None,
             "votecount": novel.get("c_votecount") or 0,
+            "original_language": novel.get("olang"),
             "is_vn": True,
             "is_natively_18": any(map(self._natively_18, rows)),
             "is_addon": all(row.get("steam_patch") is True for row in rows),

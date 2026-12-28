@@ -2,11 +2,11 @@
 
 import functools
 from pathlib import Path
-from typing import Any, List, Optional, Sequence
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import customtkinter as ctk
 
-from .. import backup_choice, places
+from .. import backup_choice, origin, places
 from ..patch_repository import share_settings
 from ..scan_status import COMPLETE, PARTIAL, ScanStatus
 from ..steamgriddb_client import api_key_problem
@@ -25,10 +25,10 @@ from .touch import open_keyboard_on_tap
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
-PATCHES, BACKUPS, ARTWORK, LUNA = "patches", "backups", "artwork", "luna"
+PATCHES, LIBRARY, BACKUPS, ARTWORK, LUNA = "patches", "library", "backups", "artwork", "luna"
 _SECTIONS = (
-    (PATCHES, "archive", "Patches"), (BACKUPS, "copy", "Backups"), (ARTWORK, "picture", "Artwork"),
-    (LUNA, "chat", "LunaTranslator"),
+    (PATCHES, "archive", "Patches"), (LIBRARY, "grid", "Library"), (BACKUPS, "copy", "Backups"),
+    (ARTWORK, "picture", "Artwork"), (LUNA, "chat", "LunaTranslator"),
 )
 _LINE = 660  # wider lines are hard to read
 
@@ -103,7 +103,10 @@ class SettingsPage(ColumnPage):
         self.items, self._item_rows = [], []
         self.list = FittedScrollFrame(self._side)
         self.list.grid(row=0, column=0, rowspan=2, sticky="nsew")
-        {PATCHES: self._draw_patches, BACKUPS: self._draw_backups, ARTWORK: self._draw_artwork, LUNA: self._draw_luna}[self.section]()
+        {
+            PATCHES: self._draw_patches, LIBRARY: self._draw_library, BACKUPS: self._draw_backups,
+            ARTWORK: self._draw_artwork, LUNA: self._draw_luna,
+        }[self.section]()
         self._stretch()
 
     def _rows(self) -> List[Sequence[Any]]:
@@ -140,6 +143,21 @@ class SettingsPage(ColumnPage):
             button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=not items)
             button.pack(side="left", padx=(0, 4))
             items.append(Item(text, press, text, widget=button))
+        self._add_row(*items)
+
+    def _choices(
+        self, now: str, choices: Sequence[Tuple[str, str]], choose: Callable[[str], None], what: str = ""
+    ) -> None:
+        """A row of ``(value, text)`` of which one is chosen. ``what`` tells its names from those of another row."""
+        sized = self.layout.sized
+        row = ctk.CTkFrame(self.list, fg_color="transparent")
+        row.pack(anchor="w", pady=(sized(6, 2), 0))
+        items = []
+        for choice, text in choices:
+            press = functools.partial(choose, choice)
+            button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=choice == now)
+            button.pack(side="left", padx=(0, 4))
+            items.append(Item(f"{what}{text}", press, text, widget=button))
         self._add_row(*items)
 
     def _add_row(self, *items: Item) -> None:
@@ -201,6 +219,41 @@ class SettingsPage(ColumnPage):
         status = self.app.repo.scan_status
         return status.message if isinstance(status, ScanStatus) and status.failed and not self.app._scan_running else ""
 
+    # -- the library
+
+    def _draw_library(self) -> None:
+        self._heading("Japanese and Western visual novels")
+        self._text(
+            "Furokuya goes by the language a visual novel was written in, as VNDB knows it. An English one drawn like an "
+            "anime counts as Western.",
+            above=1,
+        )
+        now = origin.chosen(self.app.config_manager.config)
+        self._choices(now, (
+            (origin.TOGETHER, "All together"), (origin.ONLY_JAPANESE, "Only Japanese"),
+            (origin.ONLY_WESTERN, "Only Western"), (origin.SEPARATE, "Separate libraries"),
+        ), self._choose_libraries)
+        only = (
+            "All others are left out of the library, also Chinese and Korean ones. Games whose language is not known stay. "
+            "Nothing changes in Steam or in the games."
+        )
+        self._text({
+            origin.TOGETHER: "The library shows all your visual novels.",
+            origin.ONLY_JAPANESE: only,
+            origin.ONLY_WESTERN: f"Western means English and the other languages of Europe. {only}",
+            origin.SEPARATE: (
+                "You switch between them above the library. Western means English and the other languages of Europe. "
+                "Chinese and Korean ones, and games whose language is not known, are under \"Other\"."
+            ),
+        }[now], above=self.layout.sized(20, 10))
+        if left_out := self.app.library_tabs.left_out(self.app._all_supported_games):
+            self._text(left_out, COLOR_TEXT_PRIMARY)
+
+    def _choose_libraries(self, choice: str) -> None:
+        self.app._save_settings({origin.LIBRARIES_KEY: choice})
+        self.app._start_library_anew()
+        self.refresh(LIBRARY)
+
     # -- backups
 
     def _draw_backups(self) -> None:
@@ -220,20 +273,10 @@ class SettingsPage(ColumnPage):
         self._text("Backups you already have stay, and further patches use them.", above=self.layout.sized(24, 12))
 
     def _backup_choices(self, non_steam: bool, name: str) -> None:
-        sized = self.layout.sized
-        row = ctk.CTkFrame(self.list, fg_color="transparent")
-        row.pack(anchor="w", pady=(sized(6, 2), 0))
-        now = backup_choice.chosen(self.app.config_manager.config, non_steam)
-        items = []
-        for choice, text in (
+        self._choices(backup_choice.chosen(self.app.config_manager.config, non_steam), (
             (backup_choice.ASK, "Ask every time"), (BACKUP_NONE, "No backup"), (BACKUP_LIGHT, "Light backup"),
             (BACKUP_FULL, "Full backup"),
-        ):
-            press = functools.partial(self._choose_backups, non_steam, choice)
-            button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=choice == now)
-            button.pack(side="left", padx=(0, 4))
-            items.append(Item(f"{name}: {text}", press, text, widget=button))
-        self._add_row(*items)
+        ), functools.partial(self._choose_backups, non_steam), f"{name}: ")
 
     def _choose_backups(self, non_steam: bool, choice: str) -> None:
         self.app._save_settings({backup_choice.setting_key(non_steam): choice})

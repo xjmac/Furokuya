@@ -111,9 +111,9 @@ class GamesTabMixin(MixinHost):
         self.stage = Stage(
             self.library_host,
             self,
-            [self.header, self._filter_frame, self._header_actions, self.search_row],
+            [self.header, self.library_tabs.frame, self._filter_frame, self._header_actions, self.search_row],
             [
-                *self._chip_buttons, self.btn_search, self._sort_frame, self.btn_view, self.btn_refresh,
+                *self.library_tabs.buttons, *self._chip_buttons, self.btn_search, self._sort_frame, self.btn_view, self.btn_refresh,
                 self.btn_add_non_steam, self.btn_settings, self.btn_close_search,
             ],
             picture_of=self._stage_picture_of,
@@ -182,14 +182,30 @@ class GamesTabMixin(MixinHost):
             for fid in FILTER_ORDER
             if fid == "all" or not checking
         }
-        self._filter_counts["hidden"] = len(self._all_supported_games) - len(listed)
+        self._filter_counts["hidden"] = len(self._library_games()) - len(listed)
         self._show_hidden_filter(self._filter_counts["hidden"] > 0)
         self._label_filters()
+        self.library_tabs.refresh(self._without_hidden, self._all_supported_games)
+
+    def _library_games(self) -> Dict[str, LibraryGame]:
+        """The games of the library that is open. The setting may leave out the Western or the Japanese ones."""
+        return self.library_tabs.games(self._all_supported_games)
+
+    def _without_hidden(self, games: Dict[str, LibraryGame]) -> Dict[str, LibraryGame]:
+        hidden = self.config_manager.hidden_games()
+        return {app_id: game for app_id, game in games.items() if str(app_id) not in hidden}
 
     def _listed_games(self) -> Dict[str, LibraryGame]:
         """The games of the library without the hidden ones."""
-        hidden = self.config_manager.hidden_games()
-        return {app_id: game for app_id, game in self._all_supported_games.items() if str(app_id) not in hidden}
+        return self._without_hidden(self._library_games())
+
+    def _start_library_anew(self) -> None:
+        """Other games are in the library now: begin at the first one."""
+        self._card_entries.clear()
+        self._card_order = []
+        self._focused_app_id = None
+        self._focused_card_idx = 0
+        self._apply_filters_and_render(place=0.0)
 
     def _shown_filters(self) -> List[str]:
         return [fid for fid in FILTER_ORDER if fid != "hidden" or self._hidden_filter_shown]
@@ -255,6 +271,9 @@ class GamesTabMixin(MixinHost):
                 shown=self._empty_folder,
             ),
         ]
+        if self.library_tabs.separate:
+            tabs = [self.library_tabs.controls()]
+            sections.insert(0, Section("LIBRARIES", tabs, remembers="_focused_tab_idx", shown=not self._empty_folder))
         if games:
             cards = [Control(str(e["app_id"]), e["card"], e["open_detail"]) for e in self._card_entries]
             sections.append(
@@ -283,7 +302,7 @@ class GamesTabMixin(MixinHost):
 
     def _show_empty_folder(self):
         self._empty_folder = True
-        if self._focused_zone == "HEADER":  # it is hidden now
+        if self._focused_zone in ("LIBRARIES", "HEADER"):  # they are hidden now
             self._focused_zone = "LIBRARY"
         self._show_stage(False)
         self.scrollable_games.grid_remove()
@@ -475,6 +494,25 @@ class GamesTabMixin(MixinHost):
         word = status_info.get("status_word") or status_word(status_info)
         return word.lower() == active.lower()
 
+    @staticmethod
+    def _search_finds(query: str, app_id: str, game_data: LibraryGame) -> bool:
+        status_info = game_data.get("status_info") or {}
+        if query in status_info.get("search_haystack", ""):
+            return True
+        vn_title = (status_info.get("vn_info") or {}).get("vn_title", "").lower()
+        return query in game_data.get("name", "").lower() or query in vn_title or query in str(app_id)
+
+    def _why_empty(self, games: Dict[str, LibraryGame], query: str) -> str:
+        """What to say where the covers would be."""
+        if query:
+            found = self.library_tabs.elsewhere(
+                self._without_hidden(self._all_supported_games), partial(self._search_finds, query)
+            )
+            return f"Nothing matches here. {found}" if found else "Nothing matches this filter."
+        if not games and self._canonical_filter() == "all":
+            return "This library is empty."
+        return "Nothing matches this filter."
+
     def _apply_filters_and_render(self, place: Optional[float] = None):
         """Filters, sorts, and batch-renders the library. Scrolls to ``place``, a part of its height, when it is given."""
         if getattr(self, "_empty_folder", False):
@@ -518,7 +556,7 @@ class GamesTabMixin(MixinHost):
         view_mode = self.view_var.get()
         listed = self._listed_games()
         if self._canonical_filter() == "hidden":
-            games = {app_id: game for app_id, game in self._all_supported_games.items() if app_id not in listed}
+            games = {app_id: game for app_id, game in self._library_games().items() if app_id not in listed}
             active_filter = "all"
         else:
             games = listed
@@ -528,23 +566,21 @@ class GamesTabMixin(MixinHost):
             game_data["status_info"] = status_info
             if not self._filter_matches(status_info, active_filter):
                 continue
-            if search_query and search_query not in status_info.get("search_haystack", ""):
-                name = game_data.get("name", "").lower()
-                vn_title = (status_info.get("vn_info") or {}).get("vn_title", "").lower()
-                if search_query not in name and search_query not in vn_title and search_query not in str(app_id):
-                    continue
+            if search_query and not self._search_finds(search_query, app_id, game_data):
+                continue
             matched_games[app_id] = game_data
 
         total_vns = len(games)
         if not matched_games:
             ctk.CTkLabel(
                 self.scrollable_games,
-                text="Nothing matches this filter.",
+                text=self._why_empty(games, search_query),
                 font=ctk.CTkFont(size=15),
                 text_color=COLOR_TEXT_MUTED,
             ).pack(pady=40)
             self._show_stage(False)
-            jobs.library_status(self, "Filter active: 0 matches.", COLOR_TEXT_MUTED)
+            left_out = "" if search_query or games else self.library_tabs.left_out(self._all_supported_games)
+            jobs.library_status(self, left_out or "Filter active: 0 matches.", COLOR_TEXT_MUTED)
             self._card_order = []
             self._sync_card_pool({})
             return
@@ -586,7 +622,10 @@ class GamesTabMixin(MixinHost):
             self._render_list_view(sorted_games)
         else:
             self._render_poster_view(sorted_games)
-        status = "" if len(matched_games) == total_vns else f"Showing {len(matched_games)} of {total_vns} games."
+        if len(matched_games) == total_vns:
+            status = self.library_tabs.left_out(self._all_supported_games)
+        else:
+            status = f"Showing {len(matched_games)} of {total_vns} games."
         note = patch_question.scan_note(self.repo, listed)
         if moved_from is not None and self._focused_zone == "LIBRARY":
             gone = (self._all_supported_games.get(moved_from) or {}).get("name") or moved_from

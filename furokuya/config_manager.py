@@ -49,6 +49,8 @@ _DEFAULTS: Dict[str, Any] = {
     # "ask", "none", "light" or "full": what the first patch of a game saves (backup_choice.py)
     "full_backup_steam": "ask",
     "full_backup_non_steam": "ask",
+    # "together", "only_japanese", "only_western" or "separate" (origin.py)
+    "libraries": "together",
     "library_sort": "A-Z",  # the order of the library used last, one of SORT_ORDER (gui/constants.py)
 }
 
