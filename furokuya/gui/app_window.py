@@ -183,7 +183,7 @@ class FurokuyaApp(
         self._mutation_in_flight = False
         self._job: Optional[jobs.Job] = None
         self._job_text = ""
-        self._luna_launching = False
+        self._game_starting = False
         self._close_requested = False
         self._destroyed = False
         # Set after a game action succeeds until the rescan that follows it lands,
@@ -1642,6 +1642,40 @@ class FurokuyaApp(
 
         self._start_mutation(_fix_task)
 
+    def run_play(self, app_id: str, game_data: LibraryGame) -> None:
+        """Start the game through Steam, as Steam's own Play button does."""
+        from ..steam_play import play
+
+        # As in run_luna_launch: no job or wait for Steam may meet a game that starts.
+        if game_action_blocked(self):
+            return
+        if self._game_starting:
+            show_busy(self, LAUNCHING_MESSAGE)
+            return
+        name, data = game_data.get("name", "the game"), dict(game_data)
+        self._game_starting = True
+        self.lbl_status.configure(text=f"Starting {name}…", text_color=COLOR_TEXT_MUTED)
+
+        def _show(problem: str) -> None:
+            self._game_starting = False
+            if problem:
+                self.lbl_status.configure(text=problem, text_color=COLOR_ERROR)
+                dialogs.notify(self, f"{name} was not started", problem, level="error")
+            elif not jobs.busy(self):  # the footer is about something else by now
+                self.lbl_status.configure(text=f"Steam is starting {name}.", text_color=COLOR_SUCCESS)
+
+        def _start() -> None:
+            problem = ""
+            try:
+                play(app_id, data)
+            except Exception as exc:
+                logger.error("The game could not be started: %s", exc, exc_info=True)
+                problem = str(exc) or "Steam could not be asked to start the game."
+            finally:
+                self.run_on_main_thread(lambda: _show(problem))
+
+        threading.Thread(target=_start, name="FurokuyaPlay", daemon=True).start()
+
     def run_luna_launch(self, app_id: str, game_data: LibraryGame):
         """Start the game and schedule LunaTranslator through the Furokuya wrapper."""
         from ..luna import launch_disabled_reason, launch_game_with_luna, wait_for_skip_reason
@@ -1651,15 +1685,15 @@ class FurokuyaApp(
         if game_action_blocked(self):
             return
         name = game_data.get("name", "game")
-        if getattr(self, "_luna_launching", False):
+        if getattr(self, "_game_starting", False):
             show_busy(self, LAUNCHING_MESSAGE)
             return
         data = dict(game_data)
-        self._luna_launching = True
+        self._game_starting = True
         self.lbl_status.configure(text=f"Starting {name} with LunaTranslator…", text_color=COLOR_TEXT_MUTED)
 
         def _show(problem: str) -> None:
-            self._luna_launching = False
+            self._game_starting = False
             if problem:
                 self.lbl_status.configure(text=problem, text_color=COLOR_ERROR)
                 dialogs.notify(self, "LunaTranslator", problem, level="error")
@@ -1687,7 +1721,7 @@ class FurokuyaApp(
                 self.run_on_main_thread(lambda: _show_skipped(f"LunaTranslator was not started for {name}: {skipped}"))
 
         def _show_skipped(text: str) -> None:
-            if jobs.busy(self) or self._luna_launching:  # the footer is about something else by now
+            if jobs.busy(self) or self._game_starting:  # the footer is about something else by now
                 logger.warning("%s", text)
             else:
                 self.lbl_status.configure(text=text, text_color=COLOR_ERROR)

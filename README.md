@@ -54,6 +54,7 @@ It needs no root access. Run the same line again to update. The guide has [more 
 ![Furoko: What else can I do? Let me think…](docs/pictures/scene-more.jpg)
 
 - Unpack zip, rar, 7z and tar patches, and run Windows installers with the game's own Proton
+- Start your games with **Play**, patched or not
 - Work with a controller, in Game Mode and on the desktop
 - Change how any of your visual novels looks in Steam, with pictures from SteamGridDB
 - Add visual novels that are not from Steam to your Steam library

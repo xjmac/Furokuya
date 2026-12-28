@@ -199,6 +199,7 @@ Left in place on purpose, and listed at the end:
 
 - Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.
 - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step.
+- "Play" on a game's page starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
 - The bottom bar shows the keys, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense, whichever was used last. In Game Mode it always shows those of the pad.
 - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
@@ -207,7 +208,7 @@ Left in place on purpose, and listed at the end:
 - The GUI queue polls every 50 ms. A 500 ms poll broke GUI tests timed at 100 ms.
 - Closing the window while a job runs asks first: "Keep open" or "Close when finished". The window then closes by itself, unless the job failed or Furokuya has a question or a note for you. There is no button that cuts a job off. SIGTERM, SIGINT (Ctrl-C) and SIGHUP also wait for the job. While Furokuya waits, a second SIGTERM or SIGINT ends it at once, if it comes at least a second after the first: a logout sends several signals together. SIGHUP never ends it at once.
 - Every change in Settings is saved at once. The SteamGridDB key is saved when its field is left, also by closing the window. When a change cannot be saved, the window stays open and says so; the change counts until Furokuya closes.
-- "Launch with LunaTranslator" does not count as a job: the window can be closed while the game runs.
+- "Play" and "Launch with LunaTranslator" do not count as a job: the window can be closed while the game runs.
 - Closing the window while a change waits for Steam to exit names that change. Closing then drops it.
 - A question on the game page ("Re-apply patch", "Restore backup" and so on) covers the whole window until you answer it. "Remove from Steam?" and "Which game is this patch for?" are asked on the page itself.
 - The file picker shows at most 400 folders and 400 files of a folder, and only the newest 120 pictures. It has no type-to-filter (see the [roadmap](DEVELOPMENT.md#roadmap)). Its suggestions come from your home folder and the drives, three folders deep at most, and never from a network share.

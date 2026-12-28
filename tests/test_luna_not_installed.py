@@ -68,7 +68,7 @@ def test_using_furokuya_without_luna_downloads_nothing_and_leaves_steam_alone(co
         only_dialog(app).close()
         app.run_luna_steam_option(APP_ID, game, True)
         pump(app, lambda: dialogs.open_dialogs(app))
-        assert not app._luna_launching
+        assert not app._game_starting
 
     assert (_files(steam), _files(share)) == before
     assert asked == []

@@ -11,6 +11,7 @@ from PIL import Image
 from ...disk_space import format_bytes
 from ...left_copies import LeftCopies, find_left_copies, in_one_line
 from ...types import LibraryGame, LibraryStatusInfo, PatchData, PatchQuestion
+from ...steam_play import steam_game_id
 from ...vndb_scanner import VNDBScanner
 
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
@@ -22,7 +23,7 @@ from ..icons import icon
 from ..links import open_link
 from ..look import dimmed, first_lines, text_width, wrapped
 from ..page_layout import page_layout
-from ..page_parts import LIGHT, OUTLINE, NoteLine, PageStrip, StepList, StripButton, SwitchRow, fade, paint_ring
+from ..page_parts import DARK, LIGHT, OUTLINE, NoteLine, PageStrip, StepList, StripButton, SwitchRow, fade, paint_ring
 from ..page_questions import CoverChoice, StripQuestion
 from ..patch_run import PatchRun
 from ..parts import Hint
@@ -50,8 +51,10 @@ _STEAM_CLOSED_NOTE = (
 
 
 APPLY = "Apply patch"
+PLAY = "Play"
 BACK = "Back to library"
-# So long "Apply patch" takes no press where it came up under a finger, or right after the press that opened the page.
+AT_ONCE = (APPLY, PLAY)  # these start something without a question
+# So long they take no press where they came up under a finger, or right after the press that opened the page.
 NEW_APPLY_PAUSE_MS = 600
 MORE, LESS = "Read the full synopsis", "Show less"
 STORY, COPIES, DETAILS = "story", "copies", "details"  # what stands on the left
@@ -150,7 +153,7 @@ class GamePage(ctk.CTkFrame):
         self._after_answer: List[Callable[[], None]] = []
         self._undo_fade: Optional[Callable[[], None]] = None
         self._destroyed = False
-        self._apply_waits = False
+        self._apply_waits = False  # and "Play" with it
         self._moved: Container[str] = ()  # buttons that take no click until then
         self._no_clicks_until = 0.0
         # Luna state read off the Tk thread; None until the check has finished.
@@ -417,17 +420,32 @@ class GamePage(ctk.CTkFrame):
             choose = StripButton(
                 f"question {question['patch']}", "Choose the game", lambda: patch_question.ask(self.parent, question)
             )
-            self._strip.show(STRIP_NOTICE, "Is this your patch?", patch_question.ask_lines(question), (choose,))
+            self._strip.show(
+                STRIP_NOTICE, "Is this your patch?", patch_question.ask_lines(question), (choose, *self._play_button(OUTLINE))
+            )
             return
+        self._strip.show(strip_colors(word), strip_text(word), status_lines(self.status_info), self._next_steps(word))
+
+    def _next_steps(self, word: str) -> List[StripButton]:
+        """The buttons of the strip. The first one stands out and has the focus: the patch, until it is in place."""
+        main = DARK if word in ("Ready", "Patched") else LIGHT
         primary = self._primary_spec(word)
-        look = {"Patched": OUTLINE, "Missing": LIGHT}.get(word)
-        buttons = [StripButton(primary[0], primary[0], primary[1], *([look] if look else []))] if primary else []
-        self._strip.show(strip_colors(word), strip_text(word), status_lines(self.status_info), buttons)
+        if primary is None:
+            return self._play_button(main)
+        play = self._play_button(main if word == "Patched" else OUTLINE)
+        if word == "Patched":
+            return [*play, StripButton(primary[0], *primary, OUTLINE)]
+        return [StripButton(primary[0], *primary, main), *play]
+
+    def _play_button(self, look: str) -> List[StripButton]:
+        """Empty for a game that is not installed."""
+        can_play = self.status_info.get("is_installed", True) and steam_game_id(self.app_id, self.game_data)
+        return [StripButton(PLAY, PLAY, self._play, look)] if can_play else []
 
     def _show_result(self, run: PatchRun) -> None:
         lines = run.result_lines(bool(self.status_info.get("has_clean_backup")))
         if run.worked:
-            self._strip.show(STRIP_READY, "All patched!", lines, (StripButton("back", BACK, self._go_back),))
+            self._strip.show(STRIP_READY, "All patched!", lines, (StripButton("back", BACK, self._go_back), *self._play_button(OUTLINE)))
             return
         text = f"{run.problem}\n\n{run.more}".strip()
         details = StripButton(
@@ -987,6 +1005,11 @@ class GamePage(ctk.CTkFrame):
         if runner:
             runner(self.game_data, self._patch_data())
 
+    def _play(self) -> None:
+        runner = getattr(self.parent, "run_play", None)
+        if runner:
+            runner(self.app_id, self.game_data)
+
     def confirm_primary(self):
         """Ask before the card quick action (x key or controller X) applies a patch.
 
@@ -1195,7 +1218,7 @@ class GamePage(ctk.CTkFrame):
 
         While a patch is applied there is nothing to press at once, so no button has the focus then.
         When that one is gone, its nearest neighbour gets the focus, but never
-        "Apply patch": the press that was meant for the old button would start it.
+        "Apply patch" or "Play": the press that was meant for the old button would start it.
         With nothing else left, no action has the focus until the user moves it.
         """
         names, index = place
@@ -1209,7 +1232,7 @@ class GamePage(ctk.CTkFrame):
         elif self.run is not None:
             wanted = None
         else:
-            wanted = next((name for name in near if name in now and name != APPLY), None)
+            wanted = next((name for name in near if name in now and name not in AT_ONCE), None)
         self._focused_btn_idx = -1 if wanted is None else now.index(wanted)
         self._paint_button_focus()
 
@@ -1273,8 +1296,9 @@ class GamePage(ctk.CTkFrame):
         self._show_story()
         self.restore_focus(old.focus)
         now = {button._action_name: button for button in self._action_buttons}
-        if APPLY in now and (old.apply_waits or APPLY not in old.focus[0]):
-            self._let_apply_wait(now[APPLY])
+        for name in AT_ONCE:
+            if name in now and (old.apply_waits or name not in old.focus[0]):
+                self._let_apply_wait(now[name])
         self._hold_clicks_if_moved(old.places)
         canvas = self._scroll._parent_canvas
         self._scroll.stretch()
@@ -1283,13 +1307,13 @@ class GamePage(ctk.CTkFrame):
         self._keep_focus_in_sight(old.focus_in_sight)
 
     def opened_by_press(self) -> None:
-        """A press on a card opened this page. The second one of a double press must not start the patch."""
+        """A press on a card opened this page. The second one of a double press must not start the patch or the game."""
         for button in self._action_buttons:
-            if button._action_name == APPLY:
+            if button._action_name in AT_ONCE:
                 self._let_apply_wait(button)
 
     def _let_apply_wait(self, button: Any) -> None:
-        """The other actions ask first or change no game file, but this one starts at once.
+        """The other actions ask first or change no game file, but "Apply patch" and "Play" start at once.
 
         It came up where something else was, so a press right now was meant for that.
         """

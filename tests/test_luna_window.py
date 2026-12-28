@@ -62,7 +62,7 @@ def test_the_window_says_why_a_game_runs_without_luna(app, tmp_path, monkeypatch
     app.run_luna_launch(APP_ID, make_game(tmp_path))
     # The window works on while the wrapper waits for the game.
     pump(app, lambda: "Launching Sample VN" in app.lbl_status.cget("text"))
-    assert not dialogs.open_dialogs(app) and not app._luna_launching
+    assert not dialogs.open_dialogs(app) and not app._game_starting
     started[0].stdin.close()
     text = _shown_text(app)
     assert reason in text and "Sample VN" in text

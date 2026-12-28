@@ -117,7 +117,7 @@ def test_the_rows_of_the_game_page(app, tmp_path):
     page = app.open_game_detail("900001", game)
     rows = [[button._action_name for button in row] for row in page._focus_rows()]
     assert rows == [
-        ["Apply patch"], ["synopsis"], ["Launch with LunaTranslator", "luna option"],
+        ["Apply patch", "Play"], ["synopsis"], ["Launch with LunaTranslator", "luna option"],
         ["Restore via Steam", "Fix video"], ["Artwork", "Details"],
     ]
 
@@ -128,9 +128,9 @@ def test_the_rows_of_the_game_page(app, tmp_path):
         ]
         return focused._action_name
 
-    way = [ACTION_DOWN, ACTION_DOWN, ACTION_RIGHT, ACTION_DOWN, ACTION_DOWN, ACTION_LEFT, ACTION_UP, ACTION_UP, ACTION_UP, ACTION_UP]
+    way = [ACTION_RIGHT, ACTION_LEFT, ACTION_DOWN, ACTION_DOWN, ACTION_RIGHT, ACTION_DOWN, ACTION_DOWN, ACTION_LEFT, ACTION_UP, ACTION_UP, ACTION_UP, ACTION_UP]
     assert [after(action) for action in way] == [
-        "synopsis", "Launch with LunaTranslator", "luna option", "Fix video", "Details", "Artwork",
+        "Play", "Apply patch", "synopsis", "Launch with LunaTranslator", "luna option", "Fix video", "Details", "Artwork",
         "Restore via Steam", "Launch with LunaTranslator", "synopsis", "Apply patch",
     ]
 

@@ -18,6 +18,10 @@
 - When a patch is done, the page says "All patched!", how many files were done and whether there is a backup, and leads back to the library.
 - When a patch fails, the page itself says why and whether the game was changed, with "Try again" and "Show details". A dialog appears only if you left the page.
 
+### Playing
+
+- The page of an installed game has a Play button, also when there is no patch for it. It starts the game through Steam, non-Steam games too.
+
 ### Patches
 
 - RAR5 patches install again. Every file in them was mistaken for a link and refused.

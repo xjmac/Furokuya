@@ -251,7 +251,7 @@ def test_a_failed_action_says_why_and_reads_the_status_again(app, tmp_path, acti
         assert strip.word.cget("text") == "Patch failed" and strip.lines[0].cget("text") == "Disk full"
         assert not dialogs.open_dialogs(app)
     else:
-        assert strip.buttons[0].cget("text") == "Re-apply"
+        assert strip.buttons[1].cget("text") == "Re-apply"
         # "Showing 1 of 1" does not take the place of the reason.
         assert "Failed: Disk full" in footer(app)
     assert not game_action_blocked(app)
@@ -305,7 +305,7 @@ def test_a_double_press_launches_the_game_once(app, tmp_path, launches):
     app.run_luna_launch(APP_ID, make_game(tmp_path))
     assert footer(app) == LAUNCHING_MESSAGE
     release.set()
-    pump(app, lambda: not app._luna_launching)
+    pump(app, lambda: not app._game_starting)
     assert launches.call_count == 1 and "Launching Sample VN" in footer(app)
 
 

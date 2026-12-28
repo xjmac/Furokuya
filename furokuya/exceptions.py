@@ -108,6 +108,10 @@ class ShortcutsVdfError(SteamFileError):
     """Existing shortcuts.vdf could not be parsed; the file was not modified."""
     pass
 
+class SteamStartError(FurokuyaError):
+    """Steam could not be asked to start a game. The message is for the user."""
+    pass
+
 class LunaError(FurokuyaError):
     """Raised when optional LunaTranslator install, launch, or Steam launch-option work fails."""
     pass

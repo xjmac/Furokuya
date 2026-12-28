@@ -73,7 +73,9 @@ def test_everything_on_the_page_has_room(window, tmp_path, geometry, scaling, wo
         assert inside(widget, page), widget
     story, side = page._story, page._side
     assert story.winfo_rootx() + story.winfo_width() <= side.winfo_rootx()
-    (primary,) = page._strip.buttons
+    primary, second = page._strip.buttons  # "Play" is one of them
+    assert all(line.winfo_rootx() + line.winfo_width() <= primary.winfo_rootx() for line in page._strip.lines)
+    assert primary.winfo_rootx() + primary.winfo_width() < second.winfo_rootx()
     assert primary.winfo_rooty() + primary.winfo_height() <= app.winfo_rooty() + app.winfo_height()
 
 

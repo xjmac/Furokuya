@@ -205,7 +205,7 @@ def test_the_page_shows_how_far_the_patch_is(app, tmp_path, patching):
     assert app._game_page is None
     page = app.open_game_detail(APP_ID, app._all_supported_games[APP_ID])  # it says that once
     assert page._strip.word.cget("text") == "Patched" and page._pose() is None
-    assert [button.cget("text") for button in page._strip.buttons] == ["Re-apply"]
+    assert [button.cget("text") for button in page._strip.buttons] == ["Play", "Re-apply"]
 
 
 def test_a_game_that_is_not_patched_afterwards_is_not_called_patched(app, tmp_path, patching):
