@@ -11,6 +11,7 @@ from unittest.mock import patch, MagicMock
 from PIL import Image
 import customtkinter as ctk
 
+from tests._window import pump
 from furokuya.gui.app_window import FurokuyaApp
 from furokuya.controller_manager import ACTION_DOWN, ACTION_UP
 
@@ -46,6 +47,7 @@ def test_canvas_scrollregion_populated_in_all_views(tmp_path):
     for view_mode in ['Posters', 'Grid', 'List']:
         app.view_var.set(view_mode)
         app._populate_game_list(mock_games)
+        pump(app, lambda: app._active_render_job is None)
 
         for _ in range(8):
             app.update()
@@ -75,6 +77,7 @@ def test_mouse_wheel_scrolling(tmp_path):
     }
 
     app._populate_game_list(mock_games)
+    pump(app, lambda: app._active_render_job is None)
     for _ in range(10):
         app.update()
         time.sleep(0.02)
@@ -128,6 +131,7 @@ def test_arrow_key_navigation_scrolling(tmp_path):
     }
 
     app._populate_game_list(mock_games)
+    pump(app, lambda: app._active_render_job is None)
     for _ in range(12):
         app.update()
         time.sleep(0.02)
@@ -178,6 +182,7 @@ def test_window_resize_preserves_scrolling(tmp_path):
         }
 
         app._populate_game_list(mock_games)
+        pump(app, lambda: app._active_render_job is None)
         for _ in range(8):
             app.update()
             time.sleep(0.02)

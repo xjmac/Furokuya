@@ -42,8 +42,9 @@ class Backdrop:
         for frame in (window, *frames):
             canvas = tkinter.Canvas(frame, highlightthickness=0, borderwidth=0, background=COLOR_CANVAS)
             self._parts.append((frame, canvas, canvas.create_image(0, 0, anchor="nw")))
-            frame.bind("<Configure>", lambda _event: self.align(), add="+")
+            frame.bind("<Configure>", self._moved, add="+")
         self._shown = False
+        self._align_job: Any = None
 
     @property
     def shown(self) -> bool:
@@ -54,7 +55,7 @@ class Backdrop:
         face = button.make_face()
         self._buttons.append(button)
         self._parts.append((button, face, face.behind))
-        face.bind("<Configure>", lambda _event: self.align(), add="+")
+        face.bind("<Configure>", self._moved, add="+")
 
     def canvas_of(self, frame: Any) -> tkinter.Canvas:
         return next(canvas for one, canvas, _item in self._parts if one is frame)
@@ -91,7 +92,13 @@ class Backdrop:
             canvas.itemconfigure(item, image=photo)
         self._photo = photo  # Tk forgets a picture nobody holds
 
+    def _moved(self, _event: Any) -> None:
+        """Many frames move at once when the library is drawn. All of them are aligned together after that."""
+        if self._align_job is None and not getattr(self._window._root(), "_destroyed", False):
+            self._align_job = self._window.after_idle(self.align)
+
     def align(self) -> None:
+        self._align_job = None
         if not self._shown:
             return
         try:

@@ -150,7 +150,7 @@ def test_repeating_a_change_after_a_crash_is_harmless(steam, tmp_path, monkeypat
         assert len(steam_guard.load_pending()) == 1, "still queued after the crash"
         written = {path: path.read_bytes() for path in config.glob("*.vdf")}
 
-        manager = NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), MagicMock())
+        manager = NonSteamManager(root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), MagicMock())
         summary = steam_guard.apply_pending_changes(
             steam_root=root, handlers=steam_guard.default_handlers(root, lambda: manager)
         )

@@ -9,7 +9,7 @@ import sys
 import threading
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Tuple, cast
+from typing import Any, Callable, Dict, List, Mapping, Optional, TYPE_CHECKING, Tuple, cast
 from PIL import Image, ImageTk
 
 from ..types import BACKUP_FULL, BACKUP_LIGHT, GameData, LibraryGame, LibraryStatusInfo, PatchData, Progress, VNInfo
@@ -73,7 +73,7 @@ from .action_state import (
 from .dialogs import open_overlays
 from .icons import icon
 from .outcomes import handle_refusal, show_notes
-from .library_layout import is_compact
+from .library_layout import LibraryLayout, is_compact
 from .library_tabs import LibraryTabs
 from .clear_button import ClearButton, ClearMenu
 from .parts import ButtonHints, NoticeStrip, StatusLine
@@ -89,6 +89,7 @@ from .theme import (
 )
 from .patch_run import PatchRun
 from .views.game_detail_view import GamePage
+from .views.poster_card import cover_marks
 from .game_card import GameCardMixin
 from .games_tab import GamesTabMixin
 from .add_page import add_game
@@ -823,6 +824,8 @@ class FurokuyaApp(
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
 
+        layout, as_list = self._fitting_layout(), "List" in self.view_var.get()
+
         def _worker():
             try:
                 outside_changes.note_waiting(self)
@@ -846,7 +849,12 @@ class FurokuyaApp(
                         if self.config_manager.config.get("mode", "local") == "smb":
                             # No patch map on disk: say "checking" instead of "no patch".
                             self._mark_checking(saved)
+                        # The first rows are read before anything is shown, and the others while those are drawn.
+                        by_name = sorted(saved, key=lambda app_id: saved[app_id].get("name", "").lower())
+                        first = {app_id: saved[app_id] for app_id in by_name[:2 * layout.columns]}
+                        self._prepare_covers(first, layout, as_list)
                         self.run_on_main_thread(lambda s=saved: self._show_saved_library(s))
+                        self._prepare_covers(saved, layout, as_list)
 
                 # 2. Refresh Patch Definitions from Local or SMB
                 if manual:
@@ -855,21 +863,19 @@ class FurokuyaApp(
                 else:
                     self.repo.refresh_patches()
 
-                # 3. Synchronize / Pre-cache VNDB Catalog Data
-                self.vndb_scanner.sync_vndb_snapshot(timeout_sec=8, force=False)
-                outdated = self.vndb_scanner.outdated_ids(
-                    [aid for aid, game in all_games.items() if not game.get("is_non_steam")]
-                )
-                if outdated:
-                    self.vndb_scanner.check_app_ids(outdated)
-                self.vndb_scanner.ask_for_names(self._names_to_ask(all_games))
+                # 3. The games to show. What VNDB says now may take seconds, and mostly changes nothing.
+                supported = self._build_supported_games({k: dict(v) for k, v in all_games.items()})
+                self._prepare_covers(supported, layout, as_list)
+                self.run_on_main_thread(self._show_scan_result, supported, generation)
+                # Missing art fills in card by card.
+                self.run_on_main_thread(self._start_cover_prefetch, supported)
 
-                # 4. The games to show.
-                supported = self._build_supported_games(all_games)
-
-                self.run_on_main_thread(lambda: self._show_scan_result(supported, generation))
-                # The scan is over; missing art fills in card by card.
-                self.run_on_main_thread(lambda: self._start_cover_prefetch(supported))
+                # 4. Synchronize / Pre-cache VNDB Catalog Data
+                if self._ask_vndb(all_games):
+                    news = self._build_supported_games(all_games)
+                    self.run_on_main_thread(self._show_vndb_news, news, generation)
+                    self.run_on_main_thread(self._start_cover_prefetch, news)
+                self.run_on_main_thread(self._show_offline_note)
 
             except Exception as e:
                 err_msg = str(e)
@@ -881,6 +887,33 @@ class FurokuyaApp(
                 self.run_on_main_thread(lambda: self._scan_worker_done(generation))
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _prepare_covers(self, games: Dict[str, LibraryGame], layout: LibraryLayout, as_list: bool) -> None:
+        """Worker thread: read the covers the library shows next."""
+        if as_list:
+            return
+        marks = {
+            app_id: cover_marks(layout, self._get_game_status_info(app_id, game)).get("badge", "") for app_id, game in games.items()
+        }
+        self.cover_manager.prepare_covers(marks.items(), layout.cover)
+
+    def _ask_vndb(self, all_games: Dict[str, Any]) -> bool:
+        """Worker thread: update what is known about these games. True when something about them is different then."""
+
+        def _known() -> Dict[str, Any]:
+            records: Dict[str, Mapping[str, Any]] = {app_id: self.service._vn_info_for(str(app_id)) for app_id in all_games}
+            for app_id, game in all_games.items():
+                if game.get("is_non_steam") and not records[app_id]:
+                    records[app_id] = self.vndb_scanner.novel_named(self.service.shortcut_title(game)) or {}
+            return {app_id: {**record, "cached_at": None} for app_id, record in records.items() if record}
+
+        before = _known()
+        synced = self.vndb_scanner.sync_vndb_snapshot(timeout_sec=8, force=False)
+        outdated = self.vndb_scanner.outdated_ids([aid for aid, game in all_games.items() if not game.get("is_non_steam")])
+        if outdated:
+            self.vndb_scanner.check_app_ids(outdated)
+        self.vndb_scanner.ask_for_names(self._names_to_ask(all_games))
+        return bool(synced) or _known() != before
 
     def _begin_scan(self) -> int:
         """Main thread: a scan or status refresh starts now. Returns its number."""
@@ -1068,6 +1101,18 @@ class FurokuyaApp(
         has_message = self._pending_success_message is not None
         self._populate_game_list(supported, generation=generation)
         if not has_message:
+            self._show_scan_note()
+
+    def _show_vndb_news(self, supported: Dict[str, LibraryGame], generation: Optional[int] = None) -> None:
+        """Main thread: VNDB had news after the scan was shown. What the footer says since then stays."""
+        text, color = self.lbl_status.cget("text"), self.lbl_status.cget("text_color")
+        self._show_scan_result(supported, generation)
+        if text:
+            jobs.library_status(self, text, color)
+
+    def _show_offline_note(self) -> None:
+        """Main thread: VNDB was asked after the scan was shown."""
+        if not self.lbl_status.cget("text"):
             self._show_scan_note()
 
     def _show_scan_note(self) -> None:

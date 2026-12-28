@@ -12,7 +12,7 @@ TITLES = ["NG", "Air", "Loop", "Sample Hearts", "Sample Hearts 2", "Night Story 
 @pytest.fixture
 def manager():
     catalogue = {str(900001 + i): {"vn_id": f"v{i}", "vn_title": title} for i, title in enumerate(TITLES)}
-    return NonSteamManager(None, SimpleNamespace(cache={}, get_cached_vns=lambda: catalogue), SimpleNamespace())
+    return NonSteamManager(None, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=lambda: catalogue), SimpleNamespace())
 
 
 def _match(manager, *names):
@@ -61,11 +61,10 @@ def test_version_numbers_are_removed_whole(name, cleaned):
 def test_the_title_on_steam_finds_the_novel_and_is_the_title():
     """VNDB's own title is often the Japanese one in Latin letters."""
     catalogue = {}
-    scanner = SimpleNamespace(cache={}, get_cached_vns=lambda: catalogue)
+    scanner = SimpleNamespace(cache={}, catalog_state=lambda: len(catalogue), get_cached_vns=lambda: catalogue)
     manager = NonSteamManager(None, scanner, SimpleNamespace())
     assert not _match(manager, "Sample Lantern")[1]
     catalogue["900100"] = {"vn_id": "v100", "vn_title": "Mihon no Akari", "steam_title": "Sample Lantern"}
-    scanner.cache["900100"] = catalogue["900100"]  # a new list from VNDB is here
     assert _match(manager, "Sample Lantern") == ("Sample Lantern", True)
     assert _match(manager, "Sample Lantern Deluxe") == ("Sample Lantern", True)
     assert _match(manager, "Mihon no Akari") == ("Mihon no Akari", True)
@@ -76,7 +75,7 @@ def test_a_title_on_steam_that_two_novels_share_names_none():
         str(900100 + n): {"vn_id": f"v{n}", "vn_title": f"Mihon {word}", "steam_title": "Sample Bundle"}
         for n, word in enumerate(("Akari", "Kaze"))
     }
-    manager = NonSteamManager(None, SimpleNamespace(cache={}, get_cached_vns=lambda: catalogue), SimpleNamespace())
+    manager = NonSteamManager(None, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=lambda: catalogue), SimpleNamespace())
     assert not _match(manager, "Sample Bundle")[1]
 
 
@@ -85,7 +84,7 @@ def test_an_add_on_gives_way_to_its_game():
         "900100": {"vn_id": "v1", "vn_title": "Sample Lantern", "steam_title": "Sample Lantern 18+ Patch", "is_addon": True},
         "900101": {"vn_id": "v1", "vn_title": "Sample Lantern", "is_addon": False},
     }
-    manager = NonSteamManager(None, SimpleNamespace(cache={}, get_cached_vns=lambda: catalogue), SimpleNamespace())
+    manager = NonSteamManager(None, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=lambda: catalogue), SimpleNamespace())
     assert manager.match_vn_metadata("Sample Lantern")["matched_app_id"] == "900101"
 
 
@@ -102,13 +101,13 @@ ALIASED = {
     ("Sample Lantern Festival", None),  # only the whole alias counts
 ])
 def test_a_game_is_found_by_an_alias_or_a_title_in_another_language(name, novel):
-    manager = NonSteamManager(None, SimpleNamespace(cache={}, get_cached_vns=lambda: ALIASED), SimpleNamespace())
+    manager = NonSteamManager(None, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=lambda: ALIASED), SimpleNamespace())
     assert manager.match_vn_metadata(name)["vndb_id"] == novel
 
 
 def _with_titles(*novels):
     catalogue = {str(900001 + i): {"vn_id": f"v{i}", **novel} for i, novel in enumerate(novels)}
-    return NonSteamManager(None, SimpleNamespace(cache={}, get_cached_vns=lambda: catalogue), SimpleNamespace())
+    return NonSteamManager(None, SimpleNamespace(catalog_state=lambda: (), get_cached_vns=lambda: catalogue), SimpleNamespace())
 
 
 @pytest.mark.parametrize("known", [

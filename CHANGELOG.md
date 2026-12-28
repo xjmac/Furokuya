@@ -8,6 +8,8 @@
 
 ### Library
 
+- Furokuya starts faster, above all on a Steam Deck. The library is complete in about half the time and the window hardly stands still meanwhile. The titles of all visual novels are worked out once and kept in `~/.cache/furokuya/titles.json`, covers are read in the background, and the result of a scan is shown before VNDB has answered.
+- A scan keeps the covers that are on the screen instead of drawing every one again.
 - A non-Steam game is also recognised when its title has "and" where VNDB has "&", or the other way round.
 - Furokuya looks up the non-Steam games you added on VNDB when its downloaded list does not have them: that list has only visual novels with a Steam release. Only an exact title or alias that a single visual novel has counts. VNDB gets the titles of those games, and the answers are remembered.
 

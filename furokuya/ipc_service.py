@@ -310,6 +310,7 @@ class FurokuyaService:
         self.steam_scanner = SteamScanner()
         self.repo = PatchRepository(self.config_manager)
         self.vndb_scanner = VNDBScanner()
+        self._title_keys: Optional[Tuple[tuple, set[str]]] = None  # for the state of the list from VNDB
 
     def _reload_config(self) -> None:
         """Read config.json again. The daemon keeps one ConfigManager for its lifetime.
@@ -385,6 +386,9 @@ class FurokuyaService:
 
     def _catalog_title_keys(self) -> set[str]:
         """Normalized titles of the visual novels VNDB knows on Steam."""
+        state = self.vndb_scanner.catalog_state()
+        if self._title_keys is not None and self._title_keys[0] == state:
+            return self._title_keys[1]
         keys: set[str] = set()
         for source in (self.vndb_scanner.bundled_db, self.vndb_scanner.cache):
             if not isinstance(source, dict):
@@ -398,6 +402,7 @@ class FurokuyaService:
                     normalized = self._normalize_library_title(entry.get(field))
                     if len(normalized) >= 4:
                         keys.add(normalized)
+        self._title_keys = (state, keys)
         return keys
 
     def shortcut_title(self, gdata: Dict[str, Any]) -> str:

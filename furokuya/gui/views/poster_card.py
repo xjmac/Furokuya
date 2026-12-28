@@ -49,6 +49,11 @@ def in_two_lines(title: str, measure: Callable[[str], int], width: int) -> str:
     return f"{first}\n{rest}"
 
 
+def cover_marks(layout: LibraryLayout, status_info: LibraryStatusInfo) -> Dict[str, str]:
+    """What the cover of a game is marked with, as options of ``get_cover_image``."""
+    return {"badge": status_info.get("status_word") or status_word(status_info)} if layout.staged else {}
+
+
 def create_poster_card(
     parent: Any,
     app_id: str,
@@ -78,8 +83,9 @@ def create_poster_card(
     if not layout.staged:
         ring = ctk.CTkFrame(card, width=framed[0], height=framed[1], fg_color=ground, corner_radius=0, border_width=0)
         ring.place(x=0, y=0)
-    marks = {"badge": status_info.get("status_word") or status_word(status_info)} if layout.staged else {}
-    cover_img = cover_manager.get_cover_image(app_id, title=game_data.get("name", ""), size=layout.cover, **marks)
+    cover_img = cover_manager.get_cover_image(
+        app_id, title=game_data.get("name", ""), size=layout.cover, **cover_marks(layout, status_info)
+    )
     lbl_banner = ctk.CTkLabel(ring, text="", image=cover_img, width=width, height=height, corner_radius=0)
     lbl_banner.place(x=RING_SPACE, y=RING_SPACE)
     if not layout.staged:
@@ -97,8 +103,10 @@ def create_poster_card(
         )
         title.place(x=RING_SPACE, y=framed[1])
 
+    entry: Dict[str, Any] = {}
+
     def _handle_click(event=None):
-        on_select(app_id, game_data)
+        on_select(app_id, entry["game_data"])  # after a scan the card stands for the new record
 
     canvas = getattr(parent, "_parent_canvas", None)
 
@@ -107,38 +115,7 @@ def create_poster_card(
     if on_point is not None:
         _hear_the_mouse(card, lambda _event: on_point(app_id))
 
-    if canvas:
-        def _forward_mouse_wheel(event):
-            bbox = canvas.bbox("all")
-            if not bbox:
-                return
-            canvas_h = canvas.winfo_height()
-            if (bbox[3] - bbox[1]) <= canvas_h:
-                return
-            if getattr(event, "num", None) == 4:
-                canvas.yview_scroll(-3, "units")
-                return "break"
-            if getattr(event, "num", None) == 5:
-                canvas.yview_scroll(3, "units")
-                return "break"
-            delta = getattr(event, "delta", 0)
-            if delta != 0:
-                step = -1 if delta > 0 else 1
-                canvas.yview_scroll(step * 3, "units")
-                return "break"
-
-        def _bind_mouse_wheel_recursive(widget):
-            for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
-                try:
-                    widget.bind(seq, _forward_mouse_wheel, add="+")
-                except Exception:
-                    pass
-            for child in widget.winfo_children():
-                _bind_mouse_wheel_recursive(child)
-
-        _bind_mouse_wheel_recursive(card)
-
-    return {
+    entry.update({
         "card": card,
         "app_id": app_id,
         "game_data": game_data,
@@ -149,4 +126,5 @@ def create_poster_card(
         "banner_size": layout.cover,
         "ground": ground,
         "ring": ring,
-    }
+    })
+    return entry

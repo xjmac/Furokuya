@@ -113,7 +113,8 @@ def test_sort_change_regrids_the_same_cards(app, tmp_path):
     assert columns == [0, 1, 2]
 
 
-def test_a_card_is_rebuilt_when_what_it_shows_changes(app, tmp_path):
+def test_a_row_is_rebuilt_when_what_it_shows_changes(app, tmp_path):
+    app.view_var.set("List")
     games = _games(tmp_path)
     app._populate_game_list(games)
     _settle(app)
@@ -129,19 +130,51 @@ def test_a_card_is_rebuilt_when_what_it_shows_changes(app, tmp_path):
     assert not before["900002"].winfo_exists()
 
 
-def test_new_scan_result_builds_new_cards_and_banners_follow_them(app, tmp_path):
+@pytest.mark.parametrize("view", ["Posters", "List"])
+def test_a_new_scan_keeps_the_cards_and_they_open_the_new_records(app, tmp_path, view):
+    app.view_var.set(view)
+    app.press_card = MagicMock()
     app._populate_game_list(_games(tmp_path))
     _settle(app)
     old = _card_ids(app)
-    app._populate_game_list(_games(tmp_path))  # new dicts for the same games
+    games = _games(tmp_path)  # new dicts for the same games
+    app._populate_game_list(games)
     _settle(app)
-    new = _card_ids(app)
-    assert set(new) == set(old) == set(_games(tmp_path))
-    assert all(not card.winfo_exists() for card in old.values())
-    assert all(new[k] is not old[k] for k in new)
+    assert _card_ids(app) == old
+    entry = app._card_entries[1]
+    entry["open_detail"]()
+    app_id, record = app.press_card.call_args.args
+    assert app_id == entry["app_id"] and record is games[app_id] is entry["game_data"]
+    assert set(app._banner_widgets) == set(old)
     for widgets in app._banner_widgets.values():
         assert all(label.winfo_exists() for label, _name, _size in widgets)
-    assert set(app._banner_widgets) == set(new)
+
+
+def test_a_kept_card_shows_the_new_status(app, tmp_path):
+    """Above the covers is the stage, which says the rest. A cover has only the round sign."""
+    app._fitting_layout = lambda: layout_for(1280, 800)
+    games = _games(tmp_path)
+    app._populate_game_list(games)
+    _settle(app)
+    cards, before = _card_ids(app), [entry["banner_label"].cget("image") for entry in app._card_entries]
+    games["900002"]["status_info"] = {**games["900002"]["status_info"], "has_local_patch": True, "status_word": "Ready"}
+    app._apply_filters_and_render()
+    _settle(app)
+    assert _card_ids(app) == cards
+    after = [entry["banner_label"].cget("image") for entry in app._card_entries]
+    assert [new is old for new, old in zip(after, before)] == [True, False, True]
+
+
+def test_a_kept_card_shows_a_new_cover(app, tmp_path):
+    app._populate_game_list(_games(tmp_path))
+    _settle(app)
+    cards, label = _card_ids(app), app._card_entries[0]["banner_label"]
+    before = label.cget("image")
+    Image.new("RGB", (600, 900), "#336699").save(app.cover_manager.get_cached_path("900001"))
+    app._populate_game_list(_games(tmp_path))
+    _settle(app)
+    assert _card_ids(app) == cards
+    assert label.cget("image") is not before
 
 
 def test_switching_view_rebuilds_cards_for_the_other_layout(app, tmp_path):

@@ -50,7 +50,7 @@ from furokuya.steam_launch_options import apply_luna_launch_option
 job, root, games = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 user = root / "userdata" / "10001"
 cover = SimpleNamespace(download_cover=lambda *a, **k: None, fill_grid_from_cache=lambda *a, **k: None)
-manager = NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), cover)
+manager = NonSteamManager(root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), cover)
 print("ready", flush=True)
 sys.stdin.readline()
 for name in sys.argv[4:]:
@@ -117,7 +117,7 @@ def test_removing_a_shortcut_waits_for_the_lock_and_reads_the_file_after_it(furo
 
     def remove() -> None:
         if remover == "window":
-            NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), SimpleNamespace()).remove_non_steam_game("Mine", 5)
+            NonSteamManager(root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), SimpleNamespace()).remove_non_steam_game("Mine", 5)
         else:
             add_to_steam.remove_shortcut(Path("/opt/furokuya/bin/furokuya"), userdata_dirs=[root / "userdata" / "10001"])
 

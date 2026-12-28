@@ -9,16 +9,22 @@ candidates, and the volume in the patch name, then the games that are installed
 or owned, decide between them. When that leaves several, nothing is chosen.
 """
 
+import functools
+import hashlib
 import json
+import logging
 import re
 import unicodedata
-from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Hashable, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
+from . import archive_types, utils
 from .archive_types import later_volume, strip_archive_suffix
+from .safe_write import atomic_write_text
 from .steam_addons import Addon
-from .utils import extract_part_numbers, labelled_part_numbers
+from .utils import ensure_private_cache_dir, extract_part_numbers, labelled_part_numbers
+
+logger = logging.getLogger(__name__)
 
 _MARKS = str.maketrans("", "", "™®©℠")
 _ROMAN = {
@@ -45,6 +51,8 @@ _RAR_VOLUME = re.compile(r"\.part(\d+)$")
 _SMALL_WORDS = frozenset({"the", "a", "an", "edition"})
 # Joined names shorter than this fit too much.
 _MIN_JOINED = 4
+# Bytes. A smaller database is quick enough to work out each time.
+_WORTH_KEEPING = 500_000
 
 # Words that say what a file is, not which game it is for.
 _GENERIC = frozenset(
@@ -186,13 +194,12 @@ class PatchName:
             self.parts.add(float(number))
 
 
-def _words(key: str) -> Optional[Hashable]:
+def _words(key: str) -> Optional[str]:
     """The words of a key in any order, each as often as it is there, with the numbers in their order."""
     words = [word for word in key.split() if word not in _SMALL_WORDS]
     if not words:
         return None
-    return frozenset(Counter(words).items()), tuple(word for word in words if word.isdecimal())
-
+    return " ".join([*sorted(words), "\n", *(word for word in words if word.isdecimal())])
 
 
 class _Titles:
@@ -201,7 +208,7 @@ class _Titles:
     def __init__(self) -> None:
         self.exact: Dict[str, Dict[str, None]] = {}
         self.short: Dict[str, Dict[str, None]] = {}
-        self.words: Dict[Hashable, Dict[str, None]] = {}
+        self.words: Dict[str, Dict[str, None]] = {}
         self.joined: Dict[str, Dict[str, None]] = {}
         #: The game's own title "Sample Vol. 2" as "sample 2".
         self.unlabelled: Dict[str, Dict[str, None]] = {}
@@ -258,13 +265,71 @@ class _Database:
         state = (info.st_mtime_ns, info.st_size)
         known = cls._loaded.get(str(path))
         if known is None or known[0] != state:
-            with open(path, "r", encoding="utf-8") as handle:
-                entries = json.load(handle)
-            if not isinstance(entries, dict):
-                raise ValueError("not a JSON object")
-            known = (state, cls(entries))
+            known = (state, cls._stored(path, state) or cls._read(path, state))
             cls._loaded = {str(path): known}
         return known[1]
+
+    @classmethod
+    def _read(cls, path: Path, state: Tuple[int, int]) -> "_Database":
+        with open(path, "r", encoding="utf-8") as handle:
+            entries = json.load(handle)
+        if not isinstance(entries, dict):
+            raise ValueError("not a JSON object")
+        made = cls(entries)
+        if state[1] >= _WORTH_KEEPING:
+            stored = _titles_file()
+            try:
+                ensure_private_cache_dir(stored.parent)
+                atomic_write_text(stored, json.dumps({"made_of": _made_of(path, state), **made._packed()}), mode=0o600)
+            except OSError as exc:
+                logger.warning("Could not store the titles: %s", exc)
+        return made
+
+    @classmethod
+    def _stored(cls, path: Path, state: Tuple[int, int]) -> Optional["_Database"]:
+        """What was made of this file before. Working out all spellings of 10,000 titles takes a Steam Deck seconds."""
+        if state[1] < _WORTH_KEEPING:
+            return None
+        try:
+            kept = json.loads(_titles_file().read_text(encoding="utf-8"))
+            return cls._unpacked(kept) if kept["made_of"] == _made_of(path, state) else None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            logger.warning("Could not use the stored titles, they are worked out again: %s", exc)
+            return None
+
+    def _packed(self) -> Dict[str, Any]:
+        return {
+            "titles": vars(self.titles),
+            "names": self.names,
+            "with_patch": sorted(self.with_patch),
+            "releases": {key: sorted(app_ids) for key, app_ids in self.releases.items()},
+        }
+
+    @classmethod
+    def _unpacked(cls, kept: Dict[str, Any]) -> "_Database":
+        made = cls({})
+        for name in vars(made.titles):
+            setattr(made.titles, name, dict(kept["titles"][name]))
+        made.names, made.with_patch = dict(kept["names"]), set(kept["with_patch"])
+        made.releases = {key: set(app_ids) for key, app_ids in kept["releases"].items()}
+        return made
+
+
+def _titles_file() -> Path:
+    return Path.home() / ".cache" / "furokuya" / "titles.json"
+
+
+def _made_of(path: Path, state: Tuple[int, int]) -> List[Any]:
+    return [_rules(), str(path), *state]
+
+
+@functools.lru_cache(maxsize=1)
+def _rules() -> str:
+    """Another value once Furokuya or Python may split titles in another way."""
+    code = b"".join(Path(str(module)).read_bytes() for module in (__file__, archive_types.__file__, utils.__file__))
+    return f"{hashlib.sha256(code).hexdigest()} {unicodedata.unidata_version}"
 
 
 class Match(NamedTuple):

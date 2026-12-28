@@ -33,7 +33,7 @@ class Steam:
         self.game.mkdir()
         (self.game / "start.exe").write_bytes(b"MZ")
         cover = SimpleNamespace(download_cover=lambda *a, **k: None)
-        self.manager = NonSteamManager(self.root, SimpleNamespace(cache={}, get_cached_vns=dict), cover)
+        self.manager = NonSteamManager(self.root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), cover)
         self.write({"0": {"appid": int(SHORTCUT), "AppName": "Sample VN", "Exe": f'"{GAME}"', "LaunchOptions": OPTION},
                     "1": {"appid": 5, "AppName": "Furokuya", "Exe": f'"{LAUNCHER}"'}}, OPTION)
 

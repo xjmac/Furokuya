@@ -31,7 +31,7 @@ def steam(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cover, "_get", _no_network)
     monkeypatch.setattr(cover, "_post", _no_network)
-    manager = NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), cover)
+    manager = NonSteamManager(root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), cover)
     return SimpleNamespace(root=root, config=config, grid=grid, game=game, cover=cover, manager=manager)
 
 

@@ -1,7 +1,9 @@
 import io
 import requests
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import logging
+from math import ceil
 import threading
 import time
 from pathlib import Path
@@ -946,6 +948,9 @@ class CoverArtManager:
     @staticmethod
     def _fitted(path: Path, size: tuple[int, int]) -> "Image.Image":
         with open_picture(path.read_bytes()) as picture:
+            scale = max(size[0] / picture.width, size[1] / picture.height)
+            # A JPEG can be read at a half or a quarter of its size, which is much quicker.
+            picture.draft(None, (ceil(picture.width * scale), ceil(picture.height * scale)))
             # A flat slice of an upright cover shows its upper half, where the faces are.
             flat = picture.height > picture.width and size[0] > size[1]
             centering = (0.5, 0.35 if flat else 0.5)
@@ -960,8 +965,9 @@ class CoverArtManager:
         """
         import customtkinter as ctk
         from .gui import furoko
-        from .gui.look import badged
+        from .gui.look import BADGES, badged
 
+        badge = badge if badge in BADGES else ""
         cache_key = (str(app_id), badge, size) if badge else (str(app_id), size)
         cache_path = self.get_cached_path(str(app_id))
 
@@ -989,6 +995,17 @@ class CoverArtManager:
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img
+
+    def prepare_covers(self, covers: Iterable[tuple[str, str]], size: tuple[int, int]) -> None:
+        """Worker thread: have ``get_cover_image`` ready for these app ids and badges, so that the window need not wait."""
+        def _prepare(cover: tuple[str, str]) -> None:
+            try:
+                self.get_cover_image(cover[0], size=size, badge=cover[1])
+            except Exception as exc:  # the window tries it again
+                logger.debug("Could not prepare the cover of app %s: %s", cover[0], exc)
+
+        with ThreadPoolExecutor(DOWNLOAD_POOL_SIZE) as pool:
+            list(pool.map(_prepare, covers))
 
     def banner_picture(
         self, app_id: str, title: str = "", size: tuple[int, int] = (1280, 382), with_furoko: bool = True

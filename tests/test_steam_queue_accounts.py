@@ -77,7 +77,7 @@ def _change(kind: str, tmp_path: Path) -> dict:
 
 def _apply(steam, root="same") -> dict:
     root = steam.root if root == "same" else root
-    manager = NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), MagicMock())
+    manager = NonSteamManager(root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), MagicMock())
     return steam_guard.apply_pending_changes(
         steam_root=root, handlers=steam_guard.default_handlers(root, lambda: manager)
     )

@@ -24,7 +24,7 @@ def steam(tmp_path, monkeypatch):
     root = tmp_path / "Steam"
     config = root / "userdata" / "10001" / "config"
     (config / "grid").mkdir(parents=True)
-    manager = NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), SimpleNamespace())
+    manager = NonSteamManager(root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), SimpleNamespace())
     return SimpleNamespace(root=root, config=config, manager=manager)
 
 

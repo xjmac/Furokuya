@@ -2,7 +2,7 @@ import contextlib
 import re
 import logging
 from pathlib import Path
-from typing import Any, Callable, NamedTuple, Optional
+from typing import Any, Iterable, NamedTuple, Optional
 
 try:
     import vdf
@@ -97,8 +97,7 @@ class NonSteamManager:
         languages and the aliases come with the list Furokuya downloads. The last two count only as the whole name.
         All of them are also looked up without "and", for a name that has it where the title has "&".
         """
-        cache = self.vndb_scanner.cache
-        state = (id(cache), len(cache), cache.get("_last_snapshot_sync"))
+        state = self.vndb_scanner.catalog_state()
         if state == self._indexed:
             return
         # An add-on shares its novel with the game itself, which is the better match.
@@ -116,27 +115,26 @@ class NonSteamManager:
             if (title := entry.get("steam_title")) and title != entry.get("vn_title") and not entry.get("is_addon")
         ]
         titles.extend(on_steam)
-        self._add_clear(index, on_steam)
+        self._add_clear(index, ((self._letters(known.title), known) for known in on_steam))
         others = [
-            _Known(title, "", aid_str, entry)
-            for aid_str, entry in records for title in entry.get("other_titles") or [] if self.says_enough(title)
+            (letters, _Known(title, "", aid_str, entry))
+            for aid_str, entry in records for title in entry.get("other_titles") or ()
+            if isinstance(title, str) and self._enough(title, letters := self._letters(title))
         ]
         self._add_clear(index, others)
         without_and: dict[str, _Known] = {}
-        self._add_clear(without_and, [
-            known for known in (*titles, *others) if self.says_enough(novel_search.without_and(known.title))
-        ], novel_search.without_and)
+        self._add_clear(without_and, (
+            (letters, known) for known in (*titles, *(known for _, known in others))
+            if self._enough(spelled := novel_search.without_and(known.title), letters := self._letters(spelled))
+        ))
         index.pop("", None)
         self._title_index, self._without_and, self._title_list, self._indexed = index, without_and, titles, state
 
-    def _add_clear(
-        self, index: dict[str, _Known], titles: list[_Known], spelled: Callable[[str], str] = str
-    ) -> None:
-        """Add titles that are not in the index yet. One that several novels share names none of them."""
+    def _add_clear(self, index: dict[str, _Known], titles: Iterable[tuple[str, _Known]]) -> None:
+        """Add titles, each after its letters, that are not in the index yet. One that several novels share names none of them."""
         added: dict[str, _Known] = {}
         shared = set()
-        for known in titles:
-            letters = self._letters(spelled(known.title))
+        for letters, known in titles:
             if added.setdefault(letters, known).entry.get("vn_id") != known.entry.get("vn_id"):
                 shared.add(letters)
         for letters, known in added.items():
@@ -145,11 +143,16 @@ class NonSteamManager:
 
     def says_enough(self, alias: Any) -> bool:
         """An alias may be only the first letters of a title, such as "KF2", which can be the folder of any game."""
-        return isinstance(alias, str) and (not alias.isascii() or len(self._letters(alias)) > self.MIN_PHRASE_LENGTH)
+        return isinstance(alias, str) and self._enough(alias, self._letters(alias))
 
-    @staticmethod
-    def _letters(title: str) -> str:
-        return re.sub(r'\W+', '', title.lower())
+    def _enough(self, alias: str, letters: str) -> bool:
+        return not alias.isascii() or len(letters) > self.MIN_PHRASE_LENGTH
+
+    _NO_LETTERS = re.compile(r"\W+")
+
+    @classmethod
+    def _letters(cls, title: str) -> str:
+        return cls._NO_LETTERS.sub("", title.lower())
 
     @staticmethod
     def clean_folder_name(name: str) -> str:

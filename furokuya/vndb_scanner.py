@@ -414,6 +414,11 @@ class VNDBScanner:
                 cached_vns[aid_str] = novel
         return cached_vns
 
+    def catalog_state(self) -> tuple:
+        """Another value once other visual novels are known, for what is made of all of them."""
+        novels = sum(1 for entry in list(self.cache.values()) if self._as_novel(entry))
+        return id(self.bundled_db), len(self.bundled_db), id(self.cache), novels, self.cache.get("_last_snapshot_sync")
+
     def stored_details(self, vn_id: str) -> dict[str, Any]:
         """What is known about one novel (``DETAIL_KEYS``). Empty when VNDB was never asked."""
         for source in (self.cache, self.bundled_db, self._other_novels()):

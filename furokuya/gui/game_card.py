@@ -16,6 +16,7 @@ from .mixin_host import MixinHost
 from .parts import StatusStrip
 from .status import show_backup_mark, status_word
 from .touch import bind_tap_recursive
+from .views.poster_card import cover_marks
 from .theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_1,
@@ -100,11 +101,9 @@ class GameCardMixin(MixinHost):
             for lbl, title, sz in self._banner_widgets[app_id]:
                 try:
                     if lbl.winfo_exists():
-                        marks = {}
-                        if self._library_layout.staged:
-                            game = self._all_supported_games.get(app_id)
-                            info = self._get_game_status_info(app_id, game) if game else LibraryStatusInfo()
-                            marks = {"badge": info.get("status_word") or status_word(info)}
+                        game = self._all_supported_games.get(app_id)
+                        info = self._get_game_status_info(app_id, game) if game else LibraryStatusInfo()
+                        marks = cover_marks(self._library_layout, info)
                         new_img = self.cover_manager.get_cover_image(app_id, title=title, size=sz, **marks)
                         lbl.configure(image=new_img)
                 except Exception:
@@ -156,11 +155,13 @@ class GameCardMixin(MixinHost):
             relx=1, x=STRIP_OVERHANG - RING_SPACE, rely=0.5, anchor="e"
         )
 
-        def _open(event=None, aid=app_id, data=game_data):
-            self.press_card(aid, data)
+        entry: Dict[str, Any] = {}
+
+        def _open(event=None):
+            self.press_card(app_id, entry["game_data"])  # after a scan the row stands for the new record
 
         bind_tap_recursive(card, _open, getattr(self.scrollable_games, "_parent_canvas", None))
-        return {
+        entry.update({
             "card": card,
             "app_id": app_id,
             "game_data": game_data,
@@ -169,4 +170,5 @@ class GameCardMixin(MixinHost):
             "default_button": None,
             "banner_label": lbl_thumb,
             "banner_size": layout.thumb,
-        }
+        })
+        return entry

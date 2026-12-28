@@ -62,7 +62,7 @@ def _app(root: Path) -> SimpleNamespace:
     return SimpleNamespace(
         _mutation_in_flight=False, lbl_status=MagicMock(), progress_bar=MagicMock(), refresh_data=MagicMock(),
         steam_scanner=SimpleNamespace(get_steam_root=lambda: root), config_manager=MagicMock(config={}),
-        non_steam_manager=NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), cover),
+        non_steam_manager=NonSteamManager(root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), cover),
         _stop_progress=lambda: None, _refresh_luna_settings=lambda: None,
         run_on_main_thread=lambda fn: fn(), _start_mutation=lambda task: task(),
     )

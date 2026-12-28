@@ -3,6 +3,7 @@ Command-line interface (CLI) and execution router for Furokuya.
 """
 
 import argparse
+import gc
 import logging
 import os
 import sys
@@ -171,6 +172,17 @@ def cmd_sync_vndb(args) -> int:
     return 0
 
 
+def _favor_the_window() -> None:
+    """Keep the window quick while a scan works in another thread.
+
+    Tk lets the other threads run at each of its calls, thousands for one screen, and then waits this long
+    until it goes on. The standard is 5 ms. The list of all visual novels, which stays in memory anyway, is
+    kept from the garbage collector: a look through it stops everything for a tenth of a second on a Deck.
+    """
+    sys.setswitchinterval(0.0005)
+    gc.freeze()
+
+
 def _refresh_luna_wrapper() -> None:
     """The wrapper Steam starts was written by the Furokuya that switched it on, perhaps an old one."""
     from .luna import refresh_wrapper
@@ -245,6 +257,7 @@ def main(argv: Optional[List[str]] = None):
             )
             sys.exit(1)
         restore_signals = close_on_signals(app)
+        _favor_the_window()
         try:
             app.mainloop()
         finally:

@@ -3,6 +3,7 @@ Library toolbar, filtering, sorting, and poster/list rendering.
 """
 
 import logging
+import time
 from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -46,9 +47,13 @@ from .theme import (
     ink_of,
 )
 from .views import FirstRunPage, create_poster_card
+from .views.poster_card import cover_marks
 
 logger = logging.getLogger(__name__)
 
+_BATCH_S = 0.03  # so long the window may stand still while cards are made
+_BETWEEN_BATCHES_MS = 5
+_FIRST_BATCH = 12  # about one screen, which appears at once even when that takes longer
 _POINT_MS = 120  # so long the mouse rests on a card before the stage shows its game
 
 # A filter that is not chosen: only its text shows.
@@ -126,6 +131,7 @@ class GamesTabMixin(MixinHost):
         self._pointed_at = ""
         self._library_layout = layout_for(0)
         self._place_after_render: Optional[float] = None
+        self._card_pool: Dict[str, Tuple[tuple, Dict[str, Any]]] = {}
 
         self.first_run = FirstRunPage(
             self.library_host,
@@ -678,11 +684,12 @@ class GamesTabMixin(MixinHost):
         jobs.library_status(self, status, COLOR_TEXT_MUTED)
 
     def _card_signature(self, view: str, app_id: str, game_data: LibraryGame, status_info: LibraryStatusInfo) -> tuple:
-        """Everything a card draws; a card is reused only while this stays equal."""
+        """Everything a card draws but its cover; a card is reused only while this stays equal."""
+        if view == "poster" and self._library_layout.staged:
+            return view, self._library_layout  # the stage says the rest
         return (
             view,
             self._library_layout,
-            id(game_data),
             game_data.get("name", ""),
             self.novel_of(app_id),
             status_info.get("status_word") or status_word(status_info),
@@ -712,11 +719,16 @@ class GamesTabMixin(MixinHost):
         for app_id in list(pool):
             signature, entry = pool[app_id]
             game_data = wanted.get(app_id)
-            keep = False
-            if game_data is not None:
-                info = game_data.get("status_info") or self._compute_status_info(app_id, game_data)
-                keep = signature == self._card_signature(view, app_id, game_data, info)
-            if not keep:
+            info = self._get_game_status_info(app_id, game_data) if game_data is not None else None
+            if game_data is not None and info is not None and signature == self._card_signature(view, app_id, game_data, info):
+                entry["game_data"] = game_data  # a scan makes new records
+                marks = cover_marks(self._library_layout, info) if view == "poster" else {}
+                cover = self.cover_manager.get_cover_image(
+                    app_id, title=game_data.get("name", ""), size=entry["banner_size"], **marks
+                )
+                if entry["banner_label"].cget("image") is not cover:
+                    entry["banner_label"].configure(image=cover)
+            else:
                 del pool[app_id]
                 try:
                     entry["card"].destroy()
@@ -793,13 +805,15 @@ class GamesTabMixin(MixinHost):
 
         items = list(games_dict.items())
 
-        def render_batch(start_idx, batch_size=12):
-            if start_idx >= len(items):
-                self._apply_focus_visuals()
-                return
-            end_idx = min(start_idx + batch_size, len(items))
-            for idx in range(start_idx, end_idx):
+        def render_batch(start_idx):
+            pause_at = time.monotonic() + _BATCH_S
+            for idx in range(start_idx, len(items)):
                 app_id, game_data = items[idx]
+                # Cards that are kept take almost no time, and without a pause the list stays at its place.
+                is_new = str(app_id) not in self._card_pool
+                if is_new and idx >= max(start_idx + 1, _FIRST_BATCH) and time.monotonic() > pause_at:
+                    self._active_render_job = self.after(_BETWEEN_BATCHES_MS, lambda: render_batch(idx))
+                    return
                 status_info = self._get_game_status_info(app_id, game_data)
                 entry, reused = self._pooled_card(
                     app_id,
@@ -821,6 +835,8 @@ class GamesTabMixin(MixinHost):
                 )
                 if reused:
                     entry["card"].grid(row=idx // col_count, column=idx % col_count)
+                    if layout.staged:
+                        self._paint_card_ground(entry, self.stage.ground)
                 self._card_entries.append(entry)
                 if not reused:
                     self._attach_mouse_wheel(entry["card"])
@@ -828,10 +844,7 @@ class GamesTabMixin(MixinHost):
                         self._banner_widgets.setdefault(str(app_id), []).append(
                             (entry["banner_label"], game_data.get("name", ""), entry["banner_size"])
                         )
-            if end_idx < len(items):
-                self._active_render_job = self.after(16, lambda: render_batch(end_idx, batch_size))
-            else:
-                self._rendered()
+            self._rendered()
 
         render_batch(0)
 
@@ -843,14 +856,15 @@ class GamesTabMixin(MixinHost):
         self.scrollable_games.grid_columnconfigure(0, weight=1)
         items = list(games_dict.items())
 
-        def render_batch(start_idx, batch_size=15):
-            if start_idx >= len(items):
-                self._update_scroll_region()
-                self._apply_focus_visuals()
-                return
-            end_idx = min(start_idx + batch_size, len(items))
-            for row_idx in range(start_idx, end_idx):
+        def render_batch(start_idx):
+            pause_at = time.monotonic() + _BATCH_S
+            for row_idx in range(start_idx, len(items)):
                 app_id, game_data = items[row_idx]
+                # Cards that are kept take almost no time, and without a pause the list stays at its place.
+                is_new = str(app_id) not in self._card_pool
+                if is_new and row_idx >= max(start_idx + 1, _FIRST_BATCH) and time.monotonic() > pause_at:
+                    self._active_render_job = self.after(_BETWEEN_BATCHES_MS, lambda: render_batch(row_idx))
+                    return
                 entry, reused = self._pooled_card(
                     app_id,
                     game_data,
@@ -861,10 +875,7 @@ class GamesTabMixin(MixinHost):
                 self._card_entries.append(entry)
                 if not reused:
                     self._attach_mouse_wheel(entry["card"])
-            if end_idx < len(items):
-                self._active_render_job = self.after(16, lambda: render_batch(end_idx, batch_size))
-            else:
-                self._rendered()
+            self._rendered()
 
         render_batch(0)
 
@@ -881,11 +892,15 @@ class GamesTabMixin(MixinHost):
             self.library_host.configure(fg_color=color)
             self.scrollable_games.configure(fg_color=color)
         for entry in self._card_entries:
-            if entry.get("ground", color) != color:
-                entry["ground"] = color
-                entry["card"].configure(fg_color=color)
-                if entry["ring"] is not entry["card"]:
-                    entry["ring"].configure(fg_color=color)
+            self._paint_card_ground(entry, color)
+
+    @staticmethod
+    def _paint_card_ground(entry: Dict[str, Any], color: str) -> None:
+        if entry.get("ground", color) != color:
+            entry["ground"] = color
+            entry["card"].configure(fg_color=color)
+            if entry["ring"] is not entry["card"]:
+                entry["ring"].configure(fg_color=color)
 
     def _follow_on_stage(self) -> None:
         if self.stage.shown:
