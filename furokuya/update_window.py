@@ -11,7 +11,7 @@ import json
 import os
 import shutil
 import sys
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Sequence
 
 _POLL_MS = 150
 
@@ -25,8 +25,10 @@ def ended(pid: int) -> Optional[int]:
     return os.waitstatus_to_exitcode(status) if done else None
 
 
-def show_until(finished: Callable[[], bool], version: str, geometry: str) -> None:
-    """Without a display this does nothing."""
+def show_until(
+    finished: Callable[[], bool], version: str, geometry: str, picture: str = "", bar_at: Sequence[int] = ()
+) -> None:
+    """Without a display this does nothing. ``picture`` has the words on it already, and ``bar_at`` is the bar's left, top and width."""
     try:
         import tkinter as tk
         from tkinter import ttk
@@ -40,17 +42,36 @@ def show_until(finished: Callable[[], bool], version: str, geometry: str) -> Non
     root.configure(bg=ground)
     root.geometry(geometry)
     root.protocol("WM_DELETE_WINDOW", root.withdraw)  # the update goes on
+    shown = None
+    if picture and len(bar_at) == 3:
+        try:
+            shown = tk.PhotoImage(master=root, file=picture)
+        except tk.TclError as exc:
+            print(f"No picture for the update: {exc}", file=sys.stderr)
     middle = tk.Frame(root, bg=ground)
-    middle.place(relx=0.5, rely=0.5, anchor="center")
-    tk.Label(middle, text=f"Updating to Furokuya {version}", bg=ground, fg=ink, font=("TkDefaultFont", 24, "bold")).pack()
-    tk.Label(
-        middle, text="This takes a moment. Furokuya opens again by itself.", bg=ground, fg=soft, font=("TkDefaultFont", 15)
-    ).pack(pady=(10, 28))
+    if shown is not None:
+        tk.Label(root, image=shown, bg=ground, borderwidth=0).place(x=0, y=0)
+    else:
+        middle.place(relx=0.5, rely=0.5, anchor="center")
+        tk.Label(middle, text=f"Updating to Furokuya {version}", bg=ground, fg=ink, font=("TkDefaultFont", 24, "bold")).pack()
+        tk.Label(
+            middle, text="This takes a moment. Furokuya opens again by itself.", bg=ground, fg=soft, font=("TkDefaultFont", 15)
+        ).pack(pady=(10, 28))
     style = ttk.Style(root)
     style.theme_use("clam")
-    style.configure("Update.Horizontal.TProgressbar", background=line, troughcolor="#3A2C48", borderwidth=0, thickness=6)
-    bar = ttk.Progressbar(middle, style="Update.Horizontal.TProgressbar", mode="indeterminate", length=420)
-    bar.pack()
+    track = "#3A2C48"
+    style.configure(
+        "Update.Horizontal.TProgressbar", background=line, lightcolor=line, darkcolor=line,
+        troughcolor=track, bordercolor=track, borderwidth=0, thickness=6,
+    )
+    bar = ttk.Progressbar(
+        root if shown is not None else middle, style="Update.Horizontal.TProgressbar", mode="indeterminate",
+        length=bar_at[2] if shown is not None else 420,
+    )
+    if shown is not None:
+        bar.place(x=bar_at[0], y=bar_at[1])
+    else:
+        bar.pack()
     bar.start(12)
 
     def look() -> None:
@@ -74,7 +95,7 @@ def main(order: Dict[str, Any]) -> None:
 
     if order["start"]:
         try:
-            show_until(finished, order["version"], order["geometry"])
+            show_until(finished, order["version"], order["geometry"], order.get("picture", ""), order.get("bar", ()))
         except Exception as exc:  # whatever happens to the window, Furokuya has to start again
             print(f"The window for the update failed: {exc}", file=sys.stderr)
     if code is None:

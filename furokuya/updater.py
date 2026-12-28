@@ -40,6 +40,8 @@ LOG_NAME = "update.log"
 _TIMEOUT = 20
 _POLL_S = 0.2
 _NOTES_LENGTH = 2500
+# Puts a picture into this file, and answers with the left, the top and the width of the bar on it
+Paint = Callable[[Path], Tuple[int, int, int]]
 
 
 class UpdateError(FurokuyaError):
@@ -270,18 +272,28 @@ class Installation:
         if self._folder != Path():
             shutil.rmtree(self._folder, ignore_errors=True)
 
-    def hand_over(self, geometry: str, start_again: bool) -> Callable[[], None]:
-        """Tell the installer to go on. After an error, ``stop`` it. The result is for the end of this program, when its window is gone."""
+    def hand_over(self, geometry: str, start_again: bool, paint: Optional[Paint] = None) -> Callable[[], None]:
+        """Tell the installer to go on. After an error, ``stop`` it. The result is for the end of this program, when its window is gone.
+
+        ``paint`` puts a picture for the window meanwhile into a file, and says where the bar is on it.
+        """
         process = self._process
         assert process is not None and process.stdin is not None
         # A copy: the installer is about to replace this one.
         script = self._folder / "update_window.py"
         shutil.copyfile(Path(__file__).with_name("update_window.py"), script)
-        order = {
+        order: Dict[str, Any] = {
             "pid": process.pid, "version": self.release.version, "geometry": geometry, "folder": str(self._folder),
             "result": str(install_dir() / RESULT_NAME),
             "start": [str(install_dir() / "bin" / "furokuya"), *sys.argv[1:]] if start_again else [],
         }
+        if start_again and paint is not None:
+            picture = self._folder / "update.png"
+            try:
+                order["bar"] = paint(picture)
+                order["picture"] = str(picture)
+            except Exception as exc:  # the window can do without
+                logger.warning("No picture for the window of the update: %s", exc)
         # The Python behind the environment, which the installer may replace as well.
         command = [os.path.realpath(sys.executable), "-I", str(script), json.dumps(order)]
         try:

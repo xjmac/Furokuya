@@ -1,7 +1,7 @@
 """Keeps the pad-focused widget inside the visible part of a CTkScrollableFrame."""
 
 import logging
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import customtkinter as ctk
 
@@ -81,6 +81,8 @@ class FittedScrollFrame(ctk.CTkScrollableFrame):
     ``expand`` still fills it.
     """
 
+    moved: Optional[Callable[[], None]] = None  # called when it has scrolled
+
     def __init__(self, master: Any, **options: Any) -> None:
         super().__init__(master, fg_color="transparent", corner_radius=0, **options)
         self._bar_job: Any = None
@@ -93,6 +95,8 @@ class FittedScrollFrame(ctk.CTkScrollableFrame):
 
     def _view_changed(self, first: str, last: str) -> None:
         self._scrollbar.set(first, last)
+        if self.moved is not None:
+            self.moved()
         if self._bar_job is None:
             # Not at once: the sizes a new window goes through are not the final ones, and Tk
             # leaves a bar on the screen that is added and removed before it was drawn.

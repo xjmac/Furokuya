@@ -20,6 +20,7 @@ from ..exceptions import PatchSourceError
 from ..patch_repository import list_share_folder, share_settings
 from ..places import FOLDER, SHARE, SUGGESTIONS, Listing, Place, Suggestion
 from ..steamos_helper import SteamOSHelper
+from .clear_button import ClearButton
 from .column_page import COLUMN, ITEMS, Item, OverlayPage, Work
 from .dialogs import open_dialogs
 from .focus import in_rows
@@ -271,7 +272,7 @@ class PathPicker(OverlayPage):
         font = ctk.CTkFont(size=self.layout.sized(18, 16), weight="bold")
         room = self.width
         if self.folder is not None and self._can_go_up():
-            back = ctk.CTkButton(
+            back = ClearButton(
                 head, text="", image=icon("back", 24), width=MIN_TOUCH_TARGET, height=MIN_TOUCH_TARGET,
                 fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_1, command=self.go_back,
             )
@@ -309,6 +310,7 @@ class PathPicker(OverlayPage):
             self.list, text=text, font=ctk.CTkFont(size=self.layout.sized(17, 16)), text_color=color,
             wraplength=self.width, justify="left",
         ).pack(anchor="w", padx=RING_SPACE, pady=8)
+        self._show_lake()
         self.paint()
 
     # -- suggestions
@@ -355,6 +357,7 @@ class PathPicker(OverlayPage):
             self.list, text="Not here? Look in one of the places on the left.", text_color=COLOR_TEXT_SECONDARY,
             font=ctk.CTkFont(size=sized(16, 15)),
         ).pack(anchor="w", padx=RING_SPACE, pady=10)
+        self._show_lake()
         self._focus_path(focus)
 
     def _open_suggestion(self, folder: Path, found: List[Suggestion]) -> None:
@@ -513,6 +516,7 @@ class PathPicker(OverlayPage):
             connect=self._connect, tapped=self._tapped, guest_changed=self._guest_changed,
         )
         self._form.pack(anchor="w")
+        self._show_lake()
         self._list_controls(self._form.first())
 
     def _list_controls(self, focused: Any) -> None:

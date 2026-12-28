@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from tests._window import make_game, only_dialog, open_window, pump
+from tests._window import make_game, only_dialog, open_window, pump, texts
 from furokuya import places
 from furokuya.controller_manager import (
     ACTION_BACK,
@@ -244,7 +244,7 @@ def test_a_folder_that_cannot_be_read_says_why(app, home):
     picker = opened(app, initial=home / "Documents")
     with patch.object(places, "list_folder", side_effect=PermissionError(13, "Permission denied")):
         picker.open_folder(home / "Locked")
-    assert "Permission denied" in picker.list.winfo_children()[0].cget("text")
+    assert "Permission denied" in " ".join(texts(picker.list))
     press(app, ACTION_QUICK_ACTION)  # nothing to use
     assert picker.alive()
     press(app, ACTION_BACK)
@@ -379,7 +379,7 @@ def test_a_huge_picture_is_not_loaded(app, home, monkeypatch):
 
 def test_a_folder_without_pictures(app):
     picker = opened(app, COVER)
-    assert picker.items == [] and "nothing to choose" in picker.list.winfo_children()[0].cget("text")
+    assert picker.items == [] and "nothing to choose" in " ".join(texts(picker.list))
     press(app, ACTION_DOWN)
     assert picker.zone == "column"
 

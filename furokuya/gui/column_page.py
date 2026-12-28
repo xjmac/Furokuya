@@ -27,6 +27,7 @@ from ..controller_manager import (
 from ..steamos_helper import SteamOSHelper
 from .dialogs import Overlay
 from .focus import MOVES, ends_row, step
+from .lake import Lake
 from .page_layout import PageLayout, page_layout
 from .page_parts import PageStrip, StripButton
 from .parts import ButtonHints, Hint
@@ -77,11 +78,13 @@ class ColumnPage:
     def _start_page(self, app: Any, frame: Any) -> None:
         """Before the page is built, because the window may get its size meanwhile."""
         self.app, self._frame = app, frame
+        self.lake = Lake(app, frame)
         self.items: List[Item] = []
         self.column: List[Item] = []
         self.buttons: List[Item] = []  # on the strip
         self.zone, self.focus_index = ITEMS, 0
         self._jobs: Dict[str, Any] = {}  # what Tk will call later
+        self._shown_as_chosen = -1  # which row of the column
         self._built = (0, 0)
         frame.bind("<Configure>", lambda _event: self._later("size", _RESIZED_MS, self._fit), add="+")
 
@@ -148,22 +151,41 @@ class ColumnPage:
 
     def _fill_column(self, entries: Sequence[Tuple[str, str, Callable[[], Any]]], chosen: int, hint: str = "Open") -> None:
         """``entries`` are an icon, a name and what a press does."""
-        for child in self._left.winfo_children():
-            child.destroy()
-        sized = self.layout.sized
-        self.column = []
+        sized, before, was = self.layout.sized, self.column, self._shown_as_chosen
+        # Another one of the same entries: only two rows look different, and making them all takes longer than the page.
+        same = [item.name for item in before] == [name for _symbol, name, _press in entries] and all(
+            item.widget.winfo_exists() and item.widget.master is self._left for item in before
+        )
+        if not same:
+            for child in self._left.winfo_children():
+                child.destroy()
+        self.column, self._shown_as_chosen = [], chosen
         for index, (symbol, name, press) in enumerate(entries):
+            if same and index not in (chosen, was):
+                self.column.append(before[index])
+                continue
             row = Row(
                 self._left, symbol, name, width=sized(272, 208), height=sized(50, 46), size=sized(17, 16),
                 look=CHOSEN if index == chosen else PLACE, press=press, canvas=self._left._parent_canvas,
             )
-            row.pack(anchor="w")
+            if same:
+                row.pack(anchor="w", before=before[index].widget)
+                before[index].widget.destroy()
+            else:
+                row.pack(anchor="w")
             self.column.append(Item(name, press, hint, widget=row))
+        self._show_lake()
 
     def _stretch(self) -> None:
         """The list has got longer."""
+        self._show_lake()
         self.list.update_idletasks()
         self.list.stretch()
+        self.lake.settle(only_new=True)
+
+    def _show_lake(self) -> None:
+        """Behind everything that is on the page now, except the strip and the bar, which have colours of their own."""
+        self.lake.cover(self.strip, getattr(self, "bar", None))
 
     # -- another size of the window
 
@@ -196,6 +218,7 @@ class ColumnPage:
     def _forget_all(self) -> None:
         for name in list(self._jobs):
             self._forget(name)
+        self.lake.close()
 
     # -- typing
 

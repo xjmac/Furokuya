@@ -173,7 +173,7 @@ class FakeInstallation:
         self.cancelled = True
         self.may_end.set()
 
-    def hand_over(self, geometry, start_again):
+    def hand_over(self, geometry, start_again, paint=None):
         self.handed = start_again
         return lambda: None
 

@@ -7,7 +7,7 @@ goes away as soon as the page behind it is painted, and never makes anyone wait.
 import logging
 import time
 import tkinter
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
@@ -33,15 +33,30 @@ BEGUN, WINDOW_BUILT, GAMES_FOUND, LIBRARY_READ = 0.12, 0.4, 0.6, 0.8
 
 def picture(size: Size) -> Image.Image:
     """The workshop with the words, for a window of this size."""
+    small = size[0] <= _DRAWN_FOR[0] and size[1] <= _DRAWN_FOR[1]
+    return _with_words(f"opening-{800 if small else 1200}.jpg", size, ((APP_NAME, "Bold", 66, 44, 110), (LINE, "Medium", 24, 47, 54)))
+
+
+def closed_picture(size: Size, version: str) -> Tuple[Image.Image, Tuple[int, int, int]]:
+    """The same workshop with its doors closed, for the time of an update, and the left, top and width of the bar on it."""
+    words = (
+        (f"Updating to {APP_NAME} {version}", "Bold", 36, 48, 126),
+        ("This takes a moment. Furokuya opens again by itself.", "Medium", 19, 48, 82),
+    )
+    scale = min(size[0] / _DRAWN_FOR[0], size[1] / _DRAWN_FOR[1])
+    return _with_words("closed.jpg", size, words), (round(48 * scale), round(size[1] - 42 * scale), round(420 * scale))
+
+
+def _with_words(name: str, size: Size, words: Sequence[Tuple[str, str, int, int, int]]) -> Image.Image:
+    """``words`` are a text, its weight and size, and its place from the left and the lower end."""
     width, height = size
-    small = width <= _DRAWN_FOR[0] and height <= _DRAWN_FOR[1]
-    with Image.open(PICTURES / f"opening-{800 if small else 1200}.jpg") as opened:
+    with Image.open(PICTURES / name) as opened:
         shown = opened.convert("RGB")
     if shown.size != size:
         shown = ImageOps.fit(shown, size, Image.Resampling.BICUBIC, centering=_HER_PLACE)
     scale = min(width / _DRAWN_FOR[0], height / _DRAWN_FOR[1])
     draw = ImageDraw.Draw(shown)
-    for text, weight, points, left, above in ((APP_NAME, "Bold", 66, 44, 110), (LINE, "Medium", 24, 47, 54)):
+    for text, weight, points, left, above in words:
         font = ImageFont.truetype(str(FONT_FOLDER / f"ZenKakuGothicNew-{weight}.ttf"), max(round(points * scale), 8))
         draw.text((left * scale, height - above * scale), text, COLOR_TEXT_PRIMARY, font, anchor="lm")
     return shown

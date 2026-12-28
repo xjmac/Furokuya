@@ -259,6 +259,7 @@ class ArtworkPage(OverlayPage):
             )
             toggle.pack(anchor="w")
             self.column.append(Item(name, toggle.toggle, "Turn on or off", widget=toggle))
+        self._show_lake()
 
     def _chosen(self) -> int:
         return KINDS.index(self.kind)

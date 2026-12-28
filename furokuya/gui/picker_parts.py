@@ -58,6 +58,8 @@ def fitted(picture: Image.Image, size: Tuple[int, int], widget: Any) -> Image.Im
 class Ringed(ctk.CTkFrame):
     """Has room for the ring of the focus around it."""
 
+    whole = True  # nothing is added to it later that has no colour of its own
+
     def __init__(self, parent: Any, ground: str = COLOR_CANVAS):
         super().__init__(
             parent, fg_color=ground, corner_radius=8, border_color=COLOR_BORDER_FOCUSED, border_width=0

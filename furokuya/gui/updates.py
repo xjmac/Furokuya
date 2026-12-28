@@ -3,10 +3,11 @@
 import functools
 import logging
 import threading
-from typing import Any, Callable, Optional
+from pathlib import Path
+from typing import Any, Callable, Optional, Tuple
 
 from .. import updater
-from . import closing, dialogs, jobs
+from . import closing, dialogs, jobs, opening
 from .action_state import game_action_blocked
 from .theme import COLOR_SUCCESS
 
@@ -15,6 +16,13 @@ logger = logging.getLogger(__name__)
 SECTION = "updates"  # of the settings page
 _FIRST_LOOK_MS = 3000  # after the start, when the library is on its way
 _DIALOG_POLL_MS = 200
+
+
+def _paint(size: Tuple[int, int], version: str, file: Path) -> Tuple[int, int, int]:
+    """The window during the update has neither Pillow nor Furokuya's fonts, so it gets its picture from here."""
+    picture, bar = opening.closed_picture(size, version)
+    picture.save(file, compress_level=1)
+    return bar
 
 
 class Updates:
@@ -195,7 +203,10 @@ class Updates:
             page.save_key()
         try:
             # A window the user has asked to close does not come back.
-            app.after_closing = installation.hand_over(app.winfo_geometry(), start_again=not jobs.closing(app))
+            size = app.winfo_width(), app.winfo_height()
+            app.after_closing = installation.hand_over(
+                app.winfo_geometry(), start_again=not jobs.closing(app), paint=functools.partial(_paint, size, installation.release.version)
+            )
         except (updater.UpdateError, OSError) as exc:
             installation.stop()
             self._stopped(f"The update did not work, and nothing was changed. {exc}")
