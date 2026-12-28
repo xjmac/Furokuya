@@ -72,7 +72,7 @@ def status_lines(status_info: LibraryStatusInfo) -> Tuple[str, ...]:
     if word == "Ready":
         if not status_info.get("is_installed", True):
             return "Your patch is in the folder.", "Install the game in Steam first."
-        return "Your patch is in the folder.", saved if backup else "The first patch also saves a full backup of the game."
+        return "Your patch is in the folder.", saved if backup else "There is no backup of the original game yet."
     if word == "Patched":
         return "Nothing to do. The patch is in place.", saved if backup else "There is no backup of the original game."
     if word == "Missing":

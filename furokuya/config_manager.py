@@ -42,7 +42,10 @@ _DEFAULTS: Dict[str, Any] = {
     "smb_guest": False,  # log in to the share without an account
     "steamgriddb_api_key": "",
     "steamgriddb_nsfw": True,
-    "steamgriddb_animated": True
+    "steamgriddb_animated": True,
+    # "ask", "always" or "never": a full backup before the first patch (backup_choice.py)
+    "full_backup_steam": "ask",
+    "full_backup_non_steam": "ask",
 }
 
 

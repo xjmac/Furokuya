@@ -8,7 +8,7 @@ import time
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Set, Tuple, Union
 from .disk_space import SpaceCheck, can_hardlink, tree_size
 from .exceptions import BackupBuildMismatchError, BackupDamagedError, BackupError, BackupUnreadableError
 from .running_game import require_not_running
@@ -1024,6 +1024,16 @@ class BackupManager:
             ))
 
     @staticmethod
+    def _carry_backup_folder(install_dir: Path, stage_root: Path, without: Set[str]) -> None:
+        """Bring ``<install>/.backup`` into the stage as it is, except for the folders in ``without``."""
+        live = install_dir / BackupManager.BACKUP_DIR_NAME
+        staged = stage_root / BackupManager.BACKUP_DIR_NAME
+        if live.is_symlink() or live.is_file():
+            BackupManager._carry_entry(live, staged)
+        elif live.is_dir() and any(entry.name not in without for entry in live.iterdir()):
+            BackupManager._clone_tree(live, staged, skip_dir_names=without)
+
+    @staticmethod
     def _carry_foreign_backup_entries(install_dir: Path, stage_root: Path) -> Optional[str]:
         """Bring what others keep in ``<install>/.backup`` into the stage.
 
@@ -1251,6 +1261,7 @@ class BackupManager:
         game_name: str,
         log_callback: Optional[Callable[[str], None]] = None,
         already_there: Iterable[str] = (),
+        make_new: bool = True,
     ) -> None:
         """Drop any ``.backup`` the patch wrote into the stage, then install the trusted one.
 
@@ -1264,7 +1275,8 @@ class BackupManager:
         that raises instead (``backup_to_reuse``).
         What the game or the user keeps in the live ``.backup`` is carried over.
         Pass the path Steam uses, not a resolved one: the build id depends on it.
-        ``already_there`` is for ``create_backup``.
+        ``already_there`` is for ``create_backup``. ``make_new=False`` is for a user
+        who wants no full backup: none is made, and a stale one stays where it is.
         """
         stage_root = Path(stage_root)
         steam_path = Path(install_dir)
@@ -1291,6 +1303,15 @@ class BackupManager:
 
         chosen, _damaged = BackupManager._choose_backup(steam_path)
         stale = BackupManager.stale_build(chosen.manifest, steam_path) if chosen is not None else None
+        if not make_new:
+            unusable = [backup.folder for backup in backups] if stale is None else []
+            BackupManager._carry_backup_folder(install_dir, stage_root, {folder.name for folder in unusable})
+            BackupManager._set_backups_aside(unusable, stage_root, log_callback)
+            if stale is not None and log_callback:
+                log_callback(UserNote(
+                    f"The backup of {game_name} is from an older version of the game, and no new one was saved."
+                ))
+            return
         if stale is None:
             BackupManager._set_backups_aside([backup.folder for backup in backups], stage_root, log_callback)
         else:

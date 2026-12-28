@@ -60,6 +60,7 @@
 
 ### Backups, restore and saves
 
+- A full backup of the game is a choice now, because it takes as much space as the game. Before the first patch Furokuya asks, with the space it needs and the space that is free. It suggests no backup for Steam games, which Restore via Steam repairs, and a backup for all others, which could only be installed again. "Don't ask again" remembers the answer, and the new section Backups in Settings changes it for each kind of game.
 - Saves are safe from patches: a patch that ships save files never overwrites yours, and more save names are recognised (`Save Data`, `savegame`, `sav`, `UserData`, `*.sav`, LiveMaker, RPG Maker, NScripter). Art in folders such as `gui/save/` is no longer mistaken for saves.
 - A restore keeps your version of original files you changed, linked save folders, and saves written while it runs. Files it moves are named in a dialog and in the daemon's `notes`.
 - Furokuya refuses to patch or restore while the game is running (`game_running` for daemon clients).
@@ -165,7 +166,7 @@
 - A new file picker fills the window and works the same with the pad, a finger and the mouse. The places are on the left (L1 and R1 change between them), "Use this folder" is always the first row, and B goes back to the folder you came from. It replaces the system's picker in Desktop Mode too.
 - The file picker suggests folders with archives in them, or folders that look like games, so that two presses of A are often enough. It shows the archives of a folder before you choose it, and pictures as pictures, the newest first.
 - Patches on a network share: enter the server, the share and the login once, then pick the folder on the share like any other. Settings leads there too, and can change the login.
-- Settings is a page that fills the window, with the sections Patches, Artwork and LunaTranslator (L1 and R1 change between them). Every change is saved at once, so there is no Save button to forget. The patch folder is chosen in the new picker instead of typed, and the page says how many patches are in it or why it cannot be read.
+- Settings is a page that fills the window, with the sections Patches, Backups, Artwork and LunaTranslator (L1 and R1 change between them). Every change is saved at once, so there is no Save button to forget. The patch folder is chosen in the new picker instead of typed, and the page says how many patches are in it or why it cannot be read.
 - In Game Mode, a tap on a field in Settings or on the page that adds a game opens the on-screen keyboard.
 - The window has a new look: plum surfaces, a pink main button and the font Zen Kaku Gothic New. Every game shows its status on a coloured strip (pink for Ready, light for Patched, violet for Missing), with "Backup" and the rating beside it, and the button hints are drawn as buttons.
 - The library is new. One bar at the top has the filters with their numbers, search, the order, the view, Scan, Add and Settings, so a second row of covers fits on a Steam Deck. The covers are larger and carry the status on a strip, and the list shows a slice of each cover.
@@ -215,6 +216,7 @@
 - New fields for waiting Steam changes: `account`, `steam_root`, `waiting_for`, `failed` and `waiting`, and the method `steam_failures_dismiss`.
 - New: `patch_source` in `get_status` and in finished scan jobs, `patch_questions` in `scan_games`, the method `choose_patch_game`, and the error codes `patch_ambiguous` and `patch_source_unavailable`.
 - New: the error codes `backup_damaged`, `backup_unreadable`, `not_a_steam_game`, `not_enough_space`, `steam_updating` and `steam_update_unfinished`, the warning `backup_not_original`, the field `backup_unreadable`, and the parameters `ignore_space` and `ignore_update`.
+- `apply_patch` answers `backup_choice_needed` when the user has to say whether to save a full backup, and takes the answer in `full_backup`.
 - Requests with missing or wrong parameters get the error `-32602`, where many were accepted before. New: the error codes `game_not_installed` and `game_not_listed`; `app_id`, `queued_at`, `started_at` and `finished_at` in job records.
 
 ### Installing and uninstalling

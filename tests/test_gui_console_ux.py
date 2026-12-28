@@ -395,14 +395,14 @@ def test_apply_patch_uses_scanner_library_root(tmp_path):
     service = _service_for_games(tmp_path, app_id, games, patch_data)
     recorded = {}
 
-    def _record(game_data, patch, config_manager, log_callback=None):
+    def _record(game_data, patch, config_manager, log_callback=None, full_backup=True):
         recorded.update(game_data)
         if log_callback:
             log_callback("staged")
         return True
 
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=_record):
-        result = service.apply_patch(app_id)
+        result = service.apply_patch(app_id, full_backup=True)
 
     assert result["success"] is True
     assert result["logs"] == ["staged"]
@@ -457,7 +457,7 @@ def test_install_lock_blocks_second_caller(tmp_path, furokuya_isolation):
             second_waits.set()
 
     def _run(service, log_callback=None):
-        results.append(service.apply_patch(app_id, log_callback=log_callback))
+        results.append(service.apply_patch(app_id, full_backup=True, log_callback=log_callback))
 
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=_engine):
         holder = threading.Thread(target=_run, args=(first,))
@@ -530,7 +530,7 @@ def test_install_lock_released_when_engine_raises(tmp_path):
             second_waits.set()
 
     def _run(name, service, log_callback=None):
-        results[name] = service.apply_patch(app_id, log_callback=log_callback)
+        results[name] = service.apply_patch(app_id, full_backup=True, log_callback=log_callback)
         if name == "second":
             second_finished.set()
 

@@ -256,7 +256,7 @@ without waiting:
 | Method | Params |
 |---|---|
 | `scan_games` | none |
-| `apply_patch` | `{ "app_id": "<steam app id>" }`, optional `"ignore_space": true`, `"ignore_update": true` |
+| `apply_patch` | `{ "app_id": "<steam app id>" }`, optional `"full_backup": true` or `false`, `"ignore_space": true`, `"ignore_update": true` |
 | `restore_backup` | `{ "app_id": "<steam app id>" }`, optional `"allow_build_mismatch": true`, `"ignore_space": true`, `"ignore_update": true` |
 | `restore_via_steam` | `{ "app_id": "<steam app id>" }`, optional `"ignore_space": true` |
 | `fix_codecs` | `{ "app_id": "<steam app id>" }` |
@@ -289,6 +289,7 @@ The `result` of the four jobs that work on one game has:
 | `steam_updating` | all but `fix_codecs` | |
 | `steam_update_unfinished` | `apply_patch`, `restore_backup` | `actions` |
 | `not_enough_space` | all but `fix_codecs` | `drives`, `actions` |
+| `backup_choice_needed` | `apply_patch` | `is_non_steam`, `backup_size`, `free`, `actions` |
 | `backup_damaged`, `backup_unreadable` | `apply_patch`, `restore_backup` | |
 | `backup_build_mismatch` | `restore_backup` | `backup_build`, `installed_build`, `actions` |
 | `not_a_steam_game` | `restore_via_steam` | |
@@ -343,6 +344,16 @@ it sends `restore_via_steam` or `fix_codecs`, and the same goes for
 `ignore_update`. Do not expect a confirm inside the daemon. These parameters
 count only when they are really `true`.
 
+`apply_patch` saves a full copy of the game first only if the user wants one. The
+settings say so for each kind of game (`full_backup_steam` and
+`full_backup_non_steam` in `config.json`: `ask`, `always` or `never`). With `ask`,
+the job changes nothing and answers `"error_code": "backup_choice_needed"`, unless
+the game has a backup that is used again or a patch of Furokuya in it. `error` is the
+question, `backup_size` and `free` are bytes (`free` is missing when the drive does
+not tell), and `actions` has the two answers: the same call with `"full_backup"`
+`false` or `true`. The recommended one is no backup for a Steam game, which Steam can
+repair, and a backup for any other. `full_backup` in a call always wins over the settings.
+
 A plugin should call `cancel_job` to cancel a queued or waiting job. It must
 handle job status `cancelled` and the error codes `cancelled` and
 `install_busy`. A job that is already applying or restoring cannot be
@@ -352,7 +363,7 @@ Not implemented in this repository: the Decky plugin is a separate project. It
 still has to consume `config_warning`, `dismiss_config_warning`, the restore
 warnings (`warning_code`), the `backup_build_mismatch` result with its
 `actions`, the error codes `game_running`, `game_folder_unconfirmed`,
-`game_folder_refused`, `backup_damaged`, `backup_unreadable`,
+`game_folder_refused`, `backup_choice_needed`, `backup_damaged`, `backup_unreadable`,
 `not_a_steam_game`, `not_enough_space`, `steam_updating`,
 `steam_update_unfinished`, `patch_ambiguous`, `patch_source_unavailable`,
 `game_not_installed` and `game_not_listed`, the request error `-32602`, the fields
@@ -393,8 +404,8 @@ Steam updated the game since, `restore_backup` changes nothing and its result
 has `"success": false`, `"error_code": "backup_build_mismatch"`,
 `"backup_build"` and `"installed_build"`. Offer Restore via Steam instead, or
 repeat the call with `"allow_build_mismatch": true` only after the user
-confirmed restoring the older files. Applying a patch in that state takes a
-fresh backup instead of reusing the old one. When a patch is still in the game,
+confirmed restoring the older files. Applying a patch with a full backup in that state takes a
+fresh one instead of reusing the old one. When a patch is still in the game,
 the old one is moved to `.furokuya-moved-aside`, because the fresh one does not hold
 the original game.
 

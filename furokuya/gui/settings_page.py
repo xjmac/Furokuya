@@ -6,7 +6,7 @@ from typing import Any, List, Optional, Sequence
 
 import customtkinter as ctk
 
-from .. import places
+from .. import backup_choice, places
 from ..patch_repository import share_settings
 from ..scan_status import COMPLETE, PARTIAL, ScanStatus
 from ..steamgriddb_client import api_key_problem
@@ -24,8 +24,11 @@ from .touch import open_keyboard_on_tap
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
-PATCHES, ARTWORK, LUNA = "patches", "artwork", "luna"
-_SECTIONS = ((PATCHES, "archive", "Patches"), (ARTWORK, "picture", "Artwork"), (LUNA, "chat", "LunaTranslator"))
+PATCHES, BACKUPS, ARTWORK, LUNA = "patches", "backups", "artwork", "luna"
+_SECTIONS = (
+    (PATCHES, "archive", "Patches"), (BACKUPS, "copy", "Backups"), (ARTWORK, "picture", "Artwork"),
+    (LUNA, "chat", "LunaTranslator"),
+)
 _LINE = 660  # wider lines are hard to read
 
 
@@ -99,7 +102,7 @@ class SettingsPage(ColumnPage):
         self.items, self._item_rows = [], []
         self.list = FittedScrollFrame(self._side)
         self.list.grid(row=0, column=0, rowspan=2, sticky="nsew")
-        {PATCHES: self._draw_patches, ARTWORK: self._draw_artwork, LUNA: self._draw_luna}[self.section]()
+        {PATCHES: self._draw_patches, BACKUPS: self._draw_backups, ARTWORK: self._draw_artwork, LUNA: self._draw_luna}[self.section]()
         self._stretch()
 
     def _rows(self) -> List[Sequence[Any]]:
@@ -196,6 +199,43 @@ class SettingsPage(ColumnPage):
             return f"The network share is not complete. {missing}"
         status = self.app.repo.scan_status
         return status.message if isinstance(status, ScanStatus) and status.failed and not self.app._scan_running else ""
+
+    # -- backups
+
+    def _draw_backups(self) -> None:
+        self._heading("Save a full backup first?")
+        self._text(
+            "A full backup is a copy of the whole game, saved with its first patch. It stays in the game's folder and takes "
+            "as much space as the game.",
+            above=1,
+        )
+        for non_steam, name, below in (
+            (False, "Games from Steam", "Without a backup, Restore via Steam downloads the original files again."),
+            (True, "Other games", "Without a backup, a patch cannot be undone. You would have to install the game again."),
+        ):
+            self._text(name, COLOR_TEXT_PRIMARY, above=self.layout.sized(24, 12))
+            self._text(below, above=1)
+            self._backup_choices(non_steam, name)
+        self._text("Backups you already have stay, and further patches use them.", above=self.layout.sized(24, 12))
+
+    def _backup_choices(self, non_steam: bool, name: str) -> None:
+        sized = self.layout.sized
+        row = ctk.CTkFrame(self.list, fg_color="transparent")
+        row.pack(anchor="w", pady=(sized(6, 2), 0))
+        now = backup_choice.chosen(self.app.config_manager.config, non_steam)
+        items = []
+        for choice, text in (
+            (backup_choice.ASK, "Ask every time"), (backup_choice.ALWAYS, "Always"), (backup_choice.NEVER, "Never"),
+        ):
+            press = functools.partial(self._choose_backups, non_steam, choice)
+            button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=choice == now)
+            button.pack(side="left", padx=(0, 4))
+            items.append(Item(f"{name}: {text}", press, text, widget=button))
+        self._add_row(*items)
+
+    def _choose_backups(self, non_steam: bool, choice: str) -> None:
+        self.app._save_settings({backup_choice.setting_key(non_steam): choice})
+        self.refresh(BACKUPS)
 
     # -- artwork
 

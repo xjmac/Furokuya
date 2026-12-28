@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .. import install_folder
 from ..ipc_service import (
+    BACKUP_CHOICE_ERROR_CODE,
     FOLDER_REFUSED_ERROR_CODE,
     FOLDER_UNCONFIRMED_ERROR_CODE,
     GAME_RUNNING_ERROR_CODE,
@@ -17,7 +18,7 @@ from ..ipc_service import (
     STEAM_UPDATE_UNFINISHED_ERROR_CODE,
     STEAM_UPDATING_ERROR_CODE,
 )
-from . import closing, dialogs, jobs
+from . import backup_question, closing, dialogs, jobs
 from .theme import COLOR_ERROR, COLOR_SUCCESS, COLOR_WARNING
 
 logger = logging.getLogger(__name__)
@@ -36,11 +37,12 @@ def handle_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[
     """Worker thread: show a refusal the user can do something about.
 
     Returns False when ``result`` is not one. Nothing was changed and the job is
-    over, so ``retry`` may start it again after the user confirmed the folder, or
+    over, so ``retry`` may start it again after the user confirmed the folder or
+    said whether to save a backup, or
     with the parameters of ``actions`` after they chose to try anyway.
     """
     code = result.get("error_code")
-    if code != FOLDER_UNCONFIRMED_ERROR_CODE and code not in _TITLES:
+    if code not in (FOLDER_UNCONFIRMED_ERROR_CODE, BACKUP_CHOICE_ERROR_CODE) and code not in _TITLES:
         return False
     jobs.release(app)
     app.run_on_main_thread(lambda: _show_refusal(app, result, name, retry))
@@ -54,6 +56,9 @@ def _show_refusal(app: Any, result: Dict[str, Any], name: str, retry: Callable[.
     code = result.get("error_code")
     if code == FOLDER_UNCONFIRMED_ERROR_CODE:
         _ask_folder(app, str(result.get("folder") or ""), name, retry)
+        return
+    if code == BACKUP_CHOICE_ERROR_CODE:
+        backup_question.ask(app, result, name, retry)
         return
     app.lbl_status.configure(text=f"{name}: nothing was changed.", text_color=COLOR_WARNING)
     title = _TITLES[str(code)]
@@ -89,7 +94,7 @@ def _ask_folder(app: Any, folder: str, name: str, retry: Callable[[], None]) -> 
         app,
         "Is this the game's folder?",
         f"{folder}\n\n"
-        f"Furokuya backs up this whole folder, and a patch or restore changes everything in it. "
+        f"A backup copies this whole folder, and a patch or restore can change everything in it. "
         f"Continue only if it holds nothing but '{name}'. Furokuya asks this once for each folder.",
         _answer,
         yes_text="Only this game",

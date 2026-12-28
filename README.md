@@ -33,18 +33,18 @@ It needs no root access. Run the same line again to update. The guide has [more 
 
 1. Put your patches in one folder, or on a network share, and choose it in Furokuya.
 2. Pick a game that says **Ready to patch**.
-3. Press **Apply patch**. The first time, this also saves a full backup of the game, so it needs the space for a copy.
+3. Press **Apply patch**. Furokuya asks whether to save a full backup of the game first, which needs the space for a copy.
 
 ![Furokuya's library, with a game that is ready to patch](docs/pictures/library.jpg)
 
 ## Something went wrong
 
-![Furoko: Don't worry! I kept a copy of your original game.](docs/pictures/scene-wrong.jpg)
+![Furoko: Don't worry! We can get your original game back.](docs/pictures/scene-wrong.jpg)
 
 | What happened | What to do |
 |---|---|
 | The patch failed | The page says why. **Try again** once that is fixed |
-| The game does not work with the patch | Open the game and press **Restore backup**. Your saves stay |
+| The game does not work with the patch | Open the game and press **Restore backup**, or **Restore via Steam** if you saved none (Steam games only). Your saves stay |
 | The backup is missing or damaged | Press **Restore via Steam** to repair the game (Steam games only) |
 | Videos do not play | Press **Fix video** |
 | A game is not listed | Furokuya lists every game in your Steam library that has a page on [VNDB](https://vndb.org). Add others with **Add a game** |

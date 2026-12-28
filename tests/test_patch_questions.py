@@ -93,7 +93,7 @@ def service(library, root, tmp_path, temp_config_dir):
         Path(game["path"]).mkdir()
     daemon.applied = []
 
-    def apply(game, data, _config, log_callback):
+    def apply(game, data, _config, log_callback, full_backup):
         daemon.applied.append((game["path"], data["actions"][0]["source"]))
         return True
 
@@ -105,7 +105,7 @@ def test_the_daemon_names_the_archives_it_did_not_install(service, root):
     (root / "Sample VN Red").mkdir()
     for name in ("Main.zip", "Voice.zip"):
         (root / "Sample VN Red" / name).write_bytes(b"zip")
-    result = service.apply_patch(RED)
+    result = service.apply_patch(RED, full_backup=True)
     assert result["success"] is True
     assert [source for _path, source in service.applied] == ["Main.zip"]
     assert len(result["notes"]) == 1 and "Voice.zip" in result["notes"][0]
@@ -338,7 +338,7 @@ def test_the_daemon_marks_refuses_and_stores(service, asked):
         return server._dispatch_rpc(json.dumps({"id": 1, "method": "choose_patch_game", "params": params}))
 
     assert call(patch=asked, app_id=int(RED))["result"] == {"patch": asked, "app_id": RED, "saved": True}
-    assert service.apply_patch(RED)["success"] is True
+    assert service.apply_patch(RED, full_backup=True)["success"] is True
     assert service.apply_patch(BLUE).get("error_code") is None  # answered: no patch for this one
     assert call(patch=asked, app_id=None)["result"]["app_id"] == ""
     for wrong in ({}, {"patch": "elsewhere", "app_id": RED}, {"patch": asked, "app_id": "5"}, {"patch": asked, "app_id": []}):

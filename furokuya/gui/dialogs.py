@@ -342,10 +342,10 @@ class ButtonDialog(Overlay):
         self._title.pack_configure(padx=margin)
         if self.text is not None:
             self.text.wrap(min(room - buttons - 40 if beside else room, _MAX_TEXT))
-        self._left.grid(padx=margin, pady=(space, space if beside else 0))
+        self._left.grid(padx=(margin, 0 if beside else margin), pady=(space, space if beside else 0))
         self.button_row.grid(
             row=1 if beside else 2, column=1 if beside else 0, sticky="se" if beside else "e",
-            padx=margin - RING_SPACE, pady=(space - RING_SPACE if beside else 8, space - RING_SPACE),
+            padx=(0 if beside else margin - RING_SPACE, margin - RING_SPACE), pady=(space - RING_SPACE if beside else 8, space - RING_SPACE),
         )
         self.card.update_idletasks()
         scaling = self.card._get_widget_scaling()

@@ -211,17 +211,17 @@ class StepList(ctk.CTkFrame):
         for child in self._rows.winfo_children():
             child.destroy()
         size, height = self._sizes
-        for number, text in enumerate(STEPS, 1):
+        for shown, (number, text) in enumerate(run.steps, 1):
             row = ctk.CTkFrame(self._rows, fg_color="transparent", height=height)
             row.pack(anchor="w", pady=2)
-            self._dot(row, number, now).grid(row=0, column=0, padx=(0, 14), pady=(height - 28) // 2)
+            self._dot(row, shown, number, now).grid(row=0, column=0, padx=(0, 14), pady=(height - 28) // 2)
             ctk.CTkLabel(
                 row, text=text, font=ctk.CTkFont(size=size, weight="bold" if number == now else "normal"), height=28,
                 text_color=COLOR_TEXT_PRIMARY if number == now else COLOR_TEXT_SECONDARY,
             ).grid(row=0, column=1)
 
     @staticmethod
-    def _dot(row: Any, number: int, now: int) -> Any:
+    def _dot(row: Any, shown: int, number: int, now: int) -> Any:
         done = number < now
         fill, ink = (COLOR_PRIMARY, COLOR_ON_PRIMARY) if number == now else (COLOR_ELEVATION_2, COLOR_TEXT_SECONDARY)
         dot = ctk.CTkFrame(
@@ -229,7 +229,7 @@ class StepList(ctk.CTkFrame):
             border_width=2 if number > now else 0, border_color=COLOR_TRACK,
         )
         ctk.CTkLabel(
-            dot, text="" if done else str(number), image=icon("check", 16) if done else None, text_color=ink,
+            dot, text="" if done else str(shown), image=icon("check", 16) if done else None, text_color=ink,
             font=ctk.CTkFont(size=14, weight="bold"), height=16, width=10,
         ).place(relx=0.5, rely=0.5, anchor="center")
         return dot

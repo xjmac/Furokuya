@@ -2467,13 +2467,15 @@ class PatchExecutionEngine:
         log_callback: Callable[[str], None],
         ignore_space: bool = False,
         ignore_update: bool = False,
+        full_backup: bool = True,
     ) -> bool:
         """Applies the patch logic based on the 'actions' from patch.json.
 
         Stops with ``NotEnoughSpaceError`` when a drive is too full for what has
         to be copied, and with ``SteamUpdateUnfinishedError`` when Steam has not
         finished the game. ``ignore_space=True`` and ``ignore_update=True`` go on
-        anyway; pass them only after the user confirmed.
+        anyway; pass them only after the user confirmed. ``full_backup=False``
+        saves no new backup of the game. One that is there and fits stays in use.
         """
         raw_app_id = patch_data.get('steam_app_id')
         if isinstance(raw_app_id, (str, int)):
@@ -2523,7 +2525,7 @@ class PatchExecutionEngine:
             links = can_hardlink(game_staging)
             live_size = sum(entry[2] for entry in live_baseline.values())
             backup_size = live_size
-            if has_backup:
+            if has_backup or not full_backup:
                 backup_size = 0 if links else tree_size(install_dir / BackupManager.BACKUP_DIR_NAME)
             space = SpaceCheck(install_dir.parent, PATCH_SOURCE_ROOT, ignore_space)
 
@@ -2809,7 +2811,8 @@ class PatchExecutionEngine:
 
             # A patch action may have written .backup into the stage. Replace that
             # tree from the live backup, or create the backup only after it is gone.
-            log_callback(Progress("Saving the backup...", PATCH_BACK_UP))
+            if has_backup or full_backup:
+                log_callback(Progress("Saving the backup...", PATCH_BACK_UP))
             BackupManager.replace_stage_backup(
                 stage_root,
                 steam_path,
@@ -2817,6 +2820,7 @@ class PatchExecutionEngine:
                 game_data['name'],
                 log_callback=held,
                 already_there=already_there,
+                make_new=full_backup,
             )
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
 

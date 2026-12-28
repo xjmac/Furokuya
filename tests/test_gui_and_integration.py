@@ -626,7 +626,7 @@ def test_run_patch_success(app_instance, mock_steam_structure, mock_patch_repo):
     with patch("threading.Thread", side_effect=sync_thread), \
          patch.object(PatchExecutionEngine, "apply_patch", return_value=True) as mock_apply, \
          patch.object(app_instance, "after") as mock_after:
-        app_instance.run_patch(game_data, patch_data)
+        app_instance.run_patch(game_data, patch_data, full_backup=True)
         mock_apply.assert_called_once()
         mock_after.assert_called_once_with(2000, app_instance._refresh_after_action)
     # The right patch went to the right game, and the window says so and is free again.
@@ -650,7 +650,7 @@ def test_run_patch_failure(app_instance, mock_steam_structure, mock_patch_repo):
 
     with patch("threading.Thread", side_effect=sync_thread), \
          patch.object(PatchExecutionEngine, "apply_patch", side_effect=Exception("Failed patch")):
-        app_instance.run_patch(game_data, patch_data)
+        app_instance.run_patch(game_data, patch_data, full_backup=True)
         app_instance.update()
         status = app_instance.lbl_status.cget("text")
         assert "Patch Failed" in status
@@ -678,7 +678,7 @@ def test_run_patch_failure_on_a_tty_points_at_the_terminal(app_instance, mock_st
     with patch("threading.Thread", side_effect=sync_thread), \
          patch.object(PatchExecutionEngine, "apply_patch", side_effect=Exception("Failed patch")), \
          patch("furokuya.gui.app_window.sys.stdout", fake_out):
-        app_instance.run_patch(game_data, patch_data)
+        app_instance.run_patch(game_data, patch_data, full_backup=True)
         app_instance.update()
         status = app_instance.lbl_status.cget("text")
         assert "Failed patch" in status
@@ -1212,7 +1212,7 @@ def test_gui_run_patch_uninstalled_and_execution_flows(app_instance, mock_steam_
     patch_data = mock_patch_repo["patch1_manifest"]
 
     with patch.object(PatchExecutionEngine, "apply_patch") as mock_apply:
-        app_instance.run_patch(installed_game, patch_data)
+        app_instance.run_patch(installed_game, patch_data, full_backup=True)
         pump(app_instance, lambda: not jobs.busy(app_instance))
         mock_apply.assert_called_once()
     # Game actions wait for the rescan that follows a finished apply.
@@ -1220,7 +1220,7 @@ def test_gui_run_patch_uninstalled_and_execution_flows(app_instance, mock_steam_
 
     # 3. Installed Game -> Background Thread Exception
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=RuntimeError("Disk full")):
-        app_instance.run_patch(installed_game, patch_data)
+        app_instance.run_patch(installed_game, patch_data, full_backup=True)
         pump(app_instance, lambda: not jobs.busy(app_instance))
         status = app_instance.lbl_status.cget("text")
         assert "Patch Failed" in status

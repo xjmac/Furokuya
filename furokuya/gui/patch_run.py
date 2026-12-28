@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from ..types import Progress
+from ..types import PATCH_BACK_UP, Progress
 
 STEPS = (
     "Get the patch ready",
@@ -22,6 +22,7 @@ class PatchRun:
 
     app_id: str
     name: str
+    saves_backup: bool = True  # or uses the one that is there
     has_installer: bool = False  # a Windows program of the patch, which says nothing about its progress
     step: int = 1
     done: int = 0
@@ -50,8 +51,17 @@ class PatchRun:
         return f"{int(self.share * 100)}%" if self.share >= 0 else ""
 
     @property
+    def steps(self) -> Tuple[Tuple[int, str], ...]:
+        """The steps of this patch, each with the number ``step`` has for it."""
+        return tuple(
+            (number, text) for number, text in enumerate(STEPS, 1) if self.saves_backup or number != PATCH_BACK_UP
+        )
+
+    @property
     def step_text(self) -> str:
-        return "All 4 steps are done" if self.ended else f"Step {self.step} of {len(STEPS)}"
+        if self.ended:
+            return f"All {len(self.steps)} steps are done"
+        return f"Step {sum(number <= self.step for number, _text in self.steps)} of {len(self.steps)}"
 
     @property
     def now(self) -> str:

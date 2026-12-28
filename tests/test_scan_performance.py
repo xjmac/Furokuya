@@ -122,10 +122,10 @@ def test_ipc_apply_walks_the_patch_folder_once(temp_config_dir, tmp_path, monkey
     monkeypatch.setattr(
         PatchExecutionEngine,
         "apply_patch",
-        staticmethod(lambda game, patch_data, cm, log_callback=None: applied.append(game["path"]) or True),
+        staticmethod(lambda game, patch_data, cm, log_callback=None, full_backup=True: applied.append(game["path"]) or True),
     )
 
-    result = service.apply_patch(APP_ID)
+    result = service.apply_patch(APP_ID, full_backup=True)
 
     assert result["success"] is True
     assert applied == [str(game_dir)]

@@ -66,7 +66,7 @@ def test_the_window_asks_for_the_folder_once_and_then_patches(app, tmp_path):
     game = make_game(tmp_path)
     patch_data = make_patch(tmp_path, {"game.exe": b"PATCHED"})
 
-    app.run_patch(_non_steam(game), patch_data)
+    app.run_patch(_non_steam(game), patch_data, full_backup=True)
 
     dialog = _only_dialog(app)
     assert str(game) in body(dialog) and "Sample VN" in body(dialog)
@@ -79,7 +79,7 @@ def test_the_window_asks_for_the_folder_once_and_then_patches(app, tmp_path):
     assert "nothing was changed" in app.lbl_status.cget("text")
     assert not install_folder.is_confirmed(ConfigManager().config, game)
 
-    app.run_patch(_non_steam(game), patch_data)
+    app.run_patch(_non_steam(game), patch_data, full_backup=True)
     _only_dialog(app)
     app._handle_controller_action(ACTION_RIGHT)
     app._handle_controller_action(ACTION_SELECT)
@@ -140,7 +140,7 @@ def test_the_window_says_that_the_game_is_running(app, tmp_path, action):
 def test_the_window_names_the_files_a_restore_moved(app, tmp_path):
     game = make_game(tmp_path)
     (game / "config.ini").write_bytes(b"volume=50")
-    app.run_patch(_steam(game), make_patch(tmp_path, {"game.exe": b"PATCHED"}))
+    app.run_patch(_steam(game), make_patch(tmp_path, {"game.exe": b"PATCHED"}), full_backup=True)
     app._process_gui_queue()
     assert dialogs.open_dialogs(app) == []  # nothing to say
     (game / "config.ini").write_bytes(b"volume=80")
@@ -158,7 +158,7 @@ def test_the_window_names_the_files_a_restore_moved(app, tmp_path):
 
 def test_the_window_names_the_files_a_steam_restore_moved(app, tmp_path):
     game = make_game(tmp_path)
-    app.run_patch(_steam(game), make_patch(tmp_path, {"game.exe": b"PATCHED"}))
+    app.run_patch(_steam(game), make_patch(tmp_path, {"game.exe": b"PATCHED"}), full_backup=True)
     app._process_gui_queue()
     (game / "notes.txt").write_bytes(b"my notes")
     app._rescan_pending = False

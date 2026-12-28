@@ -46,7 +46,7 @@ class Daemon:
         self.processes: list = []
         config = home / ".config" / "furokuya" / "config.json"
         config.parent.mkdir(parents=True)
-        config.write_text(json.dumps({"mode": "local", "local_path": str(self.patches)}))
+        config.write_text(json.dumps({"mode": "local", "local_path": str(self.patches), "full_backup_steam": "always"}))
         cache = home / ".cache" / "furokuya" / "vndb_cache.json"
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps({

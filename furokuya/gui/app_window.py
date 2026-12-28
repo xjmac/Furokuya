@@ -25,6 +25,7 @@ else:
                 raise RuntimeError("customtkinter is required to instantiate FurokuyaApp GUI")
         ctk = type("ctk", (), {"CTk": _FallbackCTk})
 
+from .. import backup_choice
 from ..config_manager import ConfigManager
 from ..controller_manager import (
     ACTION_DOWN,
@@ -1370,7 +1371,10 @@ class FurokuyaApp(
         app_id = str((patch_data or {}).get("steam_app_id") or game_data.get("steam_app_id") or "")
         self._action_app_id = app_id or None
         actions = (patch_data or {}).get("actions") or []
-        run = PatchRun(app_id, name, any(action.get("type") == "run_proton_executable" for action in actions))
+        run = PatchRun(
+            app_id, name, self._will_have_backup(game_data, confirmed.get("full_backup")),
+            any(action.get("type") == "run_proton_executable" for action in actions),
+        )
 
         def _patch_task():
             try:
@@ -1402,6 +1406,16 @@ class FurokuyaApp(
 
         self._show_run(run)
         self._start_mutation(_patch_task)
+
+    def _will_have_backup(self, game_data: LibraryGame, answer: Optional[bool]) -> bool:
+        """Whether the page lists the backup as a step of this patch."""
+        status = game_data.get("status_info") or {}
+        if status.get("has_clean_backup"):
+            return True
+        if answer is not None:
+            return answer
+        choice = backup_choice.chosen(self.config_manager.config, bool(game_data.get("is_non_steam")))
+        return choice == backup_choice.ALWAYS or (choice == backup_choice.ASK and not status.get("is_patched"))
 
     def run_rollback(self, game_data: LibraryGame, allow_build_mismatch: bool = False, **confirmed: bool):
         """Restores a game from local backup on a background worker thread.
