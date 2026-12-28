@@ -43,6 +43,30 @@ def _server(tmp_path, service, name="d.sock", start=True):
     return server, FurokuyaClient(socket_path=sock)
 
 
+def test_the_socket_file_appears_once_it_answers(tmp_path, monkeypatch):
+    """A client that waited for the file was refused now and then, when it came between bind and listen."""
+    path = tmp_path / "d.sock"
+    seen = []
+
+    class Slow(socket.socket):
+        def listen(self, *args):
+            seen.append(path.exists())
+            super().listen(*args)
+
+    monkeypatch.setattr(ipc_service.socket, "socket", Slow)
+    service = MagicMock(spec=FurokuyaService)
+    service.get_status.return_value = {"status": "ok"}
+    server, client = _server(tmp_path, service)
+    try:
+        assert seen == [False]
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert client.get_status()["status"] == "ok"
+        assert sorted(entry.name for entry in tmp_path.iterdir()) == ["d.sock", "d.sock.lock"]
+    finally:
+        server.stop()
+    assert not path.exists()
+
+
 def _blocking_service():
     """Spec'd service whose first apply_patch blocks until ``release`` is set."""
     entered = threading.Event()

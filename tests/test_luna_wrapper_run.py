@@ -87,8 +87,8 @@ echo "closed luna" >> "{self.events}"
         self.processes.append(process)
         return process
 
-    def start_wineserver(self, seconds: str = "60") -> subprocess.Popen:
-        process = subprocess.Popen([str(self.bin / "wineserver"), seconds], env=self.env(WINEPREFIX=f"{self.prefix}/pfx"))
+    def start_wineserver(self) -> subprocess.Popen:
+        process = subprocess.Popen([str(self.bin / "wineserver"), "60"], env=self.env(WINEPREFIX=f"{self.prefix}/pfx"))
         self.processes.append(process)
         return process
 
@@ -260,7 +260,12 @@ def test_stopping_the_buttons_wrapper_closes_luna_but_not_steam_or_the_game(deck
 
 def test_the_button_and_the_steam_option_start_one_luna(deck):
     # What Steam does for the button when the game also has the launch option.
-    game = deck.game(f'WINEPREFIX="{deck.prefix}/pfx" "{deck.bin}/wineserver" 1.5\n')
+    # It runs until both wrappers have seen it, however slow the computer is.
+    game = deck.game(f"""
+WINEPREFIX="{deck.prefix}/pfx" "{deck.bin}/wineserver" 60 &
+until grep -q ^luna "{deck.events}" && grep -q "another luna-launch" "{deck.tmp}/cache/luna-launch.log"; do sleep 0.05; done
+kill $!
+""")
     deck.steam(f'"{deck.wrapper}" "{game}" &\nexit 0\n')
     button = deck.start("--steam-appid", APP_ID)
     assert button.wait(20) == 0
@@ -273,17 +278,22 @@ def test_the_button_and_the_steam_option_start_one_luna(deck):
 def test_two_presses_of_the_button_start_one_luna(deck):
     first, second = deck.start("--steam-appid", APP_ID), deck.start("--steam-appid", APP_ID)
     _wait_for(lambda: len(deck.lines("steam")) == 2, "Steam was not asked twice")
-    server = deck.start_wineserver("1.5")
+    server = deck.start_wineserver()
+    deck.wait_for_line("luna")
+    _wait_for(lambda: "another luna-launch" in deck.log(), "both presses went on")
+    server.terminate()
     assert {first.wait(20), second.wait(20)} == {0}
-    server.wait(20)
     assert len(deck.lines("luna")) == 1
 
 
 def test_the_wrapper_of_another_game_does_not_count(deck, tmp_path):
     other = deck.start(deck.game("sleep 30\n"), STEAM_COMPAT_DATA_PATH=str(tmp_path / "compatdata" / "900002"))
     deck.wait_for_line("luna")
-    deck.start_wineserver("1.5")
-    assert deck.start("--steam-appid", APP_ID).wait(20) == 0
+    server = deck.start_wineserver()
+    button = deck.start("--steam-appid", APP_ID)
+    _wait_for(lambda: len(deck.lines("luna")) == 2, "the button started no LunaTranslator")
+    server.terminate()
+    assert button.wait(20) == 0
     assert [line.split()[3] for line in deck.lines("luna")] == ["900002", "900001"]
     assert other.poll() is None
 
@@ -302,7 +312,9 @@ def test_the_button_waits_for_a_game_that_starts_late(deck):
     deck.wait_for_line("steam")
     time.sleep(2)
     assert button.poll() is None
-    deck.start_wineserver("1.5")
+    server = deck.start_wineserver()
+    deck.wait_for_line("luna")  # a game that ended by itself could be gone before the button looked again
+    server.terminate()
     assert button.wait(20) == 0
     assert len(deck.lines("luna")) == 1
 
@@ -351,6 +363,6 @@ def test_the_game_and_luna_outlive_the_window(deck):
     )
     assert window.returncode == 0, window.stderr
     deck.wait_for_line("steam")
-    deck.start_wineserver("1.5")  # only now, long after the window is gone
+    deck.start_wineserver()  # only now, long after the window is gone
     deck.wait_for_line("luna")
     assert _alive(int(window.stdout))

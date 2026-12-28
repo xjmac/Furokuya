@@ -886,7 +886,7 @@ def test_ipc_logs_socket_chmod_failure(tmp_path, caplog):
     real_chmod = os.chmod
 
     def flaky(path, mode):
-        if Path(path) == sock_path:
+        if Path(path).parent == cache:  # it gets its name after this
             raise OSError("chmod denied")
         return real_chmod(path, mode)
 

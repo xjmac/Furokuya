@@ -4,6 +4,7 @@ Provides headless daemon operations for SteamOS Game Mode, Decky Loader plugins,
 and local automation without requiring a GUI.
 """
 
+import contextlib
 import errno
 import fcntl
 import os
@@ -1140,17 +1141,28 @@ class IPCServer:
                 pass
 
         server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        server_sock.bind(str(self.socket_path))
+        # The file gets its name once it answers: a client that waits for it would be refused before.
+        # The other name is as long, because the path of a socket may have only 107 characters.
+        unfinished = self.socket_path.with_name(self.socket_path.name[:-1] + "~")
+        unfinished.unlink(missing_ok=True)  # of a daemon that was killed here
+        try:
+            server_sock.bind(str(unfinished))
+            # 0o600 permissions so only the local user can invoke.
+            try:
+                os.chmod(unfinished, 0o600)
+            except OSError as exc:
+                logger.warning("Could not set %s to mode 0600: %s", self.socket_path, exc)
+            server_sock.listen(16)
+            os.replace(unfinished, self.socket_path)
+        except OSError:
+            server_sock.close()
+            with contextlib.suppress(OSError):
+                unfinished.unlink(missing_ok=True)
+            raise
         self._socket_id = self._socket_file_id()
-        server_sock.listen(16)
         # Short accept timeout so the loop notices stop() without a wake-up call.
         server_sock.settimeout(0.2)
         self._server_sock = server_sock
-        # 0o600 permissions so only the local user can invoke.
-        try:
-            os.chmod(self.socket_path, 0o600)
-        except OSError as exc:
-            logger.warning("Could not set %s to mode 0600: %s", self.socket_path, exc)
 
         worker = threading.Thread(target=self._worker_loop, name="FurokuyaJobQueue", daemon=True)
         worker.start()

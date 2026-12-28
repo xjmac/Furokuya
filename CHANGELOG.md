@@ -182,6 +182,7 @@
 
 ### Daemon and command line
 
+- The daemon's socket file appears only once the daemon answers on it. A program that connected in the instant before was refused.
 - The daemon stops reliably. A stop during its start is not lost, a stop no longer lets a waiting patch begin, it stays up for three seconds after the last job so its result can be read, and a second Ctrl-C ends one that is stuck. It keeps running when files or threads are short, and two daemons can no longer delete each other's socket.
 - Every job of the daemon ends, a cancelled one never starts to change the game, and "Fix video" gives up after four minutes when the game or its Proton prefix is busy. It used to run into its time limit and block the next job.
 - Every job has a time limit: 4 hours for a patch or a restore, 15 minutes for a scan. After a timeout no other job starts until the stuck one has ended. A job can be cancelled until it begins to change its game.
