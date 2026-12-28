@@ -130,7 +130,7 @@ def test_a_search_says_when_another_library_has_it(app, games):
     choose(app, "Separate libraries")
     app.search_var.set("diner")
     app._apply_filters_and_render()
-    assert "Nothing matches here. The search finds 1 in Western." in texts(app.scrollable_games)
+    assert app.empty_page.says.line == "No visual novel here matches “diner”. The search finds 1 in Western."
 
 
 def test_a_hidden_game_is_under_hidden_in_its_own_library(app, games):
@@ -140,7 +140,7 @@ def test_a_hidden_game_is_under_hidden_in_its_own_library(app, games):
     assert tabs(app) == ["Japanese 1", "Western 0", "Other 2"]
     assert "hidden" not in app._shown_filters()
     app.library_tabs.open("western")
-    assert drawn(app) == [] and "This library is empty." in texts(app.scrollable_games)
+    assert drawn(app) == [] and app.empty_page.says.title == "Every game here is hidden"
     app._select_filter("hidden")
     assert drawn(app) == [EN]
 

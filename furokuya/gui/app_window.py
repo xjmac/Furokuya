@@ -255,6 +255,7 @@ class FurokuyaApp(
         self._focused_tab_idx = 0
         self._focused_notice_idx = 0
         self._focused_first_run_idx = 1  # "Choose folder"
+        self._focused_empty_idx = 0  # of the buttons where there are no games
         self._filter_counts: Dict[str, int] = {}
         self._hidden_filter_shown = False
         self._counts_fit = True
@@ -709,6 +710,9 @@ class FurokuyaApp(
         elif self._empty_folder:
             name = self._focused_name(active_zone)
             hints = [("A", {"choose folder": "Choose folder", "settings": "Settings"}.get(name, "Select"))]
+        elif self.empty_page.shown:
+            name = self._focused_name(active_zone)
+            hints = [*([("A", name)] if name else []), ("Y", "Search"), ("L1 R1", "Filter"), ("Menu", "Scan")]
         else:
             step = self._hinted_step()
             quick = [("X", step)] if step is not None else []
@@ -829,6 +833,8 @@ class FurokuyaApp(
         self._sync_layout()
         jobs.library_status(self, "Reading the Steam library and the patches", COLOR_TEXT_MUTED)
         generation = self._begin_scan()
+        if not self._all_supported_games or self.empty_page.shown:
+            self._say_empty()
         self._refresh_settings("patches")
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
@@ -1137,6 +1143,8 @@ class FurokuyaApp(
         self._scan_running = False
         self.opening.close_when_drawn(self._library_is_drawn)  # also when the scan failed
         self._stop_progress(scan=True)
+        if self.empty_page.shown and not self._scan_requested:
+            self._say_empty()  # now it is certain
         if self._scan_requested:
             self._scan_requested = False
             manual = self._scan_requested_manual

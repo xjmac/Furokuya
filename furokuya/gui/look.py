@@ -269,18 +269,22 @@ def _bar_mask(size: Tuple[int, int]) -> Image.Image:
     return Image.linear_gradient("L").point([round(255 * 0.8 * share) for share in shares]).resize(size)
 
 
+def bar_shade(picture: Image.Image) -> Image.Image:
+    """The picture with its upper end darker, for the buttons of the library."""
+    shaded = picture.copy()
+    shaded.paste(COLOR_HINT_BAR, (0, 0), _bar_mask(picture.size))
+    return shaded
+
+
 def stage_picture(picture: Image.Image, ground: str) -> Image.Image:
     """The picture behind the title of the selected game. It ends in the colour around the covers."""
     shown = Image.composite(picture, Image.new("RGB", picture.size, ground), _stage_mask(picture.size))
-    shown.paste(COLOR_HINT_BAR, (0, 0), _bar_mask(picture.size))
-    return shown
+    return bar_shade(shown)
 
 
 def beside_picture(picture: Image.Image, ground: str) -> Image.Image:
     """The picture of the selected game beside the list. Where the list is, it ends in the colour around the rows."""
-    shaded = picture.copy()
-    shaded.paste(COLOR_HINT_BAR, (0, 0), _bar_mask(picture.size))
-    return Image.composite(shaded, Image.new("RGB", picture.size, ground), _beside_mask(picture.size))
+    return Image.composite(bar_shade(picture), Image.new("RGB", picture.size, ground), _beside_mask(picture.size))
 
 
 def fullest_part(picture: Image.Image, size: Tuple[int, int]) -> float:

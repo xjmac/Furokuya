@@ -491,7 +491,7 @@ class NavigationMixin(MixinHost):
             next(one for one in sections if one.zone == "LIBRARY"),
         )
         count = len(section.controls)
-        if section.zone == "LIBRARY" and count and not self._empty_folder:
+        if section.zone == "LIBRARY" and count and self._shows_games():
             if self._focused_card_idx >= count and getattr(self, "_active_render_job", None):
                 # The focused game's card is not drawn yet (rebuild in progress):
                 # never let a press land on whichever card is drawn last.
@@ -505,7 +505,7 @@ class NavigationMixin(MixinHost):
             self._leave_section(section)
         elif count and action == ACTION_SELECT:
             section.controls[self._index_in(section)].press()
-        elif count and action == ACTION_QUICK_ACTION and section.zone == "LIBRARY" and not self._empty_folder:
+        elif count and action == ACTION_QUICK_ACTION and section.zone == "LIBRARY" and self._shows_games():
             entry = self._card_entries[self._focused_card_idx]
             self._run_card_primary(entry["app_id"], entry["game_data"])
         else:

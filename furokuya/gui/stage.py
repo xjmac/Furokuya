@@ -40,9 +40,7 @@ class Backdrop:
         self._parts: List[Tuple[Any, tkinter.Canvas, int]] = []
         self._buttons: List[Any] = []
         for frame in (window, *frames):
-            canvas = tkinter.Canvas(frame, highlightthickness=0, borderwidth=0, background=COLOR_CANVAS)
-            self._parts.append((frame, canvas, canvas.create_image(0, 0, anchor="nw")))
-            frame.bind("<Configure>", self._moved, add="+")
+            self.add_frame(frame)
         self._shown = False
         self._left = 0  # where the picture begins, in pixels
         self._align_job: Any = None
@@ -50,6 +48,11 @@ class Backdrop:
     @property
     def shown(self) -> bool:
         return self._shown
+
+    def add_frame(self, frame: Any) -> None:
+        canvas = tkinter.Canvas(frame, highlightthickness=0, borderwidth=0, background=COLOR_CANVAS)
+        self._parts.append((frame, canvas, canvas.create_image(0, 0, anchor="nw")))
+        frame.bind("<Configure>", self._moved, add="+")
 
     def add_button(self, button: Any) -> None:
         """A button that shows the picture behind it while there is one."""
@@ -131,15 +134,15 @@ class Stage(ctk.CTkFrame):
         super().__init__(parent, fg_color=COLOR_CANVAS, corner_radius=0)
         self._parent = parent
         self._window, self._picture_of, self._on_ground, self._press = window, picture_of, on_ground, press
-        self._backdrop = Backdrop(window, [*frames, self])
-        self._canvas_area = self._backdrop.canvas_of(self)
+        self.backdrop = Backdrop(window, [*frames, self])
+        self._canvas_area = self.backdrop.canvas_of(self)
         self._title = self._canvas_area.create_text(0, 0, anchor="sw", justify="left", fill=COLOR_TEXT_PRIMARY)
         self._facts = self._canvas_area.create_text(0, 0, anchor="sw", justify="left", fill=COLOR_TEXT_PRIMARY)
         self._word = self._canvas_area.create_text(0, 0, anchor="sw", justify="left")
         self._line = self._canvas_area.create_text(0, 0, anchor="nw", justify="left", fill=COLOR_TEXT_PRIMARY)
         self.button = ClearButton(self, solid=True, text="", command=self._pressed)
         for button in (*buttons, self.button):
-            self._backdrop.add_button(button)
+            self.backdrop.add_button(button)
         self.scene: Optional[Scene] = None
         self.ground = COLOR_CANVAS
         self._beside = 0  # the width of the list left of it, before scaling. 0 above the covers
@@ -172,7 +175,8 @@ class Stage(ctk.CTkFrame):
             self.grid(row=0, column=0, rowspan=1, sticky="ew")
         elif self.shown:
             self.grid_remove()
-            self._backdrop.hide()
+            self.backdrop.hide()
+            self._painted = None  # another page may paint the backdrop meanwhile
         self.fit()
 
     def fit(self) -> None:
@@ -185,11 +189,11 @@ class Stage(ctk.CTkFrame):
         lower_end = round(above + self._parent.winfo_height() / scale) if self._beside else stage_height(width, height)
         room = (round(width) - self._beside, max(round(lower_end - above), 1))
         size = (room[0], lower_end)
-        if room != self._room or size != self._size or not self._backdrop.shown:
+        if room != self._room or size != self._size or not self.backdrop.shown:
             if not self._beside:
                 self.configure(height=room[1])
             self._size, self._room = size, room
-            self._backdrop.show(round(lower_end * scale), round(self._beside * scale))
+            self.backdrop.show(round(lower_end * scale), round(self._beside * scale))
             if self.scene is not None:
                 self._set_texts(self.scene)
                 self._paint(self.scene)
@@ -281,7 +285,7 @@ class Stage(ctk.CTkFrame):
         while len(self._known) > _KEPT:
             self._known.popitem(last=False)
         self._painted = key
-        self._backdrop.paint(*found)
+        self.backdrop.paint(*found)
         if found[1] != self.ground:
             self.ground = found[1]
             self._on_ground(self.ground)

@@ -390,7 +390,7 @@ def test_search_and_status_filtering(app_instance, mock_steam_structure):
     # 3. Test Filter: Patch Available
     app_instance.filter_var.set("Patch Available")
     app_instance._apply_filters_and_render()
-    assert len(app_instance.scrollable_games.winfo_children()) == 1
+    assert app_instance.scrollable_games.winfo_children() == [] and app_instance.empty_page.shown
 
     # 4. Test Filter: Patched
     app_instance.filter_var.set("Patched")

@@ -3,7 +3,7 @@
 import pytest
 from PIL import Image, ImageDraw
 
-from tests._window import make_game, open_window, pump, show_library, texts
+from tests._window import make_game, open_window, pump, show_library
 from furokuya.controller_manager import ACTION_DOWN
 from furokuya.cover_art_manager import CoverArtManager
 from furokuya.gui.library_layout import list_layout_for
@@ -111,11 +111,11 @@ def test_the_covers_and_the_list_take_turns(app, games):
         assert len(app._card_entries) == len(WORDS)
 
 
-def test_a_filter_without_games_gives_the_note_the_whole_width(app, games):
+def test_a_filter_without_games_gives_furoko_the_whole_width(app, games):
     app._select_filter("backup")
     app.update()
-    assert not app.stage.winfo_ismapped() and "Nothing matches this filter." in texts(app.scrollable_games)
-    assert app.scrollable_games._parent_frame.winfo_width() > app.library_host.winfo_width() * 0.9
+    assert not app.stage.winfo_ismapped() and not app.scrollable_games._parent_frame.winfo_ismapped()
+    assert app.empty_page.winfo_width() == app.library_host.winfo_width()
     app._select_filter("all")
     settle(app)
     assert app.stage.winfo_ismapped() and app.stage.beside

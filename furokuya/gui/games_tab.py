@@ -25,6 +25,7 @@ from .constants import (
 )
 from . import hidden_games, jobs, patch_question
 from .action_state import game_action_blocked
+from .empty_page import ADD, CLEAR_SEARCH, SCAN, SCAN_AGAIN, SHOW_HIDDEN, SHOW_READY, EmptyPage, what_to_say
 from .focus import Control, Section, in_rows
 from .icons import icon
 from .library_layout import RING_SPACE, LibraryLayout, is_compact, layout_for, list_layout_for
@@ -127,7 +128,8 @@ class GamesTabMixin(MixinHost):
             on_ground=self._paint_ground,
             press=self._press_stage,
         )
-        self.library_host.bind("<Configure>", lambda _event: self.stage.fit(), add="+")
+        self.empty_page = EmptyPage(self.library_host, self, self.stage.backdrop, self._press_empty)
+        self.library_host.bind("<Configure>", lambda _event: (self.stage.fit(), self.empty_page.fit()), add="+")
         self._point_job: Optional[str] = None
         self._pointed_at = ""
         self._library_layout = layout_for(0)
@@ -312,6 +314,13 @@ class GamesTabMixin(MixinHost):
                 remembers="_focused_first_run_idx",
                 shown=self._empty_folder,
             ),
+            Section(
+                "LIBRARY",
+                [self.empty_page.controls()],
+                remembers="_focused_empty_idx",
+                lands_on={ACTION_DOWN: 0},
+                shown=self.empty_page.shown,
+            ),
         ]
         if self.library_tabs.separate:
             tabs = [self.library_tabs.controls()]
@@ -324,7 +333,7 @@ class GamesTabMixin(MixinHost):
                     in_rows(cards, self._library_columns()),
                     remembers="_focused_card_idx",
                     lands_on={ACTION_DOWN: 0},
-                    shown=not self._empty_folder,
+                    shown=self._shows_games(),
                 )
             )
         sections.append(
@@ -348,6 +357,7 @@ class GamesTabMixin(MixinHost):
         if self._focused_zone in ("LIBRARIES", "HEADER"):  # they are hidden now
             self._focused_zone = "LIBRARY"
         self._show_stage(False)
+        self.empty_page.hide()
         self.scrollable_games.grid_remove()
         self.first_run.grid()
         jobs.library_status(self, "", COLOR_TEXT_MUTED)
@@ -356,7 +366,52 @@ class GamesTabMixin(MixinHost):
     def _hide_empty_folder(self):
         self._empty_folder = False
         self.first_run.grid_remove()
-        self.scrollable_games.grid()
+        if not self.empty_page.shown:
+            self.scrollable_games.grid()
+
+    def _shows_games(self) -> bool:
+        """Whether the games are there, and not one of the pages that take their place."""
+        return not self._empty_folder and not self.empty_page.shown
+
+    def _say_empty(self) -> None:
+        """Furoko says why there are no games to show."""
+        shown = self._canonical_filter()
+        listed = self._library_games() if shown == "hidden" else self._listed_games()
+        # Until the patches are known, a filter may be empty only for now.
+        checking = any((game.get("status_info") or {}).get("checking") for game in listed.values())
+        query = self.search_var.get().strip()
+        says = what_to_say(
+            shown,
+            self._filter_counts,
+            query=query,
+            elsewhere=self.library_tabs.elsewhere(
+                self._without_hidden(self._all_supported_games), partial(self._search_finds, query.lower())
+            ) if query else "",
+            left_out=self.library_tabs.left_out(self._all_supported_games),
+            scanning=self._scan_running or checking,
+        )
+        if says != self.empty_page.says:
+            self._focused_empty_idx = 0
+        self._show_stage(False)
+        self.scrollable_games.grid_remove()
+        self.empty_page.show(says)
+        self._apply_focus_visuals()
+
+    def _hide_empty_page(self) -> None:
+        if self.empty_page.shown:
+            self.empty_page.hide()
+            self.scrollable_games.grid()
+
+    def _press_empty(self, button: str) -> None:
+        """A button beside Furoko."""
+        if button in (SCAN, SCAN_AGAIN):
+            self.manual_scan()
+        elif button == ADD:
+            self.open_add_game()
+        elif button == CLEAR_SEARCH:
+            self.search_var.set("")
+        else:
+            self._select_filter({SHOW_READY: "ready", SHOW_HIDDEN: "hidden"}.get(button, "all"))
 
     def _update_scroll_region(self):
         """Explicitly recalculates and updates the canvas scrollregion."""
@@ -546,17 +601,6 @@ class GamesTabMixin(MixinHost):
         vn_title = (status_info.get("vn_info") or {}).get("vn_title", "").lower()
         return query in game_data.get("name", "").lower() or query in vn_title or query in str(app_id)
 
-    def _why_empty(self, games: Dict[str, LibraryGame], query: str) -> str:
-        """What to say where the covers would be."""
-        if query:
-            found = self.library_tabs.elsewhere(
-                self._without_hidden(self._all_supported_games), partial(self._search_finds, query)
-            )
-            return f"Nothing matches here. {found}" if found else "Nothing matches this filter."
-        if not games and self._canonical_filter() == "all":
-            return "This library is empty."
-        return "Nothing matches this filter."
-
     def _apply_filters_and_render(self, place: Optional[float] = None):
         """Filters, sorts, and batch-renders the library. Scrolls to ``place``, a part of its height, when it is given."""
         if getattr(self, "_empty_folder", False):
@@ -587,16 +631,10 @@ class GamesTabMixin(MixinHost):
         self._novels = {**find_novels(listed), **find_novels(hidden)}
         self._count_filters()
         if not self._all_supported_games:
-            ctk.CTkLabel(
-                self.scrollable_games,
-                text="No visual novels found.",
-                font=ctk.CTkFont(size=15),
-                text_color=COLOR_TEXT_MUTED,
-            ).pack(pady=40)
-            self._show_stage(False)
             jobs.library_status(self, "Scan complete. No visual novels found.", COLOR_TEXT_MUTED)
             self._card_order = []
             self._sync_card_pool({})
+            self._say_empty()
             return
 
         search_query = self.search_var.get().strip().lower()
@@ -624,17 +662,11 @@ class GamesTabMixin(MixinHost):
 
         total_vns = self._count_covers(games)
         if not matched_games:
-            ctk.CTkLabel(
-                self.scrollable_games,
-                text=self._why_empty(games, search_query),
-                font=ctk.CTkFont(size=15),
-                text_color=COLOR_TEXT_MUTED,
-            ).pack(pady=40)
-            self._show_stage(False)
             left_out = "" if search_query or games else self.library_tabs.left_out(self._all_supported_games)
             jobs.library_status(self, left_out or "Filter active: 0 matches.", COLOR_TEXT_MUTED)
             self._card_order = []
             self._sync_card_pool({})
+            self._say_empty()
             return
 
         sort_mode = self._canonical_sort()
@@ -669,6 +701,7 @@ class GamesTabMixin(MixinHost):
         moved_from = self._restore_card_focus(anchor, previous_order, order)
 
         self._sync_card_pool(sorted_games)
+        self._hide_empty_page()
         self._show_stage(self._library_layout.staged, self._library_layout.list_width)
         if "List" in view_mode:
             self._render_list_view(sorted_games)
@@ -803,6 +836,8 @@ class GamesTabMixin(MixinHost):
 
     def _library_is_drawn(self) -> bool:
         """Whether everything in view is there: the stage with its game, and the cards down to the lower edge."""
+        if self.empty_page.shown:
+            return self.empty_page.is_drawn()
         if self._active_render_job is None:
             return True
         if self.stage.shown and self.stage.scene is None:

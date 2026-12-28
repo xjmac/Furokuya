@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The picture of Furoko opening the workshop stays until everything in view is painted: the buttons, the picture of the selected game and the covers or the list. On a Steam Deck it went too early, and grey buttons on an empty page showed for a moment. The picture goes away from below, so the page is never blank in between.
+- A list with no games in it is no longer an empty purple page. Furoko stands in her workshop and says why there is nothing: no patch is ready, nothing is patched yet, no patches are missing, there are no backups, the search finds nothing, the games are hidden, or the library is empty. Buttons next to her lead on, such as "Show all games", "Clear search" or "Scan", also with a controller. While a scan still runs, she says that she is looking.
 
 ## 0.4.0 (2026-12-28)
 
