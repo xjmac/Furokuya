@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
-from . import steam_paths
+from . import novel_search, steam_paths
 from .safe_write import atomic_write_text
 
 logger = logging.getLogger(__name__)
@@ -545,6 +545,7 @@ def _validate_fields(change: Mapping[str, Any]) -> Change:
             # The shortcut the user was shown and agreed to replace.
             "replace_exe": replaced_exe if isinstance(replaced_exe, str) else None,
             "replace_appid_32": int(replaced_id) if replaced_id is not None and _is_number(str(replaced_id)) else None,
+            "novel": novel_search.usable(change.get("novel")),  # that the user chose
         }
     if kind == KIND_REMOVE_SHORTCUT:
         raw_id = change.get("appid_32")
@@ -809,6 +810,7 @@ def default_handlers(
             change["app_name"],
             replace_same_name=bool(change.get("replace_same_name")),
             replace_target=target,
+            novel=change.get("novel"),
         )
         return bool(ok), str(message)
 

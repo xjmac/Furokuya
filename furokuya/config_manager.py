@@ -28,6 +28,9 @@ ADDED_SHORTCUTS_KEY = "added_shortcuts"
 # The games the user took out of the library: the app id and the title.
 HIDDEN_GAMES_KEY = "hidden_games"
 
+# The visual novels the user chose for non-Steam games, by the app id of the shortcut (novel_search.py).
+CHOSEN_NOVELS_KEY = "chosen_novels"
+
 # A save that races a writer on another thread is retried this many times.
 _SNAPSHOT_ATTEMPTS = 5
 
@@ -514,6 +517,30 @@ class ConfigManager:
             else:
                 added[str(app_id)] = title
             return self.update_and_save({ADDED_SHORTCUTS_KEY: added})
+
+    def chosen_novels(self) -> Dict[str, Any]:
+        """The visual novels the user chose for non-Steam games, by the app id of the shortcut.
+
+        They come from the file for the same reason as ``added_shortcuts``.
+        """
+        with self._lock:
+            try:
+                saved = _read_config_object(Path(_get_config_file())).get(CHOSEN_NOVELS_KEY)
+            except (OSError, ValueError):
+                saved = self.config.get(CHOSEN_NOVELS_KEY)
+            return dict(saved) if isinstance(saved, dict) else {}
+
+    def note_chosen_novel(self, app_id: int, novel: Optional[Dict[str, Any]]) -> bool:
+        """Remember which novel a game is, or forget it when ``novel`` is None. False when that could not be saved."""
+        with self._lock:
+            chosen = self.chosen_novels()
+            if chosen.get(str(app_id)) == novel:
+                return True
+            if novel is None:
+                del chosen[str(app_id)]
+            else:
+                chosen[str(app_id)] = novel
+            return self.update_and_save({CHOSEN_NOVELS_KEY: chosen})
 
     def hidden_games(self) -> Dict[str, Any]:
         """The titles of the games the user hid from the library, by app id."""

@@ -225,6 +225,19 @@ def test_a_wait_that_ends_too_early_does_not_end_the_wrapper_before_the_game(dec
     assert "game saved" in deck.events.read_text(encoding="utf-8")
 
 
+def test_a_process_that_ends_while_it_is_looked_at_does_not_hold_the_wrapper(deck, tmp_path):
+    # Reading /proc/<pid>/cmdline or environ then fails, and "read" leaves its variable as it was.
+    vanishing = tmp_path / "vanishing"
+    vanishing.write_text(
+        'if [[ "$0" == */luna-launch ]]; then\n'
+        '    reads=0\n'
+        '    read() { [[ "$2" != -d ]] || ((++reads == 1)) || return 1; builtin read "$@"; }\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    assert deck.start(deck.game("exit 5\n"), BASH_ENV=str(vanishing)).wait(20) == 5
+
+
 def test_a_signal_before_luna_starts_also_stops_its_start(deck):
     game = deck.game(SAVES_ON_TERM.format(events=deck.events).replace("sleep 0.5", "sleep 2"))
     process = deck.start(game, LUNA_DELAY="1")

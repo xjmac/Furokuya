@@ -482,7 +482,7 @@ def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
         _wait_until(gui_app, lambda: register.called)
     register.assert_called_once_with(
         game_path=game, app_name="Sample VN", replace_same_name=True,
-        replace_target=ShortcutRef("/home/user/other/start.exe", 4294967196),
+        replace_target=ShortcutRef("/home/user/other/start.exe", 4294967196), novel=None,
     )
 
 

@@ -143,22 +143,26 @@ appid_from_prefix() {
 LUNA_TAG="furokuya-luna-$$-${RANDOM}${RANDOM}"
 
 # True when /proc/<pid>/environ holds one of the given NAME=value entries.
+# A process can end while its file is read. "read" then fails and leaves its
+# variable as it was, so the loop empties it each time, or it would never end.
 proc_env_has() {
-    local pid="$1" entry want
+    local pid="$1" entry="" want
     shift
     while IFS= read -r -d '' entry || [[ -n "$entry" ]]; do
         for want in "$@"; do
             [[ "$entry" == "$want" ]] && return 0
         done
+        entry=""
     done 2>/dev/null <"/proc/$pid/environ"
     return 1
 }
 
 # True when an argument of the process contains the given text.
 proc_cmdline_has() {
-    local pid="$1" text="$2" arg
+    local pid="$1" text="$2" arg=""
     while IFS= read -r -d '' arg || [[ -n "$arg" ]]; do
         [[ "$arg" == *"$text"* ]] && return 0
+        arg=""
     done 2>/dev/null <"/proc/$pid/cmdline"
     return 1
 }

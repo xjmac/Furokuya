@@ -628,8 +628,11 @@ Each pending change has `id`, `kind`, `queued_at`, `plugin_failed`, the
 |---|---|---|
 | `luna_option` | `app_id`, `enabled`, `is_non_steam`, `wrapper_path` | read the app's current launch options, ask `steam_launch_options_compute`, then `SteamClient.Apps.SetAppLaunchOptions(app_id, launch_options)` |
 | `clear_luna` | `wrapper_path` | for every app whose options contain `wrapper_path`: compute with `enabled: false`, then `SetAppLaunchOptions` |
-| `add_shortcut` | `game_path`, `app_name`, `replace_same_name`, `replace_exe`, `replace_appid_32` | `SteamClient.Apps.AddShortcut(...)` |
+| `add_shortcut` | `game_path`, `app_name`, `replace_same_name`, `replace_exe`, `replace_appid_32`, `novel` | `SteamClient.Apps.AddShortcut(...)` |
 | `remove_shortcut` | `app_name`, `appid_32` and/or `exe_path` (at least one) | `SteamClient.Apps.RemoveShortcut(...)` |
+
+`novel` is the visual novel the user chose on VNDB (`vn_id`, `vn_title`, `rating`, `votecount`,
+`original_language`), or `null`. The file writer remembers it for the library; Steam itself has no place for it.
 
 `luna_option` with `enabled: true` is refused when Steam is the Flatpak version
 (it cannot see the wrapper) and when LunaTranslator is no longer installed. The

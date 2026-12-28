@@ -1,0 +1,324 @@
+"""Choosing which visual novel a non-Steam game is: the search on VNDB, and what remembers the choice."""
+
+import threading
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import vdf
+
+from tests._window import add_page, only_dialog, open_window, pump, texts
+from furokuya import novel_search, steam_guard
+from furokuya.config_manager import ConfigManager
+from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SELECT, ACTION_UP
+from furokuya.gui import add_page as add_module
+from furokuya.gui import novel_page
+from furokuya.gui.novel_page import NovelPage
+from furokuya.non_steam_manager import NonSteamManager
+from furokuya.steam_scanner import SteamScanner
+from furokuya.vndb_scanner import VNDBScanner
+
+ROW = {
+    "id": "v900001", "title": "Sample no Uta", "alttitle": "見本の唄", "olang": "ja", "rating": 78.4, "votecount": 12,
+    "released": "2003-12-26", "developers": [{"name": "Sample Studio"}],
+    "image": {"url": "https://t.example/1.jpg", "thumbnail": "https://t.example/1.t.jpg", "sexual": 0.2},
+}
+LOAD_DETAILS = VNDBScanner.load_details  # conftest.py puts another in its place
+CHOSEN = {"vn_id": "v900001", "vn_title": "Sample no Uta", "rating": 7.8, "votecount": 12, "original_language": "ja"}
+
+
+def novels(*rows):
+    return novel_search.read_novels({"results": list(rows)})
+
+
+# ------------------------------------------------------------ the question and the answer
+
+
+@pytest.mark.parametrize("text, filters", [
+    ("  Saya  no Uta ", ["search", "=", "Saya no Uta"]),
+    ("v97", ["id", "=", "v97"]),
+    ("V97", ["id", "=", "v97"]),
+    ("https://vndb.org/v97#main", ["id", "=", "v97"]),
+    ("vndb.org/v97/tags", ["id", "=", "v97"]),
+    ("97", ["search", "=", "97"]),
+    ("v97 the game", ["search", "=", "v97 the game"]),
+])
+def test_what_vndb_is_asked(text, filters):
+    query = novel_search.query_for(text)
+    assert query["filters"] == filters
+    assert ("sort" in query) is (filters[0] == "search")  # VNDB refuses this order without a search
+
+
+def test_an_answer():
+    novel, = novels(ROW)
+    assert novel.record == CHOSEN and novel.about == "見本の唄 · Sample Studio, 2003"
+
+
+def test_damaged_answers():
+    assert novel_search.read_novels(None) is None and novel_search.read_novels({"results": "x"}) is None
+    bare, = novels(7, {"id": "v5"}, {"id": "p5", "title": "A maker"}, {"id": "v6", "title": "Bare", "rating": "x", "image": None})
+    assert bare.record["vn_title"] == "Bare" and bare.record["rating"] is None and bare.about == "" and bare.image == {}
+
+
+# ------------------------------------------------------------ the scanner
+
+
+@pytest.fixture
+def scanner(tmp_path, monkeypatch):
+    monkeypatch.setattr(VNDBScanner, "load_details", LOAD_DETAILS)
+    database = tmp_path / "db.json"
+    database.write_text(
+        '{"20": {"is_vn": true, "is_addon": true, "vn_id": "v7", "vn_title": "On Steam"},'
+        ' "300": {"is_vn": true, "vn_id": "v7", "vn_title": "On Steam", "rating": 8.0}}', encoding="utf-8")
+    made = VNDBScanner(cache_file=tmp_path / "cache" / "vndb.json", bundled_db_path=database, session=MagicMock())
+    made._post_query = MagicMock(return_value={"results": [ROW]})
+    return made
+
+
+def test_nothing_is_asked_for_no_name(scanner):
+    assert scanner.search_novels("  ") == []
+    scanner._post_query.assert_not_called()
+
+
+def test_no_answer_is_not_nothing_found(scanner):
+    scanner._post_query.return_value = None
+    assert scanner.search_novels("Sample") is None
+    scanner._post_query.return_value = {"results": []}
+    assert scanner.search_novels("Sample") == []
+
+
+def test_a_novel_on_steam_has_the_record_of_its_game(scanner):
+    assert scanner.steam_app_of("v7") == "300"
+    assert scanner.record_of({"vn_id": "v7", "vn_title": "x"})["rating"] == 8.0
+
+
+def test_the_details_of_a_novel_that_is_not_on_steam_are_kept(scanner, tmp_path):
+    assert scanner.load_details("v900001")["developer"] == "Sample Studio"
+    again = VNDBScanner(cache_file=scanner.cache_file, bundled_db_path=scanner.bundled_db_path, session=MagicMock())
+    assert not again.details_outdated("v900001")
+    record = again.record_of(CHOSEN)
+    assert (record["developer"], record["vn_title"], record["is_vn"]) == ("Sample Studio", "Sample no Uta", True)
+    assert record["vndb_url"] == "https://vndb.org/v900001"
+    assert "v900001" not in again.get_cached_vns()  # it is no app
+
+
+def test_two_processes_keep_the_details_of_each_other(scanner):
+    other = VNDBScanner(cache_file=scanner.cache_file, bundled_db_path=scanner.bundled_db_path, session=MagicMock())
+    other._post_query = MagicMock(return_value={"results": [{**ROW, "id": "v2"}]})
+    scanner.load_details("v900001")
+    other.load_details("v2")
+    assert set(other._other_novels()) == {"v900001", "v2"}
+
+
+@pytest.mark.parametrize("saved", [None, "v1", {"vn_id": "97", "vn_title": "x"}, {"vn_id": "v1"}, {"vn_id": "v1", "vn_title": " "}])
+def test_a_damaged_choice_is_none(scanner, saved):
+    assert scanner.record_of(saved) is None
+
+
+# ------------------------------------------------------------ remembering it
+
+
+@pytest.fixture
+def steam(tmp_path, monkeypatch, temp_config_dir):
+    monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: False)
+    root = tmp_path / "Steam"
+    (root / "steamapps").mkdir(parents=True)
+    (root / "userdata" / "10001" / "config").mkdir(parents=True)
+    monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(lambda: root))
+    game = tmp_path / "smp_en"
+    game.mkdir()
+    (game / "start.exe").write_bytes(b"MZ")
+    return SimpleNamespace(root=root, game=game)
+
+
+def manager(steam, scanner):
+    return NonSteamManager(steam.root, scanner, MagicMock(), ConfigManager())
+
+
+def test_the_choice_is_remembered_until_the_game_is_removed(steam, scanner):
+    ours = manager(steam, scanner)
+    ok, message, appid = ours.register_non_steam_game(steam.game, "My title", novel=CHOSEN)
+    assert ok, message
+    assert ConfigManager().chosen_novels() == {str(appid): CHOSEN}
+    assert ours.cover_manager.download_cover.call_args.kwargs["game_data"]["vndb"]["vn_id"] == "v900001"
+    assert ours.register_non_steam_game(steam.game, "Another title")[2] == appid  # without a choice it stays
+    assert ConfigManager().chosen_novels() == {str(appid): CHOSEN}
+    assert ours.cover_manager.download_cover.call_args.kwargs["game_data"]["vndb"]["vn_id"] == "v900001"
+    assert ours.remove_non_steam_game("Another title", appid_32=appid)[0]
+    assert ConfigManager().chosen_novels() == {}
+
+
+def test_the_choice_goes_through_the_queue(steam):
+    change = {"kind": "add_shortcut", "game_path": str(steam.game), "app_name": "My title", "novel": CHOSEN}
+    assert steam_guard.validate_change(change)["novel"] == CHOSEN
+    assert steam_guard.validate_change({**change, "novel": {"vn_id": 5}})["novel"] is None
+    registered = MagicMock(return_value=(True, "Added", 5))
+    write = steam_guard.default_handlers(steam.root, lambda: SimpleNamespace(register_non_steam_game=registered))["add_shortcut"]
+    assert write(steam_guard.validate_change(change)) == (True, "Added")
+    assert registered.call_args.kwargs["novel"] == CHOSEN
+
+
+def test_the_library_shows_the_chosen_novel(steam, scanner):
+    ok, message, appid = manager(steam, scanner).register_non_steam_game(steam.game, "My title", novel=CHOSEN)
+    assert ok, message
+    (entry,) = vdf.binary_loads((steam.root / "userdata" / "10001" / "config" / "shortcuts.vdf").read_bytes())["shortcuts"].values()
+    assert entry["AppName"] == "My title"
+    with open_window() as app:
+        (game,) = app._build_supported_games(SteamScanner.get_installed_games()).values()
+    assert game["name"] == "My title"
+    assert (game["vndb"]["vn_id"], game["status_info"]["vn_info"]["rating"]) == ("v900001", 7.8)
+
+
+# ------------------------------------------------------------ the page
+
+
+@pytest.fixture
+def app(temp_config_dir):
+    with open_window() as window:
+        window.non_steam_manager.find_same_name_shortcuts = lambda *_a: []
+        window.cover_manager.preview_cover = window.cover_manager.small_vndb_cover = lambda *_a: None
+        window.vndb_scanner.load_details = lambda _id: {}
+        yield window
+
+
+def press(app, *actions):
+    for action in actions:
+        app._handle_controller_action(action)
+
+
+def answers(app, *rows):
+    """What VNDB answers from now on. Returns the names it was asked for."""
+    asked = []
+
+    def search(text):
+        asked.append(text)
+        return novels(*rows)
+
+    app.vndb_scanner.search_novels = search
+    return asked
+
+
+def searched(app, page):
+    pump(app, lambda: page._work is None and "typed" not in page._jobs)
+
+
+def folder(tmp_path):
+    game = tmp_path / "smp_en"
+    game.mkdir()
+    (game / "game.exe").write_bytes(b"MZ")
+    return game
+
+
+def type_name(page, text):
+    page.entry.delete(0, "end")
+    page.entry.insert(0, text)
+    page._typed()
+
+
+def test_choosing_a_novel_with_the_pad(app, tmp_path, monkeypatch):
+    changes = []
+    monkeypatch.setattr(add_module, "gate_steam_write", lambda _app, change, *_args, **_kw: changes.append(change))
+    asked = answers(app, ROW, {**ROW, "id": "v900002", "title": "Sample no Uta 2"})
+    page = add_module.AddPage(app, folder(tmp_path))
+    press(app, ACTION_DOWN, ACTION_DOWN, ACTION_SELECT)
+    search = only_dialog(app)
+    searched(app, search)
+    assert isinstance(search, NovelPage) and asked == [page.title_now()]
+    assert [item.name for item in search.items] == ["name", "v900001", "v900002"]
+    press(app, ACTION_DOWN, ACTION_UP, ACTION_SELECT)  # the focus begins at the best answer
+    assert not search.alive() and page.focused().name == "add"
+    assert page.title_now() == "Sample no Uta" and "Found on VNDB" in page.lbl_match.cget("text")
+    page.entry_title.insert("end", ", English")
+    page._typed()
+    assert "as “Sample no Uta”" in page.lbl_match.cget("text")  # another title is no other novel
+    press(app, ACTION_SELECT)
+    assert [(change["app_name"], change["novel"]) for change in changes] == [("Sample no Uta, English", CHOSEN)]
+
+
+def test_a_title_the_user_typed_stays(app, tmp_path):
+    answers(app, ROW)
+    page = add_page(app, folder(tmp_path), title="My own title")
+    page.choose_novel()
+    search = only_dialog(app)
+    searched(app, search)
+    search.items[1].press()
+    assert page.title_now() == "My own title" and page.novel == CHOSEN
+
+
+def test_another_game_forgets_the_choice(app, tmp_path):
+    page = add_page(app, folder(tmp_path))
+    page.novel = CHOSEN
+    page._take(tmp_path / "smp_en")
+    assert page.novel is None
+
+
+def test_leaving_the_search_changes_nothing(app, tmp_path):
+    answers(app, ROW)
+    page = add_page(app, folder(tmp_path))
+    page.choose_novel()
+    press(app, ACTION_BACK)
+    assert page.alive() and page.novel is None and page.title_now() == "Sample VN"
+
+
+def test_what_the_search_says(app):
+    answers(app)
+    page = NovelPage(app, "Sample", lambda _novel: None)
+    searched(app, page)
+    assert novel_page.NOTHING in texts(page.list) and page.focused().name == "name"
+    app.vndb_scanner.search_novels = lambda _text: None
+    type_name(page, "Sampl")
+    searched(app, page)
+    assert novel_page.NO_ANSWER in texts(page.list)
+    type_name(page, " ")
+    searched(app, page)
+    assert novel_page.NO_NAME in texts(page.list)
+
+
+def test_a_late_answer_to_an_older_name_is_not_shown(app):
+    go_on = threading.Event()
+
+    def search(text):
+        if text == "old":
+            assert go_on.wait(10)
+            return novels(ROW)
+        return novels({**ROW, "id": "v5", "title": "New"})
+
+    app.vndb_scanner.search_novels = search
+    page = NovelPage(app, "old", lambda _novel: None)
+    type_name(page, "new")
+    searched(app, page)
+    go_on.set()
+    for _ in range(20):
+        app.update()
+    assert [item.name for item in page.items] == ["name", "v5"]
+
+
+def test_the_results_stay_in_another_size(app):
+    asked = answers(app, ROW)
+    page = NovelPage(app, "Sample", lambda _novel: None)
+    searched(app, page)
+    app.geometry("1000x610")
+    pump(app, lambda: page.layout.compact)
+    assert [item.name for item in page.items] == ["name", "v900001"] and len(asked) == 1
+    assert page.entry.get() == "Sample" and page.focused().name == "v900001"
+
+
+def test_covers_are_shown_and_adult_ones_follow_the_setting(app, tmp_path):
+    from PIL import Image
+
+    from furokuya.cover_art_manager import CoverArtManager
+
+    path = tmp_path / "small.png"
+    Image.new("RGB", (60, 90), (200, 10, 10)).save(path)
+    covers = app.cover_manager
+    covers.download_image_bytes = lambda *_a, **_kw: path.read_bytes()
+    small = CoverArtManager.small_vndb_cover
+    covers._wanted = lambda _setting: False
+    assert small(covers, {**ROW["image"], "sexual": 1.9}) is None and small(covers, {}) is None
+    covers.small_vndb_cover = lambda image: small(covers, image)
+    answers(app, ROW)
+    page = NovelPage(app, "Sample", lambda _novel: None)
+    searched(app, page)
+    for label in (page.cover, page.items[1].widget._sign):
+        shown = label.cget("image").cget("light_image")
+        assert shown.getpixel((shown.width // 2, shown.height // 2)) == (200, 10, 10)

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Optional, cast
 import requests
+from . import novel_search
 from .file_lock import file_lock
 from .safe_write import atomic_write_text
 from .types import PatchRelease, VNInfo
@@ -115,6 +116,9 @@ _RECORD_TYPES: dict[str, tuple[type, ...]] = {
     "description": (str,),
     "details_at": (int, float),
 }
+
+
+_OTHER_NOVELS = "_other_novels"  # in the cache file, beside the records by app id
 
 
 def _is_number(value: Any) -> bool:
@@ -333,6 +337,11 @@ class VNDBScanner:
                     self.cache[key] = value
             elif key not in self.cache:
                 self.cache[key] = value
+            elif key == _OTHER_NOVELS and isinstance(value, dict):
+                mine_too = self._other_novels()
+                self.cache[key] = {
+                    **value, **{vn_id: self._with_details(record, value.get(vn_id)) for vn_id, record in mine_too.items()}
+                }
             elif not key.startswith("_"):
                 mine = self.cache[key]
                 newer, older = (value, mine) if self._stamp(value) > self._stamp(mine) else (mine, value)
@@ -394,7 +403,7 @@ class VNDBScanner:
 
     def stored_details(self, vn_id: str) -> dict[str, Any]:
         """What is known about one novel (``DETAIL_KEYS``). Empty when VNDB was never asked."""
-        for source in (self.cache, self.bundled_db):
+        for source in (self.cache, self.bundled_db, self._other_novels()):
             for entry in list(source.values()):
                 if isinstance(entry, dict) and entry.get("vn_id") == vn_id and self._age(entry.get("details_at")) is not None:
                     return {key: entry[key] for key in DETAIL_KEYS if key in entry}
@@ -435,8 +444,42 @@ class VNDBScanner:
                 if entry.get("vn_id") == vn_id and isinstance(known, dict) and known.get("is_vn"):
                     self.cache[app_id] = self._replace_details(entry, details)
                     changed = True
-            if changed:
-                self._save_cache()
+            if not changed:  # it has no game on Steam
+                self.cache[_OTHER_NOVELS] = {**self._other_novels(), vn_id: {"vn_id": vn_id, **details}}
+            self._save_cache()
+
+    def _other_novels(self) -> dict[str, Any]:
+        """The details of novels that are not on Steam, by their VNDB id."""
+        stored = self.cache.get(_OTHER_NOVELS)
+        checked = {key: _usable_record(value) for key, value in stored.items()} if isinstance(stored, dict) else {}
+        return {key: value for key, value in checked.items() if value is not None}
+
+    def search_novels(self, text: str) -> Optional[list[novel_search.Novel]]:
+        """The visual novels VNDB finds for a name, an id or the address of a page. None when it did not answer.
+
+        Uses the network, so not for the Tk thread. VNDB learns nothing but the text.
+        """
+        query = novel_search.query_for(text)
+        if query is None:
+            return []
+        return novel_search.read_novels(self._post_query(query, url=self.NOVEL_URL))
+
+    def steam_app_of(self, vn_id: str) -> str:
+        """The app id of a novel on Steam, or "" when it is not there. The game itself rather than an addition to it."""
+        apps = [(bool(entry.get("is_addon")), app_id) for app_id, entry in self.get_cached_vns().items() if entry.get("vn_id") == vn_id]
+        return min(apps, key=lambda app: (app[0], len(app[1]), app[1]))[1] if apps else ""
+
+    def record_of(self, chosen: Any) -> Optional[VNInfo]:
+        """The record of a novel the user chose: the one of its Steam game when there is one."""
+        novel = novel_search.usable(chosen)
+        if novel is None:
+            return None
+        app_id = self.steam_app_of(novel["vn_id"])
+        if app_id:
+            return self.get_cached_vns()[app_id]
+        return cast(VNInfo, {
+            **novel, **self.stored_details(novel["vn_id"]), "is_vn": True, "vndb_url": f"https://vndb.org/{novel['vn_id']}",
+        })
 
     def outdated_ids(self, app_ids: Iterable[str]) -> list[str]:
         """The apps Furokuya does not know as visual novels, or knows from too long ago."""

@@ -116,6 +116,7 @@
 
 ### Art and VNDB
 
+- When you add a game, you can search VNDB for it by name or number and choose the right visual novel. Until now only novels with a Steam release were found. The choice is remembered, so the library shows its cover, rating and details under any title.
 - The library lists every game in your Steam library that has a page on VNDB. It used to list only those with an English 18+ patch on VNDB. A game without one says "No patch known" and comes after those you can patch. The same goes for the daemon's `scan_games`, and for non-Steam games with the title of such a novel. A DLC that only patches a game is not listed as a game of its own.
 - Steam grid art is replaced in place with no backup. A manual pick overwrites the grid file atomically (temporary file in the same folder, then rename). Furokuya no longer creates `grid-backups`; folders left by earlier versions are not deleted.
 - Steam art: a game that is added again gets its art back, removing one deletes its art in every format, and reinstalling Furokuya keeps the art you picked for its own shortcut.
@@ -140,6 +141,7 @@
 - Furokuya does not update or remove LunaTranslator while it runs, and stops a download that grows too big.
 - "Launch with LunaTranslator" starts non-Steam games. It passed Steam an id that starts nothing.
 - "Launch with LunaTranslator" starts the game once, also on a double press, and not during a job. A failed start says why.
+- A game started with LunaTranslator could stay "running" in Steam after you closed it, with one processor core busy. That happened when another program ended at the wrong moment.
 - "Launch with LunaTranslator" waits up to 20 minutes for a game that starts late. When the game runs without LunaTranslator, the window says why.
 - LunaTranslator starts once when both the button and the Steam launch option ask for it, closes when the game is stopped from Steam, and the game's exit code reaches Steam.
 - The LunaTranslator wrapper stays until the game has ended, also when a second stop signal comes at the wrong moment. Rarely it used to end while the game was still saving.

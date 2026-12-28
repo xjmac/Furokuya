@@ -13,6 +13,7 @@ import customtkinter as ctk
 from PIL import Image, ImageOps
 
 from .. import places
+from ..novel_search import Novel
 from ..pictures import open_picture
 from ..shortcuts_vdf import ShortcutRef
 from ..vndb_scanner import VNDBScanner
@@ -22,6 +23,7 @@ from .file_picker import new_game, pick_path, starting_file
 from .icons import icon
 from .furoko import titled_cover
 from .look import text_width
+from .novel_page import NovelPage
 from .outcomes import tell
 from .page_parts import OUTLINE, StripButton
 from .parts import Hint
@@ -95,6 +97,8 @@ class AddPage(OverlayPage):
         self.title_text = ""
         self.entry_title: Any = None
         self.match: Mapping[str, Any] = {}
+        self.novel: Optional[Dict[str, Any]] = None  # that the user chose. It stays when the title is changed
+        self._own_title = False  # the user typed it
         self._details: Dict[str, Any] = {}
         self._covers: Dict[str, Optional[Image.Image]] = {}  # of the novels that were looked up
         self._starts_with = ""
@@ -115,6 +119,7 @@ class AddPage(OverlayPage):
         self.folder = chosen if chosen.is_dir() else chosen.parent
         self.match = self.app.non_steam_manager.match_vn_metadata(self.folder.name, chosen.name)
         self.title_text = str(self.match["title"])
+        self.novel, self._own_title = None, False
         self._check_file()
 
     def _check_file(self) -> bool:
@@ -204,12 +209,11 @@ class AddPage(OverlayPage):
             wraplength=self.width - 32,
         )
         self.lbl_match.pack(side="left")
-        self._line("Another game? Change the title, and Furokuya looks again.", 2)
-        self._show_match()
         self.items = [Item("title", lambda: self._type_into(self.entry_title), "Type", widget=self.entry_title)]
         self._rows_above = ctk.CTkFrame(self.list, fg_color="transparent")
         self._rows_above.pack(anchor="w", pady=(sized(14, 6), 0))
         self._draw_rows()
+        self._show_match()
 
     def _draw_rows(self) -> None:
         """The folder, and the file that starts the game."""
@@ -218,6 +222,7 @@ class AddPage(OverlayPage):
         del self.items[1:]
         found = self._starts_with or ("Several files could start it" if not self.problem else "No file found")
         rows = (
+            ("cover", "Visual novel", "Choose it yourself", "Search VNDB", self.choose_novel),
             ("folder", "Folder", self._way(), "Another game", self.choose_game),
             ("play", "Starts with", found, "Another file" if self._starts_with else "Choose a file", self.choose_file),
         )
@@ -252,7 +257,7 @@ class AddPage(OverlayPage):
         elif self.match.get("vndb_id"):
             text = found_text(self.match, self._details, self.title_now())
         else:
-            text = "VNDB does not know this title. You can add the game anyway and choose pictures later."
+            text = "Furokuya does not know this title. Search VNDB for it, or add the game anyway."
         self.lbl_match.configure(text=text)
         if self.title_now() and self.match.get("vndb_id"):
             self._check.pack(side="left", padx=(0, 10), before=self.lbl_match)
@@ -269,8 +274,10 @@ class AddPage(OverlayPage):
         title = self.title_now()
         if self.title_text == before:
             return
-        self.match = self.app.non_steam_manager.match_vn_metadata(title) if title else {}
-        self._details = {}
+        self._own_title = bool(title)
+        if self.novel is None:
+            self.match = self.app.non_steam_manager.match_vn_metadata(title) if title else {}
+            self._details = {}
         self._show_match()
         self._later("look", _TYPED_MS, self._look)
 
@@ -301,7 +308,27 @@ class AddPage(OverlayPage):
 
         self._start(functools.partial(_look_up, scanner, self.app.cover_manager, dict(self.match)), show)
 
-    # -- another game or file
+    # -- another novel, game or file
+
+    def choose_novel(self) -> None:
+        def picked(novel: Novel) -> None:
+            if not self.alive():
+                return
+            self.novel = novel.record
+            self.match = self.app.non_steam_manager.match_of(novel.record)
+            self._details = {}
+            if not self._own_title:
+                self.title_text = str(novel.record["vn_title"])
+                self.entry_title = None
+            self.problem = ""
+            self._check_file()
+            self._show_state()
+            self._draw()
+            self._focus_next_step()
+            self._look()
+
+        if not self._adding:
+            NovelPage(self.app, self.title_now(), picked, host=self.scrim)
 
     def choose_game(self) -> None:
         def picked(chosen: Any) -> None:
@@ -341,7 +368,7 @@ class AddPage(OverlayPage):
     def _focus_next_step(self) -> None:
         """The button that adds the game, or the one for another game when this is none."""
         if self.problem:
-            self._focus(ITEMS, 1)
+            self._focus(ITEMS, 2)
         else:
             self._focus(STRIP)
 
@@ -421,7 +448,7 @@ class AddPage(OverlayPage):
         )
 
     def _register(self, title: str, *, replaces: Optional[ShortcutRef] = None) -> None:
-        app, game_path = self.app, self.game_path
+        app, game_path, novel = self.app, self.game_path, self.novel
         change = {
             "kind": "add_shortcut",
             "game_path": str(game_path),
@@ -429,6 +456,7 @@ class AddPage(OverlayPage):
             "replace_same_name": replaces is not None,
             "replace_exe": replaces.exe if replaces is not None else None,
             "replace_appid_32": replaces.appid_32 if replaces is not None else None,
+            "novel": self.novel,
         }
 
         added = jobs.on_main_thread(app, self._added)
@@ -440,7 +468,8 @@ class AddPage(OverlayPage):
                 nonlocal success, message
                 # A yes counts only for the shortcut the question named.
                 success, message, _ = app.non_steam_manager.register_non_steam_game(
-                    game_path=game_path, app_name=title, replace_same_name=replaces is not None, replace_target=replaces
+                    game_path=game_path, app_name=title, replace_same_name=replaces is not None, replace_target=replaces,
+                    novel=novel,
                 )
                 return success
 

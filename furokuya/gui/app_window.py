@@ -944,6 +944,7 @@ class FurokuyaApp(
     def _build_supported_games(self, all_games: Dict[str, Any]) -> Dict[str, LibraryGame]:
         """The list of FurokuyaService.scan_games and every other game Furokuya changed, with status info computed."""
         supported: Dict[str, LibraryGame] = {}
+        chosen_novels = self.config_manager.chosen_novels()
         for app_id, game_data in all_games.items():
             app_key = str(app_id)
             if not app_key or app_key == "0":
@@ -963,7 +964,11 @@ class FurokuyaApp(
                     continue
 
             display_vn = cast(VNInfo, vn_info)
-            if is_non_steam and game_data.get("name"):
+            shortcut_id = str(game_data.get("shortcut_app_id") or app_key)
+            chosen_vn = self.vndb_scanner.record_of(chosen_novels.get(shortcut_id)) if is_non_steam else None
+            if chosen_vn is not None:
+                display_vn = chosen_vn
+            elif is_non_steam and game_data.get("name"):
                 matched_meta = self.non_steam_manager.match_vn_metadata(game_data["name"])
                 if matched_meta.get("vndb_id"):
                     matched_aid = str(matched_meta.get("matched_app_id") or "")

@@ -130,7 +130,7 @@ def test_another_file(app, tmp_path, asked):
     folder = folder_with(tmp_path, "Sample VN.exe", "other.exe")
     page = add_page(app, folder)
     assert "Sample VN.exe" in texts(page.list)
-    press(app, ACTION_DOWN, ACTION_DOWN, ACTION_DOWN, ACTION_SELECT)
+    press(app, *[ACTION_DOWN] * 4, ACTION_SELECT)
     picker = only_dialog(app)
     next(item for item in picker.items if item.name == "other.exe").press()
     assert "other.exe" in texts(page.list) and "Sample VN.exe" not in texts(page.list)
@@ -237,13 +237,13 @@ def test_the_pad_reaches_everything(app, page):
     press(app, ACTION_LEFT)
     assert page.focused().name == "cancel"
     seen = []
-    for _ in range(3):
+    for _ in range(4):
         press(app, ACTION_DOWN)
         seen.append(page.focused().name)
-    assert seen == ["title", "Another game", "Another file"]
+    assert seen == ["title", "Search VNDB", "Another game", "Another file"]
     press(app, ACTION_LEFT)  # the cover is nothing to press
     assert page.zone == ITEMS
-    press(app, ACTION_UP, ACTION_UP, ACTION_UP)
+    press(app, ACTION_UP, ACTION_UP, ACTION_UP, ACTION_UP)
     assert page.focused().name == "add"
     press(app, ACTION_RIGHT)
     assert page.focused().name == "add"
@@ -280,7 +280,7 @@ def test_added(app, page):
         page.add()
         pump(app, lambda: not jobs.busy(app))
     register.assert_called_once_with(
-        game_path=page.game_path, app_name="Sample VN", replace_same_name=False, replace_target=None
+        game_path=page.game_path, app_name="Sample VN", replace_same_name=False, replace_target=None, novel=None
     )
     app.refresh_data.assert_called_once_with()
     assert not page.alive()

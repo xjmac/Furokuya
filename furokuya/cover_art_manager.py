@@ -325,6 +325,13 @@ class CoverArtManager:
         steam = self._portrait_urls(app_id) if app_id else []
         return found or next(filter(None, (self.download_image_bytes(url, timeout=4) for url in steam)), None)
 
+    def small_vndb_cover(self, image: Mapping[str, Any]) -> Optional[bytes]:
+        """The small cover of a novel in a list, when the setting for adult art allows it. Nothing is stored."""
+        nsfw = self._wanted("steamgriddb_nsfw")
+        if not self._vndb_picture({"image": {**image, "url": image.get("thumbnail")}}, nsfw):
+            return None
+        return self.download_image_bytes(str(image["thumbnail"]), timeout=6)
+
     def _ask_vndb(self, query: dict[str, Any], search: _Search) -> list[dict]:
         """The visual novels VNDB finds. ``search`` is told when it did not answer."""
         payload = {**query, "fields": "id, title, alttitle, aliases, titles.title, titles.latin, image.url, image.sexual"}

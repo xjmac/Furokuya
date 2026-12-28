@@ -70,6 +70,7 @@ Furokuya/
 │   ├── steam_addons.py       # Which DLC belongs to which game, from Steam's own files
 │   ├── novel_parts.py        # Which entries of the library share one cover
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
+│   ├── novel_search.py       # Searching VNDB, and the novel chosen for a non-Steam game
 │   ├── vndb_details.py       # Developer, release, length and synopsis for the game page
 │   ├── patch_repository.py   # Local and SMB patch discovery
 │   ├── places.py             # Where the file picker looks, and the folders it suggests

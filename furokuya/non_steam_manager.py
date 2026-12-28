@@ -8,7 +8,7 @@ try:
 except ImportError:
     vdf = None
 
-from . import steam_guard, steam_paths
+from . import novel_search, steam_guard, steam_paths
 from .exceptions import SteamFileError, SteamRunningError
 from .config_manager import ConfigManager
 from .shortcuts_vdf import (
@@ -339,6 +339,7 @@ class NonSteamManager:
         custom_artwork: Optional[dict] = None,
         replace_same_name: bool = False,
         replace_target: Optional[ShortcutRef] = None,
+        novel: Optional[dict[str, Any]] = None,
     ) -> tuple[bool, str, Optional[int]]:
         """
         Creates or updates the Steam shortcut for the game's executable and deploys grid artwork.
@@ -358,6 +359,8 @@ class NonSteamManager:
         after it. So does a replaced one: it has the title the user gave this
         game, so it is most often the same game at an older path.
         shortcuts.vdf is backed up before each write; grid art is replaced in place.
+        ``novel`` is the visual novel the user chose (``novel_search``). It is remembered. Without
+        one, an earlier choice for the shortcut stays, and else the title decides.
         Returns: (success: bool, message: str, appid_32: Optional[int])
         """
         if vdf is None:
@@ -453,6 +456,7 @@ class NonSteamManager:
         if refusal:
             return False, refusal, appid_32
         self._note_added(appid_32, app_name)
+        novel = self._note_novel(appid_32, novel)
         grid_dir.mkdir(parents=True, exist_ok=True)
 
         # Deploy the art given only after the shortcut file is in place.
@@ -473,7 +477,7 @@ class NonSteamManager:
         if not custom_artwork and appid_32:
             try:
                 cam = self.cover_manager
-                meta = self.match_vn_metadata(app_name)
+                meta = self.match_of(novel) if novel else self.match_vn_metadata(app_name)
                 mock_game_data = {
                     "name": app_name,
                     "is_non_steam": True,
@@ -493,6 +497,26 @@ class NonSteamManager:
         """The library lists a game Furokuya added also when no catalogue knows its title. None forgets it."""
         if self.config_manager is not None and not self.config_manager.note_added_shortcut(appid_32, title):
             logger.warning("Could not save the list of games Furokuya added")
+
+    def _note_novel(self, appid_32: int, novel: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+        """Remember the novel the user chose. Returns the one that counts now."""
+        if self.config_manager is None:
+            return novel
+        if novel is None:
+            return novel_search.usable(self.config_manager.chosen_novels().get(str(appid_32)))
+        if not self.config_manager.note_chosen_novel(appid_32, novel):
+            logger.warning("Could not save which visual novel the game is")
+        return novel
+
+    def match_of(self, novel: dict[str, Any]) -> dict:
+        """A novel the user chose, in the form of ``match_vn_metadata``."""
+        return {
+            "vndb_id": novel["vn_id"],
+            "title": novel["vn_title"],
+            "rating": novel.get("rating"),
+            "vndb_url": f"https://vndb.org/{novel['vn_id']}",
+            "matched_app_id": self.vndb_scanner.steam_app_of(novel["vn_id"]) or None,
+        }
 
     REPLACE_CHANGED_MESSAGE = (
         "The shortcut you agreed to replace is not the one that is in Steam now, so nothing was changed. "
@@ -602,6 +626,8 @@ class NonSteamManager:
         stored = stored_appid(dropped)
         if stored is not None and stored not in ids_left:
             self._note_added(stored, None)
+            if self.config_manager is not None:
+                self.config_manager.note_chosen_novel(stored, None)
 
         # Older versions put the art under the computed id. Another shortcut with the same id keeps its art.
         for art_id in {stored_appid(dropped), computed_appid(dropped)} - ids_left:

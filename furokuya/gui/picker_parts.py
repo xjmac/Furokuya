@@ -82,7 +82,9 @@ class Row(Ringed):
         does: str = "",
         press: Optional[Callable[[], Any]] = None,
         canvas: Any = None,
+        sign: int = 0,
     ):
+        """``sign`` is the room for a picture in place of the icon (``show``)."""
         super().__init__(parent)
         self.name = name
         surface, hovered, ink, soft = look
@@ -95,8 +97,10 @@ class Row(Ringed):
         font = ctk.CTkFont(size=size, weight="normal" if look is QUIET else "bold")
         small = ctk.CTkFont(size=max(size - 4, 14))
         end = ctk.CTkFont(size=max(size - 2, 14), weight="bold", underline=True) if does else small
-        room = width - 20 - big - 16 - 20 - (text_width(end, does or note) + 16 if does or note else 0)
-        ctk.CTkLabel(self.surface, text="", image=icon(symbol, big, ink), width=big).grid(row=0, column=0, padx=(20, 16))
+        place = max(big, sign)
+        room = width - 20 - place - 16 - 20 - (text_width(end, does or note) + 16 if does or note else 0)
+        self._sign = ctk.CTkLabel(self.surface, text="", image=icon(symbol, big, ink), width=place)
+        self._sign.grid(row=0, column=0, padx=(20, 16))
         words = ctk.CTkFrame(self.surface, fg_color="transparent")
         words.grid(row=0, column=1, sticky="w")
         if above:
@@ -110,6 +114,11 @@ class Row(Ringed):
             bind_tap_recursive(self, press, canvas)
             self.surface.bind("<Enter>", lambda _event: self.surface.configure(fg_color=hovered), add="+")
             self.surface.bind("<Leave>", lambda _event: self.surface.configure(fg_color=surface), add="+")
+
+
+    def show(self, picture: Image.Image, size: Tuple[int, int]) -> None:
+        """A picture in place of the icon. It is at most as wide as the room for it."""
+        self._sign.configure(image=ctk.CTkImage(light_image=picture, dark_image=picture, size=size))
 
 
 class PageButton(Ringed):
