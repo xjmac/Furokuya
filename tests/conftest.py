@@ -1,4 +1,5 @@
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,19 @@ def pytest_configure(config):
     config.add_cleanup(lambda: _display.stop(server))
 
 
+_interpreters = []  # the Tcl interpreter of every window that may still be in use
+
+
+def _reference_counts(items):
+    return [sys.getrefcount(item) for item in items]
+
+
+def _let_go_of_unused_interpreters():
+    """Tcl aborts the whole process when an interpreter is freed by another thread than the one that made it."""
+    (unused,) = _reference_counts([object()])
+    _interpreters[:] = [tk for tk, count in zip(_interpreters, _reference_counts(_interpreters)) if count > unused]
+
+
 @pytest.fixture(autouse=True)
 def collect_garbage_after_tk_destroy(monkeypatch):
     """Finalise leftover Tk fonts and variables on this thread, and right after a root is destroyed.
@@ -28,10 +42,10 @@ def collect_garbage_after_tk_destroy(monkeypatch):
 
     Some windows outlive their test, for example in the traceback of an exception that
     is a test's parameter. A later test may collect those in one of its threads, so
-    their finalisers do nothing there. The interpreter takes its variables with it.
+    their finalisers do nothing there. The interpreter takes its variables with it,
+    and ``_interpreters`` keeps that one until it can go on this thread.
     """
     import gc
-    import sys
     import threading
     import tkinter
     import tkinter.font
@@ -54,6 +68,7 @@ def collect_garbage_after_tk_destroy(monkeypatch):
     def init_without_collections(self, *args, **kwargs):
         gc.disable()
         original_init(self, *args, **kwargs)
+        _interpreters.append(self.tk)
 
     monkeypatch.setattr(tkinter.Tk, "__init__", init_without_collections)
     monkeypatch.setattr(tkinter.Tk, "destroy", destroy_and_note)
@@ -73,6 +88,7 @@ def collect_garbage_after_tk_destroy(monkeypatch):
     if destroyed:
         # After the test and its fixtures dropped their references.
         gc.collect()
+        _let_go_of_unused_interpreters()
     gc.enable()
 
 

@@ -114,8 +114,8 @@ def test_the_page_does_not_wait_for_its_own_replacement(window, tmp_path):
     page = open_page(app, tmp_path)
     with patch.object(page, "_measure", return_value=page_layout(1000, 566)), patch.object(page, "after") as after:
         page._resized(SimpleNamespace(width=1000, height=566))
+        after.assert_not_called()  # at once: while the window runs, the page may use it for other things
         pump(app, lambda: app._game_page is not page)
-    after.assert_not_called()
 
 
 @pytest.mark.parametrize("geometry, scaling", [("1280x800", 1.0), ("1700x900", 1.5)])

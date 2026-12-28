@@ -9,6 +9,7 @@ from tkinter import font
 
 import pytest
 
+from tests import conftest
 from tests._window import APP_ID, add_page, forget_in_customtkinter, make_game, open_window, show_library
 
 
@@ -70,3 +71,28 @@ def test_a_worker_thread_does_not_wait_for_the_leftovers_of_a_closed_window():
     worker.join(10)
     assert not leftovers
     assert time.monotonic() - start < 0.8, "Tk waits a second for a main loop"
+
+
+def test_a_worker_thread_may_drop_the_last_reference_to_a_closed_window():
+    """Tcl aborted the test process when a collection in a worker freed the interpreter of an earlier window."""
+    windows = [tkinter.Tk()]
+    windows[0].destroy()
+    tkinter._default_root = None
+    window = weakref.ref(windows[0])
+    worker = threading.Thread(target=windows.clear)
+    worker.start()
+    worker.join(10)
+    assert window() is None
+
+
+def test_the_interpreter_of_a_closed_window_goes_once_nothing_uses_it():
+    before = len(conftest._interpreters)
+    root = tkinter.Tk()
+    interpreter = root.tk
+    root.destroy()
+    del root
+    conftest._let_go_of_unused_interpreters()
+    assert any(kept is interpreter for kept in conftest._interpreters)
+    del interpreter
+    conftest._let_go_of_unused_interpreters()
+    assert len(conftest._interpreters) <= before
