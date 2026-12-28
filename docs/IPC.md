@@ -256,7 +256,7 @@ without waiting:
 | Method | Params |
 |---|---|
 | `scan_games` | none |
-| `apply_patch` | `{ "app_id": "<steam app id>" }`, optional `"full_backup": true` or `false`, `"ignore_space": true`, `"ignore_update": true` |
+| `apply_patch` | `{ "app_id": "<steam app id>" }`, optional `"backup": "none"`, `"light"` or `"full"`, `"ignore_space": true`, `"ignore_update": true` |
 | `restore_backup` | `{ "app_id": "<steam app id>" }`, optional `"allow_build_mismatch": true`, `"ignore_space": true`, `"ignore_update": true` |
 | `restore_via_steam` | `{ "app_id": "<steam app id>" }`, optional `"ignore_space": true` |
 | `fix_codecs` | `{ "app_id": "<steam app id>" }` |
@@ -344,15 +344,17 @@ it sends `restore_via_steam` or `fix_codecs`, and the same goes for
 `ignore_update`. Do not expect a confirm inside the daemon. These parameters
 count only when they are really `true`.
 
-`apply_patch` saves a full copy of the game first only if the user wants one. The
-settings say so for each kind of game (`full_backup_steam` and
-`full_backup_non_steam` in `config.json`: `ask`, `always` or `never`). With `ask`,
+`apply_patch` saves the backup the user wants: `none`, `light` (only the original
+files the patch replaces) or `full` (a copy of the game). The settings say so for each
+kind of game (`full_backup_steam` and `full_backup_non_steam` in `config.json`: `ask`
+or one of the three; the older `always` is `full` and `never` is `none`). With `ask`,
 the job changes nothing and answers `"error_code": "backup_choice_needed"`, unless
 the game has a backup that is used again or a patch of Furokuya in it. `error` is the
 question, `backup_size` and `free` are bytes (`free` is missing when the drive does
-not tell), and `actions` has the two answers: the same call with `"full_backup"`
-`false` or `true`. The recommended one is no backup for a Steam game, which Steam can
-repair, and a backup for any other. `full_backup` in a call always wins over the settings.
+not tell), and `actions` has the three answers: the same call with `"backup"`
+set. The recommended one is `none` for a Steam game, which Steam can repair, and `light`
+for any other. `backup` in a call always wins over the settings. Any other value of it
+is ignored.
 
 A plugin should call `cancel_job` to cancel a queued or waiting job. It must
 handle job status `cancelled` and the error codes `cancelled` and
@@ -409,7 +411,10 @@ fresh one instead of reusing the old one. When a patch is still in the game,
 the old one is moved to `.furokuya-moved-aside`, because the fresh one does not hold
 the original game.
 
-The same result lists both choices in `actions`, so a client does not have to
+A light backup is never restored over a newer build, whatever the call says: its
+`actions` have only `restore_via_steam`.
+
+The same result lists the choices in `actions`, so a client does not have to
 build them itself. Each one is a ready call plus the question to ask first;
 send it only after the user confirmed that question:
 

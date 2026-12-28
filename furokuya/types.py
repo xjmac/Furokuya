@@ -32,6 +32,10 @@ class Progress(str):
 
 PATCH_GET_READY, PATCH_APPLY, PATCH_BACK_UP, PATCH_PUT_IN_PLACE = 1, 2, 3, 4
 
+# What a patch saves first: nothing, the original files it replaces, or a copy of the whole game.
+BACKUP_NONE, BACKUP_LIGHT, BACKUP_FULL = "none", "light", "full"
+BACKUP_KINDS = (BACKUP_NONE, BACKUP_LIGHT, BACKUP_FULL)
+
 
 def file_progress(log_callback: LogCallback, text: str, total: int) -> Callable[[int], None]:
     """Logs ``text`` with the count, about fifty times for few files and every hundredth for many."""

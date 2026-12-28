@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Tuple, cast
 from PIL import Image, ImageTk
 
-from ..types import GameData, LibraryGame, LibraryStatusInfo, PatchData, Progress, VNInfo
+from ..types import BACKUP_FULL, BACKUP_LIGHT, GameData, LibraryGame, LibraryStatusInfo, PatchData, Progress, VNInfo
 
 if TYPE_CHECKING:
     import customtkinter as ctk
@@ -1349,7 +1349,7 @@ class FurokuyaApp(
             jobs.finished(self, job)
             raise
 
-    def run_patch(self, game_data: LibraryGame, patch_data: Optional[PatchData], **confirmed: bool):
+    def run_patch(self, game_data: LibraryGame, patch_data: Optional[PatchData], **confirmed: Any):
         """Executes patch installation on a background worker thread.
 
         ``confirmed`` are parameters of ``FurokuyaService.apply_patch`` the user said yes to.
@@ -1374,7 +1374,7 @@ class FurokuyaApp(
         self._action_app_id = app_id or None
         actions = (patch_data or {}).get("actions") or []
         run = PatchRun(
-            app_id, name, self._will_have_backup(game_data, confirmed.get("full_backup")),
+            app_id, name, self._will_have_backup(game_data, confirmed.get("backup")),
             any(action.get("type") == "run_proton_executable" for action in actions),
         )
 
@@ -1409,15 +1409,15 @@ class FurokuyaApp(
         self._show_run(run)
         self._start_mutation(_patch_task)
 
-    def _will_have_backup(self, game_data: LibraryGame, answer: Optional[bool]) -> bool:
+    def _will_have_backup(self, game_data: LibraryGame, answer: Optional[str]) -> bool:
         """Whether the page lists the backup as a step of this patch."""
         status = game_data.get("status_info") or {}
         if status.get("has_clean_backup"):
             return True
-        if answer is not None:
-            return answer
-        choice = backup_choice.chosen(self.config_manager.config, bool(game_data.get("is_non_steam")))
-        return choice == backup_choice.ALWAYS or (choice == backup_choice.ASK and not status.get("is_patched"))
+        choice = answer or backup_choice.chosen(self.config_manager.config, bool(game_data.get("is_non_steam")))
+        if choice in (backup_choice.ASK, BACKUP_LIGHT):  # not of a game that is patched already
+            return not status.get("is_patched")
+        return choice == BACKUP_FULL
 
     def run_rollback(self, game_data: LibraryGame, allow_build_mismatch: bool = False, **confirmed: bool):
         """Restores a game from local backup on a background worker thread.
@@ -1526,7 +1526,7 @@ class FurokuyaApp(
             "Restore via Steam re-downloads the original files of the current version.",
             [
                 ("Restore via Steam", "steam"),
-                ("Restore older backup…", "backup"),
+                *([("Restore older backup…", "backup")] if len(result.get("actions") or [1, 2]) > 1 else []),
                 ("Cancel", None),
             ],
             _chosen,

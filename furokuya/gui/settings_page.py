@@ -10,6 +10,7 @@ from .. import backup_choice, places
 from ..patch_repository import share_settings
 from ..scan_status import COMPLETE, PARTIAL, ScanStatus
 from ..steamgriddb_client import api_key_problem
+from ..types import BACKUP_FULL, BACKUP_LIGHT, BACKUP_NONE
 from ..utils import user_folder
 from ..version import get_version
 from .column_page import ITEMS, ColumnPage, Item
@@ -203,10 +204,10 @@ class SettingsPage(ColumnPage):
     # -- backups
 
     def _draw_backups(self) -> None:
-        self._heading("Save a full backup first?")
+        self._heading("Save a backup before the first patch?")
         self._text(
-            "A full backup is a copy of the whole game, saved with its first patch. It stays in the game's folder and takes "
-            "as much space as the game.",
+            "A light backup keeps only the original files a patch replaces, so that Furokuya can undo it. A full backup is a "
+            "copy of the whole game and takes as much space. Both stay in the game's folder.",
             above=1,
         )
         for non_steam, name, below in (
@@ -225,7 +226,8 @@ class SettingsPage(ColumnPage):
         now = backup_choice.chosen(self.app.config_manager.config, non_steam)
         items = []
         for choice, text in (
-            (backup_choice.ASK, "Ask every time"), (backup_choice.ALWAYS, "Always"), (backup_choice.NEVER, "Never"),
+            (backup_choice.ASK, "Ask every time"), (BACKUP_NONE, "No backup"), (BACKUP_LIGHT, "Light backup"),
+            (BACKUP_FULL, "Full backup"),
         ):
             press = functools.partial(self._choose_backups, non_steam, choice)
             button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=choice == now)

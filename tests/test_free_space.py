@@ -234,7 +234,7 @@ def test_the_window_offers_to_try_anyway(tmp_path, drives, go_on):
     record = {"name": "Sample VN", "path": str(game), "is_installed": True, "steam_app_id": APP_ID}
     with open_window() as app, patch.object(patch_execution, "PATCH_SOURCE_ROOT", tmp_path / "cache" / "sources"):
         drives.game = 1
-        app.run_patch(record, make_patch(tmp_path, {"game.exe": PATCH}), full_backup=True)
+        app.run_patch(record, make_patch(tmp_path, {"game.exe": PATCH}), backup="full")
         pump(app, lambda: dialogs.open_dialogs(app) and not jobs.running(app))
         (dialog,) = dialogs.open_dialogs(app)
         assert "needs about" in body(dialog) and "can only estimate" in body(dialog)

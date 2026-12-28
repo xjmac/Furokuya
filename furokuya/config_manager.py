@@ -43,7 +43,7 @@ _DEFAULTS: Dict[str, Any] = {
     "steamgriddb_api_key": "",
     "steamgriddb_nsfw": True,
     "steamgriddb_animated": True,
-    # "ask", "always" or "never": a full backup before the first patch (backup_choice.py)
+    # "ask", "none", "light" or "full": what the first patch of a game saves (backup_choice.py)
     "full_backup_steam": "ask",
     "full_backup_non_steam": "ask",
 }

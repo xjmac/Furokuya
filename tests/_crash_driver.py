@@ -1,6 +1,6 @@
 """Runs one game action again and again, each time killed one file operation later. See test_killed_at_every_step.py.
 
-Its own process, because it forks: ``python -m tests._crash_driver FOLDER ACTION [no-hardlinks]``.
+Its own process, because it forks: ``python -m tests._crash_driver FOLDER ACTION [no-hardlinks] [light]``.
 Prints the number of steps, or what was wrong after which one.
 """
 
@@ -22,6 +22,7 @@ from furokuya.swap_recovery import put_back_missing_game
 
 # Everything that changes names or permissions on a drive, and the flushes.
 OPERATIONS = ("replace", "rename", "link", "symlink", "unlink", "remove", "rmdir", "mkdir", "chmod", "fsync")
+LIGHT = "light" in sys.argv
 OWN_ENTRIES = (".backup", ".patch_applied.json", ".furokuya-moved-aside", BackupManager.SWAP_MARKER_NAME)
 
 
@@ -39,7 +40,8 @@ def run(action: str, folder: Path) -> None:
     else:
         patch_data = json.loads((folder.parent / f"{action}.json").read_text())
         config = MagicMock(config={"mode": "local"})
-        assert PatchExecutionEngine.apply_patch(record, patch_data, config, lambda _line: None) is True
+        kind = "light" if LIGHT else "full"
+        assert PatchExecutionEngine.apply_patch(record, patch_data, config, lambda _line: None, backup=kind) is True
 
 
 def prepare(folder: Path, action: str) -> None:
@@ -93,15 +95,27 @@ def check(action: str, folder: Path, before: dict, after: dict, original: dict) 
     put_back_missing_game(game)  # what the next library scan does
     found = game_files(game)
     assert found in (before, after), f"the game is neither as before nor as after: {sorted(found)}"
-    if action != "patch":
-        assert BackupManager.backup_to_reuse(game) is not None, "the backup is gone or damaged"
+    reusable = BackupManager.backup_to_reuse(game) is not None
+    if LIGHT and not reusable and action in ("restore", "steam-restore"):
+        # The light backup goes with the patch. The next one makes its own.
+        assert found == after, "the backup is gone, but the patch is not"
+        run("patch", folder)
+        after = found
+    elif action != "patch":
+        assert reusable, "the backup is gone or damaged"
     if action not in ("restore", "steam-restore"):
         run(action, folder)
         assert game_files(game) == after, "the same action again gives another result"
         assert not BackupManager.has_interrupted_swap(game), "the old copy is still there"
     run("restore", folder)
     saves = {rel: entry for rel, entry in before.items() if rel.startswith("savedata")}
-    assert game_files(game) == {**original, **saves}, "the restore does not give the original game and the saves"
+    # A light backup leaves alone what is not of the patch. Restore via Steam leaves replaced files to Steam.
+    expected = after if LIGHT and action.endswith("restore") else {**original, **saves}
+    if LIGHT and "notes.txt" in before:
+        expected = {**expected, "notes.txt": before["notes.txt"]}
+    if LIGHT and action == "steam-restore" and reusable:
+        expected = {**original, **saves, "notes.txt": before["notes.txt"]}
+    assert game_files(game) == expected, "the restore does not give the original game and the saves"
     left = [path.name for path in folder.iterdir() if ".furokuya-" in path.name]
     assert left == [], f"left on the drive: {left}"
 

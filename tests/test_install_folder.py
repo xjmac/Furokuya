@@ -224,7 +224,7 @@ def test_the_daemon_refuses_a_folder_until_the_window_confirmed_it(library, tmp_
 
     # The window is another process with its own settings object.
     install_folder.remember_confirmed(ConfigManager(), folder)
-    assert service.apply_patch(app_id, full_backup=True)["success"] is True
+    assert service.apply_patch(app_id, backup="full")["success"] is True
     assert (folder / "game.exe").read_bytes() == b"PATCHED"
     assert service.restore_backup(app_id)["success"] is True
     assert (folder / "game.exe").read_bytes() == b"ORIGINAL-EXE"

@@ -62,7 +62,8 @@
 
 ### Backups, restore and saves
 
-- A full backup of the game is a choice now, because it takes as much space as the game. Before the first patch Furokuya asks, with the space it needs and the space that is free. It suggests no backup for Steam games, which Restore via Steam repairs, and a backup for all others, which could only be installed again. "Don't ask again" remembers the answer, and the new section Backups in Settings changes it for each kind of game.
+- A full backup of the game is a choice now, because it takes as much space as the game. Before the first patch Furokuya asks, with the space it needs and the space that is free. It suggests none for Steam games, which Restore via Steam repairs, and a light backup for all others, which could only be installed again. "Don't ask again" remembers the answer, and the new section Backups in Settings changes it for each kind of game.
+- New: a light backup keeps only the original files a patch replaces or deletes, so it is usually small. "Restore backup" takes the patch out with it and leaves everything else in the game as it is. After a Steam update it is not restored, because it would mix two versions of the game.
 - Saves are safe from patches: a patch that ships save files never overwrites yours, and more save names are recognised (`Save Data`, `savegame`, `sav`, `UserData`, `*.sav`, LiveMaker, RPG Maker, NScripter). Art in folders such as `gui/save/` is no longer mistaken for saves.
 - A restore keeps your version of original files you changed, linked save folders, and saves written while it runs. Files it moves are named in a dialog and in the daemon's `notes`.
 - Furokuya refuses to patch or restore while the game is running (`game_running` for daemon clients).
@@ -218,7 +219,7 @@
 - New fields for waiting Steam changes: `account`, `steam_root`, `waiting_for`, `failed` and `waiting`, and the method `steam_failures_dismiss`.
 - New: `patch_source` in `get_status` and in finished scan jobs, `patch_questions` in `scan_games`, the method `choose_patch_game`, and the error codes `patch_ambiguous` and `patch_source_unavailable`.
 - New: the error codes `backup_damaged`, `backup_unreadable`, `not_a_steam_game`, `not_enough_space`, `steam_updating` and `steam_update_unfinished`, the warning `backup_not_original`, the field `backup_unreadable`, and the parameters `ignore_space` and `ignore_update`.
-- `apply_patch` answers `backup_choice_needed` when the user has to say whether to save a full backup, and takes the answer in `full_backup`.
+- `apply_patch` answers `backup_choice_needed` when the user has to say which backup to save, and takes the answer in `backup`: `none`, `light` or `full`.
 - Requests with missing or wrong parameters get the error `-32602`, where many were accepted before. New: the error codes `game_not_installed` and `game_not_listed`; `app_id`, `queued_at`, `started_at` and `finished_at` in job records.
 
 ### Installing and uninstalling

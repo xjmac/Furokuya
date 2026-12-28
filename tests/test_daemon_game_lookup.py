@@ -68,7 +68,7 @@ def test_a_game_the_library_leaves_out(service, game, job):
 
 @pytest.mark.parametrize("job", ["restore_backup", "restore_via_steam"])
 def test_a_patched_game_that_vndb_no_longer_lists_can_be_restored(service, game, job):
-    assert service.apply_patch(APP_ID, full_backup=True)["success"] is True
+    assert service.apply_patch(APP_ID, backup="full")["success"] is True
     assert (game / "game.exe").read_bytes() == b"PATCHED"
     service.vndb_scanner.bundled_db = {}
     entry = service.scan_games()[APP_ID]
@@ -93,7 +93,7 @@ def test_a_withdrawn_game_is_listed_by_its_marker_or_its_backup(service, game):
 
 def test_a_listed_game_is_never_called_not_listed(service, game):
     """The jobs take every game the list shows."""
-    assert service.apply_patch(APP_ID, full_backup=True)["success"] is True
+    assert service.apply_patch(APP_ID, backup="full")["success"] is True
     service.vndb_scanner.bundled_db = {}
     for job in JOBS:
         assert getattr(service, job)(APP_ID).get("error_code") != GAME_NOT_LISTED_ERROR_CODE, job
@@ -144,7 +144,7 @@ def test_settings_changed_while_the_job_waits_do_not_reach_it(configured, game):
     holder = threading.Thread(target=hold)
     holder.start()
     assert holding.wait(5)
-    result = configured.apply_patch(APP_ID, full_backup=True, log_callback=change_settings)
+    result = configured.apply_patch(APP_ID, backup="full", log_callback=change_settings)
     holder.join(5)
     assert result["success"] is True, result
     assert (game / "game.exe").read_bytes() == b"PATCHED"
@@ -161,7 +161,7 @@ def test_settings_changed_during_the_scan_do_not_reach_it_either(configured, mon
     monkeypatch.setattr(configured.repo, "_publish", publish_and_change)
     monkeypatch.setattr(
         PatchExecutionEngine, "apply_patch",
-        staticmethod(lambda _game, _patch, settings, log_callback, full_backup: seen.append(settings.config["mode"]) or True),
+        staticmethod(lambda _game, _patch, settings, log_callback, backup: seen.append(settings.config["mode"]) or True),
     )
-    assert configured.apply_patch(APP_ID, full_backup=True)["success"] is True
+    assert configured.apply_patch(APP_ID, backup="full")["success"] is True
     assert seen == ["local"]

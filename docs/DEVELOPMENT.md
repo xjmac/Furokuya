@@ -49,7 +49,7 @@ Furokuya/
 │   ├── ipc_service.py        # JSON-RPC daemon and job queue
 │   ├── patch_execution.py    # Staging apply, confinement, Proton, Steam verify
 │   ├── backup_manager.py     # Save-safe restore and interrupted-swap recovery
-│   ├── backup_choice.py      # Whether a patch first saves a full backup, and what to ask
+│   ├── backup_choice.py      # Which backup a patch saves first, and what to ask
 │   ├── swap_recovery.py      # Puts a game back that a crash left without its folder
 │   ├── tree_files.py         # Flush, permissions and deletion of whole folders
 │   ├── left_copies.py        # Moved files and earlier copies, for the game page

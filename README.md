@@ -33,7 +33,7 @@ It needs no root access. Run the same line again to update. The guide has [more 
 
 1. Put your patches in one folder, or on a network share, and choose it in Furokuya.
 2. Pick a game that says **Ready to patch**.
-3. Press **Apply patch**. Furokuya asks whether to save a full backup of the game first, which needs the space for a copy.
+3. Press **Apply patch**. Furokuya asks which backup to save first. A light one keeps only the files the patch replaces.
 
 ![Furokuya's library, with a game that is ready to patch](docs/pictures/library.jpg)
 

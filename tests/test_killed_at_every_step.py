@@ -32,6 +32,12 @@ def test_the_game_survives_a_kill_at_every_step(tmp_path, action):
     assert _steps(tmp_path, action) > 40
 
 
+@pytest.mark.parametrize("action", ["patch", "second-patch", "restore", "steam-restore"])
+def test_the_game_survives_with_a_light_backup(tmp_path, action):
+    assert _steps(tmp_path, action, "light") > 30
+
+
 @pytest.mark.parametrize("action", ["patch", "restore"])
 def test_the_game_survives_on_a_drive_without_hardlinks(tmp_path, action):
     assert _steps(tmp_path, action, "no-hardlinks") > 40
+    assert _steps(tmp_path / "light", action, "no-hardlinks", "light") > 30

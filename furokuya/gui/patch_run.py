@@ -81,7 +81,7 @@ class PatchRun:
         """What the page says once it is over."""
         if self.worked:
             files = f"{self.files:,} files done." if self.files else "The patch is in place."
-            return files, "A backup of the original game is saved." if has_backup else "There is no backup of the original game."
+            return files, "A backup is saved, so the patch can be undone." if has_backup else "There is no backup of the original game."
         # Until the last step only a copy of the game is worked on.
         kept = self.step < _PUTTING_IN_PLACE
         return self._reason(), "Your game's files were not changed." if kept else "The details say what happened to your game."

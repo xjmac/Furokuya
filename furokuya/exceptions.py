@@ -34,11 +34,13 @@ class BackupBuildMismatchError(BackupError):
     """The backup was taken from an older Steam build than the one installed.
 
     Restoring it would put old files over the updated game. ``backup_build`` and
-    ``installed_build`` hold the two Steam build ids.
+    ``installed_build`` hold the two Steam build ids. ``can_overrule`` is False for a
+    light backup: with only some of the older files the game would be a mix of both.
     """
 
-    def __init__(self, message: str, backup_build: str, installed_build: str) -> None:
+    def __init__(self, message: str, backup_build: str, installed_build: str, can_overrule: bool = True) -> None:
         super().__init__(message)
+        self.can_overrule = can_overrule
         self.backup_build = backup_build
         self.installed_build = installed_build
 

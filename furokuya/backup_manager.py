@@ -1,3 +1,4 @@
+import contextlib
 import os
 import json
 import shutil
@@ -16,7 +17,7 @@ from .safe_write import atomic_write_text
 from .save_paths import is_save_path
 from .steam_app_state import read_app_state
 from .tree_files import copy_folder_modes, flush_folder, flush_tree, remove_tree
-from .types import HeldNotes, UserNote, file_progress, tell_user
+from .types import BACKUP_FULL, BACKUP_LIGHT, BACKUP_NONE, HeldNotes, UserNote, file_progress, tell_user
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,10 @@ class BackupManager:
     RESTORED_OVER_KEY = "restored_over"
     LINKS_KEY = "links"
     EMPTY_DIRS_KEY = "empty_dirs"
+    # A light backup holds only the originals of what the patches replaced or
+    # deleted, and lists what they added. It goes with the patch: a restore uses it up.
+    LIGHT_KEY = "light"
+    ADDED_KEY = "added_files"
     # What to do without a good backup. Restore via Steam is refused for a game that
     # is not from Steam, and the folder does not tell which kind it is.
     ORIGINAL_FILES_ADVICE = (
@@ -1001,6 +1006,8 @@ class BackupManager:
                     "Steam, or install a game that is not from Steam again), then apply the patch."
                 )
             return None
+        if BackupManager.is_light(chosen.manifest) and not BackupManager.has_patch_record(game_install_path):
+            return None  # it is of a patch that is not in the game any more
         return None if BackupManager.stale_build(chosen.manifest, game_install_path) else chosen.folder
 
     @staticmethod
@@ -1254,6 +1261,107 @@ class BackupManager:
         return backup_dir
 
     @staticmethod
+    def files_lost(stage_root: Path, baseline: Dict[str, tuple], replaced: Set[str]) -> Set[str]:
+        """The live files and links that are not in the stage any more as they are: replaced, or deleted by an installer.
+
+        ``baseline`` is the ``fingerprint_tree`` of the live install.
+        """
+        lost = set(replaced)
+        for rel in baseline:
+            staged = stage_root / rel
+            if not os.path.lexists(staged) or (staged.is_dir() and not staged.is_symlink()):
+                lost.add(rel)
+        return {
+            rel for rel in lost
+            if not BackupManager.is_furokuya_entry(rel) and not BackupManager.is_protected_save_path(rel)
+        }
+
+    @staticmethod
+    def _save_replaced(
+        install_dir: Path, folder: Path, manifest: Dict[str, Any], lost: Iterable[str], added: Iterable[str]
+    ) -> int:
+        """Bring a light backup in the stage up to date with one more patch. Returns the number of files saved now.
+
+        What an earlier patch put into the game is not original and is left out.
+        The originals get a second name where the drive allows it, so they take no
+        time and no space beyond what they had.
+        """
+        record = BackupManager.read_file_record(install_dir)
+        known = record["added"] | record["replaced"] if record else set()
+        known |= BackupManager.recorded_paths(manifest)
+        files, links = dict(manifest["files"]), dict(manifest[BackupManager.LINKS_KEY])
+        new = sorted(set(lost) - known)
+        for rel in new:
+            live = install_dir / rel
+            if BackupManager._entry_parts(rel) is None:
+                raise BackupError(
+                    f"'{rel}' has a name that a restore could not put back, so no backup was made and nothing was changed."
+                )
+            if live.is_symlink():
+                links[rel] = os.readlink(live)
+                continue
+            saved = folder / "files" / rel
+            BackupManager._carry_entry(live, saved)
+            files[rel] = {"sha256": BackupManager.compute_sha256(saved), "size": saved.stat().st_size}
+        updated = {
+            **manifest, "files": files, BackupManager.LINKS_KEY: links, BackupManager.ADDED_KEY: sorted(added)
+        }
+        atomic_write_text(folder / BackupManager.MANIFEST_NAME, json.dumps(updated, indent=4))
+        return len(new)
+
+    @staticmethod
+    def _create_light_backup(
+        steam_path: Path,
+        app_id: Union[str, int],
+        game_name: str,
+        stage_root: Path,
+        lost: Iterable[str],
+        added: Iterable[str],
+        already_there: Iterable[str],
+        original: bool,
+        log_callback: Optional[Callable[[str], None]],
+    ) -> None:
+        """Save only the originals of the files this patch replaces or deletes."""
+        install_dir = BackupManager.real_install_dir(steam_path)
+        now = datetime.now(tz=timezone.utc)
+        folder = stage_root / BackupManager.BACKUP_DIR_NAME / f"backup_{now.strftime('%Y%m%d_%H%M%S')}"
+        counter = 1
+        while os.path.lexists(folder):
+            folder = folder.with_name(f"backup_{now.strftime('%Y%m%d_%H%M%S')}_{counter}")
+            counter += 1
+        (folder / "files").mkdir(parents=True)
+        collisions = sorted(already_there)
+        empty_dirs = [
+            Path(root).relative_to(install_dir).as_posix()
+            for root, dirs, files in BackupManager.walk_tree(install_dir)
+            if not dirs and not files and Path(root) != install_dir
+        ]
+        saved = BackupManager._save_replaced(install_dir, folder, {
+            "timestamp": now.timestamp(),
+            "iso_timestamp": now.isoformat(),
+            "steam_app_id": str(app_id),
+            "game_name": game_name,
+            BackupManager.BUILD_ID_KEY: BackupManager.read_steam_build_id(steam_path, app_id),
+            "is_clean_original": original and not collisions,
+            "detected_collisions": collisions,
+            BackupManager.LIGHT_KEY: True,
+            "files": {},
+            BackupManager.LINKS_KEY: {},
+            BackupManager.EMPTY_DIRS_KEY: [
+                rel for rel in empty_dirs
+                if not BackupManager.is_furokuya_entry(rel) and BackupManager._entry_parts(rel) is not None
+            ],
+        }, lost, added)
+        if log_callback:
+            log_callback(f"Light backup complete: {saved} original file(s) saved.")
+            if collisions:
+                log_callback(UserNote(
+                    f"Warning: Pre-existing patch file(s) detected: {BackupManager.name_some(collisions)}. "
+                    "The game was already patched, so this backup does not lead back to the original game. "
+                    + BackupManager.ORIGINAL_FILES_ADVICE
+                ))
+
+    @staticmethod
     def replace_stage_backup(
         stage_root: Union[str, Path],
         install_dir: Union[str, Path],
@@ -1261,7 +1369,9 @@ class BackupManager:
         game_name: str,
         log_callback: Optional[Callable[[str], None]] = None,
         already_there: Iterable[str] = (),
-        make_new: bool = True,
+        kind: str = BACKUP_FULL,
+        lost: Iterable[str] = (),
+        added: Iterable[str] = (),
     ) -> None:
         """Drop any ``.backup`` the patch wrote into the stage, then install the trusted one.
 
@@ -1275,8 +1385,10 @@ class BackupManager:
         that raises instead (``backup_to_reuse``).
         What the game or the user keeps in the live ``.backup`` is carried over.
         Pass the path Steam uses, not a resolved one: the build id depends on it.
-        ``already_there`` is for ``create_backup``. ``make_new=False`` is for a user
-        who wants no full backup: none is made, and a stale one stays where it is.
+        ``already_there`` is for ``create_backup``. ``kind`` is what to save when
+        no backup can be used again. With ``BACKUP_NONE`` a stale one stays where it is.
+        ``lost`` are the live files and links that this patch replaces or deletes, and
+        ``added`` all files of patches: a light backup needs them, also one that is used again.
         """
         stage_root = Path(stage_root)
         steam_path = Path(install_dir)
@@ -1299,21 +1411,30 @@ class BackupManager:
                 skip_dir_names={folder.name for folder in damaged},
             )
             BackupManager._set_backups_aside(damaged, stage_root, log_callback)
+            manifest = BackupManager._read_backup(reused).manifest
+            if BackupManager.is_light(manifest):
+                folder = stage_root / BackupManager.BACKUP_DIR_NAME / reused.name
+                BackupManager._save_replaced(install_dir, folder, manifest, lost, added)
             return
 
         chosen, _damaged = BackupManager._choose_backup(steam_path)
         stale = BackupManager.stale_build(chosen.manifest, steam_path) if chosen is not None else None
-        if not make_new:
+        reason = "is damaged and cannot be used"
+        if stale is None and chosen is not None:
+            reason = "is left over from an earlier patch and is not used any more"
+        if kind == BACKUP_NONE:
             unusable = [backup.folder for backup in backups] if stale is None else []
             BackupManager._carry_backup_folder(install_dir, stage_root, {folder.name for folder in unusable})
-            BackupManager._set_backups_aside(unusable, stage_root, log_callback)
+            BackupManager._set_backups_aside(unusable, stage_root, log_callback, reason)
             if stale is not None and log_callback:
                 log_callback(UserNote(
                     f"The backup of {game_name} is from an older version of the game, and no new one was saved."
                 ))
             return
         if stale is None:
-            BackupManager._set_backups_aside([backup.folder for backup in backups], stage_root, log_callback)
+            BackupManager._set_backups_aside(
+                [backup.folder for backup in backups], stage_root, log_callback, reason
+            )
         else:
             backup_build, installed_build = stale
             logger.warning(
@@ -1354,6 +1475,11 @@ class BackupManager:
         moved_note = BackupManager._carry_foreign_backup_entries(install_dir, stage_root)
         if moved_note and log_callback:
             log_callback(UserNote(moved_note))
+        if kind == BACKUP_LIGHT:
+            BackupManager._create_light_backup(
+                steam_path, app_id, game_name, stage_root, lost, added, already_there, original, log_callback
+            )
+            return
         if log_callback:
             log_callback("Creating backup of original game files and computing SHA256 checksums...")
         BackupManager.create_backup(
@@ -1405,7 +1531,7 @@ class BackupManager:
             raise BackupError(
                 "Corrupted backup: its file list is damaged. Nothing was changed. " + BackupManager.INSTEAD_ADVICE
             )
-        if not files and not links:
+        if not files and not links and not BackupManager.is_light(manifest):
             raise BackupError(
                 "The backup holds no files, so restoring it would empty the game folder. "
                 "Nothing was changed. " + BackupManager.INSTEAD_ADVICE
@@ -1437,6 +1563,22 @@ class BackupManager:
                     (staging / rel).mkdir(parents=True, exist_ok=True)
                 else:
                     BackupManager._place_file(full_path, staging / rel)
+
+    @staticmethod
+    def delete_light_backups(install_dir: Path) -> None:
+        """Delete the light backups of a game whose original files come from elsewhere."""
+        for backup in BackupManager._backups(install_dir):
+            if BackupManager.is_light(backup.manifest):
+                left = remove_tree(backup.folder)
+                if left:
+                    logger.warning("Could not delete the light backup %s: %s", backup.folder.name, left)
+        with contextlib.suppress(OSError):  # not empty, or not there
+            (install_dir / BackupManager.BACKUP_DIR_NAME).rmdir()
+
+    @staticmethod
+    def is_light(manifest: Optional[Dict[str, Any]]) -> bool:
+        """True for a backup of only the files the patches replaced."""
+        return manifest is not None and manifest.get(BackupManager.LIGHT_KEY) is True
 
     @staticmethod
     def recorded_paths(manifest: Dict[str, Any]) -> set:
@@ -1571,6 +1713,8 @@ class BackupManager:
         if reused is None:
             return [], ""
         manifest = BackupManager._read_backup(reused).manifest
+        if BackupManager.is_light(manifest):
+            return [], ""  # it saves them itself
         install_dir = BackupManager.real_install_dir(game_install_path)
         aside = BackupManager.new_moved_aside_dir(stage_root)
         kept: List[str] = []
@@ -1665,6 +1809,133 @@ class BackupManager:
         return message
 
     @staticmethod
+    def _stage_light_restore(install_dir: Path, staging: Path, backup: _Backup, ignore_space: bool) -> None:
+        """Build the game without the patch: as it is now, minus the files the patch added, plus the saved originals.
+
+        Files the patch did not touch stay as they are. The backup is left out: its
+        files are in the game again, and the next patch saves what it replaces then.
+        """
+        manifest, stored = backup.manifest, backup.folder / "files"
+        if not can_hardlink(staging):
+            needed = tree_size(install_dir) - tree_size(backup.folder)
+            SpaceCheck(install_dir.parent, ignore=ignore_space).require(needed)
+        BackupManager._clone_tree(install_dir, staging, skip_dir_names={BackupManager.BACKUP_DIR_NAME})
+        BackupManager._carry_backup_folder(install_dir, staging, {backup.folder.name})
+        for name in (BackupManager.TRACKING_FILE_NAME, BackupManager.SWAP_MARKER_NAME):
+            if os.path.lexists(staging / name):
+                (staging / name).unlink()
+
+        record = BackupManager.read_file_record(install_dir)
+        added = set(manifest.get(BackupManager.ADDED_KEY) or []) | (record["added"] if record else set())
+        for rel in sorted(added):
+            entry = BackupManager.confined_entry(staging, rel)
+            if entry is None or BackupManager.is_protected_save_path(rel) or BackupManager.is_furokuya_entry(rel):
+                continue
+            if entry.is_symlink() or entry.is_file():
+                entry.unlink()
+                BackupManager.prune_empty_parents(staging, entry)
+
+        aside = BackupManager.new_moved_aside_dir(staging)
+        for rel in sorted(BackupManager.recorded_paths(manifest)):
+            if BackupManager.is_protected_save_path(rel):
+                continue
+            place = BackupManager._manifest_destination(staging, rel)
+            if place.is_dir() and BackupManager._tree_has_files(place):  # the user's, in a folder of the patch
+                BackupManager.move_aside(staging, rel, aside)
+            elif place.is_symlink() or place.is_file():
+                place.unlink()
+            elif place.is_dir():
+                shutil.rmtree(place)
+            meta = (manifest.get("files") or {}).get(rel)
+            if meta is None:
+                continue  # a link, see below
+            BackupManager._put_live_entry(BackupManager._manifest_destination(stored, rel), staging, Path(rel))
+            if BackupManager.compute_sha256(place) != meta["sha256"]:
+                raise BackupError(f"Rollback failed: restored checksum mismatch for '{rel}'.")
+        BackupManager._restore_links_and_folders(staging, manifest)
+
+    @staticmethod
+    def _stage_full_restore(
+        install_dir: Path,
+        staging: Path,
+        backup: _Backup,
+        newer_build: Optional[str],
+        ignore_space: bool,
+        log_callback: Optional[Callable[[str], None]],
+        held: HeldNotes,
+    ) -> None:
+        """Build the game from a backup of all its files. ``newer_build`` is the installed one if the backup is older."""
+        latest_dir, manifest = backup.folder, backup.manifest
+        files_backup_dir, manifest_files = latest_dir / "files", manifest["files"]
+        needed = sum((files_backup_dir / rel).stat().st_size for rel in manifest_files)
+        if not can_hardlink(staging):  # then what Furokuya and the user keep in the game folder is copied too
+            needed += tree_size(install_dir / BackupManager.BACKUP_DIR_NAME)
+            needed += tree_size(install_dir / BackupManager.MOVED_ASIDE_DIR_NAME)
+        SpaceCheck(install_dir.parent, ignore=ignore_space).require(needed)
+        if log_callback:
+            log_callback("Verifying restored file integrity...")
+
+        for rel_path_str, meta in manifest_files.items():
+            staged_file = BackupManager._manifest_destination(staging, rel_path_str)
+            if BackupManager.is_protected_save_path(rel_path_str):
+                continue
+            backup_file = BackupManager._manifest_destination(files_backup_dir, rel_path_str)
+            BackupManager._place_file(backup_file, staged_file)
+            if not staged_file.exists():
+                raise BackupError(f"Rollback failed: restored file '{rel_path_str}' missing.")
+            restored_hash = BackupManager.compute_sha256(staged_file)
+            if restored_hash != meta["sha256"]:
+                raise BackupError(f"Rollback failed: restored checksum mismatch for '{rel_path_str}'.")
+
+        BackupManager._overlay_live_saves(install_dir, staging)
+        backup_root = install_dir / BackupManager.BACKUP_DIR_NAME
+        if backup_root.exists():
+            BackupManager._clone_tree(backup_root, staging / BackupManager.BACKUP_DIR_NAME)
+        moved_root = install_dir / BackupManager.MOVED_ASIDE_DIR_NAME
+        if moved_root.is_dir() and not moved_root.is_symlink():
+            BackupManager._clone_tree(moved_root, staging / BackupManager.MOVED_ASIDE_DIR_NAME)
+
+        # Only files the patch recorded as added are dropped. Without a record
+        # (a patch applied by an older Furokuya) nothing unknown is dropped.
+        record = BackupManager.read_file_record(install_dir)
+        added = record["added"] if record else set()
+        from_patch = added | record["replaced"] if record else set()
+        aside = BackupManager.new_moved_aside_dir(staging)
+        aside_name = f"{BackupManager.MOVED_ASIDE_DIR_NAME}/{aside.name}"
+        changed = BackupManager._keep_changed_files(install_dir, staging, manifest, from_patch, aside)
+        moved = BackupManager._carry_unknown_files(install_dir, staging, manifest, added, aside)
+        offered = BackupManager._offer_overwritten_saves(
+            install_dir, files_backup_dir, manifest, record["replaced"] if record else set(), aside
+        )
+        if offered:
+            held(UserNote(
+                f"The patch had overwritten {len(offered)} of your saves: "
+                f"{BackupManager.name_some(offered)}. The current saves stay in place, and your "
+                f"saves from before the patch are in {aside_name} in the game folder."
+            ))
+        if changed:
+            held(UserNote(
+                f"{len(changed)} original file(s) had been changed after the backup: "
+                f"{BackupManager.name_some(changed)}. The originals are back, and the changed "
+                f"versions are in {aside_name} in the game folder."
+            ))
+        if moved:
+            held(UserNote(
+                f"Moved {len(moved)} file(s) that were not part of the patch or the original "
+                f"game to {aside_name}."
+            ))
+
+        BackupManager._restore_links_and_folders(staging, manifest)
+        if newer_build is not None:
+            note = BackupManager._older_files_note(
+                install_dir, manifest, changed, moved, record["replaced"] if record else set(), newer_build
+            )
+            atomic_write_text(
+                staging / BackupManager.BACKUP_DIR_NAME / latest_dir.name / BackupManager.MANIFEST_NAME,
+                json.dumps({**manifest, BackupManager.RESTORED_OVER_KEY: note}, indent=4),
+            )
+
+    @staticmethod
     def restore_backup(
         game_install_path: Union[str, Path],
         log_callback: Optional[Callable[[str], None]] = None,
@@ -1690,8 +1961,10 @@ class BackupManager:
         original file that something else changed also comes back, and the changed
         version is moved to a dated ``.furokuya-moved-aside`` folder. Any other
         file outside the backup is moved to a dated ``.furokuya-moved-aside`` folder in
-        the install, never deleted. If the game is running or the install changes while the restore is
-        prepared, it stops and leaves everything as it is.
+        the install, never deleted. A light backup changes only what the patches
+        changed (``_stage_light_restore``), and never goes over a newer build. If
+        the game is running or the install changes while the restore is prepared,
+        it stops and leaves everything as it is.
 
         Every original file is copied, so ``NotEnoughSpaceError`` stops it when the
         drive is too full for them. ``ignore_space=True`` tries anyway; pass it
@@ -1714,14 +1987,16 @@ class BackupManager:
         stale = BackupManager.stale_build(manifest, game_install_path)
         if stale is not None:
             backup_build, installed_build = stale
-            if not allow_build_mismatch:
+            light = BackupManager.is_light(manifest)
+            if light or not allow_build_mismatch:
                 raise BackupBuildMismatchError(
                     f"Steam updated this game after the backup was taken (backup build "
                     f"{backup_build}, installed build {installed_build}). Restoring the backup "
-                    f"would put old files over the new version. Use Restore via Steam instead, "
-                    f"or confirm to restore the backup anyway.",
+                    f"would put old files over the new version. Use Restore via Steam instead"
+                    + ("." if light else ", or confirm to restore the backup anyway."),
                     backup_build,
                     installed_build,
+                    can_overrule=not light,
                 )
             logger.warning(
                 "Restoring a backup from Steam build %s over installed build %s (confirmed)",
@@ -1762,72 +2037,11 @@ class BackupManager:
             # before the swap.
             live_baseline = BackupManager.fingerprint_tree(install_dir)
             staging = BackupManager.make_staging_dir(install_dir)
-            needed = sum((files_backup_dir / rel).stat().st_size for rel in manifest_files)
-            if not can_hardlink(staging):  # then what Furokuya and the user keep in the game folder is copied too
-                needed += tree_size(install_dir / BackupManager.BACKUP_DIR_NAME)
-                needed += tree_size(install_dir / BackupManager.MOVED_ASIDE_DIR_NAME)
-            SpaceCheck(install_dir.parent, ignore=ignore_space).require(needed)
-            if log_callback:
-                log_callback("Verifying restored file integrity...")
-
-            for rel_path_str, meta in manifest_files.items():
-                staged_file = BackupManager._manifest_destination(staging, rel_path_str)
-                if BackupManager.is_protected_save_path(rel_path_str):
-                    continue
-                backup_file = BackupManager._manifest_destination(files_backup_dir, rel_path_str)
-                BackupManager._place_file(backup_file, staged_file)
-                if not staged_file.exists():
-                    raise BackupError(f"Rollback failed: restored file '{rel_path_str}' missing.")
-                restored_hash = BackupManager.compute_sha256(staged_file)
-                if restored_hash != meta["sha256"]:
-                    raise BackupError(f"Rollback failed: restored checksum mismatch for '{rel_path_str}'.")
-
-            BackupManager._overlay_live_saves(install_dir, staging)
-            backup_root = install_dir / BackupManager.BACKUP_DIR_NAME
-            if backup_root.exists():
-                BackupManager._clone_tree(backup_root, staging / BackupManager.BACKUP_DIR_NAME)
-            moved_root = install_dir / BackupManager.MOVED_ASIDE_DIR_NAME
-            if moved_root.is_dir() and not moved_root.is_symlink():
-                BackupManager._clone_tree(moved_root, staging / BackupManager.MOVED_ASIDE_DIR_NAME)
-
-            # Only files the patch recorded as added are dropped. Without a record
-            # (a patch applied by an older Furokuya) nothing unknown is dropped.
-            record = BackupManager.read_file_record(install_dir)
-            added = record["added"] if record else set()
-            from_patch = added | record["replaced"] if record else set()
-            aside = BackupManager.new_moved_aside_dir(staging)
-            aside_name = f"{BackupManager.MOVED_ASIDE_DIR_NAME}/{aside.name}"
-            changed = BackupManager._keep_changed_files(install_dir, staging, manifest, from_patch, aside)
-            moved = BackupManager._carry_unknown_files(install_dir, staging, manifest, added, aside)
-            offered = BackupManager._offer_overwritten_saves(
-                install_dir, files_backup_dir, manifest, record["replaced"] if record else set(), aside
-            )
-            if offered:
-                held(UserNote(
-                    f"The patch had overwritten {len(offered)} of your saves: "
-                    f"{BackupManager.name_some(offered)}. The current saves stay in place, and your "
-                    f"saves from before the patch are in {aside_name} in the game folder."
-                ))
-            if changed:
-                held(UserNote(
-                    f"{len(changed)} original file(s) had been changed after the backup: "
-                    f"{BackupManager.name_some(changed)}. The originals are back, and the changed "
-                    f"versions are in {aside_name} in the game folder."
-                ))
-            if moved:
-                held(UserNote(
-                    f"Moved {len(moved)} file(s) that were not part of the patch or the original "
-                    f"game to {aside_name}."
-                ))
-
-            BackupManager._restore_links_and_folders(staging, manifest)
-            if stale is not None:
-                note = BackupManager._older_files_note(
-                    install_dir, manifest, changed, moved, record["replaced"] if record else set(), stale[1]
-                )
-                atomic_write_text(
-                    staging / BackupManager.BACKUP_DIR_NAME / latest_dir.name / BackupManager.MANIFEST_NAME,
-                    json.dumps({**manifest, BackupManager.RESTORED_OVER_KEY: note}, indent=4),
+            if BackupManager.is_light(manifest):
+                BackupManager._stage_light_restore(install_dir, staging, chosen, ignore_space)
+            else:
+                BackupManager._stage_full_restore(
+                    install_dir, staging, chosen, stale[1] if stale else None, ignore_space, log_callback, held
                 )
 
             def last_checks() -> None:

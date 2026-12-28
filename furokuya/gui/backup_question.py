@@ -1,34 +1,36 @@
-"""The question before the first patch of a game: save a full backup first or not?"""
+"""The question before the first patch of a game: which backup to save first?"""
 
 from typing import Any, Callable, Dict
 
 from .. import backup_choice
 from ..controller_manager import ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
+from ..types import BACKUP_FULL, BACKUP_LIGHT, BACKUP_NONE
 from .dialogs import STYLE_NORMAL, STYLE_PRIMARY, ButtonDialog
 from .picker_parts import ToggleRow
 from .theme import COLOR_ELEVATION_1, COLOR_ELEVATION_2, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_WARNING
 
 _WIDTH, _HEIGHT = 330, 64
+_ANSWERS = (("No backup", BACKUP_NONE), ("Light backup", BACKUP_LIGHT), ("Full backup", BACKUP_FULL))
 
 
 class BackupQuestion(ButtonDialog):
-    """The buttons answer with True, False, or None for Cancel. The switch above them is one press up."""
+    """The buttons answer with one of ``BACKUP_KINDS``, or None for Cancel. The switch above them is one press up."""
 
     def __init__(self, app: Any, text: str, non_steam: bool, on_result: Callable[[Any], None]):
         self.remember = False
+        suggested = backup_choice.suggested(non_steam)
         self._on_switch = False
         self.switch_row: Any = None
         super().__init__(
             app,
-            "Save a full backup first?",
+            "Save a backup first?",
             text,
             [
                 ("Cancel", None, STYLE_NORMAL),
-                ("Patch without backup", False, STYLE_NORMAL if non_steam else STYLE_PRIMARY),
-                ("Back up and patch", True, STYLE_PRIMARY if non_steam else STYLE_NORMAL),
+                *((text, kind, STYLE_PRIMARY if kind == suggested else STYLE_NORMAL) for text, kind in _ANSWERS),
             ],
             on_result,
-            focus_index=2 if non_steam else 1,
+            focus_index=1 + [kind for _text, kind in _ANSWERS].index(suggested),
             level="question",
         )
         self.switch_row = ToggleRow(
@@ -72,15 +74,14 @@ class BackupQuestion(ButtonDialog):
 def ask(app: Any, result: Dict[str, Any], name: str, retry: Callable[..., None]) -> None:
     """Main thread: ask, remember the answer if the user wants that, and start the patch again with it."""
     non_steam = bool(result.get("is_non_steam"))
-    app.lbl_status.configure(text=f"Save a full backup of {name} first?", text_color=COLOR_WARNING)
+    app.lbl_status.configure(text=f"Save a backup of {name} first?", text_color=COLOR_WARNING)
 
     def _answered(answer: Any) -> None:
         if answer is None:
             app.lbl_status.configure(text=f"{name}: nothing was changed.", text_color=COLOR_WARNING)
             return
         if dialog.remember:
-            choice = backup_choice.ALWAYS if answer else backup_choice.NEVER
-            app._save_settings({backup_choice.setting_key(non_steam): choice})
-        retry(full_backup=answer)
+            app._save_settings({backup_choice.setting_key(non_steam): answer})
+        retry(backup=answer)
 
     dialog = BackupQuestion(app, str(result.get("error") or ""), non_steam, _answered)

@@ -122,7 +122,7 @@ def test_gui_patch_failure_logging(temp_config_dir, mock_steam_structure, mock_p
 
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=RuntimeError("Disk I/O error")), \
          patch("furokuya.gui.app_window.logger.error") as mock_log:
-        app.run_patch(installed_game, patch_data, full_backup=True)
+        app.run_patch(installed_game, patch_data, backup="full")
         pump(app, lambda: not jobs.busy(app))
 
         # Check logger.error was called with exc_info=True

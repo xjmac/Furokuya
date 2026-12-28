@@ -31,8 +31,8 @@ from .exceptions import (
 )
 from .installed_names import InstalledNames
 from .types import (
-    PATCH_APPLY, PATCH_BACK_UP, PATCH_GET_READY, PATCH_PUT_IN_PLACE, GameData, HeldNotes, PatchData, Progress, UserNote,
-    file_progress, tell_user,
+    BACKUP_FULL, BACKUP_LIGHT, BACKUP_NONE, PATCH_APPLY, PATCH_BACK_UP, PATCH_GET_READY, PATCH_PUT_IN_PLACE, GameData, HeldNotes,
+    PatchData, Progress, UserNote, file_progress, tell_user,
 )
 from .utils import ensure_private_cache_dir
 
@@ -1566,7 +1566,8 @@ class PatchExecutionEngine:
         if BackupManager.has_clean_backup(stage_root):
             _, latest = BackupManager.get_latest_backup(stage_root)
             manifest: Dict[str, Any] = latest or {}
-            orig_files = BackupManager.recorded_paths(manifest)
+            if not BackupManager.is_light(manifest):  # that one does not know the game's other files
+                orig_files = BackupManager.recorded_paths(manifest)
         if orig_files and backup_is_current:
             unknown: List[str] = []
             for root, dirs, files in BackupManager.walk_tree(stage_root):
@@ -1604,10 +1605,12 @@ class PatchExecutionEngine:
 
         Called when Steam has started to restore the game: until then such a
         backup may be the only thing a user can go back to. Only Furokuya's own
-        folders in ``.backup`` go, the rest is the game's or the user's.
+        folders in ``.backup`` go, the rest is the game's or the user's. Light
+        backups are deleted: Steam brings the files in them.
         """
         backup_root = install_dir / BackupManager.BACKUP_DIR_NAME
         try:
+            BackupManager.delete_light_backups(install_dir)
             if not backup_root.is_dir() or BackupManager.has_clean_backup(install_dir):
                 return ""
             moved = 0
@@ -2467,15 +2470,15 @@ class PatchExecutionEngine:
         log_callback: Callable[[str], None],
         ignore_space: bool = False,
         ignore_update: bool = False,
-        full_backup: bool = True,
+        backup: str = BACKUP_FULL,
     ) -> bool:
         """Applies the patch logic based on the 'actions' from patch.json.
 
         Stops with ``NotEnoughSpaceError`` when a drive is too full for what has
         to be copied, and with ``SteamUpdateUnfinishedError`` when Steam has not
         finished the game. ``ignore_space=True`` and ``ignore_update=True`` go on
-        anyway; pass them only after the user confirmed. ``full_backup=False``
-        saves no new backup of the game. One that is there and fits stays in use.
+        anyway; pass them only after the user confirmed. ``backup`` is
+        what to save first (``BACKUP_KINDS``). A backup that is there and fits stays in use.
         """
         raw_app_id = patch_data.get('steam_app_id')
         if isinstance(raw_app_id, (str, int)):
@@ -2512,6 +2515,9 @@ class PatchExecutionEngine:
             tell_user(log_callback, BackupManager.sweep_abandoned_stages(install_dir))
             # Stops here, not after all the work, when the backup is damaged.
             has_backup = BackupManager.backup_to_reuse(steam_path) is not None
+            if backup == BACKUP_LIGHT and not has_backup and BackupManager.has_patch_record(install_dir):
+                log_callback("A patch is in the game already, so its original files cannot be saved any more.")
+                backup = BACKUP_NONE
 
             # Fingerprint the live tree before any staging so a leaked write aborts the commit.
             live_baseline = PatchExecutionEngine._fingerprint_install(install_dir)
@@ -2525,7 +2531,7 @@ class PatchExecutionEngine:
             links = can_hardlink(game_staging)
             live_size = sum(entry[2] for entry in live_baseline.values())
             backup_size = live_size
-            if has_backup or not full_backup:
+            if has_backup or backup != BACKUP_FULL:
                 backup_size = 0 if links else tree_size(install_dir / BackupManager.BACKUP_DIR_NAME)
             space = SpaceCheck(install_dir.parent, PATCH_SOURCE_ROOT, ignore_space)
 
@@ -2776,6 +2782,7 @@ class PatchExecutionEngine:
             already_there = PatchExecutionEngine._already_there(
                 install_dir, supplied, added_files | replaced_files
             )
+            lost_files = BackupManager.files_lost(stage_root, live_baseline, replaced_files)
             previous = BackupManager.read_file_record(install_dir)
             user_files, aside_name = BackupManager.keep_files_missing_from_backup(
                 steam_path,
@@ -2811,7 +2818,9 @@ class PatchExecutionEngine:
 
             # A patch action may have written .backup into the stage. Replace that
             # tree from the live backup, or create the backup only after it is gone.
-            if has_backup or full_backup:
+            if not links and backup == BACKUP_LIGHT:
+                fits(sum(live_baseline[rel][2] for rel in lost_files if rel in live_baseline))
+            if has_backup or backup != BACKUP_NONE:
                 log_callback(Progress("Saving the backup...", PATCH_BACK_UP))
             BackupManager.replace_stage_backup(
                 stage_root,
@@ -2820,7 +2829,9 @@ class PatchExecutionEngine:
                 game_data['name'],
                 log_callback=held,
                 already_there=already_there,
-                make_new=full_backup,
+                kind=backup,
+                lost=lost_files,
+                added=added_files,
             )
             PatchExecutionEngine._require_live_unchanged(install_dir, live_baseline)
 

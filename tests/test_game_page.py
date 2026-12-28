@@ -296,7 +296,7 @@ def test_the_strip_says_no_more_than_furokuya_knows():
     run.problem = "word " * 60
     assert run.result_lines(False)[0].endswith("word…") and len(run.result_lines(False)[0]) <= 91
     done = PatchRun(APP_ID, "Sample VN", worked=True)
-    assert done.result_lines(True) == ("The patch is in place.", "A backup of the original game is saved.")
+    assert done.result_lines(True) == ("The patch is in place.", "A backup is saved, so the patch can be undone.")
 
 
 def test_a_patch_from_an_installer_says_so(app, tmp_path, patching):

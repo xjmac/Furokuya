@@ -68,13 +68,14 @@ def status_lines(status_info: LibraryStatusInfo) -> Tuple[str, ...]:
     """What the status means for the user, in one or two sentences."""
     word = status_info.get("status_word") or status_word(status_info)
     saved = "A backup of the original game is saved."
+    undo = "A backup is saved, so the patch can be undone."
     backup = bool(status_info.get("has_clean_backup"))
     if word == "Ready":
         if not status_info.get("is_installed", True):
             return "Your patch is in the folder.", "Install the game in Steam first."
         return "Your patch is in the folder.", saved if backup else "There is no backup of the original game yet."
     if word == "Patched":
-        return "Nothing to do. The patch is in place.", saved if backup else "There is no backup of the original game."
+        return "Nothing to do. The patch is in place.", undo if backup else "There is no backup of the original game."
     if word == "Missing":
         return "You don't have a patch for this game yet.", "VNDB lists one. Save it to your patch folder, then scan."
     if word == "Backup":

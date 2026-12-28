@@ -34,7 +34,9 @@ from .exceptions import (
 )
 from . import backup_choice, install_folder, steam_guard
 from .vndb_scanner import VNDBScanner
-from .types import GameData, PatchData, ScanGameSummary, UserNote
+from .types import (
+    BACKUP_FULL, BACKUP_KINDS, BACKUP_LIGHT, BACKUP_NONE, GameData, PatchData, ScanGameSummary, UserNote,
+)
 from .utils import ensure_private_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -59,7 +61,7 @@ PATCH_SOURCE_ERROR_CODE = "patch_source_unavailable"
 # because its folder cannot be read.
 BACKUP_DAMAGED_ERROR_CODE = "backup_damaged"
 BACKUP_UNREADABLE_ERROR_CODE = "backup_unreadable"
-# ``error_code`` of an apply that has to know first whether to save a full backup.
+# ``error_code`` of an apply that has to know first which backup to save.
 BACKUP_CHOICE_ERROR_CODE = "backup_choice_needed"
 # ``error_code`` of a Restore via Steam of a game that is not from Steam.
 NOT_A_STEAM_GAME_ERROR_CODE = "not_a_steam_game"
@@ -678,7 +680,8 @@ class FurokuyaService:
             # Not a crash: the caller offers Restore via Steam or a confirmed retry.
             logger.warning("Restore refused: %s", exc)
             return _refused(
-                exc, BUILD_MISMATCH_ERROR_CODE, backup_build=exc.backup_build, installed_build=exc.installed_build
+                exc, BUILD_MISMATCH_ERROR_CODE, backup_build=exc.backup_build, installed_build=exc.installed_build,
+                can_overrule=exc.can_overrule,
             )
         except PatchSourceError as exc:
             logger.error("The patch could not be read: %s", exc)
@@ -703,7 +706,7 @@ class FurokuyaService:
         return {name: True for name, given in confirmed.items() if given}
 
     @staticmethod
-    def _offer_anyway(result: Dict[str, Any], method: str, app_id: str, confirmed: Dict[str, bool]) -> Dict[str, Any]:
+    def _offer_anyway(result: Dict[str, Any], method: str, app_id: str, confirmed: Dict[str, Any]) -> Dict[str, Any]:
         """Add to a refusal that the user may overrule how to do that, in ``actions``."""
         overrule = _CONFIRMABLE.get(str(result.get("error_code")))
         if overrule is not None:
@@ -726,7 +729,7 @@ class FurokuyaService:
         log_callback: Optional[Callable[[str], None]] = None,
         ignore_space: bool = False,
         ignore_update: bool = False,
-        full_backup: Optional[bool] = None,
+        backup: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Applies available patch for the specified app_id.
 
@@ -735,8 +738,8 @@ class FurokuyaService:
         ``ignore_space`` True is for a user who wants to try although a drive
         seems too full (``error_code`` ``not_enough_space``), ``ignore_update``
         for one who does not want to wait for Steam to finish the game
-        (``steam_update_unfinished``). ``full_backup`` is the user's answer to
-        whether a full backup is saved first. Without one the setting counts,
+        (``steam_update_unfinished``). ``backup`` is the user's answer to
+        what is saved first (``BACKUP_KINDS``). Without one the setting counts,
         and when that says to ask, nothing is done (``backup_choice_needed``).
         """
         confirmed = self._given(ignore_space=ignore_space, ignore_update=ignore_update)
@@ -777,43 +780,43 @@ class FurokuyaService:
         install_path = str(game_data.get("path") or "")
 
         non_steam = bool(game_data.get("is_non_steam"))
-        answer = full_backup
+        answer = backup
         if answer is None and install_path:
             answer = backup_choice.decided(settings, non_steam, install_path)
             if answer is None:
                 return self._ask_for_backup(str(app_id), non_steam, install_path, confirmed)
-        saves_backup = answer is not False
+        kind = answer or BACKUP_NONE
 
         def _apply(_log: Callable[[str], None]) -> bool:
             done = PatchExecutionEngine.apply_patch(
                 game_data, patch_data, SettingsSnapshot(settings), log_callback=_log,
-                full_backup=saves_backup, **confirmed
+                backup=kind, **confirmed
             )
             if done and note:
                 _log(UserNote(note))
             return done
 
         result = self._run_mutation(install_path, log_callback, _apply)
-        if full_backup is not None:
-            confirmed["full_backup"] = full_backup
+        if backup is not None:
+            confirmed["backup"] = backup
         return self._offer_anyway(result, "apply_patch", str(app_id), confirmed)
 
     @staticmethod
     def _ask_for_backup(
-        app_id: str, non_steam: bool, install_path: str, confirmed: Dict[str, bool]
+        app_id: str, non_steam: bool, install_path: str, confirmed: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Nothing was done: the user has to say first whether to save a full backup."""
+        """Nothing was done: the user has to say first which backup to save."""
         asked = backup_choice.question(non_steam, install_path)
         text = asked.pop("text")
 
-        def _action(name: str, label: str, saved: bool) -> Dict[str, Any]:
+        def _action(label: str, saved: str) -> Dict[str, Any]:
             return {
-                "id": name,
+                "id": f"backup_{saved}",
                 "label": label,
                 "method": "apply_patch",
-                "params": {"app_id": app_id, **confirmed, "full_backup": saved},
+                "params": {"app_id": app_id, **confirmed, "backup": saved},
                 "confirm": text,
-                "recommended": saved == non_steam,
+                "recommended": saved == backup_choice.suggested(non_steam),
             }
 
         return {
@@ -823,8 +826,9 @@ class FurokuyaService:
             "is_non_steam": non_steam,
             **asked,
             "actions": [
-                _action("without_backup", "Patch without backup", False),
-                _action("with_backup", "Back up and patch", True),
+                _action("No backup", BACKUP_NONE),
+                _action("Light backup", BACKUP_LIGHT),
+                _action("Full backup", BACKUP_FULL),
             ],
             "logs": [],
         }
@@ -886,7 +890,8 @@ class FurokuyaService:
             ),
         )
         if result.get("error_code") == BUILD_MISMATCH_ERROR_CODE:
-            result["actions"] = self._build_mismatch_actions(str(app_id))
+            actions = self._build_mismatch_actions(str(app_id))
+            result["actions"] = actions if result.pop("can_overrule") else actions[:1]
         elif result.get("success"):
             backup = BackupManager.backup_status(install_path)
             if backup.exists and not backup.clean:
@@ -903,7 +908,7 @@ class FurokuyaService:
 
     @staticmethod
     def _build_mismatch_actions(app_id: str) -> List[Dict[str, Any]]:
-        """What a client offers after ``backup_build_mismatch``; both need a confirm."""
+        """What a client offers after ``backup_build_mismatch``; both need a confirm. A light backup has only the first."""
         return [
             {
                 "id": "restore_via_steam",
@@ -1738,8 +1743,8 @@ class IPCServer:
         # What the user confirmed. Anything but a real ``true`` counts as no.
         confirmed: Dict[str, Any] = {name: True for name in _CONFIRM_PARAMS.get(method, ()) if params.get(name) is True}
         if method == "apply_patch":
-            if isinstance(params.get("full_backup"), bool):
-                confirmed["full_backup"] = params["full_backup"]
+            if params.get("backup") in BACKUP_KINDS:
+                confirmed["backup"] = params["backup"]
             return self.service.apply_patch(app_id, log_callback=log, **confirmed)
         if method == "restore_backup":
             return self.service.restore_backup(app_id, log_callback=log, **confirmed)
@@ -1862,11 +1867,11 @@ class FurokuyaClient:
     # Each keyword of the three methods below is something the user confirmed.
 
     def apply_patch(
-        self, app_id: str, ignore_space: bool = False, ignore_update: bool = False, full_backup: Optional[bool] = None
+        self, app_id: str, ignore_space: bool = False, ignore_update: bool = False, backup: Optional[str] = None
     ) -> Dict[str, Any]:
         given = FurokuyaService._given(ignore_space=ignore_space, ignore_update=ignore_update)
-        if full_backup is not None:
-            given["full_backup"] = full_backup
+        if backup is not None:
+            given["backup"] = backup
         return self.submit("apply_patch", {"app_id": str(app_id), **given})
 
     def choose_patch_game(self, patch: str, app_id: Optional[str]) -> Dict[str, Any]:
