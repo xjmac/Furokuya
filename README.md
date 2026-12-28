@@ -9,11 +9,11 @@
 
 **Furokuya (付録屋) looks after your visual novels, and patching them is what it does best.** It finds the patches you have, matches each one to its game, applies it, and can put the original game back. It also runs Windows installers with the game's own Proton, and **Fix video** helps when videos do not play there.
 
-Around that, it gathers the visual novels in your Steam library, and the ones you add yourself, in one place that works as well with a controller as with a mouse. It also changes their artwork.
+Around that, it gathers the visual novels in your Steam library, and the ones you add yourself, in one place that works as well with a controller as with a mouse. It also changes their artwork and starts them.
 
 It is free and runs on Linux, with SteamOS and handhelds as the first priority. It does not provide or download games or patches; you bring your own.
 
-Furokuya is made with AI assistance, both the code and the pictures of Furoko.
+Furokuya is made with AI assistance, both the code and the artwork.
 
 ## Install Furokuya
 
