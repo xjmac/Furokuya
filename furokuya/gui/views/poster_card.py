@@ -18,19 +18,12 @@ from ..look import text_width
 from ..theme import COLOR_CANVAS, COLOR_TEXT_MUTED, COLOR_TEXT_PRIMARY
 from ..parts import StatusStrip
 from ..status import status_word
-from ..touch import bind_tap_recursive
+from ..touch import bind_tap_recursive, hear_the_mouse
 
 logger = logging.getLogger(__name__)
 
 _TITLE_HEIGHT = 44  # two lines
 _STRIP_ABOVE_EDGE = 14
-
-
-def _hear_the_mouse(widget: Any, moved: Callable[[Any], None]) -> None:
-    """Tk tells only the widget right below the pointer."""
-    widget.bind("<Motion>", moved, add="+")
-    for child in widget.winfo_children():
-        _hear_the_mouse(child, moved)
 
 
 def in_two_lines(title: str, measure: Callable[[str], int], width: int) -> str:
@@ -113,7 +106,7 @@ def create_poster_card(
     # Opens on release when the pointer barely moved; a drag scrolls instead.
     bind_tap_recursive(card, _handle_click, canvas)
     if on_point is not None:
-        _hear_the_mouse(card, lambda _event: on_point(app_id))
+        hear_the_mouse(card, lambda _event: on_point(app_id))
 
     entry.update({
         "card": card,

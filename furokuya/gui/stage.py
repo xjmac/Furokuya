@@ -1,4 +1,4 @@
-"""The stage above the covers: the selected game with its picture, its title, its status and a button."""
+"""The stage above the covers or beside the list: the selected game with its picture, its title, its status and a button."""
 
 import tkinter
 from collections import OrderedDict
@@ -9,7 +9,7 @@ from PIL import Image, ImageTk
 
 from .clear_button import ClearButton
 from .library_layout import STAGE_STATUS, is_compact, stage_height
-from .look import first_lines, stage_ground, stage_picture, text_width, wrapped
+from .look import beside_picture, first_lines, stage_ground, stage_picture, text_width, wrapped
 from .theme import COLOR_CANVAS, COLOR_ON_PRIMARY, COLOR_SELECTED_HOVER, COLOR_TEXT_PRIMARY, MIN_TOUCH_TARGET, mixed
 
 _KEPT = 12  # pictures, so that going back and forth is quick
@@ -44,6 +44,7 @@ class Backdrop:
             self._parts.append((frame, canvas, canvas.create_image(0, 0, anchor="nw")))
             frame.bind("<Configure>", self._moved, add="+")
         self._shown = False
+        self._left = 0  # where the picture begins, in pixels
         self._align_job: Any = None
 
     @property
@@ -60,8 +61,9 @@ class Backdrop:
     def canvas_of(self, frame: Any) -> tkinter.Canvas:
         return next(canvas for one, canvas, _item in self._parts if one is frame)
 
-    def show(self, height: int) -> None:
-        """Behind the upper part of the window, down to ``height`` pixels."""
+    def show(self, height: int, left: int = 0) -> None:
+        """Behind the upper part of the window, down to ``height`` pixels, and from ``left`` to its right edge."""
+        self._left = left
         for frame, canvas, _item in self._parts:
             if frame is self._window:
                 canvas.place(x=0, y=0, relwidth=1, height=height)
@@ -102,7 +104,7 @@ class Backdrop:
         if not self._shown:
             return
         try:
-            left, top = self._window.winfo_rootx(), self._window.winfo_rooty()
+            left, top = self._window.winfo_rootx() + self._left, self._window.winfo_rooty()
             for frame, canvas, item in self._parts:
                 canvas.coords(item, left - frame.winfo_rootx(), top - frame.winfo_rooty())
         except tkinter.TclError:  # the window is closing, and its frames go one by one
@@ -110,7 +112,10 @@ class Backdrop:
 
 
 class Stage(ctk.CTkFrame):
-    """The lower part of the stage. Its picture goes on behind the bar of the library, up to the edge of the window."""
+    """The lower part of the stage. Its picture goes on behind the bar of the library, up to the edge of the window.
+
+    It has two places in the library: above the covers, or right of the list and as high as that.
+    """
 
     def __init__(
         self,
@@ -137,7 +142,9 @@ class Stage(ctk.CTkFrame):
             self._backdrop.add_button(button)
         self.scene: Optional[Scene] = None
         self.ground = COLOR_CANVAS
+        self._beside = 0  # the width of the list left of it, before scaling. 0 above the covers
         self._size = (0, 0)  # of the whole picture, before scaling
+        self._room = (0, 0)  # of the stage itself
         self._painted: Any = None
         self._known: "OrderedDict[Any, Tuple[Any, str]]" = OrderedDict()
         self._job: Any = None
@@ -149,14 +156,24 @@ class Stage(ctk.CTkFrame):
     def shown(self) -> bool:
         return bool(self.grid_info())
 
-    def set_shown(self, shown: bool) -> None:
-        """``grid`` the stage or take it away, with the picture behind the bar."""
-        if shown:
-            self.grid(row=0, column=0, sticky="ew")
-            self.fit()
+    @property
+    def beside(self) -> int:
+        """The width of the list left of it. 0 above the covers, or while it is not shown."""
+        return self._beside
+
+    def set_shown(self, shown: bool, beside: int = 0) -> None:
+        """``grid`` the stage or take it away, with the picture behind the bar. ``beside`` is the width of the list, if there is one."""
+        self._beside = beside if shown else 0
+        self._parent.grid_columnconfigure(0, weight=0 if self._beside else 1, minsize=round(self._beside * self._get_widget_scaling()))
+        self._parent.grid_columnconfigure(1, weight=1 if self._beside else 0)
+        if self._beside:
+            self.grid(row=0, column=1, rowspan=2, sticky="nsew")
+        elif shown:
+            self.grid(row=0, column=0, rowspan=1, sticky="ew")
         elif self.shown:
             self.grid_remove()
             self._backdrop.hide()
+        self.fit()
 
     def fit(self) -> None:
         """The window has another size, or something above the stage came or went. Its lower end stays where it is."""
@@ -164,14 +181,15 @@ class Stage(ctk.CTkFrame):
             return
         scale = self._get_widget_scaling()
         width, height = self._window.winfo_width() / scale, self._window.winfo_height() / scale
-        lower_end = stage_height(width, height)
         above = (self._parent.winfo_rooty() - self._window.winfo_rooty()) / scale
-        room = max(round(lower_end - above), 1)
-        size = (round(width), lower_end)
-        if room != self._desired_height or size != self._size or not self._backdrop.shown:
-            self.configure(height=room)
-            self._size = size
-            self._backdrop.show(round(lower_end * scale))
+        lower_end = round(above + self._parent.winfo_height() / scale) if self._beside else stage_height(width, height)
+        room = (round(width) - self._beside, max(round(lower_end - above), 1))
+        size = (room[0], lower_end)
+        if room != self._room or size != self._size or not self._backdrop.shown:
+            if not self._beside:
+                self.configure(height=room[1])
+            self._size, self._room = size, room
+            self._backdrop.show(round(lower_end * scale), round(self._beside * scale))
             if self.scene is not None:
                 self._set_texts(self.scene)
                 self._paint(self.scene)
@@ -200,8 +218,12 @@ class Stage(ctk.CTkFrame):
         self._paint(scene)
 
     def _set_texts(self, scene: Scene) -> None:
-        compact = is_compact(self._size[0])
+        compact = is_compact(self._size[0] + self._beside)
         margin, gap, across = (24, 16, 560) if compact else (32, 22, 648)
+        largest, smaller, most_lines, lowest = (34, 26, 2, 12) if compact else (52, 36, 2, 24)
+        if self._beside:
+            across = self._size[0] - margin
+            largest, smaller, most_lines, lowest = (30, 26, 3, 20) if compact else (46, 36, 3, 32)
         status_height = STAGE_STATUS[compact]
         button_font = ctk.CTkFont(size=16 if compact else 18, weight="bold")
         button_width, button_height = text_width(button_font, scene.button) + 52, MIN_TOUCH_TARGET if compact else 48
@@ -210,20 +232,21 @@ class Stage(ctk.CTkFrame):
             hover_color=mixed(scene.ink, COLOR_SELECTED_HOVER, 0.4), text_color=COLOR_ON_PRIMARY,
         )
         across = min(across, self._size[0])
-        height = self._desired_height
-        top = max(height - (12 if compact else 24) - status_height, 0)
+        height = self._room[1]
+        top = max(height - lowest - status_height, 0)
         self.button.place(x=margin, y=top + (status_height - button_height) // 2)
         beside, middle = margin + button_width + 20, top + status_height / 2
         self._canvas_area.itemconfigure(self._word, fill=scene.ink)
         self._put(self._word, scene.word, ctk.CTkFont(size=20 if compact else 24, weight="bold"), beside, middle + 5)
         self._put(self._line, scene.line, ctk.CTkFont(size=14 if compact else 15), beside, middle + 5)
+        self._canvas_area.itemconfigure(self._line, width=max(round((across - beside) * self._get_widget_scaling()), 1))
 
         room = across - margin
-        large = ctk.CTkFont(size=34 if compact else 52, weight="bold")
+        large = ctk.CTkFont(size=largest, weight="bold")
         lines = wrapped(large, scene.title, room)
         if len(lines) > 1:
-            large = ctk.CTkFont(size=26 if compact else 36, weight="bold")
-            lines = wrapped(large, first_lines(large, scene.title, room, 2), room)
+            large = ctk.CTkFont(size=smaller, weight="bold")
+            lines = wrapped(large, first_lines(large, scene.title, room, most_lines), room)
         small = ctk.CTkFont(size=15 if compact else 17, weight="bold")
         under = top - gap
         made, above_facts = scene.facts, 28 if compact else 34
@@ -252,7 +275,8 @@ class Stage(ctk.CTkFrame):
         if found is None:
             art = picture()
             ground = stage_ground(art)
-            found = ImageTk.PhotoImage(stage_picture(art, ground), master=self), ground
+            shown = beside_picture(art, ground) if self._beside else stage_picture(art, ground)
+            found = ImageTk.PhotoImage(shown, master=self), ground
         self._known[key] = found
         while len(self._known) > _KEPT:
             self._known.popitem(last=False)

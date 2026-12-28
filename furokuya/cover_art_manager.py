@@ -1010,7 +1010,7 @@ class CoverArtManager:
     def banner_picture(
         self, app_id: str, title: str = "", size: tuple[int, int] = (1280, 382), with_furoko: bool = True
     ) -> "Image.Image":
-        """The picture across the top of a game's page, in this size.
+        """The picture across the top of a game's page or beside the list, in this size.
 
         A picture that is upright or small is shown whole in front of a blurred one of itself.
         A game without any gets one of Furoko's, without her when she is to stand in front of it.
@@ -1043,10 +1043,16 @@ class CoverArtManager:
 
     @staticmethod
     def _across(path: Path, size: tuple[int, int]) -> "Image.Image":
-        from .gui.look import in_front_of_itself
+        from .gui.look import fullest_part, in_front_of_itself, soft_below
 
         with open_picture(path.read_bytes()) as picture:
-            if picture.width < picture.height or picture.width < size[0] * 0.55:
+            upright, shape = picture.width < picture.height, size[0] / size[1]
+            if shape < 1.3 and upright:  # beside the list it fills its place
+                return soft_below(ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.3)))
+            if upright or picture.width < size[0] * 0.55:
                 return in_front_of_itself(picture.convert("RGB"), size)
+            if shape < 2:
+                centering = (fullest_part(picture, size), 0.4)
+                return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=centering)
             # The upper part of a wide picture shows more than its middle.
             return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.4))

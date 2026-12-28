@@ -1,6 +1,6 @@
 """How big the covers and rows of the library are, for the width it has."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Tuple
 
 RING_WIDTH = 4  # the white line around the game with the focus
@@ -9,6 +9,7 @@ STRIP_HEIGHT = 28
 STRIP_OVERHANG = 4  # how far the status strip sticks out of the cover on either side
 
 COMPACT_BELOW = 1150  # the small desktop window; full screen on a Deck is 1280 wide
+_NARROW_BELOW = 920  # here the list leaves room for the button and the status beside it
 _COLUMNS_MIN = 3
 
 STAGE_STATUS = (72, 64)  # its row with the button and the status, in a large and in a compact window
@@ -24,9 +25,8 @@ class LibraryLayout:
     columns: int
     cover: Tuple[int, int]
     gap: Tuple[int, int]  # between the rings of two neighbours
-    thumb: Tuple[int, int]  # the slice of the cover in a row of the list
-    strip_width: int  # in a row of the list
     staged: bool = False  # the selected game is shown large above the covers, which are bare then
+    list_width: int = 0  # of the list, with the selected game large beside it. 0 for covers
 
 
 def is_compact(width: float) -> bool:
@@ -65,7 +65,13 @@ def _layout(width: float, staged: bool) -> LibraryLayout:
         columns=columns,
         cover=(cover, round(cover * _COVER_SHAPE)),
         gap=(between - 2 * RING_SPACE, 0 if compact else 4),
-        thumb=(108, 50) if compact else (132, 56),
-        strip_width=176 if compact else 196,
         staged=staged,
     )
+
+
+def list_layout_for(width: float) -> LibraryLayout:
+    """The layout of the list for a library of this width. The selected game gets what the list leaves."""
+    small = LibraryLayout(compact=True, margin=24, columns=1, cover=(32, 42), gap=(0, 0), list_width=430)
+    if width < _NARROW_BELOW:
+        return replace(small, list_width=350)
+    return small if is_compact(width) else replace(small, compact=False, margin=32, cover=(34, 46), list_width=560)

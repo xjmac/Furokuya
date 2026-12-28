@@ -3,6 +3,7 @@
 import filecmp
 import functools
 import logging
+import operator
 import shutil
 from pathlib import Path
 from tkinter import font as tkfont
@@ -238,16 +239,26 @@ def stage_ground(picture: Image.Image) -> str:
     return "#" + "".join(f"{round(24 + 38 * (part - least) / spread):02X}" for part in sums)
 
 
+def _ramp(start: float, end: float, least: float = 0, bend: float = 1.3) -> List[int]:
+    shares = (min(max((step / 255 - start) / (end - start), 0), 1) for step in range(256))
+    return [round(255 * (least + (1 - least) * share**bend)) for share in shares]
+
+
 @functools.lru_cache(maxsize=2)
 def _stage_mask(size: Tuple[int, int]) -> Image.Image:
     """Where the picture of the stage shows: less at the left, behind the title, and not at the lower end."""
-    def ramp(start: float, end: float, least: float) -> List[int]:
-        shares = (min(max((step / 255 - start) / (end - start), 0), 1) for step in range(256))
-        return [round(255 * (least + (1 - least) * share**1.3)) for share in shares]
-
     from_top = Image.linear_gradient("L")
-    left = from_top.rotate(90).point(ramp(0.12, 0.6, 0.25))
-    lower = ImageChops.invert(from_top.point(ramp(0.55, 1, 0)))
+    left = from_top.rotate(90).point(_ramp(0.12, 0.6, 0.25))
+    lower = ImageChops.invert(from_top.point(_ramp(0.55, 1)))
+    return ImageChops.multiply(left, lower).resize(size, Image.Resampling.BILINEAR)
+
+
+@functools.lru_cache(maxsize=2)
+def _beside_mask(size: Tuple[int, int]) -> Image.Image:
+    """The same beside the list: nothing at the left, where the list begins, and little behind the title at the lower end."""
+    from_top = Image.linear_gradient("L")
+    left = from_top.rotate(90).point(_ramp(0, 0.4))
+    lower = ImageChops.invert(from_top.point(_ramp(0.42, 1, bend=0.8)))
     return ImageChops.multiply(left, lower).resize(size, Image.Resampling.BILINEAR)
 
 
@@ -263,3 +274,40 @@ def stage_picture(picture: Image.Image, ground: str) -> Image.Image:
     shown = Image.composite(picture, Image.new("RGB", picture.size, ground), _stage_mask(picture.size))
     shown.paste(COLOR_HINT_BAR, (0, 0), _bar_mask(picture.size))
     return shown
+
+
+def beside_picture(picture: Image.Image, ground: str) -> Image.Image:
+    """The picture of the selected game beside the list. Where the list is, it ends in the colour around the rows."""
+    shaded = picture.copy()
+    shaded.paste(COLOR_HINT_BAR, (0, 0), _bar_mask(picture.size))
+    return Image.composite(shaded, Image.new("RGB", picture.size, ground), _beside_mask(picture.size))
+
+
+def fullest_part(picture: Image.Image, size: Tuple[int, int]) -> float:
+    """Where to cut a wide picture for a narrow place, from 0 for its left end to 1: where it shows the most."""
+    columns = 96
+    wanted = round(columns * size[0] / size[1] * picture.height / picture.width)
+    if wanted >= columns:
+        return 0.5
+    # Faces are in the upper part, and the background is less sharp than what stands in front of it.
+    small = picture.resize((480, max(round(480 * picture.height / picture.width), 10)), Image.Resampling.BOX)
+    lines = small.crop((0, 0, 480, round(small.height * 0.6))).convert("L").filter(ImageFilter.FIND_EDGES)
+    # The filter leaves the outermost pixels as they are.
+    detail = lines.crop((2, 2, 478, lines.height - 2)).resize((columns, 1), Image.Resampling.BOX).tobytes()
+    last = columns - wanted
+    # What is in the middle of the place counts most, and of two equal parts the one nearer to the middle of the picture.
+    weights = [1 - abs((at + 0.5) / wanted - 0.5) for at in range(wanted)]
+
+    def _shown(start: int) -> float:
+        from_middle = abs(start / last - 0.5) * 2
+        return sum(map(operator.mul, detail[start : start + wanted], weights)) * (1 - 0.2 * from_middle)
+
+    return max(range(last + 1), key=_shown) / last
+
+
+def soft_below(picture: Image.Image) -> Image.Image:
+    """The picture with its lower part blurred. The title on a cover would show through the one written over it."""
+    small = picture.resize((max(picture.width // 24, 1), max(picture.height // 24, 1)), Image.Resampling.BOX)
+    blurred = small.filter(ImageFilter.GaussianBlur(3)).resize(picture.size, Image.Resampling.BICUBIC)
+    mask = Image.linear_gradient("L").point(_ramp(0.42, 0.58, bend=1)).resize(picture.size)
+    return Image.composite(blurred, picture, mask)

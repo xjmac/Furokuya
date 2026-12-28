@@ -833,7 +833,7 @@ class FurokuyaApp(
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start()
 
-        layout, as_list = self._fitting_layout(), "List" in self.view_var.get()
+        layout = self._fitting_layout()
 
         def _worker():
             try:
@@ -862,10 +862,10 @@ class FurokuyaApp(
                             self._mark_checking(saved)
                         # The first rows are read before anything is shown, and the others while those are drawn.
                         by_name = sorted(saved, key=lambda app_id: saved[app_id].get("name", "").lower())
-                        first = {app_id: saved[app_id] for app_id in by_name[:2 * layout.columns]}
-                        self._prepare_covers(first, layout, as_list)
+                        first = {app_id: saved[app_id] for app_id in by_name[:max(2 * layout.columns, 12)]}
+                        self._prepare_covers(first, layout)
                         self.run_on_main_thread(lambda s=saved: self._show_saved_library(s))
-                        self._prepare_covers(saved, layout, as_list)
+                        self._prepare_covers(saved, layout)
 
                 # 2. Refresh Patch Definitions from Local or SMB
                 if manual:
@@ -876,7 +876,7 @@ class FurokuyaApp(
 
                 # 3. The games to show. What VNDB says now may take seconds, and mostly changes nothing.
                 supported = self._build_supported_games({k: dict(v) for k, v in all_games.items()})
-                self._prepare_covers(supported, layout, as_list)
+                self._prepare_covers(supported, layout)
                 self.run_on_main_thread(self._show_scan_result, supported, generation)
                 # Missing art fills in card by card.
                 self.run_on_main_thread(self._start_cover_prefetch, supported)
@@ -899,10 +899,8 @@ class FurokuyaApp(
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _prepare_covers(self, games: Dict[str, LibraryGame], layout: LibraryLayout, as_list: bool) -> None:
+    def _prepare_covers(self, games: Dict[str, LibraryGame], layout: LibraryLayout) -> None:
         """Worker thread: read the covers the library shows next."""
-        if as_list:
-            return
         marks = {
             app_id: cover_marks(layout, self._get_game_status_info(app_id, game)).get("badge", "") for app_id, game in games.items()
         }

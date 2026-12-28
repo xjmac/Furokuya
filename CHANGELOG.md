@@ -17,6 +17,7 @@
 
 ### Library
 
+- The list view has a new look. Names stand on the left with a small cover each, and the selected game fills the right side with its picture, title and status and with the button for its next step, as above the covers. A round sign marks the games with a patch. A game without a wide picture shows its cover there, without the title on it.
 - Furokuya starts faster, above all on a Steam Deck. The library is complete in about half the time and the window hardly stands still meanwhile. The titles of all visual novels are worked out once and kept in `~/.cache/furokuya/titles.json`, covers are read in the background, and the result of a scan is shown before VNDB has answered.
 - A scan keeps the covers that are on the screen instead of drawing every one again.
 - A non-Steam game is also recognised when its title has "and" where VNDB has "&", or the other way round.

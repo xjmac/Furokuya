@@ -480,10 +480,9 @@ def test_library_sorting_modes(app_instance, mock_steam_structure):
         )
         titles = []
         for card in cards:
-            for part in card.winfo_children():
-                for child in part.winfo_children():
-                    if isinstance(child, ctk.CTkLabel) and str(child.cget("text")).startswith("Synthetic"):
-                        titles.append(child.cget("text"))
+            for child in card.winfo_children():
+                if isinstance(child, ctk.CTkLabel) and str(child.cget("text")).startswith("Synthetic"):
+                    titles.append(child.cget("text"))
         return titles
 
     # 1. Test Sort: Title (A-Z)

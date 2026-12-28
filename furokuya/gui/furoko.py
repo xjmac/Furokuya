@@ -13,7 +13,7 @@ from typing import List, NamedTuple, Tuple
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from .look import FONT_FOLDER
+from .look import FONT_FOLDER, fullest_part
 from .theme import COLOR_CANVAS, COLOR_HINT_BAR, COLOR_ON_PRIMARY, COLOR_PRIMARY, COLOR_TEXT_PRIMARY
 
 Size = Tuple[int, int]
@@ -81,7 +81,8 @@ def titled_cover(title: str, size: Size) -> Image.Image:
 def backdrop(app_id: str, size: Size, with_her: bool = True) -> Image.Image:
     """The picture across the window for a game without art. She is at the right, and the left has room for a title."""
     name = f"{'stage' if with_her else 'ground'}-{_look_of(app_id).name}.jpg"
-    return ImageOps.fit(_opened(name), size, Image.Resampling.BICUBIC, centering=(0.5, 0.3))
+    picture = _opened(name)
+    return ImageOps.fit(picture, size, Image.Resampling.BICUBIC, centering=(fullest_part(picture, size), 0.3))
 
 
 @functools.lru_cache(maxsize=4)

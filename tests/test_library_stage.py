@@ -10,7 +10,7 @@ from furokuya.controller_manager import ACTION_QUICK_ACTION, ACTION_RIGHT, ACTIO
 from furokuya.gui import furoko, games_tab
 from furokuya.gui.library_layout import RING_SPACE, layout_for, stage_height
 from furokuya.gui.look import stage_ground, stage_picture
-from furokuya.gui.theme import COLOR_CANVAS, STRIP_NOTICE, STRIP_READY, ink_of
+from furokuya.gui.theme import STRIP_NOTICE, STRIP_READY, ink_of
 
 WORDS = {"900001": "Ready", "900002": "Patched", "900003": "Missing", "900004": "Clean"}
 
@@ -81,18 +81,14 @@ def test_the_search_box_moves_nothing_below_it(deck, tmp_path):
     pump(deck, lambda: deck.scrollable_games._parent_canvas.winfo_rooty() == before)
 
 
-@pytest.mark.parametrize("away, back", [
-    (lambda app: app.btn_view.invoke(), lambda app: app.btn_view.invoke()),
-    (lambda app: app._select_filter("backup"), lambda app: app._select_filter("all")),
-], ids=["list", "empty filter"])
-def test_the_picture_and_the_title_are_there_again_when_the_stage_comes_back(deck, tmp_path, away, back):
+def test_the_picture_and_the_title_are_there_again_when_the_stage_comes_back(deck, tmp_path):
     library(deck, tmp_path)
     backdrops = [canvas for frame, canvas, _item in deck.stage._backdrop._parts if frame in (deck, deck.stage)]
     assert all(canvas.winfo_ismapped() for canvas in backdrops)
-    away(deck)
+    deck._select_filter("backup")  # no game has one
     pump(deck, lambda: not deck.stage.winfo_ismapped())
     assert not any(canvas.winfo_ismapped() for canvas in backdrops)
-    back(deck)
+    deck._select_filter("all")
     pump(deck, lambda: deck.stage.winfo_ismapped() and deck._active_render_job is None)
     assert all(canvas.winfo_ismapped() for canvas in backdrops)
 
@@ -251,16 +247,6 @@ def test_the_order_on_the_bar_follows_the_menu(deck, tmp_path):
 
 # ------------------------------------------------------------ when there is none
 
-
-def test_the_list_has_no_stage(deck, tmp_path):
-    library(deck, tmp_path)
-    assert deck.stage.shown
-    deck._switch_view()
-    pump(deck, lambda: deck._active_render_job is None and not deck.stage.shown)
-    assert deck.scrollable_games.cget("fg_color") == COLOR_CANVAS
-    assert not deck.btn_search.face.winfo_ismapped()
-    deck._switch_view()
-    pump(deck, lambda: deck._active_render_job is None and deck.stage.shown)
 
 
 def test_no_match_has_no_stage(deck, tmp_path):

@@ -91,3 +91,10 @@ def open_keyboard_on_tap(entry: Any, on_tap: Optional[Callable[[], None]] = None
         SteamOSHelper.show_onscreen_keyboard()
 
     entry.bind("<Button-1>", _tapped, add="+")
+
+
+def hear_the_mouse(widget: Any, moved: Callable[[Any], None]) -> None:
+    """Tk tells only the widget right below the pointer."""
+    widget.bind("<Motion>", moved, add="+")
+    for child in widget.winfo_children():
+        hear_the_mouse(child, moved)

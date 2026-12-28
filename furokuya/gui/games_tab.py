@@ -27,7 +27,7 @@ from . import hidden_games, jobs, patch_question
 from .action_state import game_action_blocked
 from .focus import Control, Section, in_rows
 from .icons import icon
-from .library_layout import RING_SPACE, LibraryLayout, is_compact, layout_for
+from .library_layout import RING_SPACE, LibraryLayout, is_compact, layout_for, list_layout_for
 from .links import open_link
 from .look import text_width
 from .mixin_host import MixinHost
@@ -47,6 +47,7 @@ from .theme import (
     ink_of,
 )
 from .views import FirstRunPage, create_poster_card
+from .views.list_row import ROW_INSET, create_list_row, row_sign
 from .views.poster_card import cover_marks
 
 logger = logging.getLogger(__name__)
@@ -276,6 +277,10 @@ class GamesTabMixin(MixinHost):
         novel = self.novel_of(app_id)
         return novel.title if novel is not None else game_data.get("name", "")
 
+    def _name_in_list(self, app_id: str, game_data: LibraryGame) -> str:
+        novel = self.novel_of(app_id)
+        return f"{novel.title} ({len(novel.parts)} games)" if novel is not None else game_data.get("name", "")
+
     def _library_sections(self, games: bool = True) -> List[Section]:
         """What the pad can reach in the library view, from top to bottom. ``games=False`` leaves the games out."""
         ring = (3, 0)
@@ -449,18 +454,15 @@ class GamesTabMixin(MixinHost):
         return width / self.library_host._get_widget_scaling()
 
     def _fitting_layout(self) -> LibraryLayout:
-        """The sizes for the window as it is now. The list has no stage: it is for seeing many games at once."""
+        """The sizes for the window as it is now."""
         if "List" in self.view_var.get():
-            return layout_for(self._library_width())
+            return list_layout_for(self._library_width())
         height = self.winfo_height() / self.library_host._get_widget_scaling()
         return layout_for(self._library_width(), height if height > 100 else 0)
 
     def _other_sizes_needed(self) -> bool:
         """Whether the covers or rows fit another width than the library has now."""
-        new, drawn = self._fitting_layout(), self._library_layout
-        if "List" in self.view_var.get():
-            return new.compact != drawn.compact  # its rows stretch by themselves
-        return new != drawn
+        return self._fitting_layout() != self._library_layout
 
     def _render_after_resize(self):
         """The same games in another size: that is no news for the footer, and the list stays at its place."""
@@ -667,7 +669,7 @@ class GamesTabMixin(MixinHost):
         moved_from = self._restore_card_focus(anchor, previous_order, order)
 
         self._sync_card_pool(sorted_games)
-        self._show_stage(self._library_layout.staged)
+        self._show_stage(self._library_layout.staged, self._library_layout.list_width)
         if "List" in view_mode:
             self._render_list_view(sorted_games)
         else:
@@ -689,6 +691,10 @@ class GamesTabMixin(MixinHost):
         """Everything a card draws but its cover; a card is reused only while this stays equal."""
         if view == "poster" and self._library_layout.staged:
             return view, self._library_layout  # the stage says the rest
+        if view == "list":
+            word = status_info.get("status_word") or status_word(status_info)
+            installed = bool(status_info.get("is_installed", True))
+            return view, self._library_layout, game_data.get("name", ""), self.novel_of(app_id), row_sign(word), installed
         return (
             view,
             self._library_layout,
@@ -851,10 +857,10 @@ class GamesTabMixin(MixinHost):
         render_batch(0)
 
     def _render_list_view(self, games_dict: Dict[str, LibraryGame]):
-        """Batch-renders a single-column list."""
+        """Batch-renders the list, one row for each game."""
         layout = self._library_layout
         self._poster_col_count = 1
-        self.scrollable_games.grid(padx=(layout.margin - RING_SPACE, 0), pady=(3, 0))
+        self.scrollable_games.grid(padx=(layout.margin - ROW_INSET, 0), pady=(3, 0))
         self.scrollable_games.grid_columnconfigure(0, weight=1)
         items = list(games_dict.items())
 
@@ -870,22 +876,40 @@ class GamesTabMixin(MixinHost):
                 entry, reused = self._pooled_card(
                     app_id,
                     game_data,
-                    lambda: self._create_list_row(self.scrollable_games, app_id, game_data, row_idx, layout),
+                    lambda: create_list_row(
+                        self.scrollable_games,
+                        app_id,
+                        game_data,
+                        self._get_game_status_info(app_id, game_data),
+                        self.cover_manager,
+                        on_select=self.press_card,
+                        layout=layout,
+                        name=self._name_in_list(app_id, game_data),
+                        row_idx=row_idx,
+                        ground=self.stage.ground,
+                        on_point=self._point_at,
+                    ),
                 )
                 if reused:
                     entry["card"].grid(row=row_idx, column=0)
+                    self._paint_card_ground(entry, self.stage.ground)
                 self._card_entries.append(entry)
                 if not reused:
                     self._attach_mouse_wheel(entry["card"])
+                    self._banner_widgets.setdefault(str(app_id), []).append(
+                        (entry["banner_label"], game_data.get("name", ""), entry["banner_size"])
+                    )
             self._rendered()
 
         render_batch(0)
 
     # ------------------------------------------------------------ the stage
 
-    def _show_stage(self, shown: bool) -> None:
-        if shown != self.stage.shown:
-            self.stage.set_shown(shown)
+    def _show_stage(self, above: bool, list_width: int = 0) -> None:
+        """Above the covers, or beside a list of this width."""
+        shown = above or list_width > 0
+        if (shown, list_width) != (self.stage.shown, self.stage.beside):
+            self.stage.set_shown(shown, list_width)
         self._paint_ground(self.stage.ground if shown else COLOR_CANVAS)
 
     def _paint_ground(self, color: str) -> None:
