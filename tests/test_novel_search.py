@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from tests._window import add_page, only_dialog, open_window, pump, texts
+from tests._window import APP_ID, add_page, make_game, only_dialog, open_window, pump, show_library, texts
 from furokuya import novel_search, steam_guard
 from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SELECT, ACTION_UP
@@ -251,7 +251,9 @@ def test_choosing_a_novel_with_the_pad(app, tmp_path, monkeypatch):
     assert isinstance(search, NovelPage) and asked == [page.title_now()]
     assert [item.name for item in search.items] == ["name", "v900001", "v900002"]
     press(app, ACTION_DOWN, ACTION_UP, ACTION_SELECT)  # the focus begins at the best answer
-    assert not search.alive() and page.focused().name == "add"
+    assert not search.alive()
+    press(app, ACTION_SELECT)  # the title that is suggested
+    assert page.focused().name == "add"
     assert page.title_now() == "Sample no Uta" and "Found on VNDB" in page.lbl_match.cget("text")
     page.entry_title.insert("end", ", English")
     page._typed()
@@ -347,3 +349,30 @@ def test_covers_are_shown_and_adult_ones_follow_the_setting(app, tmp_path):
     for label in (page.cover, page.items[1].widget._sign):
         shown = label.cget("image").cget("light_image")
         assert shown.getpixel((shown.width // 2, shown.height // 2)) == (200, 10, 10)
+
+
+# ------------------------------------------------------------ the page of a game
+
+
+def on_page(app, tmp_path, **more):
+    game = {**make_game(tmp_path), "is_non_steam": True, "shortcut_app_id": "2988863485", **more}
+    show_library(app, {APP_ID: game})
+    return app._open_game_page(APP_ID, game, game["status_info"])
+
+
+def test_the_novel_is_changed_on_the_page_of_the_game(app, tmp_path):
+    page = on_page(app, tmp_path)
+    assert page._btn_novel.cget("text") == "Find on VNDB"
+    assert page._action_buttons[:3] == [page._btn_title, page._btn_novel, page._btn_hide]
+    assert page._action_buttons[page._focused_btn_idx] in page._strip.buttons
+    app.refresh_data = MagicMock()
+    answers(app, ROW)  # the page searches as soon as it opens
+    page._btn_novel._press()
+    only_dialog(app).choose(novels(ROW)[0])
+    assert app.config_manager.chosen_novels() == {"2988863485": CHOSEN}
+    assert app._game_page._novel()["vn_id"] == "v900001" and app._game_page._btn_novel.cget("text") == "Change novel"
+    app.refresh_data.assert_called_once_with()
+
+
+def test_a_game_from_steam_has_no_such_button(app, tmp_path):
+    assert on_page(app, tmp_path, is_non_steam=False)._btn_novel is None

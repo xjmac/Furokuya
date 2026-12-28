@@ -496,6 +496,8 @@ def test_desktop_cancel_keeps_luna_installed(fake_proc, desktop_mode, luna_share
 def test_game_mode_remove_shortcut_is_queued(fake_proc, game_mode, luna_share, tmp_path, monkeypatch):
     from furokuya.gui.app_window import FurokuyaApp
 
+    monkeypatch.setattr("furokuya.steam_live.connect", lambda: None)  # else Steam removes it itself
+
     steam_root = tmp_path / "Steam"
     config = steam_root / "userdata" / "10001" / "config"
     config.mkdir(parents=True)

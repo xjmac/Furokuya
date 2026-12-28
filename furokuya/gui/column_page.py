@@ -129,6 +129,14 @@ class ColumnPage:
         self._side.grid_columnconfigure(0, weight=1)
         self._side.grid_rowconfigure(1, weight=1)
 
+    def _lay_out_wide(self) -> None:
+        """An empty page without a left side."""
+        self._lay_out(column=(0, 0))
+        margin = self.layout.margin
+        self._left._parent_frame.grid_remove()
+        self._side.grid_configure(column=0, columnspan=2, padx=(margin - RING_SPACE, margin - 4 * RING_SPACE))
+        self.width = self.layout.width - 2 * margin
+
     def _strip_button(self, parent: Any, _name: str, text: str, press: Callable[[], Any], **style: Any) -> Any:
         return ctk.CTkButton(parent, text=text, command=press, **style)
 

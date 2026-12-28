@@ -719,6 +719,68 @@ class NonSteamManager:
         if not matches:
             return not_found
 
+        self._forget_removed(dropped, ids_left, grid_dir)
+        return True, f"Successfully removed '{app_name}' from Steam profile {user_dir.name}."
+
+    def remove_from_running_steam(
+        self, app_name: str, appid_32: Optional[int] = None, exe_path: Optional[str] = None
+    ) -> str:
+        """Have the Steam that runs remove this shortcut, found as in ``remove_non_steam_game``. Returns what to say.
+
+        Raises SteamLiveError when it has to be done with that instead. Not for the Tk thread.
+        """
+        user_dir, reason = self._active_user_dir()
+        if user_dir is None:
+            raise SteamLiveError(reason)
+        config_dir = user_dir / "config"
+        shortcuts_file = config_dir / "shortcuts.vdf"
+        try:
+            data = load_shortcuts_vdf(shortcuts_file)
+        except (ShortcutsVdfError, OSError) as exc:
+            raise SteamLiveError(f"Steam's list of games could not be read. {exc}") from exc
+        shortcuts = data[shortcuts_key(data)]
+        found = self._entries_to_remove(shortcuts, appid_32, exe_path)
+        dropped = shortcuts[found[0]] if len(found) == 1 else {}
+        stored = stored_appid(dropped)
+        ids_left = appids_in_use(renumber_shortcuts(shortcuts, found))
+        if stored is None or stored in ids_left:  # Steam is told only the id
+            raise SteamLiveError("The id does not say which shortcut is meant.")
+        connection = steam_live.connect()
+        if connection is None:
+            raise SteamLiveError("Steam's debugging connection is off.")
+        try:
+            if not steam_live.remove(connection, stored, shortcuts_file):
+                raise SteamLiveError("Steam did not remove the game.")
+        finally:
+            connection.close()
+        self._forget_removed(dropped, ids_left, config_dir / "grid")
+        return f"Removed '{app_name}' from Steam."
+
+    def rename_in_running_steam(self, appid_32: int, title: str) -> None:
+        """Have the Steam that runs give this shortcut another title. Raises SteamLiveError when it cannot."""
+        user_dir, reason = self._active_user_dir()
+        if user_dir is None:
+            raise SteamLiveError(reason)
+        shortcuts_file = user_dir / "config" / "shortcuts.vdf"
+        try:
+            data = load_shortcuts_vdf(shortcuts_file)
+        except (ShortcutsVdfError, OSError) as exc:
+            raise SteamLiveError(f"Steam's list of games could not be read. {exc}") from exc
+        found = [entry for entry in data[shortcuts_key(data)].values() if stored_appid(entry) == appid_32]
+        if len(found) != 1:  # Steam is told only the id
+            raise SteamLiveError("The id does not say which shortcut is meant.")
+        connection = steam_live.connect()
+        if connection is None:
+            raise SteamLiveError("Steam's debugging connection is off.")
+        try:
+            if not steam_live.rename(connection, appid_32, title, Path(normalize_exe(field(found[0], "Exe"))), shortcuts_file):
+                raise SteamLiveError("Steam did not rename the game.")
+        finally:
+            connection.close()
+        self._note_added(appid_32, title)
+
+    def _forget_removed(self, dropped: dict[str, Any], ids_left: set[int], grid_dir: Path) -> None:
+        """What Furokuya kept about a shortcut that is gone, and its art."""
         stored = stored_appid(dropped)
         if stored is not None and stored not in ids_left:
             self._note_added(stored, None)
@@ -729,5 +791,3 @@ class NonSteamManager:
         for art_id in {stored_appid(dropped), computed_appid(dropped)} - ids_left:
             if art_id is not None:
                 remove_art(grid_dir, art_id)
-
-        return True, f"Successfully removed '{app_name}' from Steam profile {user_dir.name}."

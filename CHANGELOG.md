@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- "Remove from Steam" works while Steam runs, in Game Mode too, when Steam's debugging connection is on, as it is with Decky. Before, the game stayed until Steam had been closed.
+- The page of a game that is not from Steam has a new button, "Change novel" or "Find on VNDB". It says which visual novel the game is, at once and without closing Steam.
+- After you choose a visual novel for a game you add, Furokuya shows its names on VNDB: English, Japanese and the aliases. The one you searched for is chosen already, and you can type another.
+- "Change title" on the page of a game that is not from Steam opens the same list. The new title counts in Steam too: at once when Steam's debugging connection is on, else when Steam is closed.
+- "Titles for games you add" in the Library section of Settings says which title a game gets when you pick none: English (the default), Japanese in Latin letters, or Japanese.
 - Settings has a new section, "Game folders": name the folders with your games that are not from Steam, as many as you like, also on a memory card or a network drive. "Add a game" then shows the visual novels in them that are not in Steam yet, with cover, title and starting file. Tick the ones you want, and Furokuya adds them in one go. Nothing is added without a tick, and the games themselves are never changed.
 - Furokuya guesses better which file starts a game: it knows the usual engines of visual novels, such as Unity, Ren'Py, KiriKiri and RPG Maker, and leaves out helper programs such as `notification_helper.exe`.
 - A title, visual novel or starting file you correct is remembered for that folder, and so is "Not a game".

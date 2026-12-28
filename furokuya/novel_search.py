@@ -7,14 +7,16 @@ whatever the title of the shortcut is.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
+from . import titles
+from .titles import letters as _letters
 from .vndb_details import read_details
 
 MAX_FOUND = 20
 MOST_IDS = 100  # in one question, a limit of VNDB
 FIELDS = (
-    "title, alttitle, aliases, titles.title, titles.latin, olang, rating, votecount, released, developers.name, "
+    "title, alttitle, aliases, titles.lang, titles.title, titles.latin, titles.official, olang, rating, votecount, released, developers.name, "
     "image.url, image.thumbnail, image.sexual"
 )
 # "v97", "97" is a title, and the address of the page
@@ -31,6 +33,8 @@ class Novel(NamedTuple):
     maker: str
     year: str
     image: Dict[str, Any]
+    names: Tuple[titles.Name, ...] = ()
+    asked: str = ""  # what the user typed to find it
 
     @property
     def about(self) -> str:
@@ -42,15 +46,17 @@ class Novel(NamedTuple):
         made = ", ".join(filter(None, (self.maker, self.year)))
         return " · ".join(filter(None, (self._other_name(text) or self.original_title, made)))
 
+    def title(self, choice: str) -> str:
+        """The title for a game: the name the user searched for, else the one the setting ``choice`` prefers."""
+        return titles.found_by(self.names, self.asked) or titles.preferred(
+            self.names, self.record["vn_title"], self.original_title, choice
+        )
+
     def _other_name(self, text: str) -> str:
         wanted = _letters(text)
         if not wanted or any(wanted in _letters(title) for title in (self.record["vn_title"], self.original_title)):
             return ""
         return next((name for name in self.record["other_titles"] if wanted in _letters(name)), "")
-
-
-def _letters(name: str) -> str:
-    return re.sub(r"[\W_]+", "", name.casefold())
 
 
 def without_and(name: str) -> str:
@@ -60,9 +66,9 @@ def without_and(name: str) -> str:
 
 def _other_titles(row: Mapping[str, Any]) -> List[str]:
     """The aliases of a novel and its titles in other languages, each once."""
-    aliases, titles = row.get("aliases"), row.get("titles")
+    aliases, listed = row.get("aliases"), row.get("titles")
     found = [row.get("alttitle")]
-    for title in titles if isinstance(titles, list) else []:
+    for title in listed if isinstance(listed, list) else []:
         if isinstance(title, dict):
             found += [title.get("title"), title.get("latin")]
     found += aliases if isinstance(aliases, list) else []
@@ -134,6 +140,7 @@ def _read(row: Any) -> Optional[Novel]:
         details.get("developer", ""),
         details.get("released", "")[:4],
         image if isinstance(image, dict) else {},
+        tuple(titles.names_of(row)),
     )
 
 

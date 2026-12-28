@@ -320,12 +320,12 @@ def open_shortcut(app, tmp_path):
     return page
 
 
-@pytest.mark.parametrize("game_mode, second", [(True, "In Game Mode, this waits"), (False, "If Steam is running")])
+@pytest.mark.parametrize("game_mode, second", [(True, "it waits until Steam is closed."), (False, "Furokuya asks to exit it.")])
 def test_remove_is_asked_in_the_strip(app, tmp_path, monkeypatch, game_mode, second):
     monkeypatch.setattr(SteamOSHelper, "is_game_mode", staticmethod(lambda: game_mode))
     page = open_shortcut(app, tmp_path)
     assert page._strip.word.cget("text") == "Remove from Steam?" and dialogs.open_dialogs(app) == []
-    assert page._strip.lines[1].cget("text").startswith(second)
+    assert page._strip.lines[1].cget("text").endswith(second)
     assert page.hints() == [("A", "Keep it"), ("B", "Cancel")]
     press(app, ACTION_RIGHT)
     assert page.hints() == [("A", "Remove"), ("B", "Cancel")]

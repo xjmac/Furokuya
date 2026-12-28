@@ -621,12 +621,26 @@ def _same_shortcut(a: Change, b: Change) -> bool:
 
 
 def shortcut_waits(change: Mapping[str, Any], share_dir: Optional[Path] = None) -> bool:
-    """True when a waiting change may be about the shortcut ``change`` adds: applied later, it would undo it."""
+    """True when a waiting change may be about the shortcut ``change`` is about: applied later, it would undo it.
+
+    The same removal, asked for before, undoes nothing. ``drop_same_removals`` takes it out of the queue.
+    """
     entry = validate_change(change)
     return any(
         item["kind"] in (KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT) and _same_shortcut(entry, item)
+        and not (entry["kind"] == KIND_REMOVE_SHORTCUT and _same_removal(entry, item))
         for item in load_pending(share_dir)
     )
+
+
+def _same_removal(a: Change, b: Change) -> bool:
+    return b["kind"] == KIND_REMOVE_SHORTCUT and (a["appid_32"], a["exe_path"]) == (b["appid_32"], b["exe_path"])
+
+
+def drop_same_removals(change: Mapping[str, Any], share_dir: Optional[Path] = None) -> int:
+    """The shortcut is gone, so what waits to remove it has nothing left to do."""
+    entry = validate_change(change)
+    return _drop_where(lambda item: _same_removal(entry, item), share_dir)
 
 
 def _must_stay_in_order(a: Change, b: Change) -> bool:

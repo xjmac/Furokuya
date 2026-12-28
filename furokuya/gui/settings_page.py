@@ -6,7 +6,7 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import customtkinter as ctk
 
-from .. import backup_choice, origin, places
+from .. import backup_choice, origin, places, titles
 from ..patch_repository import share_settings
 from ..scan_status import COMPLETE, PARTIAL, ScanStatus
 from ..steamgriddb_client import api_key_problem
@@ -14,6 +14,7 @@ from ..types import BACKUP_FULL, BACKUP_LIGHT, BACKUP_NONE
 from ..utils import user_folder
 from ..version import get_version
 from .column_page import ITEMS, ColumnPage, Item
+from .look import text_width
 from .links import open_link
 from .page_parts import OUTLINE, StripButton
 from .parts import Hint
@@ -153,21 +154,29 @@ class SettingsPage(ColumnPage):
     def _choices(
         self, now: str, choices: Sequence[Tuple[str, str]], choose: Callable[[str], None], what: str = ""
     ) -> None:
-        """A row of ``(value, text)`` of which one is chosen. ``what`` tells its names from those of another row."""
+        """``(value, text)`` of which one is chosen, in as many rows as they need. ``what`` tells its names from others."""
         sized = self.layout.sized
-        row = ctk.CTkFrame(self.list, fg_color="transparent")
-        row.pack(anchor="w", pady=(sized(6, 2), 0))
-        items = []
+        row: Any = None
+        items: List[Item] = []
+        room = 0
         for choice, text in choices:
             press = functools.partial(choose, choice)
-            button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=choice == now)
+            look = {"height": sized(56, 50), "size": sized(17, 16), "main": choice == now}
+            wide = text_width(ctk.CTkFont(size=look["size"], weight="bold"), text) + 56 + 2 * RING_SPACE + 4
+            if row is None or wide > room:
+                self._add_row(*items)
+                row, items, room = ctk.CTkFrame(self.list, fg_color="transparent"), [], self.width + 2 * RING_SPACE + 4
+                row.pack(anchor="w", pady=(sized(6, 2), 0))
+            room -= wide
+            button = PageButton(row, text, press, **look)
             button.pack(side="left", padx=(0, 4))
             items.append(Item(f"{what}{text}", press, text, widget=button))
         self._add_row(*items)
 
     def _add_row(self, *items: Item) -> None:
-        self.items.extend(items)
-        self._item_rows.append(items)
+        if items:
+            self.items.extend(items)
+            self._item_rows.append(items)
 
     # -- patches
 
@@ -283,6 +292,23 @@ class SettingsPage(ColumnPage):
         }[now], above=self.layout.sized(20, 10))
         if left_out := self.app.library_tabs.left_out(self.app._all_supported_games):
             self._text(left_out, COLOR_TEXT_PRIMARY)
+        self._draw_titles()
+
+    def _draw_titles(self) -> None:
+        gap = self.layout.sized(28, 14)
+        self._text("Titles for games you add", COLOR_TEXT_PRIMARY, above=gap)
+        now = titles.chosen(self.app.config_manager.config)
+        self._choices(now, (
+            (titles.ENGLISH, "English"), (titles.ROMANIZED, "Japanese, in Latin letters"), (titles.ORIGINAL, "Japanese"),
+        ), self._choose_titles, "Titles: ")
+        self._text(
+            "The title a game that is not from Steam gets when you pick none yourself. VNDB's main title stands in when "
+            "there is none of this kind. Games you have keep theirs; you can change it on the page of a game.",
+        )
+
+    def _choose_titles(self, choice: str) -> None:
+        self.app._save_settings({titles.TITLES_KEY: choice})
+        self.refresh(LIBRARY)
 
     def _choose_libraries(self, choice: str) -> None:
         self.app._save_settings({origin.LIBRARIES_KEY: choice})

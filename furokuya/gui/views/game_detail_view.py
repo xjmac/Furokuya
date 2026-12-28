@@ -18,7 +18,7 @@ from ...vndb_scanner import VNDBScanner
 from ...novel_parts import Novel, includes
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
-from .. import dialogs, furoko, hidden_games, patch_question
+from .. import dialogs, furoko, hidden_games, novel_choice, patch_question, title_choice
 from ..button_names import KEYS
 from ..constants import APPLY, GET_PATCH, HIDE, PLAY, SHOW_AGAIN
 from ..focus import MOVES, in_rows, step
@@ -56,6 +56,7 @@ _STEAM_CLOSED_NOTE = (
 
 
 BACK = "Back to library"
+CHANGE_NOVEL, FIND_NOVEL, CHANGE_TITLE = "Change novel", "Find on VNDB", "Change title"
 AT_ONCE = (APPLY, PLAY, HIDE, SHOW_AGAIN)  # these do something without a question
 # So long they take no press where they came up under a finger, or right after the press that opened the page.
 NEW_APPLY_PAUSE_MS = 600
@@ -288,8 +289,10 @@ class GamePage(ctk.CTkFrame):
         )
         self._back.place(x=24, y=14)
         self._btn_hide: Any = None
+        self._btn_novel: Any = None
+        self._btn_title: Any = None
         if self.run is None and self.result is None:
-            self._add_hide_button()
+            self._add_picture_buttons()
         if self._novel_parts is not None:
             self._add_part_buttons(self._novel_parts)
         self._strip = PageStrip(self, self.layout, self._new_button)
@@ -310,7 +313,7 @@ class GamePage(ctk.CTkFrame):
             self._steps.pack(anchor="w")
             self._focused_btn_idx = -1
         else:
-            self._focused_btn_idx = (self._btn_hide is not None) + len(self._parts_shown)  # the first one on the strip
+            self._focused_btn_idx = len(self._on_picture()) + len(self._parts_shown)  # the first one on the strip
             self._build_actions(self._side)
             if self.result is not None and not self.result.worked:
                 self._focused_btn_idx += 1  # the details, and not the next try
@@ -321,17 +324,35 @@ class GamePage(ctk.CTkFrame):
         self._look_for_copies()
         self._look_for_picture()
 
-    def _add_hide_button(self) -> None:
+    def _add_picture_buttons(self) -> None:
         """On the picture, across from the way back. Up from the strip leads there; the focus starts in the strip."""
         hidden = hidden_games.is_hidden(self.parent, self.app_id)
         change = hidden_games.show_again if hidden else hidden_games.hide
         text = SHOW_AGAIN if hidden else HIDE
+        self._btn_hide = self._picture_button(text, lambda: change(self.parent, self.app_id, self.game_data), 24)
+        if self.game_data.get("is_non_steam"):  # Steam's own id says which novel the others are
+            right = 24 + self._btn_hide.cget("width") + 8
+            self._btn_novel = self._picture_button(
+                CHANGE_NOVEL if self._novel().get("vn_id") else FIND_NOVEL,
+                lambda: novel_choice.change(self.parent, self.app_id, self.game_data), right,
+            )
+            self._btn_title = self._picture_button(
+                CHANGE_TITLE, lambda: title_choice.change(self.parent, self.app_id, self.game_data),
+                right + self._btn_novel.cget("width") + 8,
+            )
+
+    def _picture_button(self, text: str, press: Callable[[], Any], right: int) -> Any:
         font = ctk.CTkFont(size=17, weight="bold")
-        self._btn_hide = self._new_button(
-            self, text, text, lambda: change(self.parent, self.app_id, self.game_data), width=text_width(font, text) + 32,
-            height=MIN_TOUCH_TARGET, corner_radius=0, fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2, font=font,
+        button = self._new_button(
+            self, text, text, press, width=text_width(font, text) + 32, height=MIN_TOUCH_TARGET, corner_radius=0,
+            fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2, font=font,
         )
-        self._btn_hide.place(relx=1, x=-24, y=14, anchor="ne")
+        button.place(relx=1, x=-right, y=14, anchor="ne")
+        return button
+
+    def _on_picture(self) -> List[Any]:
+        """The buttons there, from left to right."""
+        return [button for button in (self._btn_title, self._btn_novel, self._btn_hide) if button is not None]
 
     def _place_parts(self) -> None:
         """The sizes that follow from the width and height of the page."""
@@ -1227,7 +1248,8 @@ class GamePage(ctk.CTkFrame):
             self.parent, self._strip, "Remove from Steam?",
             (
                 "Its shortcut and artwork go. The game's files stay on your drive.",
-                "In Game Mode, this waits until Steam is closed." if later else "If Steam is running, Furokuya asks to exit it first.",
+                "If the running Steam cannot do it, it waits until Steam is closed." if later
+                else "If the running Steam cannot do it, Furokuya asks to exit it.",
             ),
             "Keep it", "Remove", _answered,
         )
@@ -1237,8 +1259,7 @@ class GamePage(ctk.CTkFrame):
 
     def _far_parts(self) -> List[Any]:
         """What steps back while the strip asks something."""
-        on_picture = [self._back] + ([self._btn_hide] if self._btn_hide is not None else [])
-        return [*on_picture, *self._part_buttons, self._lines, self._story, self._side]
+        return [self._back, *self._on_picture(), *self._part_buttons, self._lines, self._story, self._side]
 
     def _do_remove(self):
         runner = getattr(self.parent, "run_remove_non_steam", None)
@@ -1456,9 +1477,8 @@ class GamePage(ctk.CTkFrame):
         """The rows the pad moves through, as they stand on the page."""
         more = [self._btn_synopsis_more] if self._btn_synopsis_more is not None else []
         lines = [[button] for button in self._line_buttons]
-        hide = [self._btn_hide] if self._btn_hide is not None else []
         side = [list(row) for row in in_rows(self._side_buttons, self.layout.columns)]
-        rows = [hide, self._parts_shown, self._strip.buttons, *lines, more, *side]
+        rows = [self._on_picture(), self._parts_shown, self._strip.buttons, *lines, more, *side]
         return [row for row in rows if row]
 
     def _collect_buttons(self) -> None:

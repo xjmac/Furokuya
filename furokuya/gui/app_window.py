@@ -25,7 +25,7 @@ else:
                 raise RuntimeError("customtkinter is required to instantiate FurokuyaApp GUI")
         ctk = type("ctk", (), {"CTk": _FallbackCTk})
 
-from .. import backup_choice
+from .. import backup_choice, steam_guard
 from ..config_manager import ConfigManager
 from ..controller_manager import (
     ACTION_DOWN,
@@ -92,6 +92,7 @@ from .views.game_detail_view import GamePage
 from .views.poster_card import cover_marks
 from .game_card import GameCardMixin
 from .games_tab import GamesTabMixin
+from ..exceptions import SteamLiveError
 from .add_page import add_game
 from .found_games import FoundGamesPage
 from .artwork_page import ArtworkPage
@@ -106,6 +107,7 @@ from .steam_gate import (
     queued_message,
     rescan_if_applied,
     show_steam_failures,
+    steam_can_change,
     write_in_order,
 )
 
@@ -2014,7 +2016,6 @@ class FurokuyaApp(
         The wrapper is always stripped from Steam launch options first, and a
         passthrough stub replaces it so any option Steam keeps still launches.
         """
-        from .. import steam_guard
         from ..exceptions import LunaError
         from ..luna import luna_is_running, luna_wrapper_path, remove_luna
         from ..steam_launch_options import clear_luna_launch_options
@@ -2177,7 +2178,6 @@ class FurokuyaApp(
 
         Also shows what failed since the window was last open, for example in the daemon.
         """
-        from .. import steam_guard
 
         try:
             pending = steam_guard.load_pending()
@@ -2289,12 +2289,45 @@ class FurokuyaApp(
             jobs.announce(self, f"Removing non-Steam game '{name}'...")
             self._start_mutation(_worker)
 
-        gate_steam_write(
-            self,
-            change,
-            _start,
-            action="Removing this shortcut",
-        )
+        def _gate() -> None:
+            gate_steam_write(
+                self,
+                change,
+                _start,
+                action="Removing this shortcut",
+            )
+
+        def _live_worker() -> None:
+            """Steam runs: it removes the game itself, and nothing has to be closed."""
+            removed, not_live = jobs.on_main_thread(self, _removed_live), jobs.on_main_thread(self, _not_live)
+            try:
+                message = self.non_steam_manager.remove_from_running_steam(app_name=name, **key)
+                steam_guard.drop_same_removals(change)
+            except Exception as exc:
+                if not isinstance(exc, SteamLiveError):
+                    logger.error("Could not have Steam remove the game: %s", exc, exc_info=True)
+                logger.info("The running Steam did not remove %s: %s", name, exc)
+                not_live()
+                return
+            removed(message)
+
+        def _removed_live(message: str) -> None:
+            self._stop_progress()
+            self._seen_waiting = None  # see outside_changes.forget_waiting
+            jobs.expect_rescan(self, (f"✅ {message}", COLOR_SUCCESS))
+            self.lbl_status.configure(text=f"✅ {message}", text_color=COLOR_SUCCESS)
+            self.refresh_data()
+
+        def _not_live() -> None:
+            self._stop_progress()
+            jobs.over(self)
+            _gate()
+
+        if steam_can_change(self.non_steam_manager.steam_root, change):
+            jobs.announce(self, f"Removing non-Steam game '{name}'...")
+            self._start_mutation(_live_worker)
+        else:
+            _gate()
 
     def run_custom_artwork(self, app_id: str, game_data: LibraryGame):
         """Opens the artwork browser for this game."""

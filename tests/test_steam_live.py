@@ -24,7 +24,7 @@ from furokuya import steam_guard, steam_live
 from furokuya.config_manager import ConfigManager
 from furokuya.exceptions import SteamLiveError
 from furokuya.gui import add_page as module
-from furokuya.gui import jobs
+from furokuya.gui import app_window, jobs
 from furokuya.ipc_service import FurokuyaService
 from furokuya.non_steam_manager import NonSteamManager
 from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
@@ -133,6 +133,13 @@ class Debugger(socketserver.ThreadingUnixStreamServer):
             for entry in data["shortcuts"].values():
                 if entry["appid"] % 2**32 == int(number):
                     entry["AppName"] = json.loads(title)
+            write_shortcuts_vdf(self.steam.shortcuts, data)
+        if "RemoveShortcut(" in code:
+            number = int(re.search(r"RemoveShortcut\((\d+)\)", code).group(1))
+            data = load_shortcuts_vdf(self.steam.shortcuts)
+            data["shortcuts"] = {
+                index: entry for index, entry in data["shortcuts"].items() if entry["appid"] % 2**32 != number
+            }
             write_shortcuts_vdf(self.steam.shortcuts, data)
         if "SetCustomArtworkForApp(" in code:
             number, picture, slot = re.search(r"ForApp\((\d+), '([^']+)', 'png', (\d)\)", code).groups()
@@ -261,6 +268,62 @@ def test_a_waiting_change_for_the_shortcut_goes_first(temp_config_dir):
     assert not steam_guard.shortcut_waits({**change, "game_path": "/games/b"})
 
 
+# ------------------------------------------------------------ Steam removes it
+
+
+def test_the_running_steam_removes_it_with_its_art_and_what_furokuya_noted(steam, debugger, manager, game):
+    manager.add_to_running_steam(game, "Sample VN", {"vn_id": "v7", "vn_title": "Sample VN"})
+    assert manager.config_manager.chosen_novels()
+    assert "Sample VN" in manager.remove_from_running_steam("Sample VN", APP_ID, str(game / "Game.exe"))
+    assert steam.entries() == [] and list((steam.config / "grid").iterdir()) == []
+    assert manager.config_manager.added_shortcuts() == {} and manager.config_manager.chosen_novels() == {}
+
+
+def test_what_steam_cannot_remove_stays_whole(steam, manager, game, monkeypatch):
+    manager.add_to_running_steam(game, "Sample VN")
+    with pytest.raises(SteamLiveError):  # the connection is off
+        manager.remove_from_running_steam("Sample VN", APP_ID)
+    monkeypatch.setattr(steam_live, "CHANGED_SECONDS", 0.3)
+    with Debugger(steam) as server:
+        server.broken = "RemoveShortcut("
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        with pytest.raises(SteamLiveError):
+            manager.remove_from_running_steam("Sample VN", APP_ID)
+        server.shutdown()
+    assert len(steam.entries()) == 1 and list((steam.config / "grid").iterdir())
+    assert manager.config_manager.added_shortcuts() == {str(APP_ID): "Sample VN"}
+
+
+def test_the_running_steam_renames_it(steam, debugger, manager, game):
+    manager.add_to_running_steam(game, "Sample VN")
+    manager.rename_in_running_steam(APP_ID, "見本")
+    assert steam.entries()[0]["AppName"] == "見本" and manager.config_manager.added_shortcuts() == {str(APP_ID): "見本"}
+    with pytest.raises(SteamLiveError):
+        manager.rename_in_running_steam(7, "Nobody")
+    debugger.title = "Something else"
+    with pytest.raises(SteamLiveError):
+        manager.rename_in_running_steam(APP_ID, "Other")
+
+
+def test_an_id_that_two_shortcuts_share_is_not_enough(steam, debugger, manager, game):
+    manager.add_to_running_steam(game, "Sample VN")
+    data = load_shortcuts_vdf(steam.shortcuts)
+    data["shortcuts"]["1"] = {**data["shortcuts"]["0"], "Exe": '"/games/b.exe"'}
+    write_shortcuts_vdf(steam.shortcuts, data)
+    with pytest.raises(SteamLiveError):
+        manager.remove_from_running_steam("Sample VN", APP_ID, "/games/b.exe")
+    assert len(steam.entries()) == 2
+
+
+def test_the_same_removal_that_waits_does_not_hold_it_up(temp_config_dir):
+    change = {"kind": "remove_shortcut", "app_name": "Sample VN", "appid_32": 7, "exe_path": "/games/a/Game.exe"}
+    steam_guard.queue_change(change)
+    assert not steam_guard.shortcut_waits(change)
+    assert steam_guard.drop_same_removals(change) == 1 and steam_guard.load_pending() == []
+    steam_guard.queue_change({"kind": "add_shortcut", "game_path": "/games/a", "app_name": "Sample VN"})
+    assert steam_guard.shortcut_waits(change)
+
+
 # ------------------------------------------------------------ the window
 
 
@@ -307,6 +370,29 @@ def test_when_steam_does_not_take_it_the_page_asks_as_before(app, steam, game, m
     pump(app, lambda: not jobs.busy(app))
     assert asked == ["Sample VN"] and page.alive()
     app.refresh_data.assert_not_called()
+
+
+def removal_of(game):
+    return {"name": "Sample VN", "shortcut_app_id": str(APP_ID), "exe_path": str(game / "Game.exe"), "is_non_steam": True}
+
+
+def test_the_window_removes_it_without_closing_steam(app, steam, debugger, game, monkeypatch):
+    app.non_steam_manager.add_to_running_steam(game, "Sample VN")
+    change = {"kind": "remove_shortcut", "app_name": "Sample VN", "appid_32": APP_ID, "exe_path": str(game / "Game.exe")}
+    steam_guard.queue_change(change)  # asked for with an older version
+    monkeypatch.setattr(app_window, "gate_steam_write", lambda *_a, **_kw: pytest.fail("Steam does not have to be closed"))
+    app.run_remove_non_steam(str(APP_ID), removal_of(game))
+    pump(app, lambda: not jobs.busy(app))
+    assert steam.entries() == [] and steam_guard.load_pending() == []
+    app.refresh_data.assert_called_once_with()
+
+
+def test_without_the_connection_the_removal_waits_as_before(app, steam, game, monkeypatch):
+    app.non_steam_manager.add_to_running_steam(game, "Sample VN")
+    monkeypatch.setattr(steam_guard, "is_game_mode", lambda: True)
+    app.run_remove_non_steam(str(APP_ID), removal_of(game))
+    pump(app, lambda: not jobs.busy(app))
+    assert [change["kind"] for change in steam_guard.load_pending()] == ["remove_shortcut"] and len(steam.entries()) == 1
 
 
 def test_the_library_shows_the_title_that_waits(temp_config_dir):

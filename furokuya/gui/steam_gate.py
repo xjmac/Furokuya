@@ -65,6 +65,15 @@ def steam_wait_active(app: Any) -> bool:
     return bool(getattr(app, "_steam_gate_busy", False))
 
 
+def steam_can_change(steam_root: Optional[Path], change: Mapping[str, Any]) -> bool:
+    """Whether to try the Steam that runs first. Not while an older change for this shortcut waits."""
+    try:
+        return steam_guard.is_steam_running(steam_root=steam_root) and not steam_guard.shortcut_waits(change)
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not tell whether the running Steam can change a game: %s", exc)
+        return False
+
+
 def ask_exit_steam(app: Any, action: str, on_answer: Callable[[bool], None], *, host: Any = None) -> Any:
     """In-window dialog with an "Exit Steam and apply" button.
 

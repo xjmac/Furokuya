@@ -1,10 +1,11 @@
-"""Adds a game to Steam while Steam is running. Steam makes the shortcut itself, so none of its files is written.
+"""Adds and removes games while Steam is running. Steam changes its shortcuts itself, so none of its files is written.
 
 - Steam's "Add to Steam" link (``steam://addnonsteamgame/``) takes the path of a program and
   nothing else. Steam names the shortcut after the file and writes it down within a second.
 - Steam's debugging connection can give the shortcut its title and its pictures at once. It is
   there only when something switched it on, such as Decky. Furokuya uses it then and never
   switches it on, because any program of the user can control Steam through it.
+- Removing a shortcut works only over that connection. Steam has no link for it.
 
 Tried on a Steam Deck with SteamOS 3.9.10 in Game Mode. ``SteamClient.Apps.AddShortcut`` is not
 used: a game it added from a folder with spaces in its name did not start.
@@ -13,6 +14,7 @@ used: a game it added from a folder with spaces in its name did not start.
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
 import json
 import logging
@@ -237,6 +239,24 @@ def rename(connection: Connection, app_id: int, title: str, exe: Path, shortcuts
         logger.warning("Steam did not rename the shortcut %s: %s", app_id, exc)
         return False
     return _wait_for_entry(shortcuts_file, exe, CHANGED_SECONDS, title) is not None
+
+
+def remove(connection: Connection, app_id: int, shortcuts_file: Path) -> bool:
+    """Have Steam remove the shortcut with this id. True once it is gone from Steam's file."""
+    try:
+        connection.run(f"await SteamClient.Apps.RemoveShortcut({int(app_id)}); return true;")
+    except (OSError, ValueError) as exc:
+        logger.warning("Steam did not remove the shortcut %s: %s", app_id, exc)
+        return False
+    end = time.monotonic() + CHANGED_SECONDS
+    while True:
+        with contextlib.suppress(ShortcutsVdfError, OSError):  # Steam may be writing it right now
+            data = load_shortcuts_vdf(shortcuts_file)
+            if not any(stored_appid(entry) == app_id for entry in data[shortcuts_key(data)].values()):
+                return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.25)
 
 
 def show_pictures(connection: Connection, app_id: int, grid_dir: Path) -> None:

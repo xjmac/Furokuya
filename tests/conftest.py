@@ -101,6 +101,7 @@ def vndb_details(monkeypatch):
     from furokuya.vndb_scanner import VNDBScanner
 
     monkeypatch.setattr(VNDBScanner, "load_details", lambda self, vn_id: None)
+    monkeypatch.setattr(VNDBScanner, "novels_with", lambda self, ids: [])
 
 
 @pytest.fixture(autouse=True)

@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import customtkinter as ctk
 from PIL import Image, ImageOps
 
-from .. import places
+from .. import places, titles
 from ..exceptions import SteamLiveError
 from ..game_search import chosen_file
 from ..novel_search import Novel, usable
@@ -33,6 +33,7 @@ from .picker_parts import RING_SPACE, Field, Row
 from .scroll_focus import FittedScrollFrame
 from .steam_adding import add_while_it_runs, new_shortcut, steam_can_add
 from .steam_gate import finish_steam_change, gate_steam_write, queued_message, write_in_order
+from .title_page import TitlePage, ask_vndb
 from .theme import COLOR_ELEVATION_1, COLOR_SUCCESS, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_PROBLEM, STRIP_READY
 from .touch import open_keyboard_on_tap
 
@@ -77,6 +78,7 @@ def _look_up(scanner: Any, covers: Any, match: Mapping[str, Any], work: Work) ->
     picture: Optional[Image.Image] = None
     try:
         if isinstance(scanner, VNDBScanner):
+            work.results.put(("names", ask_vndb(scanner, match["vndb_id"])))
             details = scanner.load_details(match["vndb_id"])
         work.results.put(("details", details or {}))
         if work.stop.is_set():
@@ -104,6 +106,7 @@ class AddPage(OverlayPage):
         self.novel: Optional[Dict[str, Any]] = None  # that the user chose. It stays when the title is changed
         self._own_title = False  # the user typed it
         self._details: Dict[str, Any] = {}
+        self._novels: Dict[str, Novel] = {}  # as VNDB has them now, by id
         self._covers: Dict[str, Optional[Image.Image]] = {}  # of the novels that were looked up
         self._starts_with = ""
         self._own_file = False
@@ -252,6 +255,7 @@ class AddPage(OverlayPage):
             ("cover", "Visual novel", "Choose it yourself", "Search VNDB", self.choose_novel),
             ("folder", "Folder", self._way(), "Another game" if self.any_game else "", self.choose_game if self.any_game else None),
             ("play", "Starts with", found, "Another file" if self._starts_with else "Choose a file", self.choose_file),
+            ("chat", "Other titles", "From VNDB", "Choose a title", self.choose_title),
         )
         sized = self.layout.sized
         for symbol, above, name, does, press in rows:
@@ -329,6 +333,8 @@ class AddPage(OverlayPage):
             if novel == self.match.get("vndb_id"):  # else another title was typed since
                 if kind == "cover":
                     self._show_cover()
+                elif kind == "names":
+                    self._take_names(found)
                 else:
                     self._details = found
                     self._show_match()
@@ -336,7 +342,42 @@ class AddPage(OverlayPage):
 
         self._start(functools.partial(_look_up, scanner, self.app.cover_manager, dict(self.match)), show)
 
-    # -- another novel, game or file
+    def _title_of(self, novel: Novel) -> str:
+        return novel.title(titles.chosen(self.app.config_manager.config))
+
+    def _take_names(self, novel: Optional[Novel]) -> None:
+        """VNDB's names for the novel that fits the folder. The setting says which one is the title until the user does."""
+        if novel is None:
+            return
+        self._novels[novel.record["vn_id"]] = novel
+        if self._own_title or self.novel is not None or self._adding or self._typing():
+            return
+        self.title_text = self._title_of(novel)
+        self.entry_title.delete(0, "end")
+        self.entry_title.insert(0, self.title_text)
+        self._show_match()
+
+    # -- another title, novel, game or file
+
+    def choose_title(self) -> None:
+        def picked(title: str) -> None:
+            if self.alive() and not self._adding:
+                self.title_text, self._own_title, self.entry_title = title, True, None
+                self._draw()
+                self._focus_next_step()
+                self._show_cover()
+
+        novel = str(self.match.get("vndb_id") or "")
+        if self._adding:
+            return
+        if not novel:
+            self.choose_novel()
+            return
+        known = self._novels.get(novel)
+        TitlePage(
+            self.app, self.title_now(), known.names if known else titles.plain_names({**(self.novel or {}), "vn_title": self.match["title"]}),
+            picked, host=self.scrim, ask=None if known else functools.partial(ask_vndb, self.app.vndb_scanner, novel),
+        )
 
     def choose_novel(self) -> None:
         def picked(novel: Novel) -> None:
@@ -345,8 +386,9 @@ class AddPage(OverlayPage):
             self.novel = novel.record
             self.match = self.app.non_steam_manager.match_of(novel.record)
             self._details = {}
+            self._novels[novel.record["vn_id"]] = novel
             if not self._own_title:
-                self.title_text = str(novel.record["vn_title"])
+                self.title_text = self._title_of(novel)
                 self.entry_title = None
             self.problem = ""
             self._check_file()
@@ -354,6 +396,8 @@ class AddPage(OverlayPage):
             self._draw()
             self._focus_next_step()
             self._look()
+            if not self._own_title and len(novel.names) > 1:
+                self.choose_title()
 
         if not self._adding:
             NovelPage(self.app, self.title_now(), picked, host=self.scrim)

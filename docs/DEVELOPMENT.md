@@ -71,6 +71,7 @@ Furokuya/
 │   ├── novel_parts.py        # Which entries of the library share one cover
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
 │   ├── novel_search.py       # Searching VNDB, and the novel chosen for a non-Steam game
+│   ├── titles.py             # The names of a visual novel, and which one a game gets
 │   ├── vndb_details.py       # Developer, release, length and synopsis for the game page
 │   ├── patch_repository.py   # Local and SMB patch discovery
 │   ├── places.py             # Where the file picker looks, and the folders it suggests
@@ -92,7 +93,7 @@ Furokuya/
 │   ├── config_manager.py     # config.json, its backup and its recovery
 │   ├── safe_write.py         # Atomic file replacement and bounded backups
 │   ├── steam_guard.py        # No Steam file is written while Steam runs; the queue of waiting changes
-│   ├── steam_live.py         # Adds a game through the Steam that runs, which writes its files itself
+│   ├── steam_live.py         # Adds and removes games through the Steam that runs, which writes its files itself
 │   ├── steam_files.py        # The one way to change localconfig.vdf and shortcuts.vdf
 │   ├── steam_paths.py        # Which Steam install and which account is used
 │   ├── shortcuts_vdf.py      # Reads and writes shortcuts.vdf

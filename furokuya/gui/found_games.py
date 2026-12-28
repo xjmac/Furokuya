@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import customtkinter as ctk
 from PIL import Image
 
-from .. import game_search, novel_search, steam_guard
+from .. import game_search, novel_search, steam_guard, titles
 from ..cover_art_manager import DOWNLOAD_POOL_SIZE
 from ..exceptions import SteamLiveError
 from ..pictures import open_picture
@@ -53,6 +53,7 @@ class Found:
     novel: Optional[Dict[str, Any]] = None  # that was chosen, or found by a search on VNDB
     file: Optional[Path] = None  # None while several could start it
     ticked: bool = False
+    named: bool = False  # the user gave it this title before
     touched: bool = False  # the user ticked or changed it, so it stays as it is
     problem: str = ""  # why it was not added
     row: Any = field(default=None, repr=False)
@@ -74,15 +75,15 @@ def _found(manager: Any, game: game_search.FoundGame, answer: Mapping[str, Any])
     file = game.files[0] if len(game.files) == 1 else None
     title = answer.get("title")
     known = bool(match.get("vndb_id"))
+    named = isinstance(title, str) and bool(title.strip())
     return Found(
-        game, title if isinstance(title, str) and title.strip() else str(match["title"]), match, novel, file,
-        ticked=known and file is not None,
+        game, str(title if named else match["title"]), match, novel, file, ticked=known and file is not None, named=named,
     )
 
 
 def _search(app_parts: Tuple[Any, Any, Any, Any], folders: Sequence[str], answers: Mapping[str, Any], work: Work) -> None:
     """For a thread: ``("game", Found)`` for each, ``("walked", (folders that are not there, why there may be more))``, then what VNDB knows:
-    ``("novel", (Found, Novel))`` and ``("cover", (its id, picture))``, and ``("end", None)``."""
+    ``("names", novels)``, ``("novel", (Found, Novel))`` and ``("cover", (its id, picture))``, and ``("end", None)``."""
     steam, manager, scanner, covers = app_parts
     found: List[Found] = []
     gone: List[str] = []
@@ -118,6 +119,7 @@ def _search(app_parts: Tuple[Any, Any, Any, Any], folders: Sequence[str], answer
 def _ask_vndb(manager: Any, scanner: Any, covers: Any, found: Sequence[Tuple[Found, str]], work: Work) -> None:
     """The list that comes with Furokuya has only novels that are on Steam, so ask for the other names."""
     novels = scanner.novels_with(list(dict.fromkeys(vn_id for _each, vn_id in found if vn_id)))
+    work.results.put(("names", list(novels)))
     for each in [each for each, vn_id in found if not vn_id][:MOST_ASKED]:
         if work.stop.is_set():
             return
@@ -216,11 +218,8 @@ class FoundGamesPage(OverlayPage):
     # -- the parts of the page
 
     def _build(self) -> None:
-        self._lay_out(column=(0, 0))
+        self._lay_out_wide()
         self.list = None  # it went with the old page
-        self._left._parent_frame.grid_remove()
-        self._side.grid_configure(column=0, columnspan=2, padx=(self.layout.margin - RING_SPACE, self.layout.margin - 4 * RING_SPACE))
-        self.width = self.layout.width - 2 * self.layout.margin
         self._add_bar()
         # Above the list and not on the strip, where three buttons leave little room.
         self._notice = ctk.CTkLabel(
@@ -325,6 +324,8 @@ class FoundGamesPage(OverlayPage):
             self._looking = False
             self._gone, self._cut = value
             self._show_again()
+        elif kind == "names":
+            self._take_names(value)
         elif kind == "novel":
             self._take_novel(*value)
         elif kind == "cover":
@@ -334,12 +335,26 @@ class FoundGamesPage(OverlayPage):
                     self._show_cover(each)
         return kind != "end"
 
+    def _title_of(self, novel: novel_search.Novel) -> str:
+        return novel.title(titles.chosen(self.app.config_manager.config))
+
+    def _take_names(self, novels: Sequence[novel_search.Novel]) -> None:
+        """The titles by the setting, for the games the user gave none."""
+        wanted = {novel.record["vn_id"]: self._title_of(novel) for novel in novels}
+        for each in self.found:
+            title = wanted.get(str(each.match.get("vndb_id") or ""))
+            if title and not (each.named or each.touched or self._adding):
+                each.title = title
+        self._draw_again()
+
     def _take_novel(self, each: Found, novel: novel_search.Novel) -> None:
         """VNDB knows the name of a game that Furokuya did not."""
         if each.touched or each not in self.found or self._adding:
             return
         each.novel, each.match = novel.record, self.app.non_steam_manager.match_of(novel.record)
-        each.title, each.ticked = str(novel.record["vn_title"]), each.file is not None
+        each.ticked = each.file is not None
+        if not each.named:
+            each.title = self._title_of(novel)
         self._draw_again()
 
     def _draw_again(self) -> None:

@@ -67,7 +67,7 @@ class NovelPage(OverlayPage):
     def __init__(self, app: Any, name: str, on_pick: Callable[[Novel], None], *, host: Any = None):
         super().__init__(app, host, "Which visual novel is it?")
         self.on_pick = on_pick
-        self.text = name.strip()
+        self.text = self._first = name.strip()
         self.entry: Any = None
         self.found: List[Novel] = []
         self.message = ""
@@ -209,8 +209,9 @@ class NovelPage(OverlayPage):
 
     def choose(self, novel: Novel) -> None:
         if not self.closed:
+            typed = self._read_name()
             self.close()
-            self.on_pick(novel)
+            self.on_pick(novel._replace(asked=typed if typed != self._first else ""))
 
     # -- moving
 
