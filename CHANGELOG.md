@@ -12,7 +12,7 @@
 ### Furoko
 
 - Furoko, who works at Furokuya, is in the window now. A game without art gets one of six covers with her instead of a letter, and always the same one. Selected, it has her large at the top. These pictures are only in the window: Steam's art stays as it is.
-- The glowing mark on her headphones is a cat's head, like the one on her handheld, in every picture of her in the window, in the logo and in the Steam pictures. The app icon stays as it was, and so do Steam pictures that are already in place.
+- The glowing mark on her headphones is a cat's head, like the one on her handheld, in every picture of her in the window, in the logo and in the Steam pictures. The app icon stays as it was. The installer puts the new Steam pictures in place of its own old ones. A Steam picture you picked yourself stays.
 - The first page has a new picture with her in it, the new logo, and links for a network share and for a game that is not from Steam. It says that Furokuya is free and comes with no games or patches.
 - The line under the logo on the first page is now "Your visual novels, patched and ready to play".
 - The page of a game shows her while a patch is applied, when it is done, when it failed, and when Furokuya asks which game a patch is for.

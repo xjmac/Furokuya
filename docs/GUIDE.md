@@ -169,7 +169,7 @@ Left in place on purpose, and listed at the end:
 
 ## Games that are not from Steam
 
-- The installer adds Furokuya itself as a non-Steam game, with portrait, wide capsule, hero, and icon art. Installing again fills only art slots that are empty, so art you picked for it stays.
+- The installer adds Furokuya itself as a non-Steam game, with portrait, wide capsule, hero, and icon art. Installing again fills art slots that are empty and replaces Furokuya's own older pictures. Art you picked for it stays.
 - The app can also register a visual novel in Steam's `shortcuts.vdf`. The update is written to a temporary file and moved into place with `os.replace`. Steam rewrites `shortcuts.vdf` when it exits, so Furokuya writes it only while Steam is closed.
 - Steam names a game's Proton prefix (with its saves), art and settings after the id stored in the shortcut. Furokuya uses that id and keeps it when it updates or replaces a shortcut, also under a new title.
 - A shortcut is recognised by the path of its executable. If a different one has the same name or id, Furokuya shows it and asks before it replaces it, and it replaces only the one it showed.

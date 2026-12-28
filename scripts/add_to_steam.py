@@ -5,6 +5,7 @@ Safely registers Furokuya into the active Steam account's shortcuts.vdf and depl
 custom grid artwork (vertical capsule, wide capsule, hero banner, and app icon).
 """
 
+import hashlib
 import sys
 import zlib
 from pathlib import Path
@@ -56,6 +57,15 @@ except ImportError as exc:
 
 if getattr(vdf, "binary_dumps", None) is None:
     _unavailable("the 'vdf' package is not usable")
+
+# SHA-256 of the Steam pictures that earlier versions of Furokuya put in Steam.
+# A picture in assets/ that changes gets the hash of its old version in here.
+OLD_ART = {
+    "d525f6fcf2ef3c79adc2aa4eaf63d2fd0572cf349057dfca8de53cf7c19d89e3",  # portrait
+    "cec0a34ddc4b599515685797c9abc64f2a4f14b93d9b989bc17e625d91e99422",  # landscape
+    "86070be9abe520282372afc05ee04bb86c0ebcc789246a60f7526206adb40d03",  # hero
+    "e829137eae542f428aaebf74db77a3d0e69f81a6185885987f990026748f01dd",  # logo
+}
 
 
 
@@ -124,6 +134,21 @@ def _active_profile(step: str, rerun: str) -> Optional[Path]:
     return None
 
 
+def _may_fill(target: Path, in_slot: List[Path]) -> bool:
+    """Whether a slot is empty, or holds nothing but an old picture of Furokuya's own.
+
+    Anything else, an unreadable picture too, may be the user's own choice.
+    """
+    if not in_slot:
+        return True
+    if in_slot != [target] or target.is_symlink():
+        return False
+    try:
+        return hashlib.sha256(target.read_bytes()).hexdigest() in OLD_ART
+    except OSError:
+        return False
+
+
 def register_shortcut(
     exe_path: Path,
     assets_dir: Path,
@@ -132,8 +157,8 @@ def register_shortcut(
     """Registers Furokuya as a Non-Steam Game and deploys its grid artwork.
 
     Only the active Steam account's profile is written (``userdata_dirs``
-    overrides the lookup). Only empty art slots are filled: art that is there
-    may be the user's own choice.
+    overrides the lookup). Only art slots that are empty or hold an old picture
+    of Furokuya's own are filled: other art may be the user's own choice.
     """
     rerun = _rerun_command(str(exe_path), str(assets_dir))
     if userdata_dirs is None:
@@ -237,8 +262,9 @@ def register_shortcut(
             ("logo", logo_src, f"{art_id}_logo.png"),
             ("icon", icon_src, f"{art_id}_icon.jpg"),
         ):
-            if src.is_file() and not slot_files(grid_dir, art_id, slot):
-                atomic_write_bytes(grid_dir / name, src.read_bytes(), follow_symlinks=False)
+            target = grid_dir / name
+            if src.is_file() and _may_fill(target, slot_files(grid_dir, art_id, slot)):
+                atomic_write_bytes(target, src.read_bytes(), follow_symlinks=False)
 
         registered_count += 1
         print(f"✅ Added '{APP_NAME}' to Steam profile {user_dir.name} with custom grid artwork.")
