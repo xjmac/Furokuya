@@ -13,6 +13,7 @@
 
 - Furoko, who works at Furokuya, is in the window now. A game without art gets one of six covers with her instead of a letter, and always the same one. Selected, it has her large at the top. These pictures are only in the window: Steam's art stays as it is.
 - The first page has a new picture with her in it, the new logo, and links for a network share and for a game that is not from Steam. It says that Furokuya is free and comes with no games or patches.
+- The line under the logo on the first page is now "Your visual novels, patched and ready to play".
 - The page of a game shows her while a patch is applied, when it is done, when it failed, and when Furokuya asks which game a patch is for.
 - When a patch is done, the page says "All patched!", how many files were done and whether there is a backup, and leads back to the library.
 - When a patch fails, the page itself says why and whether the game was changed, with "Try again" and "Show details". A dialog appears only if you left the page.

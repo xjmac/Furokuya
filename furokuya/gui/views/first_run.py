@@ -19,7 +19,7 @@ PICTURES = Path(__file__).resolve().parent.parent / "pictures"
 LAKE, HER = PICTURES / "furoko" / "first-run.jpg", PICTURES / "furoko" / "first-run-her.webp"
 LOGO = PICTURES / "logo.png"
 
-TAGLINE = "Free visual novel patch manager"
+TAGLINE = "Your visual novels, patched and ready to play"
 QUESTION = "Where do you keep your patches?"
 HELP = "Pick the folder your downloaded patches are in. Choosing it changes nothing in your games."
 LEGAL = (

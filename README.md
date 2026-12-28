@@ -1,4 +1,4 @@
-<h1><img src="docs/pictures/scene-title.jpg" alt="Furokuya, free visual novel patch manager. Furoko: Welcome! You bring the patch, I put it in. What do you need?"></h1>
+<h1><img src="docs/pictures/scene-title.jpg" alt="Furokuya (付録屋): your visual novels, patched and ready to play. Furoko: Welcome! You bring the patch, I put it in. What do you need?"></h1>
 
 <p align="center">
   <a href="#install-furokuya"><img src="docs/pictures/choice-install.png" width="440" alt="Install Furokuya"></a><br>
@@ -7,7 +7,11 @@
   <a href="#what-else-can-you-do"><img src="docs/pictures/choice-more.png" width="440" alt="What else can you do?"></a>
 </p>
 
-Furokuya (付録屋) installs patches for the visual novels on your Linux PC or Steam Deck. It is free, and it does not sell, host or include games or patches.
+**Furokuya (付録屋) looks after your visual novels, and patching them is what it does best.** It finds the patches you have, matches each one to its game, applies it, and can put the original game back. It also runs Windows installers with the game's own Proton, and **Fix video** helps when videos do not play there.
+
+Around that, it gathers the visual novels in your Steam library, and the ones you add yourself, in one place that works as well with a controller as with a mouse. It also changes their artwork.
+
+It is free and runs on Linux, with SteamOS and handhelds as the first priority. It does not provide or download games or patches; you bring your own.
 
 Furokuya is made with AI assistance, both the code and the pictures of Furoko.
 
@@ -51,10 +55,13 @@ It needs no root access. Run the same line again to update. The guide has [more 
 
 - Unpack zip, rar, 7z and tar patches, and run Windows installers with the game's own Proton
 - Work with a controller, in Game Mode and on the desktop
-- Find covers and backgrounds, and use them in Steam
+- Change how any of your visual novels looks in Steam, with pictures from SteamGridDB
+- Add visual novels that are not from Steam to your Steam library
 - Download [LunaTranslator](https://github.com/HIllya51/LunaTranslator) if you want it, and start it together with a game
 
 ## The small print
+
+*Furoku* are the little extras that come with Japanese magazines, and *ya* means shop. This one sells nothing: patches are the extras, and Furokuya puts them in for you.
 
 [User guide](docs/GUIDE.md) &nbsp; [Writing a patch.json](docs/PATCH_JSON.md) &nbsp; [Command line](docs/COMMANDS.md) &nbsp; [Development](docs/DEVELOPMENT.md) &nbsp; [Contributing](CONTRIBUTING.md) &nbsp; [Changelog](CHANGELOG.md)
 
