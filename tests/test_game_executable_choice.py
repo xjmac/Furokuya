@@ -21,7 +21,7 @@ def steam(tmp_path, monkeypatch):
     game = tmp_path / "Sample VN"
     game.mkdir()
     cover = SimpleNamespace(download_cover=lambda *a, **k: None)
-    return SimpleNamespace(root=root, game=game, manager=NonSteamManager(root, SimpleNamespace(bundled_db={}), cover))
+    return SimpleNamespace(root=root, game=game, manager=NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), cover))
 
 
 def _files(folder: Path, *names: str) -> None:

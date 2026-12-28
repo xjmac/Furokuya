@@ -63,7 +63,7 @@ def test_clean_folder_name():
 
 def test_match_vn_metadata_bundled():
     mock_vndb = MagicMock()
-    mock_vndb.bundled_db = {
+    mock_vndb.get_cached_vns.return_value = {
         "999999": {
             "vn_id": "v99999",
             "vn_title": "Synthetic Visual Romance",
@@ -91,7 +91,7 @@ def test_match_vn_metadata_bundled():
 
 def test_match_vn_metadata_fallback():
     mock_vndb = MagicMock()
-    mock_vndb.bundled_db = {}
+    mock_vndb.get_cached_vns.return_value = {}
     mgr = NonSteamManager(steam_root=None, vndb_scanner=mock_vndb)
     meta = mgr.match_vn_metadata("my_custom_indie_vn")
     assert meta["vndb_id"] is None

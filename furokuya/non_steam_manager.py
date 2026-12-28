@@ -1,7 +1,7 @@
 import re
 import logging
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 try:
     import vdf
@@ -38,12 +38,31 @@ from .shortcuts_vdf import (
 from .grid_art import remove_art
 from .safe_write import atomic_write_bytes
 from .steam_scanner import SteamScanner
+from .types import VNInfo
 from .vndb_scanner import VNDBScanner
 from .cover_art_manager import CoverArtManager
 
 __all__ = ["NonSteamManager", "calculate_shortcut_appid"]
 
 logger = logging.getLogger(__name__)
+
+
+class _Known(NamedTuple):
+    """One title of a visual novel."""
+
+    title: str
+    words: str  # the title as " words with spaces "
+    app_id: str
+    entry: VNInfo
+
+    def match(self) -> dict:
+        return {
+            "vndb_id": self.entry.get("vn_id"),
+            "title": self.title,
+            "rating": self.entry.get("rating"),
+            "vndb_url": self.entry.get("vndb_url"),
+            "matched_app_id": self.app_id,
+        }
 
 
 class NonSteamManager:
@@ -65,28 +84,62 @@ class NonSteamManager:
         self.vndb_scanner = vndb_scanner or VNDBScanner()
         self.cover_manager = cover_manager or CoverArtManager()
         self.config_manager = config_manager  # remembers the added games, for the library
-        self._title_index: dict[str, tuple[str, dict]] = {}
-        self._title_list: list[tuple[str, str, dict]] = []  # (title as " words with spaces ", app id, entry)
-        self._index_built = False
+        self._title_index: dict[str, _Known] = {}
+        self._title_list: list[_Known] = []
+        self._indexed: Optional[tuple] = None  # the state of the list from VNDB these were made of
 
-    def _ensure_title_index(self):
-        """Builds normalized search index once for fast O(1) lookup."""
-        if self._index_built:
+    def _ensure_title_index(self) -> None:
+        """The titles of all known novels for a fast lookup, built again once the list from VNDB is another one.
+
+        VNDB's main title is often the Japanese one in Latin letters. The title on Steam, the titles in other
+        languages and the aliases come with the list Furokuya downloads. The last two count only as the whole name.
+        """
+        cache = self.vndb_scanner.cache
+        state = (id(cache), len(cache), cache.get("_last_snapshot_sync"))
+        if state == self._indexed:
             return
-        db = self.vndb_scanner.bundled_db or {}
-        for aid_str, entry in db.items():
-            if not isinstance(entry, dict):
-                continue
-            vn_title = entry.get("vn_title", "")
-            if not vn_title:
-                continue
-            t_clean = vn_title.lower()
-            t_alpha = re.sub(r'\W+', '', t_clean)
-            if t_alpha:
-                if t_alpha not in self._title_index:
-                    self._title_index[t_alpha] = (aid_str, entry)
-                self._title_list.append((self._spaced_words(vn_title), aid_str, entry))
-        self._index_built = True
+        # An add-on shares its novel with the game itself, which is the better match.
+        records = sorted(self.vndb_scanner.get_cached_vns().items(), key=lambda item: bool(item[1].get("is_addon")))
+        index: dict[str, _Known] = {}
+        titles: list[_Known] = []
+        for aid_str, entry in records:
+            if title := entry.get("vn_title"):
+                known = _Known(title, self._spaced_words(title), aid_str, entry)
+                titles.append(known)
+                index.setdefault(self._letters(title), known)
+        on_steam = [
+            _Known(title, self._spaced_words(title), aid_str, entry)
+            for aid_str, entry in records
+            if (title := entry.get("steam_title")) and title != entry.get("vn_title") and not entry.get("is_addon")
+        ]
+        titles.extend(on_steam)
+        self._add_clear(index, on_steam)
+        self._add_clear(index, [
+            _Known(title, "", aid_str, entry)
+            for aid_str, entry in records for title in entry.get("other_titles") or [] if self._says_enough(title)
+        ])
+        index.pop("", None)
+        self._title_index, self._title_list, self._indexed = index, titles, state
+
+    def _add_clear(self, index: dict[str, _Known], titles: list[_Known]) -> None:
+        """Add titles that are not in the index yet. One that several novels share names none of them."""
+        added: dict[str, _Known] = {}
+        shared = set()
+        for known in titles:
+            letters = self._letters(known.title)
+            if added.setdefault(letters, known).entry.get("vn_id") != known.entry.get("vn_id"):
+                shared.add(letters)
+        for letters, known in added.items():
+            if letters not in shared:
+                index.setdefault(letters, known)
+
+    def _says_enough(self, alias: Any) -> bool:
+        """An alias may be only the first letters of a title, such as "KF2", which can be the folder of any game."""
+        return isinstance(alias, str) and (not alias.isascii() or len(self._letters(alias)) > self.MIN_PHRASE_LENGTH)
+
+    @staticmethod
+    def _letters(title: str) -> str:
+        return re.sub(r'\W+', '', title.lower())
 
     @staticmethod
     def clean_folder_name(name: str) -> str:
@@ -182,7 +235,7 @@ class NonSteamManager:
         words = re.findall(r"[^\W_]+", text.lower())
         return f" {' '.join(words)} "
 
-    def _clear_phrase_match(self, name: str) -> Optional[tuple[str, dict]]:
+    def _clear_phrase_match(self, name: str) -> Optional[_Known]:
         """The one catalogue entry whose title is in ``name``, or has ``name`` in it, as whole words.
 
         The shared phrase has to be at least two thirds of the longer one, and
@@ -193,8 +246,9 @@ class NonSteamManager:
         size = len(words.replace(" ", ""))
         if size < self.MIN_PHRASE_LENGTH:
             return None
-        found: dict[Any, tuple[int, str, dict]] = {}
-        for title, aid_str, entry in self._title_list:
+        found: dict[Any, tuple[int, _Known]] = {}
+        for known in self._title_list:
+            title = known.words
             if title not in words and words not in title:
                 continue
             title_size = len(title.replace(" ", ""))
@@ -206,9 +260,11 @@ class NonSteamManager:
                 continue
             # Among titles that are in the name the longest says most. Of several longer ones, none does.
             weight = min(title_size, size + 1)
-            found.setdefault(entry.get("vn_id") or title, (weight, aid_str, entry))
-        best = max((weight for weight, _aid, _entry in found.values()), default=0)
-        clear = [(aid_str, entry) for weight, aid_str, entry in found.values() if weight == best]
+            novel = known.entry.get("vn_id") or title
+            if novel not in found or weight > found[novel][0]:
+                found[novel] = (weight, known)
+        best = max((weight for weight, _known in found.values()), default=0)
+        clear = [known for weight, known in found.values() if weight == best]
         return clear[0] if len(clear) == 1 else None
 
     def match_vn_metadata(self, folder_name: str, exe_name: str = "") -> dict:
@@ -243,27 +299,13 @@ class NonSteamManager:
                 continue
 
             if q_alpha in self._title_index:
-                aid_str, entry = self._title_index[q_alpha]
-                return {
-                    "vndb_id": entry.get("vn_id"),
-                    "title": entry.get("vn_title", ""),
-                    "rating": entry.get("rating"),
-                    "vndb_url": entry.get("vndb_url"),
-                    "matched_app_id": aid_str
-                }
+                return self._title_index[q_alpha].match()
 
         # Stage 2: one title and the name share a phrase that is most of both
         for query in candidates:
             match = self._clear_phrase_match(query)
             if match is not None:
-                aid_str, entry = match
-                return {
-                    "vndb_id": entry.get("vn_id"),
-                    "title": entry.get("vn_title", ""),
-                    "rating": entry.get("rating"),
-                    "vndb_url": entry.get("vndb_url"),
-                    "matched_app_id": aid_str
-                }
+                return match.match()
 
         fallback_title = (cleaned_folder or folder_name).replace("_", " ").replace("-", " ")
         if fallback_title.islower():  # else the capitals are meant, as in "VN"

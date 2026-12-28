@@ -137,7 +137,7 @@ def _wait_for(predicate, timeout: float = 10.0) -> bool:
 def _quiet_manager(steam_root: Path) -> NonSteamManager:
     return NonSteamManager(
         steam_root=steam_root,
-        vndb_scanner=MagicMock(bundled_db={}),
+        vndb_scanner=MagicMock(**{"get_cached_vns.return_value": {}}),
         cover_manager=MagicMock(),
     )
 

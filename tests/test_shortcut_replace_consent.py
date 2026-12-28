@@ -26,7 +26,7 @@ def steam(tmp_path, monkeypatch):
     game.mkdir()
     (game / "start.exe").write_bytes(b"MZ")
     cover = SimpleNamespace(download_cover=lambda *a, **k: None)
-    manager = NonSteamManager(root, SimpleNamespace(bundled_db={}), cover)
+    manager = NonSteamManager(root, SimpleNamespace(cache={}, get_cached_vns=dict), cover)
     return SimpleNamespace(root=root, config=config, game=game, exe=str(game / "start.exe"), manager=manager)
 
 

@@ -31,6 +31,7 @@
 - A patch named after an add-on ("Sample VN Season 2"), or with the add-on's id in its `patch.json`, goes into the game that holds the add-on. When there are several patches for one such game, Furokuya asks which one to use.
 - You can hide a game: "Hide from library" on its page. The new filter "Hidden" is there while any game is hidden, and "Show in library" puts a game back.
 - Settings has a new section, "Library": show Japanese and Western visual novels together, only one kind, or each in a library of its own. Separate libraries have a row above the filters to switch between them. Furokuya goes by the language a visual novel was written in, as VNDB knows it.
+- A non-Steam game is also recognised by its title on Steam, its titles in other languages and its aliases on VNDB, not only by the title VNDB uses, which is often the Japanese one in Latin letters. Such games no longer stand under "Other", and they get their VNDB details.
 
 ### Playing
 

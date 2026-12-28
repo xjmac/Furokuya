@@ -128,7 +128,7 @@ def test_a_shortcuts_file_that_would_lose_something_is_left_alone(user, tmp_path
         slo.apply_luna_launch_option("1234", True, wrapper_path=WRAPPER, is_non_steam=True, userdata_dirs=[user])
     else:
         assert result["success"] is False and "left the file alone" in result["message"]
-    manager = NonSteamManager(user.parent.parent, type("Scanner", (), {"bundled_db": {}})(), object())
+    manager = NonSteamManager(user.parent.parent, type("Scanner", (), {"cache": {}, "get_cached_vns": lambda self: {}})(), object())
     game = tmp_path / "game"
     game.mkdir()
     (game / "start.exe").write_bytes(b"MZ")

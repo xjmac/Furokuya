@@ -47,7 +47,7 @@ def _listed(service=None):
 
 
 def _manager(steam):
-    return NonSteamManager(steam.root, SimpleNamespace(bundled_db={}), MagicMock(), ConfigManager())
+    return NonSteamManager(steam.root, SimpleNamespace(cache={}, get_cached_vns=dict), MagicMock(), ConfigManager())
 
 
 def test_the_window_shows_the_game_it_just_added(steam):

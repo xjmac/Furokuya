@@ -131,6 +131,7 @@ class VNInfo(TypedDict, total=False):
     steam_title: Optional[str]  # of the Steam release, which may be one part of the novel
     vndb_url: str
     original_language: Optional[str]  # VNDB's code for it, such as "ja" or "zh-Hans"
+    other_titles: List[str]  # aliases, and the titles in other languages
     rating: Optional[float]  # 1 to 10
     votecount: int
     is_natively_18: bool

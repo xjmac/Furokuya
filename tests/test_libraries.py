@@ -1,6 +1,7 @@
 """Japanese and Western visual novels: together, only one kind, or each in a library of its own."""
 
 import json
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -180,3 +181,24 @@ def test_an_older_record_takes_the_language_from_the_bundled_list(tmp_path):
     assert scanner.original_language({"vn_id": "v900001"}) == "ja"
     assert scanner.original_language({"vn_id": "v900002"}) is None
     assert scanner.original_language({}) is None
+
+
+@pytest.mark.parametrize("missing", ["original_language", "other_titles"])
+def test_a_list_of_an_older_version_is_asked_for_again_at_once(tmp_path, missing):
+    scanner = scanner_with(tmp_path, {})
+    row = {"steam_appid": JA, "vn_id": "v900001", "vn_title": "Sample VN", "olang": "ja"}
+    scanner._session = MagicMock(**{"get.return_value.json.return_value": [row]})
+    assert scanner.sync_vndb_snapshot()
+    assert not scanner.sync_vndb_snapshot()  # once a day is enough
+    del scanner.cache[JA][missing]  # as an older Furokuya stored it
+    assert scanner.sync_vndb_snapshot() and missing in scanner.cache[JA]
+    assert not scanner.sync_vndb_snapshot()
+
+
+def test_a_non_steam_game_with_its_english_title_is_japanese(app, tmp_path):
+    app.vndb_scanner.cache["900100"] = {
+        "is_vn": True, "vn_id": "v900100", "vn_title": "Mihon no Akari", "steam_title": "Sample Lantern", "original_language": "ja",
+    }
+    app.service._include_in_library = lambda *_args: True
+    found = app._build_supported_games({"-5": {"name": "Sample Lantern", "path": str(tmp_path), "is_non_steam": True}})
+    assert app.library_tabs.origin_of(found["-5"]) == "japanese" and found["-5"]["name"] == "Sample Lantern"

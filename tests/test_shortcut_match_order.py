@@ -21,7 +21,7 @@ def steam(tmp_path, monkeypatch):
     (game / "start.exe").write_bytes(b"MZ")
     (tmp_path / "link").symlink_to(game)
     cover = SimpleNamespace(download_cover=lambda *a, **k: None)
-    manager = NonSteamManager(tmp_path / "Steam", SimpleNamespace(bundled_db={}), cover)
+    manager = NonSteamManager(tmp_path / "Steam", SimpleNamespace(cache={}, get_cached_vns=dict), cover)
     return SimpleNamespace(
         config=config, game=game, exe=str(game / "start.exe"), linked=str(tmp_path / "link" / "start.exe"), manager=manager
     )

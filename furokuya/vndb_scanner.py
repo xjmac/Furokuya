@@ -30,6 +30,9 @@ WITH steam_releases AS (
         v.id AS vn_id,
         v.title AS vn_title,
         v.olang,
+        concat_ws(E'\\n', v.alias, (
+            SELECT string_agg(concat_ws(E'\\n', t.title, t.latin), E'\\n' ORDER BY t.lang) FROM vn_titles t WHERE t.id = v.id
+        )) AS other_titles,
         v.c_rating,
         v.c_votecount
     FROM extlinks e
@@ -65,6 +68,7 @@ SELECT
     sr.vn_id,
     sr.vn_title,
     sr.olang,
+    sr.other_titles,
     sr.c_rating,
     sr.c_votecount,
     pr.patch_release_id,
@@ -88,6 +92,7 @@ _ROW_TYPES: dict[str, tuple[type, ...]] = {
     "vn_id": (str,),
     "vn_title": (str,),
     "olang": (str,),
+    "other_titles": (str,),
     "steam_rel_title": (str,),
     "steam_minage": (int,),
     "steam_uncensored": (bool,),
@@ -107,6 +112,7 @@ _RECORD_TYPES: dict[str, tuple[type, ...]] = {
     "steam_title": (str,),
     "vndb_url": (str,),
     "original_language": (str,),
+    "other_titles": (list,),
     "rating": (int, float),
     "votecount": (int,),
     "patch_releases": (list,),
@@ -536,7 +542,8 @@ class VNDBScanner:
             data = self._post_query_all({
                 "filters": ["or"] + [["extlink", "=", ["steam", int(a)]] for a in batch],
                 "fields": "id, title, minage, uncensored, patch, released, extlinks.id, extlinks.name, "
-                          "vns.id, vns.title, vns.olang, vns.rating, vns.votecount",
+                          "vns.id, vns.title, vns.olang, vns.aliases, vns.titles.title, vns.titles.latin, vns.rating, "
+                          "vns.votecount",
                 "results": 50
             })
             if data and "results" in data:
@@ -582,6 +589,8 @@ class VNDBScanner:
             links = {str(link.get("id")) for link in release.get("extlinks") or [] if link.get("name") == "steam"}
             for app_id in sorted(links & app_ids):
                 for novel in release.get("vns") or []:
+                    titles = [title.get(key) for title in novel.get("titles") or [] for key in ("title", "latin")]
+                    other_titles = "\n".join(filter(None, [*(novel.get("aliases") or []), *titles]))
                     rating = novel.get("rating")
                     rows.append({
                         "steam_appid": app_id,
@@ -593,6 +602,7 @@ class VNDBScanner:
                         "vn_id": novel.get("id"),
                         "vn_title": novel.get("title"),
                         "olang": novel.get("olang"),
+                        "other_titles": other_titles,
                         "c_rating": rating * 10 if _is_number(rating) else rating,
                         "c_votecount": novel.get("votecount"),
                     })
@@ -705,6 +715,7 @@ class VNDBScanner:
             "rating": round(rating / 100.0, 1) if rating else None,
             "votecount": novel.get("c_votecount") or 0,
             "original_language": novel.get("olang"),
+            "other_titles": self._other_titles(novel),
             "is_vn": True,
             "is_natively_18": any(map(self._natively_18, rows)),
             "is_addon": all(row.get("steam_patch") is True for row in rows),
@@ -713,6 +724,12 @@ class VNDBScanner:
             "cached_at": now,
         }
         return self._with_details(record, known)
+
+    @staticmethod
+    def _other_titles(row: dict) -> list[str]:
+        """The aliases and the titles in other languages, each once."""
+        titles = dict.fromkeys(title.strip() for title in (row.get("other_titles") or "").splitlines())
+        return [title for title in titles if title and title != row["vn_title"]]
 
     @staticmethod
     def _natively_18(row: dict) -> bool:
@@ -738,10 +755,19 @@ class VNDBScanner:
         with self._updating():
             return self._sync_vndb_snapshot(timeout_sec, force)
 
+    def _synced_by_older_version(self) -> bool:
+        """Whether the last list is from a Furokuya that did not ask for the languages or the other titles yet."""
+        synced = self.cache.get("_last_snapshot_sync")
+        return any(
+            isinstance(entry, dict) and entry.get("cached_at") == synced and entry.get("is_vn")
+            and not {"original_language", "other_titles"} <= entry.keys()
+            for entry in list(self.cache.values())
+        )
+
     def _sync_vndb_snapshot(self, timeout_sec, force: bool) -> bool:
         now = time.time()
         since_sync = self._age(self.cache.get("_last_snapshot_sync"))
-        if not force and since_sync is not None and since_sync < 86400:
+        if not force and since_sync is not None and since_sync < 86400 and not self._synced_by_older_version():
             # Already synced within the last 24 hours; make 0 network requests
             return False
 
