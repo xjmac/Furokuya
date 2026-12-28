@@ -9,6 +9,14 @@
 - A plugin for the Quick Access menu has to use the new socket, `$XDG_RUNTIME_DIR/furokuya/furokuya.sock`.
 - The repository is https://github.com/xjmac/Furokuya now. The installer goes on working if it gets another name.
 
+### Furoko
+
+- Furoko, who works at Furokuya, is in the window now. A game without art gets one of six covers with her instead of a letter, and always the same one. Selected, it has her large at the top. These pictures are only in the window: Steam's art stays as it is.
+- The first page has a new picture with her in it, the new logo, and links for a network share and for a game that is not from Steam. It says that Furokuya is free and comes with no games or patches.
+- The page of a game shows her while a patch is applied, when it is done, when it failed, and when Furokuya asks which game a patch is for.
+- When a patch is done, the page says "All patched!", how many files were done and whether there is a backup, and leads back to the library.
+- When a patch fails, the page itself says why and whether the game was changed, with "Try again" and "Show details". A dialog appears only if you left the page.
+
 ### Patches
 
 - RAR5 patches install again. Every file in them was mistaken for a link and refused.
@@ -120,7 +128,7 @@
 
 ### Window and gamepad
 
-- The selected game fills the top of the library with its picture, its title, its status and the button for the next step, and the colour around the covers comes from that picture. The buttons above it lie on the picture without a block behind them. The covers below are smaller and without text: a round sign marks a game with a patch, pink for one that can be patched now and light for a patched one. The mouse selects a cover by resting on it. A cover without art shows the title. The list, and a window too low for this, look as before.
+- The selected game fills the top of the library with its picture, its title, its status and the button for the next step, and the colour around the covers comes from that picture. The buttons above it lie on the picture without a block behind them. The covers below are smaller and without text: a round sign marks a game with a patch, pink for one that can be patched now and light for a patched one. The mouse selects a cover by resting on it. The list, and a window too low for this, look as before.
 - The bottom bar names the buttons of what you use: the keys after a key or a click, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense (PS5) or DualShock pad after a press on one, also when Steam passes it on. It used to show the buttons of an Xbox pad as soon as a pad was connected.
 - Closing the window while a job runs no longer cuts the job off. Furokuya offers to close when the job is finished, and stays open if it fails or has a question. A closed terminal, a logout or Ctrl-C lets the job finish too.
 - A failed patch, restore, video fix or shortcut change opens a dialog instead of only a line in the footer, and the game's status is read again.
@@ -154,7 +162,7 @@
 - Settings is a page that fills the window, with the sections Patches, Artwork and LunaTranslator (L1 and R1 change between them). Every change is saved at once, so there is no Save button to forget. The patch folder is chosen in the new picker instead of typed, and the page says how many patches are in it or why it cannot be read.
 - In Game Mode, a tap on a field in Settings or on the page that adds a game opens the on-screen keyboard.
 - The window has a new look: plum surfaces, a pink main button and the font Zen Kaku Gothic New. Every game shows its status on a coloured strip (pink for Ready, light for Patched, violet for Missing), with "Backup" and the rating beside it, and the button hints are drawn as buttons.
-- The library is new. One bar at the top has the filters with their numbers, search, the order, the view, Scan, Add and Settings, so a second row of covers fits on a Steam Deck. The covers are larger and carry the status on a strip, a game without art shows its first letter, and the list shows a slice of each cover.
+- The library is new. One bar at the top has the filters with their numbers, search, the order, the view, Scan, Add and Settings, so a second row of covers fits on a Steam Deck. The covers are larger and carry the status on a strip, and the list shows a slice of each cover.
 - Games that can be patched now come first. The other orders are A-Z, Z-A and Rating.
 - Without a patch folder Furokuya shows a page that explains what to choose. It leads to a network share, to adding a game and to Settings as well.
 - While Furokuya works, a thin line moves above the bottom bar. A problem shows in a yellow strip across the window, with a button that opens Settings or dismisses it. A long message is no longer cut off.

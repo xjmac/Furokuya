@@ -446,7 +446,9 @@ This project is licensed under the [MIT License](LICENSE) — see the LICENSE fi
 
 The window's font, Zen Kaku Gothic New, is under the
 [SIL Open Font License 1.1](furokuya/gui/fonts/OFL.txt). Furokuya copies it to `~/.fonts`,
-and the uninstaller removes it from there.
+and the uninstaller removes it from there. What Furoko says on the covers is drawn with parts of
+Mochiy Pop One and Zen Maru Gothic, under the
+[same license](furokuya/gui/pictures/furoko/OFL.txt).
 
 Optional LunaTranslator support downloads the official binaries from
 [HIllya51/LunaTranslator](https://github.com/HIllya51/LunaTranslator), which is GPLv3.

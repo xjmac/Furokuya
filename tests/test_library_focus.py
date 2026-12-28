@@ -115,11 +115,11 @@ def test_the_pad_reaches_choose_folder_and_nothing_hidden(app, tmp_path):
         choose.assert_not_called()
         assert app.filter_var.get() == "all" and app._focused_zone == "LIBRARY"
         seen = []
-        for action in (ACTION_UP, ACTION_UP, ACTION_DOWN, ACTION_DOWN, ACTION_DOWN, ACTION_DOWN, ACTION_UP, ACTION_UP):
+        for action in (ACTION_UP, ACTION_UP, ACTION_DOWN, ACTION_RIGHT, ACTION_DOWN, ACTION_DOWN, ACTION_UP):
             app._handle_controller_action(action)
             seen.append(app._focused_name())
-        there = ["settings", "settings", "choose folder", "network share", "add", "add"]
-        assert seen == [*there, "network share", "choose folder"]  # never the hidden bar
+        there = ["settings", "settings", "choose folder", "network share", "add", "add", "choose folder"]
+        assert seen == there  # never the hidden bar
         assert app.lbl_prompt_hints.cget("text") == "Enter  Choose folder"
         app._handle_controller_action(ACTION_SELECT)
         choose.assert_called_once()

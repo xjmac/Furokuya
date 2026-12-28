@@ -10,7 +10,7 @@ import pytest
 
 from furokuya import ConfigManager, FurokuyaApp, cli
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
-from furokuya.gui import patch_question
+from furokuya.gui import furoko, patch_question
 from furokuya.gui.scroll_focus import is_in_view
 from furokuya.ipc_service import IPCServer, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
@@ -163,6 +163,7 @@ def asked(root):
 def test_the_window_asks_with_a_pad_and_remembers(app, library, asked):
     page = open_page(app, library, RED)
     assert page._strip.word.cget("text") == "Is this your patch?"
+    assert page._pose() == furoko.QUESTION
     assert page._action_buttons[page._focused_btn_idx].cget("text") == "Choose the game"
     app._handle_controller_action(ACTION_SELECT)
     choice = page._confirm
@@ -174,6 +175,7 @@ def test_the_window_asks_with_a_pad_and_remembers(app, library, asked):
 
     assert set(app.repo.available_patches) == {BLUE}
     assert app._all_supported_games[BLUE]["status_info"]["status_word"] == "Ready"
+    assert app._game_page._pose() is None
     # The open page is redrawn, and the answer can be changed there.
     assert "Change patch's game" in [button.cget("text") for button in app._game_page._action_buttons]
     assert set(scanned_again(app).available_patches) == {BLUE}

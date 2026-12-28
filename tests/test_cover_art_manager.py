@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 import customtkinter as ctk
 from furokuya import CoverArtManager
+from furokuya.gui import furoko
 from furokuya.gui.look import letter_cover
 
 
@@ -41,7 +42,7 @@ def test_cover_cache_restricts_named_parent(tmp_path):
 
 
 @pytest.mark.parametrize("size", [(160, 215), (132, 56)])
-def test_a_cover_without_art_shows_the_first_letter(size):
+def test_a_picture_that_is_not_loaded_shows_the_first_letter(size):
     cover = letter_cover("Synthetic VN", size)
     assert cover.size == size
     # "The" is skipped, and so is what is no letter or digit. A title without any gives an empty cover.
@@ -576,13 +577,13 @@ def test_a_picture_that_does_not_fill_the_banner_is_shown_whole(banners, name, s
     assert not _near(row[0], RED) and row[0][0] > row[0][1]  # behind it the same picture, blurred and darker
 
 
-def test_the_banner_without_any_picture_shows_the_first_letter(banners):
-    from furokuya.gui.look import letter_cover
-
+def test_the_banner_without_any_picture_shows_furoko(banners):
     manager, store = banners
-    assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() == letter_cover("Sample VN", BANNER).tobytes()
+    with_her, without = (furoko.backdrop("900001", BANNER, shown).tobytes() for shown in (True, False))
+    assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() == with_her
+    assert manager.banner_picture("900001", "Sample VN", BANNER, with_furoko=False).tobytes() == without
     store("900001.jpg", (600, 900), RED)  # it was found in the meantime
-    assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() != letter_cover("Sample VN", BANNER).tobytes()
+    assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() != with_her
 
 
 def test_a_new_picture_takes_the_place_of_the_last_banner(banners, tmp_path):

@@ -1,36 +1,46 @@
 """The page shown until a patch folder is chosen."""
 
-import logging
+import tkinter
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, NamedTuple, Optional, Tuple
 
 import customtkinter as ctk
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageTk
 
+from ..clear_button import ClearButton
 from ..focus import Control
 from ..icons import icon
 from ..library_layout import is_compact
-from ..theme import (
-    COLOR_CANVAS,
-    COLOR_TEXT_PRIMARY,
-    COLOR_TEXT_SECONDARY,
-    MIN_TOUCH_TARGET,
-    PLAIN_BUTTON,
-    STRIP_BUTTON,
-    STRIP_READY,
+from ..look import FONT_FOLDER, text_width, wrapped
+from ..stage import Backdrop
+from ..theme import COLOR_HINT_BAR, COLOR_TEXT_PRIMARY, MIN_TOUCH_TARGET, PRIMARY_BUTTON
+
+PICTURES = Path(__file__).resolve().parent.parent / "pictures"
+LAKE, HER = PICTURES / "furoko" / "first-run.jpg", PICTURES / "furoko" / "first-run-her.webp"
+LOGO = PICTURES / "logo.png"
+
+TAGLINE = "Free visual novel patch manager"
+QUESTION = "Where do you keep your patches?"
+HELP = "Pick the folder your downloaded patches are in. Choosing it changes nothing in your games."
+LEGAL = (
+    "Furokuya is free and open source. It doesn't sell, host or include any games or patches, "
+    "and isn't affiliated with any game maker or with Steam."
 )
+_LEAST_TEXT = 420  # her place is further to the right when the texts need the room
+_DRAW_DELAY_MS = 30
 
-logger = logging.getLogger(__name__)
 
-PICTURE = Path(__file__).resolve().parent.parent / "pictures" / "first_run.jpg"
-LOGO = PICTURE.with_name("logo.png")
-_LOGO_HEIGHT = 48
-_BELOW_PICTURE = 390  # the strip, the text and the two buttons
-_PICTURE_HEIGHTS = (90, 460)
+class _Text(NamedTuple):
+    lines: List[str]
+    size: int
+    bold: bool
+    x: float
+    y: float
+    step: float  # from one line to the next
 
 
 class FirstRunPage(ctk.CTkFrame):
-    """Asks for the patch folder, and offers the other ways to start."""
+    """Asks for the patch folder, and offers the other ways to start. Everything lies on one picture."""
 
     def __init__(
         self,
@@ -41,162 +51,128 @@ class FirstRunPage(ctk.CTkFrame):
         add_game: Callable[[], Any],
         open_settings: Callable[[], Any],
     ):
-        super().__init__(parent, fg_color=COLOR_CANVAS, corner_radius=0)
-        self.grid_columnconfigure(0, weight=1)
+        super().__init__(parent, fg_color=COLOR_HINT_BAR, corner_radius=0)
         self._drawn = (0, 0)
         self._draw_job: Optional[str] = None
-        self._picture, self._logo = self._open_picture(PICTURE, "RGB"), self._open_picture(LOGO, "RGBA")
+        self._texts: List[_Text] = []
+        self._her: Tuple[int, int, int] = (0, 0, 0)  # left, top and width
+        self._logo: Tuple[int, int, int] = (0, 0, 0)  # left, top and height
 
-        self._banner = ctk.CTkLabel(self, text="", corner_radius=0, fg_color=COLOR_CANVAS, height=_PICTURE_HEIGHTS[0])
-        self._banner.grid(row=0, column=0, sticky="ew")
-        # Square, because the picture behind it cannot show through at the corners.
-        self.btn_settings = ctk.CTkButton(
-            self,
-            text="Settings",
-            image=icon("sliders"),
-            height=MIN_TOUCH_TARGET,
-            width=124,
-            corner_radius=0,
-            fg_color=COLOR_CANVAS,
-            hover_color=PLAIN_BUTTON["hover_color"],
-            text_color=COLOR_TEXT_PRIMARY,
-            font=ctk.CTkFont(size=16, weight="bold"),
-            command=open_settings,
+        self.btn_settings = ClearButton(
+            self, text="Settings", image=icon("sliders"), font=ctk.CTkFont(size=16, weight="bold"), command=open_settings
         )
-        self.btn_settings.place(relx=1, x=-24, y=14, anchor="ne")
-
-        fill, ink = STRIP_READY
-        self._strip = ctk.CTkFrame(self, fg_color=fill, corner_radius=0)
-        self._strip.grid(row=1, column=0, sticky="ew")
-        self._strip.grid_columnconfigure(0, weight=1)
-        self._heading = ctk.CTkLabel(
-            self._strip,
-            text="Where do you keep your patches?",
-            text_color=ink,
-            font=ctk.CTkFont(size=28, weight="bold"),
-            anchor="w",
-        )
-        self._heading.grid(row=0, column=0, sticky="ew")
-        self.btn_choose = ctk.CTkButton(
-            self._strip,
-            text="Choose folder",
-            height=56,
-            width=176,
-            font=ctk.CTkFont(size=19, weight="bold"),
-            **STRIP_BUTTON,
-            command=choose,
-        )
-        self.btn_choose.grid(row=0, column=1, pady=12)
-
-        self._below = ctk.CTkFrame(self, fg_color="transparent")
-        self._below.grid(row=2, column=0, sticky="nsew")
-        self._below.grid_columnconfigure((0, 1), weight=1, uniform="half")
-        words = ctk.CTkFrame(self._below, fg_color="transparent")
-        words.grid(row=0, column=0, sticky="new")
-        self._texts = [
-            ctk.CTkLabel(
-                words, text=text, text_color=color, font=ctk.CTkFont(size=17), justify="left", anchor="w"
-            )
-            for text, color in (
-                (
-                    "Pick the folder your downloaded patches are in. Furokuya reads it and shows which of your "
-                    "games each patch is for.",
-                    COLOR_TEXT_PRIMARY,
-                ),
-                (
-                    "Choosing a folder changes nothing in your games. A patch is only applied when you say so.",
-                    COLOR_TEXT_SECONDARY,
-                ),
-            )
-        ]
-        for label in self._texts:
-            label.pack(anchor="w", pady=(0, 14))
-        others = ctk.CTkFrame(self._below, fg_color="transparent")
-        others.grid(row=0, column=1, sticky="new")
-        self.btn_share, self.btn_add = (
-            ctk.CTkButton(
-                others,
-                text=text,
-                height=48,
-                anchor="w",
-                border_spacing=12,
-                font=ctk.CTkFont(size=16, weight="bold"),
-                **PLAIN_BUTTON,
-                command=command,
-            )
-            for text, command in (
-                ("Use a network share instead", use_share),
-                ("Add a game that is not from Steam", add_game),
-            )
-        )
-        for button in (self.btn_share, self.btn_add):
-            button.pack(fill="x", pady=(0, 8))
+        self.btn_choose = ClearButton(self, solid=True, text="Choose folder", command=choose, **PRIMARY_BUTTON)
+        self.btn_share = ClearButton(self, underlined=True, text="Use a network share", command=use_share)
+        self.btn_add = ClearButton(self, underlined=True, text="Add a game that is not from Steam", command=add_game)
+        self._backdrop = Backdrop(self, [])
+        for button in (self.btn_settings, self.btn_choose, self.btn_share, self.btn_add):
+            self._backdrop.add_button(button)
         self.bind("<Configure>", self._resized, add="+")
 
-        ring = (4, 0)
+        def control(name: str, button: ClearButton) -> Control:
+            return Control(name, button, button.invoke, (4, 0))
+
         self.rows: List[List[Control]] = [
-            [Control(name, button, button.invoke, ring)]
-            for name, button in (
-                ("settings", self.btn_settings),
-                ("choose folder", self.btn_choose),
-                ("network share", self.btn_share),
-                ("add", self.btn_add),
-            )
+            [control("settings", self.btn_settings)],
+            [control("choose folder", self.btn_choose), control("network share", self.btn_share)],
+            [control("add", self.btn_add)],
         ]
 
-    @staticmethod
-    def _open_picture(path: Path, mode: str) -> Optional[Image.Image]:
-        try:
-            with Image.open(path) as picture:
-                return picture.convert(mode)
-        except OSError as exc:
-            logger.warning("Could not open a picture of the first page: %s", exc)
-            return None
-
-    def _resized(self, event: Any) -> None:
-        if event.widget is not self and event.widget is not getattr(self, "_canvas", None):
+    def _resized(self, _event: Any) -> None:
+        scale = self._get_widget_scaling()
+        size = round(self.winfo_width() / scale), round(self.winfo_height() / scale)
+        if min(size) <= 1 or size == self._drawn:
             return
-        scaling = self._get_widget_scaling()
-        width, height = round(event.width / scaling), round(event.height / scaling)
-        if width <= 1 or (width, height) == self._drawn:
-            return
-        self._drawn = (width, height)
-        compact = is_compact(width)
-        margin = 24 if compact else 48
-        self._heading.grid(padx=(margin, 16))
-        self._heading.configure(font=ctk.CTkFont(size=24 if compact else 28, weight="bold"))
-        self.btn_choose.grid(padx=(0, margin))
-        self._below.grid(padx=margin, pady=(24 if compact else 36, 0))
-        for label in self._texts:
-            label.configure(wraplength=(width - 2 * margin) // 2 - 32)
-        self._banner.configure(height=self._picture_height())
+        self._drawn = size
+        self._arrange(*size)
+        self._backdrop.show(self.winfo_height())
+        tkinter.Misc.lower(self._canvas)  # customtkinter paints the frame on it, and the picture goes above that
         if self._draw_job is not None:
             self.after_cancel(self._draw_job)
-        self._draw_job = self.after(30, self._draw_picture)
+        self._draw_job = self.after(_DRAW_DELAY_MS, self._draw_picture)
 
-    def _picture_height(self) -> int:
-        low, high = _PICTURE_HEIGHTS
-        return min(max(self._drawn[1] - _BELOW_PICTURE, low), high)
+    # ------------------------------------------------------------ the places, before scaling
+
+    def _arrange(self, width: int, height: int) -> None:
+        compact = is_compact(width)
+
+        def big(large: int, small: int) -> int:
+            return small if compact else large
+
+        margin, below = big(48, 32), big(24, 14)
+        her = round(min(height * 0.735, width * 0.46))
+        left = max(width - her - big(56, 37), margin + _LEAST_TEXT)
+        # In a narrow window the settings are above her, not beside her.
+        self._her = (left, max(6 if width >= 900 else 14 + MIN_TOUCH_TARGET, height - round(her * 1.539)), her)
+        room = min(left - margin - 8, big(560, 480))
+
+        self._texts = []
+        self._logo = (margin, big(56, 28), big(104, 76))
+        under_logo = self._logo[1] + self._logo[2] + big(18, 10)
+        under_logo = self._say(TAGLINE, big(20, 17), True, margin, under_logo, room)
+
+        question, words = big(34, 27), big(18, 16)
+        y: float = max(round(height * big(487, 417) / 1000), under_logo + 12)
+        y = self._say(QUESTION, question, True, margin, y, room, 1.2) + big(12, 8)
+        y = self._say(HELP, words, False, margin, y, room) + below
+
+        for button, size in ((self.btn_choose, big(19, 17)), (self.btn_share, big(18, 17)), (self.btn_add, big(18, 17))):
+            font = ctk.CTkFont(size=size, weight="bold")
+            button.configure(
+                font=font, width=text_width(font, button.cget("text")) + (2 * big(36, 26) if button.solid else 16),
+                height=big(56, 48) if button.solid else MIN_TOUCH_TARGET,
+            )
+        choose = self.btn_choose
+        self.btn_settings.configure(width=124, height=MIN_TOUCH_TARGET)
+        self.btn_settings.place(x=width - 24, y=14, anchor="ne")
+        choose.place(x=margin, y=y)
+        high, wide = choose.cget("height"), choose.cget("width")
+        self.btn_share.place(x=margin + wide + 20, y=y + (high - MIN_TOUCH_TARGET) / 2)
+        y += high + 8
+        self.btn_add.place(x=margin - 8, y=y)
+        y += MIN_TOUCH_TARGET
+
+        lines = wrapped(ctk.CTkFont(size=14), LEGAL, room)
+        top = height - big(20, 12) - len(lines) * 20
+        if top >= y + 6:
+            self._say(LEGAL, 14, False, margin, top, room, 20 / 14)
+
+    def _say(
+        self, text: str, size: int, bold: bool, x: float, y: float, room: int, step: float = 1.45
+    ) -> float:
+        """Put a paragraph there. Returns where the next one can start."""
+        lines = wrapped(ctk.CTkFont(size=size, weight="bold" if bold else "normal"), text, room)
+        self._texts.append(_Text(lines, size, bold, x, y, size * step))
+        return y + len(lines) * size * step
+
+    # ------------------------------------------------------------ the picture
 
     def _draw_picture(self) -> None:
         self._draw_job = None
-        if self._picture is None:
-            return
-        size = (self._drawn[0], self._picture_height())
-        fitted = ImageOps.fit(self._picture, size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.4))
-        self._sign(fitted)
-        self._banner.configure(image=ctk.CTkImage(light_image=fitted, dark_image=fitted, size=size))
+        scale = self._get_widget_scaling()
+        size = self.winfo_width(), self.winfo_height()
+        with Image.open(LAKE) as lake:
+            picture = ImageOps.fit(lake.convert("RGB"), size, Image.Resampling.BICUBIC, centering=(0.5, 1))
+        left, top, wide = (round(part * scale) for part in self._her)
+        with Image.open(HER) as opened:
+            her = opened.convert("RGBa").resize((wide, round(wide * opened.height / opened.width)), Image.Resampling.LANCZOS)
+        picture.paste(her.convert("RGBA"), (left, top), her.getchannel("a"))
 
-    def _sign(self, picture: Image.Image) -> None:
-        """Put the logo in the corner across from the Settings button, on a soft shadow."""
-        if self._logo is None:
-            return
-        logo = self._logo.resize(
-            (round(self._logo.width * _LOGO_HEIGHT / self._logo.height), _LOGO_HEIGHT), Image.Resampling.LANCZOS
-        )
-        place = (24 if is_compact(picture.width) else 48, 14)
-        shadow = Image.new("L", picture.size)
-        shadow.paste(logo.getchannel("A"), place)
-        shadow = shadow.filter(ImageFilter.GaussianBlur(10)).point([min(230, value * 2) for value in range(256)])
-        picture.paste(COLOR_CANVAS, (0, 0), shadow)
-        picture.paste(logo, place, logo)
+        written = Image.new("RGBA", size, COLOR_TEXT_PRIMARY + "00")
+        left, top, high = (round(part * scale) for part in self._logo)
+        with Image.open(LOGO) as logo:
+            shown = logo.convert("RGBA").resize((round(logo.width * high / logo.height), high), Image.Resampling.LANCZOS)
+        written.paste(shown, (left, top))
+        draw = ImageDraw.Draw(written)
+        for text in self._texts:
+            file = FONT_FOLDER / f"ZenKakuGothicNew-{'Bold' if text.bold else 'Medium'}.ttf"
+            font = ImageFont.truetype(str(file), round(text.size * scale))
+            for number, line in enumerate(text.lines):
+                middle = (text.y + (number + 0.5) * text.step) * scale
+                draw.text((text.x * scale, middle), line, COLOR_TEXT_PRIMARY, font, anchor="lm")
+        # A dark edge around the letters: the picture is light in places.
+        around = written.getchannel("A").filter(ImageFilter.GaussianBlur(5 * scale))
+        picture.paste(COLOR_HINT_BAR, (0, 0), around.point([min(230, round(value * 1.8)) for value in range(256)]))
+        picture.paste(written, (0, 0), written)
+        self._backdrop.align()  # a button that moved without another size told nobody
+        self._backdrop.paint(ImageTk.PhotoImage(picture, master=self), COLOR_HINT_BAR)

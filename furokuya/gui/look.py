@@ -3,7 +3,6 @@
 import filecmp
 import functools
 import logging
-import re
 import shutil
 from pathlib import Path
 from tkinter import font as tkfont
@@ -175,8 +174,8 @@ def shortened(font: Any, text: str, width: float) -> str:
     return f"{text[:least].rstrip()}…{end}"
 
 
-def letter_cover(title: str, size: Tuple[int, int], across: float = 0.5) -> Image.Image:
-    """Stands in for missing art: the first letter of the title, large on plum."""
+def letter_cover(title: str, size: Tuple[int, int]) -> Image.Image:
+    """Stands in for a picture that is not loaded yet: the first letter of the title, large on plum."""
     width, height = (max(side, 10) for side in size)
     picture = Image.new("RGB", (width, height), COLOR_ELEVATION_2)
     words = title[4:] if title.lower().startswith("the ") else title
@@ -185,32 +184,8 @@ def letter_cover(title: str, size: Tuple[int, int], across: float = 0.5) -> Imag
     bold = str(FONT_FOLDER / "ZenKakuGothicNew-Bold.ttf")
     font = ImageFont.truetype(bold, round(width * 0.8 if upright else height * 0.55))
     # The status strip covers the lower end of an upright cover.
-    middle = (width * across, (height - 42 if upright else height) / 2)
+    middle = (width / 2, (height - 42 if upright else height) / 2)
     ImageDraw.Draw(picture).text(middle, letter, fill=COLOR_TRACK, font=font, anchor="mm")
-    return picture
-
-
-def titled_cover(title: str, size: Tuple[int, int]) -> Image.Image:
-    """The same with the whole title at the top, for a cover without a line of text below it."""
-    width, height = size
-    picture = Image.new("RGB", size, COLOR_ELEVATION_2)
-    draw, bold = ImageDraw.Draw(picture), str(FONT_FOLDER / "ZenKakuGothicNew-Bold.ttf")
-    font, edge = ImageFont.truetype(bold, max(round(width * 0.105), 10)), round(width * 0.08)
-    lines, line = [], ""
-    for word in re.findall(r"\S+\s*", title):
-        # Japanese has no spaces, so a word can be longer than the line.
-        for piece in [word] if draw.textlength(word.rstrip(), font) <= width - 2 * edge else word:
-            if line and draw.textlength((line + piece).rstrip(), font) > width - 2 * edge:
-                lines.append(line.rstrip())
-                line = ""
-            line += piece
-    lines.append(line.rstrip())
-    if len(lines) > 4:
-        lines = [*lines[:3], lines[3].rstrip(" ,.:;-") + "…"]
-    draw.multiline_text((edge, edge), "\n".join(lines), fill=COLOR_TEXT_PRIMARY, font=font, spacing=round(width * 0.02))
-    letter = next((char for char in (title[4:] if title.lower().startswith("the ") else title) if char.isalnum()), "").upper()[:1]
-    large = ImageFont.truetype(bold, round(width * 0.6))
-    draw.text((width / 2, height * 0.62), letter, fill=COLOR_TRACK, font=large, anchor="mm")
     return picture
 
 

@@ -74,7 +74,7 @@ def create_poster_card(
     if not layout.staged:
         ring = ctk.CTkFrame(card, width=framed[0], height=framed[1], fg_color=ground, corner_radius=0, border_width=0)
         ring.place(x=0, y=0)
-    marks = {"titled": True, "badge": status_info.get("status_word") or status_word(status_info)} if layout.staged else {}
+    marks = {"badge": status_info.get("status_word") or status_word(status_info)} if layout.staged else {}
     cover_img = cover_manager.get_cover_image(app_id, title=game_data.get("name", ""), size=layout.cover, **marks)
     lbl_banner = ctk.CTkLabel(ring, text="", image=cover_img, width=width, height=height, corner_radius=0)
     lbl_banner.place(x=RING_SPACE, y=RING_SPACE)

@@ -54,9 +54,8 @@ def test_the_wheel_has_every_module_and_the_files_furokuya_reads(wheels, made_fr
             "furokuya/gui/fonts/ZenKakuGothicNew-Medium.ttf",
             "furokuya/gui/fonts/ZenKakuGothicNew-Bold.ttf",
             "furokuya/gui/fonts/OFL.txt",
-            "furokuya/gui/pictures/first_run.jpg",
             "furokuya/gui/pictures/logo.png",
-        }
+        } | {str(path.relative_to(ROOT)) for path in (ROOT / "furokuya/gui/pictures/furoko").iterdir()}
         for name, original in (
             ("requirements-lock.txt", "furokuya/requirements-lock.txt"),
             ("vndb_steam_database.json", "vndb_steam_database.json"),

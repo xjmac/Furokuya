@@ -15,7 +15,7 @@ from ...vndb_scanner import VNDBScanner
 
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
-from .. import dialogs, patch_question
+from .. import dialogs, furoko, patch_question
 from ..button_names import KEYS
 from ..focus import MOVES, in_rows, step
 from ..icons import icon
@@ -36,6 +36,7 @@ from ..theme import (
     COLOR_TEXT_SECONDARY,
     MIN_TOUCH_TARGET,
     PLAIN_BUTTON,
+    STRIP_FAILED,
     STRIP_NOTICE,
     STRIP_READY,
 )
@@ -49,6 +50,7 @@ _STEAM_CLOSED_NOTE = (
 
 
 APPLY = "Apply patch"
+BACK = "Back to library"
 # So long "Apply patch" takes no press where it came up under a finger, or right after the press that opened the page.
 NEW_APPLY_PAUSE_MS = 600
 MORE, LESS = "Read the full synopsis", "Show less"
@@ -163,6 +165,12 @@ class GamePage(ctk.CTkFrame):
             self._vn_details = self._vndb.stored_details(self._vn_id)
         run = getattr(self.parent, "_patch_run", None)
         self.run: Optional[PatchRun] = run if isinstance(run, PatchRun) and run.app_id == self.app_id else None
+        result = getattr(self.parent, "_patch_result", None)
+        self.result: Optional[PatchRun] = None  # how the patch went that this page followed
+        if self.run is None and isinstance(result, PatchRun) and result.app_id == self.app_id:
+            # The look at the game afterwards has the last word on whether it is patched.
+            if result.worked is False or status_word(status_info) == "Patched":
+                self.result = result
         self._left_copies: List[LeftCopies] = []
         self._shown = STORY
         self._synopsis_expanded = False
@@ -285,6 +293,8 @@ class GamePage(ctk.CTkFrame):
             self._focused_btn_idx = -1
         else:
             self._build_actions(self._side)
+            if self.result is not None and not self.result.worked:
+                self._focused_btn_idx = 1  # the details, and not the next try
         self._show_status()
         self._build_lines()
         self._place_parts()
@@ -342,13 +352,26 @@ class GamePage(ctk.CTkFrame):
         maker = getattr(manager, "banner_picture", None)
         scale = self._get_widget_scaling()
         size = (max(round(width * scale), 1), max(round(height * scale), 1))
-        picture = maker(self.app_id, title=self.game_data.get("name", ""), size=size) if maker is not None else None
+        pose = self._pose()
+        picture = maker(
+            self.app_id, title=self.game_data.get("name", ""), size=size, with_furoko=pose is None
+        ) if maker is not None else None
         if not isinstance(picture, Image.Image):
             self._banner.configure(height=height)
             return
         if isinstance(self._confirm, StripQuestion):
             picture = dimmed(picture)
+        elif pose is not None:
+            picture = furoko.standing_in(picture, pose)
         self._banner.configure(height=height, image=ctk.CTkImage(light_image=picture, dark_image=picture, size=(width, height)))
+
+    def _pose(self) -> Optional[str]:
+        """How Furoko stands in the picture. She is there while something happens, and not on a page at rest."""
+        if self.run is not None:
+            return furoko.PATCHING
+        if self.result is not None:
+            return furoko.DONE if self.result.worked else furoko.WORRIED
+        return furoko.QUESTION if self._open_question() is not None else None
 
     def _look_for_picture(self) -> None:
         """Search the pictures Steam has, on a worker and never here."""
@@ -385,6 +408,9 @@ class GamePage(ctk.CTkFrame):
             if self._steps is not None:
                 self._steps.tell(self.run)
             return
+        if self.result is not None:
+            self._show_result(self.result)
+            return
         word = status_word(self.status_info)
         question = self._open_question()
         if question is not None:
@@ -397,6 +423,18 @@ class GamePage(ctk.CTkFrame):
         look = {"Patched": OUTLINE, "Missing": LIGHT}.get(word)
         buttons = [StripButton(primary[0], primary[0], primary[1], *([look] if look else []))] if primary else []
         self._strip.show(strip_colors(word), strip_text(word), status_lines(self.status_info), buttons)
+
+    def _show_result(self, run: PatchRun) -> None:
+        lines = run.result_lines(bool(self.status_info.get("has_clean_backup")))
+        if run.worked:
+            self._strip.show(STRIP_READY, "All patched!", lines, (StripButton("back", BACK, self._go_back),))
+            return
+        text = f"{run.problem}\n\n{run.more}".strip()
+        details = StripButton(
+            "problem", "Show details", lambda: dialogs.notify(self.parent, "Patch failed", text, level="error")
+        )
+        again = [StripButton(APPLY, "Try again", self._apply, OUTLINE)] if status_word(self.status_info) == "Ready" else []
+        self._strip.show(STRIP_FAILED, "Patch failed", lines, (*again, details))
 
     def patch_moved_on(self) -> None:
         """The window heard from the patch that is being applied."""
@@ -1316,7 +1354,8 @@ class GamePage(ctk.CTkFrame):
             button = self._action_buttons[self._focused_btn_idx]
             is_switch = button is getattr(self, "switch_luna_steam", None)
             found.append(("A", "Switch" if is_switch else button.cget("text")))
-        found.append(("B", "Back to library"))
+        if ("A", BACK) not in found:
+            found.append(("B", BACK))
         if self._scroll._parent_canvas.yview() != (0.0, 1.0):
             found.append(("R-stick", "Scroll"))
         return found

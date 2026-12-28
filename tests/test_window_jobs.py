@@ -227,10 +227,10 @@ def test_a_scan_press_during_a_scan_says_that_it_is_queued(app):
 
 
 @pytest.mark.parametrize("action", ["patch", "restore", "steam restore"])
-def test_a_failed_action_opens_a_dialog_and_reads_the_status_again(app, tmp_path, action):
+def test_a_failed_action_says_why_and_reads_the_status_again(app, tmp_path, action):
     game = make_game(tmp_path, word="Ready")
     show_library(app, {APP_ID: game})
-    page = app.open_game_detail(APP_ID, game)
+    app.open_game_detail(APP_ID, game)
     failure = MagicMock(return_value={"success": False, "error": "Disk full", "logs": []})
     app.service.apply_patch = app.service.restore_backup = app.service.restore_via_steam = failure
     # The failed job left the game patched.
@@ -242,13 +242,18 @@ def test_a_failed_action_opens_a_dialog_and_reads_the_status_again(app, tmp_path
             app.run_rollback(game)
         else:
             app.run_steam_restore(game)
-        pump(app, lambda: dialogs.open_dialogs(app))
-        assert "Disk full" in body(only_dialog(app))
-        pump(app, lambda: not app._rescan_pending)
-    assert app._game_page is not page
-    assert app._game_page._action_buttons[0].cget("text") == "Re-apply"
-    # "Showing 1 of 1" does not take the place of the reason.
-    assert "Failed: Disk full" in footer(app)
+        if action != "patch":
+            pump(app, lambda: dialogs.open_dialogs(app))
+            assert "Disk full" in body(only_dialog(app))
+        pump(app, lambda: not (app._patch_run or app._mutation_in_flight or app._rescan_pending))
+    strip = app._game_page._strip
+    if action == "patch":  # the page itself says it
+        assert strip.word.cget("text") == "Patch failed" and strip.lines[0].cget("text") == "Disk full"
+        assert not dialogs.open_dialogs(app)
+    else:
+        assert strip.buttons[0].cget("text") == "Re-apply"
+        # "Showing 1 of 1" does not take the place of the reason.
+        assert "Failed: Disk full" in footer(app)
     assert not game_action_blocked(app)
 
 

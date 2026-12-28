@@ -1,11 +1,15 @@
 """The library as it was drawn: the bar, the order, the covers, and the lines at the bottom."""
 
+import itertools
+
+import customtkinter as ctk
 import pytest
 
 from tests._window import make_game, only_dialog, open_window, pump, show_library
 from furokuya import places
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SEARCH, ACTION_SELECT
 from furokuya.gui import theme
+from furokuya.gui.look import text_width
 from furokuya.gui.views.poster_card import in_two_lines
 from furokuya.scan_status import FAILED, ScanStatus
 from furokuya.steamos_helper import SteamOSHelper
@@ -170,15 +174,29 @@ def test_a_quiet_line_without_room_is_never_cut_off_silently(app, busy):
 # ------------------------------------------------------------ the first-run page
 
 
-@pytest.mark.parametrize("size", ["760x480", "1000x610", "1280x800"])
+@pytest.mark.parametrize("size", ["760x480", "1000x610", "1280x800", "1000x1000"])
 def test_the_first_page_fits_and_offers_the_share(app, size):
     app.geometry(size)
     app._folder_missing = lambda: True
     app.refresh_data()
     settle(app)
     page = app.first_run
-    assert page._picture is not None and page._logo is not None
-    for (control,) in page.rows:
+    pump(app, lambda: page._backdrop._photo is not None and page._draw_job is None)
+    settle(app)
+    buttons = [control.widget for row in page.rows for control in row]
+    # The texts are part of the picture. Neither the buttons nor she stand on them.
+    taken = [(text.y, text.y + len(text.lines) * text.step) for text in page._texts]
+    taken += [(button.winfo_y(), button.winfo_y() + button.winfo_height()) for button in (page.btn_choose, page.btn_add)]
+    assert all(above[1] <= below[0] for above, below in itertools.pairwise(sorted(taken)))
+    ends = [text.x + max(text_width(ctk.CTkFont(size=text.size), line) for line in text.lines) for text in page._texts]
+    assert max(ends) <= page._her[0]
+    for row in page.rows:
+        for left, right in itertools.pairwise(row):
+            assert right_edge(left.widget) < right.widget.winfo_rootx()
+    for button in buttons:
+        behind = button.face.coords(button.face.behind)
+        assert behind == [-button.winfo_x(), -button.winfo_y()]  # the picture goes on in the button
+    for control in (control for row in page.rows for control in row):
         assert control.widget.winfo_ismapped()
         assert control.widget.winfo_rooty() + control.widget.winfo_height() <= app.hint_bar.winfo_rooty()
         assert right_edge(control.widget) <= right_edge(app)

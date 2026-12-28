@@ -20,7 +20,8 @@ from . import closing, dialogs, jobs
 from .column_page import ITEMS, STRIP, Item, OverlayPage, Work
 from .file_picker import new_game, pick_path, starting_file
 from .icons import icon
-from .look import letter_cover, text_width
+from .furoko import titled_cover
+from .look import text_width
 from .outcomes import tell
 from .page_parts import OUTLINE, StripButton
 from .parts import Hint
@@ -178,7 +179,7 @@ class AddPage(OverlayPage):
         scale = self.scrim._get_widget_scaling()
         pixels = (round(size[0] * scale), round(size[1] * scale))
         picture = self._covers.get(str(self.match.get("vndb_id") or ""))
-        shown = ImageOps.fit(picture, pixels, Image.Resampling.BICUBIC) if picture else letter_cover(self.title_now(), pixels)
+        shown = ImageOps.fit(picture, pixels, Image.Resampling.BICUBIC) if picture else titled_cover(self.title_now(), pixels)
         self.cover.configure(image=ctk.CTkImage(light_image=shown, dark_image=shown, size=size))
 
     def _draw(self) -> None:

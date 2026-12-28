@@ -1,6 +1,7 @@
 """How far the patch is that Furokuya applies right now, in the words of the window."""
 
 from dataclasses import dataclass
+from typing import Optional, Tuple
 
 from ..types import Progress
 
@@ -11,7 +12,8 @@ STEPS = (
     "Put the patched game in place",
 )
 _NOW = ("Getting the patch ready", "Applying the patch", "Saving a backup", "Putting the game in place")
-_APPLYING = 2
+_APPLYING, _PUTTING_IN_PLACE = 2, 4
+_LONGEST_REASON = 90  # on the strip; the whole one is a press away
 
 
 @dataclass
@@ -25,11 +27,16 @@ class PatchRun:
     done: int = 0
     total: int = 0
     ended: bool = False  # Furokuya looks at the result
+    files: int = 0  # the most it counted in one step
+    worked: Optional[bool] = None  # the result, once there is one
+    problem: str = ""  # why it did not work
+    more: str = ""  # and where there is more about it
 
     def hear(self, line: Progress) -> None:
         if line.step:
             self.step = line.step
         self.done, self.total = line.done, line.total
+        self.files = max(self.files, line.total)
 
     @property
     def share(self) -> float:
@@ -59,6 +66,24 @@ class PatchRun:
         if self.has_installer and self.step == _APPLYING:
             return "The installer doesn't say how far it is"
         return "This can take a while"
+
+    def result_lines(self, has_backup: bool) -> Tuple[str, str]:
+        """What the page says once it is over."""
+        if self.worked:
+            files = f"{self.files:,} files done." if self.files else "The patch is in place."
+            return files, "A backup of the original game is saved." if has_backup else "There is no backup of the original game."
+        # Until the last step only a copy of the game is worked on.
+        kept = self.step < _PUTTING_IN_PLACE
+        return self._reason(), "Your game's files were not changed." if kept else "The details say what happened to your game."
+
+    def _reason(self) -> str:
+        """The first sentence, or as much of it as fits."""
+        line = " ".join(self.problem.strip().split("\n")[0].split())
+        first, stop, _rest = line.partition(". ")
+        text = first + stop.strip()
+        if len(text) <= _LONGEST_REASON:
+            return text
+        return text[:_LONGEST_REASON].rsplit(" ", 1)[0].rstrip(" ,.:;") + "…"
 
     def in_one_line(self) -> str:
         """For the footer, while something else is on the screen."""

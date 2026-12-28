@@ -49,7 +49,7 @@ include = ["furokuya*"]
 
 # The other files a wheel needs are outside the package; setup.py adds them.
 [tool.setuptools.package-data]
-furokuya = ["requirements-lock.txt", "gui/fonts/*", "gui/pictures/*"]
+furokuya = ["requirements-lock.txt", "gui/fonts/*", "gui/pictures/*", "gui/pictures/furoko/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

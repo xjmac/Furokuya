@@ -245,6 +245,7 @@ class FurokuyaApp(
         self._window_left_in_search = False
         self._game_page: Optional[GamePage] = None
         self._patch_run: Optional[PatchRun] = None
+        self._patch_result: Optional[PatchRun] = None  # the last one, while the page it was followed on is open
         self._selected_app_id: Optional[str] = None
         self._selected_game: Optional[LibraryGame] = None
         self._selected_status: Optional[LibraryStatusInfo] = None
@@ -589,6 +590,8 @@ class FurokuyaApp(
             self._library_scroll = canvas.yview()
         # Back leads to this card, also when it was opened with the mouse.
         self._focus_card_of(str(app_id))
+        if self._selected_app_id != str(app_id):
+            self._patch_result = None
         self._selected_app_id = str(app_id)
         self._selected_game = game_data
         self._selected_status = status_info
@@ -645,6 +648,7 @@ class FurokuyaApp(
             self._game_page = None
             page.destroy()
         self._selected_app_id = None
+        self._patch_result = None
         if self._settings_page is None:
             self._focused_zone = "LIBRARY"
         self._sync_layout()
@@ -1142,21 +1146,42 @@ class FurokuyaApp(
             body = f"{title}: {cleaned}"
         else:
             body = title
-        if self._stdout_is_tty():
-            return f"{body}. Check the terminal."
-        return f"{body}. See ~/.local/share/furokuya/furokuya.log."
+        return f"{body}. {self._where_to_look()}"
 
-    def _show_mutation_failure(self, title: str, detail: str) -> None:
+    def _where_to_look(self) -> str:
+        return "Check the terminal." if self._stdout_is_tty() else "See ~/.local/share/furokuya/furokuya.log."
+
+    def _is_followed(self, run: PatchRun) -> bool:
+        """The user has the page of this patch in front of them, so it can say how it went."""
+        return self._game_page is not None and self._game_page.run is run and self._settings_page is None
+
+    def _patch_failed(self, run: PatchRun, detail: str) -> None:
+        """Main thread. The page says so when it is open. Otherwise a dialog does."""
+        title = "Patch Failed"
+        run.worked, run.problem, run.more = False, detail.strip() or title, self._where_to_look()
+        followed = self._is_followed(run)
+        self._patch_result = run if followed else None
+        self._show_mutation_failure(title, detail, on_page=followed)
+
+    def _patch_worked(self, run: PatchRun) -> None:
+        """Main thread. The page says so after the look at the game that follows."""
+        run.worked = True
+        self._patch_result = run if self._is_followed(run) else None
+        self._mutation_succeeded(f"Patched {run.name}.", app_id=run.app_id)
+
+    def _show_mutation_failure(self, title: str, detail: str, on_page: bool = False) -> None:
         """A failed patch or restore: a dialog, the footer, and the game's status as it is now.
 
-        It may have changed files before it failed, or been rolled back.
+        It may have changed files before it failed, or been rolled back. ``on_page``: the page of the game
+        tells the user, and neither the dialog nor the footer has to.
         """
         closing.keep_open(self)
         self._stop_progress()
         self._show_run(None)
-        text = self._mutation_failure_text(title, detail)
+        text = "" if on_page else self._mutation_failure_text(title, detail)
         self.lbl_status.configure(text=text, text_color=COLOR_ERROR)
-        dialogs.notify(self, title, detail.strip() or text, level="error")
+        if not on_page:
+            dialogs.notify(self, title, detail.strip() or text, level="error")
         if self._all_supported_games:
             jobs.expect_rescan(self, (text, COLOR_ERROR))
             self._refresh_after_action()
@@ -1243,7 +1268,11 @@ class FurokuyaApp(
             self._rescan_pending = False
             self._pending_success_message = None
             if self._patch_run is not None and self._patch_run.ended:
-                self._show_run(None)
+                if refreshed and self._game_page is not None:
+                    self._patch_run = None  # the page is built again just below, with the new status
+                    self._follow_on_stage()
+                else:
+                    self._show_run(None)
         if refreshed:
             self._refresh_open_game_page()
         if pending and show_message:
@@ -1295,6 +1324,7 @@ class FurokuyaApp(
         if jobs.busy(self) or jobs.closing(self):
             show_busy(self, BUSY_MESSAGE if jobs.busy(self) else jobs.CLOSING_MESSAGE)
             return
+        self._patch_result = None  # the game is about to change again
         job = jobs.begin(self)
 
         def _finished() -> None:
@@ -1361,12 +1391,12 @@ class FurokuyaApp(
                 if not result.get("success"):
                     show_notes(self, result)
                     raise RuntimeError(self._mutation_detail(result, "Patch failed"))
-                self.run_on_main_thread(lambda: self._mutation_succeeded(f"Patched {name}.", app_id=app_id))
+                self.run_on_main_thread(lambda: self._patch_worked(run))
                 show_notes(self, result)
             except Exception as exc:
                 logger.error("Patch task failed", exc_info=True)
                 detail = str(exc)
-                self.run_on_main_thread(lambda message=detail: self._show_mutation_failure("Patch Failed", message))
+                self.run_on_main_thread(lambda: self._patch_failed(run, detail))
             finally:
                 self.run_on_main_thread(lambda: self._run_over(run))
 

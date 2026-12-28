@@ -37,6 +37,7 @@ STRIP_READY = (COLOR_PRIMARY, COLOR_ON_PRIMARY)
 STRIP_PATCHED = ("#EDE4F5", "#241A2E")
 STRIP_MISSING = ("#58466B", "#FFFFFF")
 STRIP_OTHER = ("#31243E", "#D3C5DE")
+STRIP_FAILED = ("#FF9A8F", "#2B1230")   # a patch that did not work
 STRIP_NOTICE = ("#FFD58A", "#2B1230")  # across the window: something needs attention
 
 # Text
@@ -85,7 +86,7 @@ STRIP_BUTTON: Dict[str, Any] = {
     "text_color_disabled": COLOR_TEXT_DISABLED,
 }
 
-_LIGHT = (COLOR_PRIMARY, COLOR_SELECTED, STRIP_PATCHED[0], STRIP_NOTICE[0])
+_LIGHT = (COLOR_PRIMARY, COLOR_SELECTED, STRIP_PATCHED[0], STRIP_FAILED[0], STRIP_NOTICE[0])
 
 
 def ink_of(strip: Tuple[str, str]) -> str:

@@ -21,7 +21,7 @@ from .focus import Control, Section, in_rows
 from .icons import icon
 from .library_layout import RING_SPACE, LibraryLayout, layout_for
 from .links import open_link
-from .look import letter_cover, text_width
+from .look import text_width
 from .mixin_host import MixinHost
 from .stage import Scene, Stage
 from .status import facts, ready_first, show_backup_mark, status_lines, status_word, strip_colors, strip_text, vndb_url
@@ -773,8 +773,6 @@ class GamesTabMixin(MixinHost):
 
     def _stage_picture_of(self, app_id: str, title: str, size: Tuple[int, int]) -> Tuple[Any, Callable[[], Any]]:
         state = self.cover_manager.banner_state(app_id)
-        if not any(state):  # the title is on the left
-            return state, partial(letter_cover, title, size, across=0.8)
         return state, partial(self.cover_manager.banner_picture, app_id, title=title, size=size)
 
     def _press_stage(self, app_id: str) -> None:

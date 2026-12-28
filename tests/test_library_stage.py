@@ -7,8 +7,9 @@ from PIL import Image, ImageStat
 
 from tests._window import make_game, open_window, pump, show_library, texts
 from furokuya.controller_manager import ACTION_RIGHT, ACTION_SEARCH
+from furokuya.gui import furoko
 from furokuya.gui.library_layout import RING_SPACE, layout_for, stage_height
-from furokuya.gui.look import stage_ground, stage_picture, titled_cover
+from furokuya.gui.look import stage_ground, stage_picture
 from furokuya.gui.theme import COLOR_CANVAS, STRIP_NOTICE, STRIP_READY, ink_of
 
 WORDS = {"900001": "Ready", "900002": "Patched", "900003": "Missing", "900004": "Clean"}
@@ -145,21 +146,14 @@ def test_only_covers_with_a_patch_have_a_badge(deck, tmp_path):
 
     def corner(app_id):
         cover = entry(deck, app_id)["banner_label"].cget("image").cget("light_image")
-        return cover.crop((cover.width - 36, cover.height - 36, cover.width - 8, cover.height - 8)).getcolors(999)
+        place = (cover.width - 36, cover.height - 36, cover.width - 8, cover.height - 8)
+        return cover.crop(place).tobytes(), furoko.cover(app_id, cover.size).crop(place).tobytes()
 
     assert all(not [text for text in texts(entry(deck, app_id)["card"]) if text] for app_id in WORDS)
-    marked = {app_id: len(corner(app_id)) > 1 for app_id in WORDS}
+    marked = {app_id: corner(app_id)[0] != corner(app_id)[1] for app_id in WORDS}
     assert marked == {"900001": True, "900002": True, "900003": False, "900004": False}
     deck._refresh_banner("900001")  # new art keeps it
-    assert len(corner("900001")) > 1
-
-
-def test_a_cover_without_art_shows_the_title():
-    short, long = (titled_cover(title, (150, 202)) for title in ("Sample", "Sample VN With a Very Long Title " * 4))
-    upper = (0, 0, 150, 80)
-    blank = titled_cover("", (150, 202)).crop(upper)
-    assert blank != short.crop(upper) != long.crop(upper)
-    titled_cover("長い題名の作品" * 12, (150, 202))  # no spaces to break it at
+    assert corner("900001")[0] != corner("900001")[1]
 
 
 # ------------------------------------------------------------ the buttons on the picture

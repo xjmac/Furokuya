@@ -1,4 +1,4 @@
-"""Buttons without a block behind them, for the bar and the stage of the library.
+"""Buttons without a block behind them, for the bar and the stage of the library and for the first page.
 
 A Tk widget cannot be see-through. So each of these buttons can put a canvas over itself that
 shows the part of the picture behind it, and draws its icon and its text there.
@@ -76,11 +76,14 @@ class Face(tkinter.Canvas):
             self.create_image(round(at), height / 2, anchor="w", image=glyph, tags="drawn")
             at += glyph.width() + gap
         self.coords(words, round(at), height / 2)
+        if host.underlined and box:
+            low = box[3] + unit
+            self.create_rectangle(at, low, at + across, low + 2 * unit, width=0, fill=COLOR_PRIMARY, tags="drawn")
         if host.opens_menu:
             left, middle, step = at + across + 8 * scale, height / 2, 5 * scale
             points = [(left, middle - step / 2), (left + step, middle + step / 2), (left + 2 * step, middle - step / 2)]
             self.create_line(points, fill=str(ink), width=2 * unit, tags="drawn")
-        if not host.solid and (chosen or (self._hover and enabled)):
+        if not host.solid and not host.underlined and (chosen or (self._hover and enabled)):
             line = 3 * unit if chosen else unit
             self.create_rectangle(
                 0, height - line, width, height, width=0, fill=COLOR_PRIMARY if chosen else COLOR_TEXT_PRIMARY, tags="drawn"
@@ -97,6 +100,7 @@ class _Clear:
     """A widget of customtkinter that can be clear."""
 
     solid = False  # keeps its colour, and only its corners are clear
+    underlined = False  # a link
     opens_menu = False
     face: Optional[Face] = None
 
@@ -122,8 +126,8 @@ class _Clear:
 
 
 class ClearButton(_Clear, ctk.CTkButton):
-    def __init__(self, parent: Any, *, solid: bool = False, **kwargs: Any):
-        self.solid = solid
+    def __init__(self, parent: Any, *, solid: bool = False, underlined: bool = False, **kwargs: Any):
+        self.solid, self.underlined = solid, underlined
         super().__init__(parent, **kwargs)
 
     def face_enabled(self) -> bool:

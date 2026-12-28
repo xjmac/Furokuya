@@ -8,7 +8,7 @@ import pytest
 
 from tests._window import APP_ID, body, footer, make_game, only_dialog, open_window, pump, show_library
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
-from furokuya.gui import dialogs
+from furokuya.gui import dialogs, furoko
 from furokuya.gui.look import first_lines, wrapped
 from furokuya.gui.page_layout import BANNER_MIN, MAX_ACTIONS, MAX_STORY, page_layout
 from furokuya.gui.patch_run import STEPS, PatchRun
@@ -160,6 +160,11 @@ def shown_strip(page):
     return [label.cget("text") for label in (strip.word, *strip.lines, strip._count, strip._percent)]
 
 
+def strip_words(page):
+    """The strip when it does not show the progress."""
+    return [label.cget("text") for label in (page._strip.word, *page._strip.lines)]
+
+
 def bold_steps(page):
     """The step that stands out: the one that runs now."""
     labels = [child for row in page._steps._rows.winfo_children() for child in row.winfo_children() if isinstance(child, ctk.CTkLabel)]
@@ -192,8 +197,26 @@ def test_the_page_shows_how_far_the_patch_is(app, tmp_path, patching):
     assert bold_steps(page) == []
     app._populate_game_list({APP_ID: make_game(tmp_path, word="Patched")})  # what the scan after it finds
     settle(app)
-    assert app._patch_run is None and app._game_page._strip.word.cget("text") == "Patched"
-    assert [button.cget("text") for button in app._game_page._strip.buttons] == ["Re-apply"]
+    page = app._game_page
+    assert app._patch_run is None and page._pose() == furoko.DONE
+    assert strip_words(page) == ["All patched!", "3,260 files done.", "There is no backup of the original game."]
+    assert page.hints()[0] == ("A", "Back to library") and ("B", "Back to library") not in page.hints()
+    press(app, ACTION_SELECT)
+    assert app._game_page is None
+    page = app.open_game_detail(APP_ID, app._all_supported_games[APP_ID])  # it says that once
+    assert page._strip.word.cget("text") == "Patched" and page._pose() is None
+    assert [button.cget("text") for button in page._strip.buttons] == ["Re-apply"]
+
+
+def test_a_game_that_is_not_patched_afterwards_is_not_called_patched(app, tmp_path, patching):
+    open_page(app, tmp_path)
+    page = start(app, patching)
+    app._refresh_after_action = MagicMock()
+    patching.go_on.set()
+    pump(app, lambda: page.run.ended)
+    app._populate_game_list({APP_ID: make_game(tmp_path, word="Ready")})
+    settle(app)
+    assert app._game_page._strip.word.cget("text") == "Ready to patch" and app._game_page._pose() is None
 
 
 def test_lines_without_numbers_go_to_the_footer_as_before(app, tmp_path, patching):
@@ -234,8 +257,46 @@ def test_after_a_failed_patch_the_page_has_its_buttons_again(app, tmp_path, patc
     settle(app)
     assert app._game_page is not page and app._game_page.run is None
     assert "Apply patch" in app._game_page.focus_place()[0]
-    assert "The drive is full." in body(only_dialog(app))
     assert app.progress_bar.get() == 0
+    # Its page says what happened, and nothing else does.
+    page = app._game_page
+    assert page._pose() == furoko.WORRIED and dialogs.open_dialogs(app) == [] and footer(app) == ""
+    assert strip_words(page) == ["Patch failed", "The drive is full.", "Your game's files were not changed."]
+    assert page.hints()[0] == ("A", "Show details")  # a press that comes late does not start it again
+    press(app, ACTION_SELECT)
+    assert "The drive is full." in body(only_dialog(app)) and "furokuya.log" in body(only_dialog(app))
+    press(app, ACTION_BACK)
+    patching.go_on.clear()
+    patching.running.clear()
+    app._rescan_pending = False
+    page = app._game_page
+    page._apply()
+    pump(app, patching.running.is_set)
+    settle(app)
+    assert app._game_page._pose() == furoko.PATCHING
+
+
+def test_a_failure_away_from_the_page_gets_a_dialog(app, tmp_path, patching):
+    open_page(app, tmp_path)
+    start(app, patching)
+    press(app, ACTION_BACK)
+    patching.result = RuntimeError("The drive is full.")
+    patching.go_on.set()
+    pump(app, lambda: app._patch_run is None and not app._mutation_in_flight)
+    settle(app)
+    assert "The drive is full." in body(only_dialog(app)) and "The drive is full." in footer(app)
+    assert app._patch_result is None
+
+
+def test_the_strip_says_no_more_than_furokuya_knows():
+    run = PatchRun(APP_ID, "Sample VN", worked=False, problem="A file is damaged. 7z said: x\nMore.")
+    assert run.result_lines(False) == ("A file is damaged.", "Your game's files were not changed.")
+    run.hear(Progress("x", PATCH_PUT_IN_PLACE))
+    assert run.result_lines(False)[1] == "The details say what happened to your game."
+    run.problem = "word " * 60
+    assert run.result_lines(False)[0].endswith("word…") and len(run.result_lines(False)[0]) <= 91
+    done = PatchRun(APP_ID, "Sample VN", worked=True)
+    assert done.result_lines(True) == ("The patch is in place.", "A backup of the original game is saved.")
 
 
 def test_a_patch_from_an_installer_says_so(app, tmp_path, patching):

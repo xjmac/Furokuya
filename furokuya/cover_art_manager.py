@@ -945,14 +945,15 @@ class CoverArtManager:
             return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=centering)
 
     def get_cover_image(
-        self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125), titled: bool = False, badge: str = ""
+        self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125), badge: str = ""
     ):
-        """Retrieves a CTkImage for the given AppID, from disk cache or procedural fallback.
+        """Retrieves a CTkImage for the given AppID, from disk cache, or one of Furoko's covers.
 
-        ``titled`` puts the title on the one that stands in for missing art. ``badge`` is a status word to mark it with.
+        ``badge`` is a status word to mark it with.
         """
         import customtkinter as ctk
-        from .gui.look import badged, letter_cover, titled_cover
+        from .gui import furoko
+        from .gui.look import badged
 
         cache_key = (str(app_id), badge, size) if badge else (str(app_id), size)
         cache_path = self.get_cached_path(str(app_id))
@@ -972,20 +973,23 @@ class CoverArtManager:
                 logger.warning(f"Failed to process cached image {cache_path}: {e}")
 
         # Fallback image with memory caching
-        fallback_key = (str(app_id), (title or "") + "\n" * titled + badge, size)
+        fallback_key = (str(app_id), badge, size)
         known = self._fallback_cache.get(fallback_key)
         if known is not None:
             return known
 
-        pil_img = badged((titled_cover if titled else letter_cover)(title or str(app_id), size), badge)
+        pil_img = badged(furoko.cover(str(app_id), size), badge)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img
 
-    def banner_picture(self, app_id: str, title: str = "", size: tuple[int, int] = (1280, 382)) -> "Image.Image":
+    def banner_picture(
+        self, app_id: str, title: str = "", size: tuple[int, int] = (1280, 382), with_furoko: bool = True
+    ) -> "Image.Image":
         """The picture across the top of a game's page, in this size.
 
         A picture that is upright or small is shown whole in front of a blurred one of itself.
+        A game without any gets one of Furoko's, without her when she is to stand in front of it.
         Only what is in the cache is used, so the Tk thread never walks Steam's folders. The
         manager keeps the last one: a page is built again after each scan.
         """
@@ -999,9 +1003,9 @@ class CoverArtManager:
                 continue
             except Exception as e:
                 logger.warning(f"Failed to process cached banner {path}: {e}")
-        from .gui.look import letter_cover
+        from .gui import furoko
 
-        return letter_cover(title or str(app_id), size)
+        return furoko.backdrop(str(app_id), size, with_her=with_furoko)
 
     def banner_state(self, app_id: str) -> tuple[int, ...]:
         """Another value once ``banner_picture`` would show another picture."""

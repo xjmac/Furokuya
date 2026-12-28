@@ -48,6 +48,7 @@ FLOORS = {
     "furokuya/gui/column_page.py": FLOOR,
     "furokuya/gui/dialogs.py": 87.0,
     "furokuya/gui/file_picker.py": FLOOR,
+    "furokuya/gui/furoko.py": FLOOR,
     "furokuya/gui/game_card.py": FLOOR,
     "furokuya/gui/games_tab.py": 85.0,
     "furokuya/gui/icons.py": FLOOR,

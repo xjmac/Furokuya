@@ -186,7 +186,7 @@ def test_successful_apply_shows_a_message_and_rebuilds_the_page(app, tmp_path):
     app.update()
     new_page = app._game_page
     assert new_page is not old_page
-    assert _primary_text(new_page) == "Re-apply"
+    assert _primary_text(new_page) == "Back to library"
     assert app._rescan_pending is False
     assert app.lbl_status.cget("text") == "Patched Sample VN."
 
