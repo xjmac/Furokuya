@@ -12,6 +12,7 @@ from pathlib import Path, PurePath, PurePosixPath
 from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence
 
 from .archive_types import first_volumes
+from .game_files import starting_files
 from .install_folder import desktop_folder
 from .steam_paths import library_folders
 
@@ -29,7 +30,6 @@ _SEARCH_FOLDERS = 4_000
 _SEARCH_DEPTH = 3
 _MAX_SUGGESTED = 5
 _NEVER_SEARCHED = frozenset({"steamapps", "steamlibrary", "lost+found", "node_modules"})
-_NOT_THE_GAME = re.compile(r"unins|setup|patch|crash|config|redist", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -194,48 +194,53 @@ def list_folder(path: Path, patterns: Sequence[str] = (), newest: int = 0) -> Li
 
 
 @dataclass
-class _Seen:
-    """A folder of the search, with the names of its files."""
+class SeenFolder:
+    """A folder of the search, with the names of what is in it."""
 
     path: Path
     depth: int
+    root: Path  # where the search started
     files: List[str] = field(default_factory=list)
+    folders: List[str] = field(default_factory=list)
 
 
-def _walk(roots: Sequence[Path], stop: threading.Event, skip: Callable[[_Seen], bool]) -> Iterator[_Seen]:
+def walk_folders(
+    roots: Sequence[Path], stop: threading.Event, skip: Callable[[SeenFolder], bool], *,
+    seconds: float = _SEARCH_SECONDS, most: int = _SEARCH_FOLDERS, depth: int = _SEARCH_DEPTH,
+) -> Iterator[SeenFolder]:
     """The folders below the roots, the upper ones first. ``skip`` says where not to go deeper."""
-    end = time.monotonic() + _SEARCH_SECONDS
+    end, deepest = time.monotonic() + seconds, depth
     known = {os.path.realpath(root) for root in roots}
-    queue = [(0, number, root) for number, root in enumerate(roots)]
+    queue = [(0, number, root, root) for number, root in enumerate(roots)]
     count = len(queue)
-    while queue and count < _SEARCH_FOLDERS and time.monotonic() < end and not stop.is_set():
-        depth, _number, path = heapq.heappop(queue)
-        seen, below = _Seen(path, depth), []
+    while queue and count < most and time.monotonic() < end and not stop.is_set():
+        level, _number, path, root = heapq.heappop(queue)
+        seen = SeenFolder(path, level, root)
         try:
             with os.scandir(path) as entries:
                 for entry in entries:
                     if entry.name.startswith("."):
                         continue
                     if entry.is_dir(follow_symlinks=False):
-                        below.append(entry.name)
+                        seen.folders.append(entry.name)
                     else:
                         seen.files.append(entry.name)
         except OSError:
             continue
         yield seen
-        if depth >= _SEARCH_DEPTH or skip(seen):
+        if level >= deepest or skip(seen):
             continue
-        for name in sorted(below, key=str.casefold):
+        for name in sorted(seen.folders, key=str.casefold):
             child = path / name
             if name.lower() not in _NEVER_SEARCHED and os.path.realpath(child) not in known:
                 count += 1
-                heapq.heappush(queue, (depth + 1, count, child))
+                heapq.heappush(queue, (level + 1, count, child, root))
 
 
 def suggest_patch_folders(roots: Sequence[Path], stop: threading.Event) -> List[Suggestion]:
     """Folders with archives in them, those with the most first."""
     counts: Dict[Path, int] = {}
-    for seen in _walk(roots, stop, lambda _seen: False):
+    for seen in walk_folders(roots, stop, lambda _seen: False):
         archives = len(first_volumes(seen.files))
         if archives:
             counts[seen.path] = archives
@@ -256,14 +261,14 @@ def suggest_game_folders(roots: Sequence[Path], known: Sequence[Path], stop: thr
     in_steam = {os.path.realpath(path) for path in known}
     found: List[Suggestion] = []
 
-    def programs(seen: _Seen) -> List[str]:
-        return [name for name in seen.files if name.lower().endswith(".exe") and not _NOT_THE_GAME.search(name)]
+    def programs(seen: SeenFolder) -> List[str]:
+        return starting_files(seen.path.name, seen.files, seen.folders)
 
-    for seen in _walk(roots, stop, lambda folder: folder.depth > 0 and bool(programs(folder))):
+    for seen in walk_folders(roots, stop, lambda folder: folder.depth > 0 and bool(programs(folder))):
         names = programs(seen)
         # Something directly in the home folder, on a drive or in the downloads is no game in a folder of its own.
         if names and seen.depth and os.path.realpath(seen.path) not in in_steam:
-            found.append(Suggestion(seen.path, sorted(names, key=str.casefold)[0]))
+            found.append(Suggestion(seen.path, names[0]))
             if len(found) == _MAX_SUGGESTED:
                 break
     return found

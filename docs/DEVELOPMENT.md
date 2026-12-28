@@ -74,6 +74,8 @@ Furokuya/
 │   ├── vndb_details.py       # Developer, release, length and synopsis for the game page
 │   ├── patch_repository.py   # Local and SMB patch discovery
 │   ├── places.py             # Where the file picker looks, and the folders it suggests
+│   ├── game_files.py         # Which file in a folder starts the game
+│   ├── game_search.py        # Finds games in the folders of the user
 │   ├── patch_titles.py       # Which game the name of a patch means
 │   ├── patch_manifest.py     # Reads and checks patch.json
 │   ├── scan_status.py        # How a scan ended, in words for the user

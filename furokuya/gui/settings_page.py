@@ -25,11 +25,11 @@ from .touch import open_keyboard_on_tap
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
-PATCHES, LIBRARY, BACKUPS, ARTWORK, LUNA, UPDATES = (
-    "patches", "library", "backups", "artwork", "luna", "updates"
+PATCHES, GAMES, LIBRARY, BACKUPS, ARTWORK, LUNA, UPDATES = (
+    "patches", "games", "library", "backups", "artwork", "luna", "updates"
 )
 _SECTIONS = (
-    (PATCHES, "archive", "Patches"), (LIBRARY, "grid", "Library"), (BACKUPS, "copy", "Backups"),
+    (PATCHES, "archive", "Patches"), (GAMES, "folder", "Game folders"), (LIBRARY, "grid", "Library"), (BACKUPS, "copy", "Backups"),
     (ARTWORK, "picture", "Artwork"), (LUNA, "chat", "LunaTranslator"),
     (UPDATES, "download", "Updates"),
 )
@@ -109,7 +109,7 @@ class SettingsPage(ColumnPage):
         self.list = FittedScrollFrame(self._side)
         self.list.grid(row=0, column=0, rowspan=2, sticky="nsew")
         {
-            PATCHES: self._draw_patches, LIBRARY: self._draw_library, BACKUPS: self._draw_backups,
+            PATCHES: self._draw_patches, GAMES: self._draw_games, LIBRARY: self._draw_library, BACKUPS: self._draw_backups,
             ARTWORK: self._draw_artwork, LUNA: self._draw_luna, UPDATES: self._draw_updates,
         }[self.section]()
         self._stretch()
@@ -138,14 +138,14 @@ class SettingsPage(ColumnPage):
         )
         self.card.pack(anchor="w")
 
-    def _buttons(self, *buttons: Any) -> None:
-        """A row of ``(text, press)``. The first one is the main one."""
+    def _buttons(self, *buttons: Any, main: bool = True) -> None:
+        """A row of ``(text, press)``. The first one is the main one, unless the page has another."""
         sized = self.layout.sized
         row = ctk.CTkFrame(self.list, fg_color="transparent")
         row.pack(anchor="w", pady=(sized(8, 4), 0))
         items = []
         for text, press in buttons:
-            button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=not items)
+            button = PageButton(row, text, press, height=sized(56, 50), size=sized(17, 16), main=main and not items)
             button.pack(side="left", padx=(0, 4))
             items.append(Item(text, press, text, widget=button))
         self._add_row(*items)
@@ -223,6 +223,36 @@ class SettingsPage(ColumnPage):
             return f"The network share is not complete. {missing}"
         status = self.app.repo.scan_status
         return status.message if isinstance(status, ScanStatus) and status.failed and not self.app._scan_running else ""
+
+    # -- the folders with games
+
+    def _draw_games(self) -> None:
+        app, sized = self.app, self.layout.sized
+        folders = app.config_manager.game_folders()
+        self._heading("Where are your games?" if not folders else "Your games are here")
+        self._text(
+            "Folders with games that are not from Steam: on this device, a memory card or a network drive. Furokuya looks "
+            "in them for visual novels that are not in Steam yet, and you choose which ones to add. It never changes the games.",
+            above=1,
+        ).pack(pady=(0, sized(8, 2)))
+        # Before the folders, so that the first press on this page does not remove one.
+        add = ("Add a folder", app._add_game_folder)
+        self._buttons(*((("Look for games", app.open_add_game), add) if folders else (add,)))
+        ctk.CTkFrame(self.list, fg_color="transparent", height=sized(14, 6), width=1).pack()
+        for folder in folders:
+            *above, name = places.way_to(Path(folder), places.device_places()) or [folder]
+            press = functools.partial(app._remove_game_folder, folder)
+            row = Row(
+                self.list, "folder", name, below=" / ".join(above), does="Remove", width=self.width, height=sized(76, 66),
+                size=sized(18, 17), press=press, canvas=self.list._parent_canvas,
+            )
+            row.pack(anchor="w")
+            self._add_row(Item(folder, press, "Remove from the list", widget=row))
+        count = sum(bool(answer.get("no_game")) for answer in app.config_manager.game_answers().values())
+        if count:
+            what = "1 folder is" if count == 1 else f"{count} folders are"
+            self._text(f"{what} marked as “not a game” and left out.", above=sized(24, 12))
+            self._buttons(("Show them again", app._forget_no_games), main=False)
 
     # -- the library
 

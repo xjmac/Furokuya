@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import customtkinter as ctk
-from PIL import Image, ImageOps
+from PIL import Image
 
 from ..cover_art_manager import DOWNLOAD_POOL_SIZE
 from ..novel_search import Novel
@@ -15,7 +15,7 @@ from .column_page import ITEMS, STRIP, Item, OverlayPage, Work
 from .furoko import titled_cover
 from .page_parts import OUTLINE, StripButton
 from .parts import Hint
-from .picker_parts import RING_SPACE, Field, Row
+from .picker_parts import RING_SPACE, Field, Row, fitted
 from .scroll_focus import FittedScrollFrame
 from .theme import COLOR_ELEVATION_1, COLOR_TEXT_SECONDARY, STRIP_NOTICE
 from .touch import open_keyboard_on_tap
@@ -136,13 +136,9 @@ class NovelPage(OverlayPage):
     def _thumb(self) -> Tuple[int, int]:
         return _SMALL_THUMB if self.layout.compact else _THUMB
 
-    def _fit_to(self, picture: Image.Image, size: Tuple[int, int]) -> Image.Image:
-        scale = self.scrim._get_widget_scaling()
-        return ImageOps.fit(picture, (round(size[0] * scale), round(size[1] * scale)), Image.Resampling.BICUBIC)
-
     def _show_small(self, number: int) -> None:
         size = self._thumb()
-        self.items[number + 1].widget.show(self._fit_to(self._covers[number], size), size)
+        self.items[number + 1].widget.show(fitted(self._covers[number], size, self.scrim), size)
 
     def _show_large(self) -> None:
         """The cover of the novel that has the focus. The first one while the focus is elsewhere."""
@@ -154,7 +150,7 @@ class NovelPage(OverlayPage):
             return
         self._shown, size = now, self._cover_size
         if picture is not None:
-            shown = self._fit_to(picture, size)
+            shown = fitted(picture, size, self.scrim)
         else:
             scale = self.scrim._get_widget_scaling()
             shown = titled_cover(title, (round(size[0] * scale), round(size[1] * scale)))

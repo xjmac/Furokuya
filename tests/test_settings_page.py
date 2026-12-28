@@ -359,7 +359,7 @@ def test_the_pad_reaches_every_part(app):
     assert page.zone == "items"
     press(app, ACTION_LEFT)
     assert page.zone == "column" and page.focused().name == "Artwork"
-    press(app, ACTION_UP, ACTION_UP, ACTION_UP, ACTION_SELECT)
+    press(app, *[ACTION_UP] * 4, ACTION_SELECT)
     assert page.section == "patches" and page.zone == "items"
     press(app, ACTION_UP)
     assert page.zone == "strip" and page.focused().name == "done"
@@ -372,15 +372,15 @@ def test_the_pad_reaches_every_part(app):
 def test_the_shoulder_buttons_go_round_the_sections(app):
     page = opened(app)
     seen = []
-    for _ in range(6):
+    for _ in range(7):
         press(app, ACTION_NEXT_TAB)
         seen.append(page.section)
     press(app, ACTION_PREV_TAB)
-    assert seen == ["library", "backups", "artwork", "luna", "updates", "patches"] and page.section == "updates"
+    assert seen == ["games", "library", "backups", "artwork", "luna", "updates", "patches"] and page.section == "updates"
 
 
 @pytest.mark.parametrize("geometry", ["1280x800", "1000x610", "760x480"])
-@pytest.mark.parametrize("section", ["patches", "library", "backups", "artwork", "luna", "updates"])
+@pytest.mark.parametrize("section", ["patches", "games", "library", "backups", "artwork", "luna", "updates"])
 def test_everything_is_in_sight_when_it_has_the_focus(app, geometry, section):
     app.geometry(geometry)
     app.update()

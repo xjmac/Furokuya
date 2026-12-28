@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Settings has a new section, "Game folders": name the folders with your games that are not from Steam, as many as you like, also on a memory card or a network drive. "Add a game" then shows the visual novels in them that are not in Steam yet, with cover, title and starting file. Tick the ones you want, and Furokuya adds them in one go. Nothing is added without a tick, and the games themselves are never changed.
+- Furokuya guesses better which file starts a game: it knows the usual engines of visual novels, such as Unity, Ren'Py, KiriKiri and RPG Maker, and leaves out helper programs such as `notification_helper.exe`.
+- A title, visual novel or starting file you correct is remembered for that folder, and so is "Not a game".
+
 ### Library
 
 - A non-Steam game is also recognised when its title has "and" where VNDB has "&", or the other way round.

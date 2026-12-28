@@ -138,7 +138,7 @@ def open_dialogs(app: Any) -> List["Overlay"]:
 
 
 def open_pages(app: Any) -> List["Overlay"]:
-    """The page that adds a game, and the artwork browser."""
+    """The pages that add games, and the artwork browser."""
     return [overlay for overlay in open_overlays(app) if overlay.is_page]
 
 

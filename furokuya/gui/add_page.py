@@ -12,9 +12,10 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import customtkinter as ctk
 from PIL import Image, ImageOps
 
-from .. import places, steam_guard, steam_live
+from .. import places
 from ..exceptions import SteamLiveError
-from ..novel_search import Novel
+from ..game_search import chosen_file
+from ..novel_search import Novel, usable
 from ..pictures import open_picture
 from ..shortcuts_vdf import ShortcutRef
 from ..vndb_scanner import VNDBScanner
@@ -30,7 +31,8 @@ from .page_parts import OUTLINE, StripButton
 from .parts import Hint
 from .picker_parts import RING_SPACE, Field, Row
 from .scroll_focus import FittedScrollFrame
-from .steam_gate import finish_steam_change, gate_steam_write, queued_message, steam_wait_active, write_in_order
+from .steam_adding import add_while_it_runs, new_shortcut, steam_can_add
+from .steam_gate import finish_steam_change, gate_steam_write, queued_message, write_in_order
 from .theme import COLOR_ELEVATION_1, COLOR_SUCCESS, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_PROBLEM, STRIP_READY
 from .touch import open_keyboard_on_tap
 
@@ -91,9 +93,10 @@ class AddPage(OverlayPage):
     """Adds the game when the user says so. It can be closed while that runs."""
 
     is_page = True
+    any_game = True  # the user can go on to another one here
 
-    def __init__(self, app: Any, chosen: Path):
-        super().__init__(app, None, "Add this game to Steam?")
+    def __init__(self, app: Any, chosen: Path, *, host: Any = None, title: str = "Add this game to Steam?"):
+        super().__init__(app, host, title)
         self.folder = self.game_path = chosen
         self.title_text = ""
         self.entry_title: Any = None
@@ -103,6 +106,8 @@ class AddPage(OverlayPage):
         self._details: Dict[str, Any] = {}
         self._covers: Dict[str, Optional[Image.Image]] = {}  # of the novels that were looked up
         self._starts_with = ""
+        self._own_file = False
+        self._said: Optional[Dict[str, Any]] = None  # about the game that is being added
         self._adding = False
         self.problem = ""
         self._take(chosen)
@@ -120,8 +125,29 @@ class AddPage(OverlayPage):
         self.folder = chosen if chosen.is_dir() else chosen.parent
         self.match = self.app.non_steam_manager.match_vn_metadata(self.folder.name, chosen.name)
         self.title_text = str(self.match["title"])
-        self.novel, self._own_title = None, False
+        self.novel, self._own_title, self._own_file = None, False, chosen.is_file()
+        answer = self.app.config_manager.game_answers().get(str(self.folder))
+        if answer and chosen.is_dir():
+            self._take_answer(answer)
         self._check_file()
+
+    def _take_answer(self, answer: Mapping[str, Any]) -> None:
+        """What the user said about this folder before."""
+        if (file := chosen_file(answer)) is not None:
+            self.game_path, self._own_file = file, True
+        if (novel := usable(answer.get("novel"))) is not None:
+            self.novel, self.match = novel, self.app.non_steam_manager.match_of(novel)
+            self.title_text = str(novel["vn_title"])
+        if isinstance(answer.get("title"), str) and answer["title"].strip():
+            self.title_text, self._own_title = answer["title"], True
+
+    def answer(self) -> Optional[Dict[str, Any]]:
+        """What the user said that Furokuya did not find by itself."""
+        said = {
+            "file": str(self.game_path) if self._own_file else None, "novel": self.novel,
+            "title": self.title_now() if self._own_title else None,
+        }
+        return {name: value for name, value in said.items() if value} or None
 
     def _check_file(self) -> bool:
         """Find the file that starts the game. False, with the problem, when there is none."""
@@ -222,9 +248,9 @@ class AddPage(OverlayPage):
             child.destroy()
         del self.items[1:]
         found = self._starts_with or ("Several files could start it" if not self.problem else "No file found")
-        rows = (
+        rows: Tuple[Tuple[str, str, str, str, Optional[Callable[[], Any]]], ...] = (
             ("cover", "Visual novel", "Choose it yourself", "Search VNDB", self.choose_novel),
-            ("folder", "Folder", self._way(), "Another game", self.choose_game),
+            ("folder", "Folder", self._way(), "Another game" if self.any_game else "", self.choose_game if self.any_game else None),
             ("play", "Starts with", found, "Another file" if self._starts_with else "Choose a file", self.choose_file),
         )
         sized = self.layout.sized
@@ -234,7 +260,8 @@ class AddPage(OverlayPage):
                 size=sized(17, 16), press=press, canvas=self.list._parent_canvas,
             )
             row.pack(anchor="w", pady=(0, sized(6, 0)))
-            self.items.append(Item(does, press, does, widget=row))
+            if press is not None:
+                self.items.append(Item(does, press, does, widget=row))
         self._stretch()
 
     def _line(self, text: str, above: int) -> None:
@@ -354,7 +381,7 @@ class AddPage(OverlayPage):
                 if then_add:
                     self.say("Several files could start this game, and none was chosen.")
                 return
-            self.game_path = Path(chosen)
+            self.game_path, self._own_file = Path(chosen), True
             self._check_file()
             self._show_state()
             self._draw_rows()
@@ -451,15 +478,7 @@ class AddPage(OverlayPage):
     def _register(self, title: str, *, replaces: Optional[ShortcutRef] = None) -> None:
         app, game_path, novel = self.app, self.game_path, self.novel
         file_name = Path(self._starts_with).name
-        change = {
-            "kind": "add_shortcut",
-            "game_path": str(game_path),
-            "app_name": title,
-            "replace_same_name": replaces is not None,
-            "replace_exe": replaces.exe if replaces is not None else None,
-            "replace_appid_32": replaces.appid_32 if replaces is not None else None,
-            "novel": self.novel,
-        }
+        change = new_shortcut(game_path, title, novel, replaces)
 
         def work() -> None:
             added = jobs.on_main_thread(app, self._added)
@@ -485,7 +504,7 @@ class AddPage(OverlayPage):
             """Steam runs: it adds the game itself, and nothing has to be closed."""
             added, not_live = jobs.on_main_thread(app, self._added), jobs.on_main_thread(app, no_live)
             try:
-                app_id, titled = app.non_steam_manager.add_to_running_steam(game_path, title, novel)
+                titled, waits = add_while_it_runs(app.non_steam_manager, change)
             except SteamLiveError as exc:
                 logger.info("The running Steam did not add %s: %s", game_path, exc)
                 not_live()
@@ -496,12 +515,8 @@ class AddPage(OverlayPage):
                 return
             message = f"Added '{title}' to Steam."
             if not titled:
-                try:
-                    steam_guard.queue_change(change, steam_root=app.non_steam_manager.steam_root)
-                    message += f" Steam calls it '{file_name}' until Steam has been closed once."
-                except (OSError, ValueError) as exc:
-                    logger.warning("The title of the shortcut %s does not wait in the queue: %s", app_id, exc)
-                    message += f" Steam calls it '{file_name}'. You can rename it there."
+                message += f" Steam calls it '{file_name}'"
+                message += " until Steam has been closed once." if waits else ". You can rename it there."
             added(True, message)
 
         def no_live() -> None:
@@ -517,7 +532,7 @@ class AddPage(OverlayPage):
             # Closed while Furokuya waited for Steam to exit: nothing is added.
             if not self.alive() or self._busy():
                 return
-            self.problem, self._adding = "", True
+            self.problem, self._adding, self._said = "", True, self.answer()
             self._show_state()
             self._focus(STRIP)
             self.scrim.update_idletasks()
@@ -526,6 +541,7 @@ class AddPage(OverlayPage):
             app._start_mutation(work)
 
         def queued(entry: Mapping[str, Any]) -> None:
+            app.config_manager.note_game_answer(self.folder, self.answer())
             self.close()
             app.lbl_status.configure(text=queued_message(entry), text_color=COLOR_SUCCESS)
 
@@ -534,20 +550,10 @@ class AddPage(OverlayPage):
                 app, change, start, action="Adding this shortcut", on_queued=queued, on_cancel=self._not_added, host=self.scrim
             )
 
-        if replaces is None and self._steam_can_add(change):
+        if replaces is None and steam_can_add(app, change):
             start(work_live)
         else:
             gate()
-
-    def _steam_can_add(self, change: Mapping[str, Any]) -> bool:
-        """Whether the Steam that runs can be asked. Not while an older change for this shortcut waits."""
-        if steam_wait_active(self.app):
-            return False
-        try:
-            return steam_live.available(self.app.non_steam_manager.steam_root) and not steam_guard.shortcut_waits(change)
-        except (OSError, ValueError) as exc:
-            logger.warning("Could not tell whether the running Steam can add a game: %s", exc)
-            return False
 
     def _not_added(self) -> None:
         if self.alive():
@@ -558,6 +564,7 @@ class AddPage(OverlayPage):
         app = self.app
         try:
             if success:
+                app.config_manager.note_game_answer(self.folder, self._said)
                 tell(app, None, "Add to Steam", message, worked=True)
                 self.close()
                 # Game actions wait for the rescan that shows the new shortcut.

@@ -477,6 +477,17 @@ class VNDBScanner:
             return []
         return novel_search.read_novels(self._post_query(query, url=self.NOVEL_URL))
 
+    def novels_with(self, ids: list[str]) -> list[novel_search.Novel]:
+        """These novels as VNDB has them now, without the ones it did not answer for. Uses the network."""
+        found: list[novel_search.Novel] = []
+        for start in range(0, len(ids), novel_search.MOST_IDS):
+            query = novel_search.query_for_ids(ids[start:start + novel_search.MOST_IDS])
+            answer = novel_search.read_novels(self._post_query(query, url=self.NOVEL_URL))
+            if answer is None:
+                break
+            found += answer
+        return found
+
     def _novels_by_name(self) -> dict[str, Any]:
         stored = self.cache.get(_NOVELS_BY_NAME)
         return {name: answer for name, answer in stored.items() if isinstance(answer, dict)} if isinstance(stored, dict) else {}

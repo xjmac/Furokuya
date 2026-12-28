@@ -9,7 +9,7 @@ try:
 except ImportError:
     vdf = None
 
-from . import novel_search, steam_guard, steam_live, steam_paths
+from . import game_files, novel_search, steam_guard, steam_live, steam_paths
 from .exceptions import SteamFileError, SteamLiveError, SteamRunningError
 from .config_manager import ConfigManager
 from .shortcuts_vdf import (
@@ -210,14 +210,14 @@ class NonSteamManager:
         best = [path for rank, path in ranked if rank == ranked[0][0]]
         return best if len(best) > 1 else []
 
-    def _ranked_executables(self, game_dir: Path) -> list[tuple[tuple[int, int], Path]]:
+    def _ranked_executables(self, game_dir: Path) -> list[tuple[game_files.Rank, Path]]:
         """``(rank, executable)`` of a game folder, or of its game/bin/app folder. Best first, equals by name."""
         def _executables(folder: Path) -> list[Path]:
             return [
                 item for item in folder.iterdir()
                 if item.is_file()
                 # Skip uninstaller/setup
-                and not any(x in item.name.lower() for x in ("unins", "setup", "patch", "crash", "config"))
+                and not game_files.NOT_THE_GAME.search(item.name)
                 and item.name.lower().endswith(self.EXECUTABLE_EXTENSIONS)
             ]
 
@@ -226,10 +226,8 @@ class NonSteamManager:
             item for sub in game_dir.iterdir() if sub.is_dir() and sub.name.lower() in ("game", "bin", "app")
             for item in _executables(sub)
         ]
-        # Prefer .exe over .sh / scripts, prefer matching folder name
-        ranked = [(
-            (0 if path.suffix.lower() == ".exe" else 1, 0 if path.stem.lower() in game_dir.name.lower() else 1), path
-        ) for path in candidates]
+        beside = {item.name.lower() for folder in {path.parent for path in candidates} for item in folder.iterdir()}
+        ranked = [(game_files.rank(path.name, game_dir.name, beside), path) for path in candidates]
         return sorted(ranked, key=lambda item: (item[0], item[1].name.lower(), str(item[1])))
 
     # Shorter names are in too many others.

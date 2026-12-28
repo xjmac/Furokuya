@@ -92,6 +92,7 @@ from .views.game_detail_view import GamePage
 from .game_card import GameCardMixin
 from .games_tab import GamesTabMixin
 from .add_page import add_game
+from .found_games import FoundGamesPage
 from .artwork_page import ArtworkPage
 from .navigation import NavigationMixin
 from .settings_page import SettingsPage
@@ -2255,5 +2256,8 @@ class FurokuyaApp(
         ArtworkPage(self, app_id, game_data)
 
     def open_add_game(self):
-        """Asks for a game that is not from Steam, and adds it there."""
-        add_game(self)
+        """Adds games that are not from Steam there: the ones in the user's folders, or else one the user picks."""
+        if self.config_manager.game_folders():
+            FoundGamesPage(self)
+        else:
+            add_game(self)

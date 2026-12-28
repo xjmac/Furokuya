@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 # steam_guard imports steam_launch_options at its first use, which is on a worker thread. That
 # can start the garbage collector there, and it must not free Tk fonts off the main thread.
@@ -185,8 +185,11 @@ def gate_steam_write(
     on_queued: Optional[Callable[[Mapping[str, Any]], None]] = None,
     on_cancel: Optional[Callable[[], None]] = None,
     host: Any = None,
+    more: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """Run ``apply`` on the main thread only while Steam is closed.
+
+    ``more`` are changes that go the same way as ``change``, with one answer.
 
     Returns WRITTEN_NOW, ASKING (the Exit Steam dialog is open; ``apply`` runs
     once Steam has exited, ``on_cancel`` if the user declines or stops
@@ -210,7 +213,7 @@ def gate_steam_write(
 
     if steam_guard.is_game_mode():
         try:
-            entry = steam_guard.queue_change(change, steam_root=steam_root)
+            entry = [steam_guard.queue_change(each, steam_root=steam_root) for each in (change, *more)][0]
         except (OSError, ValueError) as exc:
             logger.error("Could not queue the Steam change: %s", exc, exc_info=True)
             _status(app, f"Steam is running and the change could not be queued: {exc}", COLOR_ERROR)

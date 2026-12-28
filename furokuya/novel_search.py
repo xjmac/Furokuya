@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
 from .vndb_details import read_details
 
 MAX_FOUND = 20
+MOST_IDS = 100  # in one question, a limit of VNDB
 FIELDS = (
     "title, alttitle, aliases, titles.title, titles.latin, olang, rating, votecount, released, developers.name, "
     "image.url, image.thumbnail, image.sexual"
@@ -77,6 +78,11 @@ def query_for(text: str) -> Optional[Dict[str, Any]]:
     if found := _ID.fullmatch(text):
         return {**asked, "filters": ["id", "=", found.group(1).lower()]}
     return {**asked, "filters": ["search", "=", text], "sort": "searchrank"}
+
+
+def query_for_ids(ids: Sequence[str]) -> Dict[str, Any]:
+    """What to ask VNDB for these novels, at most MOST_IDS."""
+    return {"fields": FIELDS, "results": MOST_IDS, "filters": ["or", *(["id", "=", vn_id] for vn_id in ids)]}
 
 
 def named(novels: Sequence[Novel], name: str) -> Optional[Novel]:

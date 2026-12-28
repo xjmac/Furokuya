@@ -91,6 +91,13 @@ PATCHES = Ask(
 )
 
 
+GAMES = Ask(
+    "Where are your games?",
+    "Choose a folder with games that are not from Steam.",
+    folder=True,
+)
+
+
 def new_game(known: Sequence[Path], programs: Tuple[str, ...]) -> Ask:
     """``known`` are the folders of the games that are in Steam already."""
     return Ask(

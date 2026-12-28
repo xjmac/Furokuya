@@ -5,12 +5,14 @@ What the settings page does: choosing the patch folder, saving each change, and 
 import logging
 from typing import Any, Dict, Optional
 
+from ..config_manager import GAME_ANSWERS_KEY, GAME_FOLDERS_KEY
 from ..utils import user_folder
 from . import dialogs
 from .action_state import game_action_blocked
-from .file_picker import PATCHES, Answer, ShareFolder, pick_path
+from .file_picker import GAMES, PATCHES, Answer, ShareFolder, pick_path
 from .mixin_host import MixinHost
 from .picker_parts import SHARE_KEYS
+from .settings_page import GAMES as GAMES_SECTION
 from .settings_page import LUNA, SettingsPage
 from .settings_page import PATCHES as PATCHES_SECTION
 from .theme import COLOR_ERROR, COLOR_SUCCESS
@@ -55,6 +57,28 @@ class SettingsTabMixin(MixinHost):
     def _set_up_share(self) -> None:
         """The patches are on a network share, so ask for that one."""
         self._choose_patch_folder(at_share=True)
+
+    def _add_game_folder(self) -> None:
+        """Ask for one more folder with games that are not from Steam."""
+        def _picked(answer: Answer) -> None:
+            folders = self.config_manager.game_folders()
+            if answer is not None and str(answer) not in folders:
+                self._save_settings({GAME_FOLDERS_KEY: [*folders, str(answer)]})
+                self._refresh_settings(GAMES_SECTION)
+
+        pick_path(self, GAMES, _picked)
+
+    def _remove_game_folder(self, folder: str) -> None:
+        """Furokuya no longer looks there. The folder itself and its games stay."""
+        self._save_settings({GAME_FOLDERS_KEY: [each for each in self.config_manager.game_folders() if each != folder]})
+        self._refresh_settings(GAMES_SECTION)
+
+    def _forget_no_games(self) -> None:
+        """The folders that were marked as no game show up in the next search."""
+        answers = self.config_manager.game_answers()
+        kept = {folder: answer for folder, answer in answers.items() if not answer.get("no_game")}
+        self._save_settings({GAME_ANSWERS_KEY: kept})
+        self._refresh_settings(GAMES_SECTION)
 
     # -- the page
 

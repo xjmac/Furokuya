@@ -9,7 +9,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Iterator, Optional, Set
+from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Set
 
 from .file_lock import file_lock
 from .safe_write import atomic_write_text, write_target
@@ -29,6 +29,8 @@ ADDED_SHORTCUTS_KEY = "added_shortcuts"
 HIDDEN_GAMES_KEY = "hidden_games"
 
 # The visual novels the user chose for non-Steam games, by the app id of the shortcut (novel_search.py).
+GAME_FOLDERS_KEY = "game_folders"
+GAME_ANSWERS_KEY = "game_answers"
 CHOSEN_NOVELS_KEY = "chosen_novels"
 
 # A save that races a writer on another thread is retried this many times.
@@ -541,6 +543,31 @@ class ConfigManager:
             else:
                 chosen[str(app_id)] = novel
             return self.update_and_save({CHOSEN_NOVELS_KEY: chosen})
+
+    def game_folders(self) -> List[str]:
+        """Where the user keeps games that are not from Steam."""
+        with self._lock:
+            folders = self.config.get(GAME_FOLDERS_KEY)
+            return [folder for folder in folders if isinstance(folder, str) and folder] if isinstance(folders, list) else []
+
+    def game_answers(self) -> Dict[str, Dict[str, Any]]:
+        """What the user said about folders with games, by folder: ``title``, ``file``, ``novel``, or ``no_game``."""
+        with self._lock:
+            answers = self.config.get(GAME_ANSWERS_KEY)
+            answers = answers if isinstance(answers, dict) else {}
+            return {folder: dict(answer) for folder, answer in answers.items() if isinstance(answer, dict)}
+
+    def note_game_answer(self, folder: Path, answer: Optional[Dict[str, Any]]) -> bool:
+        """Remember it for the next search, or forget it when it is None. False when it could not be saved."""
+        with self._lock:
+            answers = self.game_answers()
+            if answers.get(str(folder)) == answer:
+                return True
+            if answer is None:
+                del answers[str(folder)]
+            else:
+                answers[str(folder)] = answer
+            return self.update_and_save({GAME_ANSWERS_KEY: answers})
 
     def hidden_games(self) -> Dict[str, Any]:
         """The titles of the games the user hid from the library, by app id."""

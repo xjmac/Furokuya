@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 RING_WIDTH = 3
 RING_SPACE = 5  # from a row to the outer edge of the ring around it
+_BOX = 30  # the box with the tick
 _MAX_PICTURE_BYTES = 40 * 1024 * 1024
 
 # (surface, under the pointer, text, note)
@@ -46,6 +47,12 @@ PLACE: Look = (COLOR_CANVAS, COLOR_ELEVATION_2, COLOR_TEXT_SECONDARY, COLOR_TEXT
 CHOSEN: Look = (COLOR_SELECTED, COLOR_SELECTED_HOVER, COLOR_ON_SELECTED, COLOR_ON_SELECTED)
 # A file that is only shown, so that the user knows the folder again
 QUIET: Look = (COLOR_CANVAS, COLOR_CANVAS, COLOR_TEXT_SECONDARY, COLOR_TEXT_SECONDARY)
+
+
+def fitted(picture: Image.Image, size: Tuple[int, int], widget: Any) -> Image.Image:
+    """The picture cut to this size, with the pixels the screen has for it."""
+    scale = widget._get_widget_scaling()
+    return ImageOps.fit(picture, (round(size[0] * scale), round(size[1] * scale)), Image.Resampling.BICUBIC)
 
 
 class Ringed(ctk.CTkFrame):
@@ -83,8 +90,9 @@ class Row(Ringed):
         press: Optional[Callable[[], Any]] = None,
         canvas: Any = None,
         sign: int = 0,
+        ticked: Optional[bool] = None,
     ):
-        """``sign`` is the room for a picture in place of the icon (``show``)."""
+        """``sign`` is the room for a picture in place of the icon (``show``). With ``ticked`` there is a box at the end."""
         super().__init__(parent)
         self.name = name
         surface, hovered, ink, soft = look
@@ -98,7 +106,7 @@ class Row(Ringed):
         small = ctk.CTkFont(size=max(size - 4, 14))
         end = ctk.CTkFont(size=max(size - 2, 14), weight="bold", underline=True) if does else small
         place = max(big, sign)
-        room = width - 20 - place - 16 - 20 - (text_width(end, does or note) + 16 if does or note else 0)
+        room = width - 20 - place - 16 - 20 - (text_width(end, does or note) + 16 if does or note else 0) - (_BOX + 20 if ticked is not None else 0)
         self._sign = ctk.CTkLabel(self.surface, text="", image=icon(symbol, big, ink), width=place)
         self._sign.grid(row=0, column=0, padx=(20, 16))
         words = ctk.CTkFrame(self.surface, fg_color="transparent")
@@ -110,11 +118,22 @@ class Row(Ringed):
             ctk.CTkLabel(words, text=shortened(small, below, room), font=small, text_color=soft, height=20).pack(anchor="w")
         if does or note:
             ctk.CTkLabel(self.surface, text=does or note, font=end, text_color=ink if does else soft).grid(row=0, column=2, padx=(16, 20))
+        if ticked is not None:
+            self._box = ctk.CTkFrame(self.surface, width=_BOX, height=_BOX, corner_radius=4, border_width=2, border_color=soft)
+            self._box.grid(row=0, column=3, padx=(0, 20))
+            self._tick = ctk.CTkLabel(self._box, text="", image=icon("check", _BOX - 8, COLOR_ON_SELECTED), width=1, height=1)
+            self.tick(ticked)
         if press is not None:
             bind_tap_recursive(self, press, canvas)
             self.surface.bind("<Enter>", lambda _event: self.surface.configure(fg_color=hovered), add="+")
             self.surface.bind("<Leave>", lambda _event: self.surface.configure(fg_color=surface), add="+")
 
+    def tick(self, on: bool) -> None:
+        self._box.configure(fg_color=COLOR_SELECTED if on else COLOR_CANVAS)
+        if on:
+            self._tick.place(relx=0.5, rely=0.5, anchor="center")
+        else:
+            self._tick.place_forget()
 
     def show(self, picture: Image.Image, size: Tuple[int, int]) -> None:
         """A picture in place of the icon. It is at most as wide as the room for it."""

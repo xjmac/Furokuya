@@ -126,7 +126,7 @@ def test_without_suggestions_the_focus_goes_to_the_places(app):
 
 
 def test_a_search_that_fails_leaves_the_places(app):
-    with patch.object(places, "_walk", side_effect=RuntimeError("no")):
+    with patch.object(places, "walk_folders", side_effect=RuntimeError("no")):
         assert focused(opened(app)) == "Home"
 
 
