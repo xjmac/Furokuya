@@ -94,8 +94,8 @@ def test_every_exit_code_of_the_daemon_is_named():
     assert {code for code in codes if f"| `{code}` |" not in DOCUMENT} == set()
 
 
-def test_the_readme_leaves_the_contract_to_the_document():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    section = readme[readme.index("## IPC"):readme.index("## 🛠️ Project Structure")]
-    assert "docs/IPC.md" in section and "$XDG_RUNTIME_DIR/furokuya/furokuya.sock" in section
+def test_the_development_page_leaves_the_contract_to_the_document():
+    page = (ROOT / "docs/DEVELOPMENT.md").read_text(encoding="utf-8")
+    section = page[page.index("## IPC"):page.index("## Project structure")]
+    assert "(IPC.md)" in section and "$XDG_RUNTIME_DIR/furokuya/furokuya.sock" in section
     assert "get_job" not in section
