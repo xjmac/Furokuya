@@ -27,7 +27,7 @@ GET_PATCH = "Get the patch"
 PLAY = "Play"
 OPEN = "Open"  # its page
 
-SORT_ORDER = ["Ready first", "A-Z", "Z-A", "Rating"]
+SORT_ORDER = ["A-Z", "Z-A", "Rating", "Ready first"]  # the first one until another is chosen
 
 # Window Dimensions & Geometry
 DEFAULT_GEOMETRY = "1060x680"

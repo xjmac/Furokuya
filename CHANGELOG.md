@@ -173,7 +173,8 @@
 - In Game Mode, a tap on a field in Settings or on the page that adds a game opens the on-screen keyboard.
 - The window has a new look: plum surfaces, a pink main button and the font Zen Kaku Gothic New. Every game shows its status on a coloured strip (pink for Ready, light for Patched, violet for Missing), with "Backup" and the rating beside it, and the button hints are drawn as buttons.
 - The library is new. One bar at the top has the filters with their numbers, search, the order, the view, Scan, Add and Settings, so a second row of covers fits on a Steam Deck. The covers are larger and carry the status on a strip, and the list shows a slice of each cover.
-- Games that can be patched now come first. The other orders are A-Z, Z-A and Rating.
+- The library starts from A to Z, and keeps the order you used last. The other orders are Z-A, Rating and "Ready first", which puts the games that can be patched now at the front.
+- The large picture and the title at the top are there again when you go from the list back to the covers.
 - Without a patch folder Furokuya shows a page that explains what to choose. It leads to a network share, to adding a game and to Settings as well.
 - While Furokuya works, a thin line moves above the bottom bar. A problem shows in a yellow strip across the window, with a button that opens Settings or dismisses it. A long message is no longer cut off.
 - Steam Deck: text and round corners are smooth. The Python that Furokuya brings along could only draw a coarse bitmap font. It is replaced when you run the installer, or `./start.sh`, again.

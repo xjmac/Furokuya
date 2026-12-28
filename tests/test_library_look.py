@@ -7,6 +7,7 @@ import pytest
 
 from tests._window import make_game, only_dialog, open_window, pump, show_library
 from furokuya import places
+from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SEARCH, ACTION_SELECT
 from furokuya.gui import theme
 from furokuya.gui.look import text_width
@@ -43,10 +44,34 @@ def right_edge(widget):
 # ------------------------------------------------------------ the bar
 
 
+def test_the_library_starts_from_a_to_z(app, games):
+    show_library(app, games)
+    assert app.sort_var.get() == "A-Z"
+    assert [entry["app_id"] for entry in app._card_entries] == sorted(games)
+
+
+def test_the_order_used_last_is_there_at_the_next_start(temp_config_dir):
+    with open_window() as app:
+        app.opt_sort._dropdown_callback("Rating")  # picked in the menu
+    with open_window() as again:
+        assert again.sort_var.get() == "Rating"
+        again._cycle_sort()  # with the pad
+        chosen = again.sort_var.get()
+    assert chosen != "Rating"
+    with open_window() as again:
+        assert again.sort_var.get() == chosen
+
+
+def test_an_order_furokuya_does_not_know_means_a_to_z(temp_config_dir):
+    ConfigManager().update_and_save({"library_sort": ["Newest"]})
+    with open_window() as app:
+        assert app.sort_var.get() == "A-Z"
+
+
 def test_games_that_can_be_patched_now_come_first(app, games):
     games["900003"]["status_info"]["is_installed"] = False
+    app.sort_var.set("Ready first")
     show_library(app, games)
-    assert app.sort_var.get() == "Ready first"
     assert [entry["app_id"] for entry in app._card_entries] == ["900005", "900003", "900002", "900001", "900004"]
 
 

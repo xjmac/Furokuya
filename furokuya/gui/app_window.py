@@ -224,7 +224,7 @@ class FurokuyaApp(
         self._banner_widgets: Dict[str, list] = {}
         self.search_var = ctk.StringVar(value="")
         self.filter_var = ctk.StringVar(value="all")
-        self.sort_var = ctk.StringVar(value=SORT_ORDER[0])
+        self.sort_var = ctk.StringVar(value=self._saved_sort())
         self.view_var = ctk.StringVar(value="Posters")
         self._search_debounce_job: Optional[str] = None
         self._active_render_job: Optional[str] = None
@@ -378,7 +378,7 @@ class FurokuyaApp(
             self._sort_frame,
             values=SORT_ORDER,
             variable=self.sort_var,
-            command=lambda _value: self._apply_filters_and_render(),
+            command=self._select_sort,
             width=128,
             height=MIN_TOUCH_TARGET - 6,
             corner_radius=4,

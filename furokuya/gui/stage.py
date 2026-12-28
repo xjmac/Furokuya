@@ -45,6 +45,10 @@ class Backdrop:
             frame.bind("<Configure>", lambda _event: self.align(), add="+")
         self._shown = False
 
+    @property
+    def shown(self) -> bool:
+        return self._shown
+
     def add_button(self, button: Any) -> None:
         """A button that shows the picture behind it while there is one."""
         face = button.make_face()
@@ -157,7 +161,7 @@ class Stage(ctk.CTkFrame):
         above = (self._parent.winfo_rooty() - self._window.winfo_rooty()) / scale
         room = max(round(lower_end - above), 1)
         size = (round(width), lower_end)
-        if room != self._desired_height or size != self._size:
+        if room != self._desired_height or size != self._size or not self._backdrop.shown:
             self.configure(height=room)
             self._size = size
             self._backdrop.show(round(lower_end * scale))

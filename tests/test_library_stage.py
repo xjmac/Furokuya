@@ -32,6 +32,7 @@ def library(app, tmp_path, **status):
         app_id: make_game(tmp_path, app_id, f"{word} VN", word, vn_info={"vn_id": f"v{app_id}"}, **status)
         for app_id, word in WORDS.items()
     }
+    app.sort_var.set("Ready first")  # the order of WORDS
     show_library(app, games)
     pump(app, lambda: app._library_layout == app._fitting_layout() and app._active_render_job is None)
     return games
@@ -78,6 +79,22 @@ def test_the_search_box_moves_nothing_below_it(deck, tmp_path):
     deck._handle_controller_action(ACTION_SEARCH)
     pump(deck, lambda: deck.search_row.winfo_ismapped())
     pump(deck, lambda: deck.scrollable_games._parent_canvas.winfo_rooty() == before)
+
+
+@pytest.mark.parametrize("away, back", [
+    (lambda app: app.btn_view.invoke(), lambda app: app.btn_view.invoke()),
+    (lambda app: app._select_filter("backup"), lambda app: app._select_filter("all")),
+], ids=["list", "empty filter"])
+def test_the_picture_and_the_title_are_there_again_when_the_stage_comes_back(deck, tmp_path, away, back):
+    library(deck, tmp_path)
+    backdrops = [canvas for frame, canvas, _item in deck.stage._backdrop._parts if frame in (deck, deck.stage)]
+    assert all(canvas.winfo_ismapped() for canvas in backdrops)
+    away(deck)
+    pump(deck, lambda: not deck.stage.winfo_ismapped())
+    assert not any(canvas.winfo_ismapped() for canvas in backdrops)
+    back(deck)
+    pump(deck, lambda: deck.stage.winfo_ismapped() and deck._active_render_job is None)
+    assert all(canvas.winfo_ismapped() for canvas in backdrops)
 
 
 # ------------------------------------------------------------ what it says

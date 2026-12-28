@@ -351,8 +351,7 @@ class NavigationMixin(MixinHost):
     def _cycle_sort(self):
         current = self._canonical_sort()
         index = SORT_ORDER.index(current)
-        self.sort_var.set(SORT_ORDER[(index + 1) % len(SORT_ORDER)])
-        self._apply_filters_and_render()
+        self._select_sort(SORT_ORDER[(index + 1) % len(SORT_ORDER)])
 
     def _switch_view(self):
         self._select_view("List" if "List" not in self.view_var.get() else "Posters")

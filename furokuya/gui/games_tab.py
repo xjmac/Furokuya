@@ -85,6 +85,18 @@ class GamesTabMixin(MixinHost):
         mapped = _LEGACY_SORTS.get(raw, raw)
         return mapped if mapped in SORT_ORDER else SORT_ORDER[0]
 
+    def _saved_sort(self) -> str:
+        """The order used last."""
+        saved = self.config_manager.config.get("library_sort")
+        return saved if saved in SORT_ORDER else SORT_ORDER[0]
+
+    def _select_sort(self, order: str) -> None:
+        """Show the library in this order, now and at the next start."""
+        self.sort_var.set(order)
+        # Not worth a message when it fails; the log has the reason.
+        self.config_manager.update_and_save({"library_sort": order})
+        self._apply_filters_and_render()
+
     def _setup_games_tab(self):
         """Builds the scrollable library and the page shown until there is a patch folder."""
         self.library_host.grid_rowconfigure(1, weight=1)

@@ -500,11 +500,10 @@ def test_library_sorting_modes(app_instance, mock_steam_structure):
     app_instance._apply_filters_and_render()
     assert get_rendered_titles() == ["Synthetic VN Medium", "Synthetic VN Soaring", "Synthetic VN Zenith"]
 
-    # 4. Test Sort: Ready first, then patched, missing and other games. An unknown order means the same.
-    for name in ("Ready first", "Installed First"):
-        app_instance.sort_var.set(name)
-        app_instance._apply_filters_and_render()
-        assert get_rendered_titles() == ["Synthetic VN Zenith", "Synthetic VN Soaring", "Synthetic VN Medium"]
+    # 4. Test Sort: Ready first, then patched, missing and other games
+    app_instance.sort_var.set("Ready first")
+    app_instance._apply_filters_and_render()
+    assert get_rendered_titles() == ["Synthetic VN Zenith", "Synthetic VN Soaring", "Synthetic VN Medium"]
 
 
 def test_vndb_missing_18plus_patch_card_and_link(app_instance, mock_steam_structure):
@@ -1453,9 +1452,9 @@ def test_gui_controller_filter_and_sort_selection(app_instance, mock_steam_struc
     assert app_instance.filter_var.get() == "patched"
 
     app_instance._focus_on("sort")
-    assert app_instance.sort_var.get() == "Ready first"
-    app_instance._handle_controller_action(ACTION_SELECT)
     assert app_instance.sort_var.get() == "A-Z"
+    app_instance._handle_controller_action(ACTION_SELECT)
+    assert app_instance.sort_var.get() == "Z-A"
 
     app_instance._handle_controller_action(ACTION_RIGHT)
     assert app_instance._focused_name() == "view"
