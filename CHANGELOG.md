@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+## 0.4.1 (2026-12-28)
+
 - Settings, the pages for adding a game, the folder picker and the artwork page show the lake at night behind them instead of plain purple. It is dimmed, so the text stays easy to read.
 - During an update, the window shows the closed workshop with Furoko's shadow behind the doors. This starts with the first update made from this version, since the old version still draws the window for its own update.
 - The picture of Furoko opening the workshop stays until everything in view is painted: the buttons, the picture of the selected game and the covers or the list. On a Steam Deck it went too early, and grey buttons on an empty page showed for a moment. The picture goes away from below, so the page is never blank in between.
 - A list with no games in it is no longer an empty purple page. Furoko stands in her workshop and says why there is nothing: no patch is ready, nothing is patched yet, no patches are missing, there are no backups, the search finds nothing, the games are hidden, or the library is empty. Buttons next to her lead on, such as "Show all games", "Clear search" or "Scan", also with a controller. While a scan still runs, she says that she is looking.
+- An installation or update no longer stops halfway when a daemon of Furokuya ends at the moment the installer looks for it.
 
 ## 0.4.0 (2026-12-28)
 

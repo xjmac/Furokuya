@@ -257,6 +257,17 @@ def test_install_says_nothing_when_no_hand_started_daemon_runs(tmp_path):
     assert "Stopped" not in out
 
 
+def test_a_daemon_that_ends_meanwhile_does_not_stop_the_installation(tmp_path):
+    func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
+    launcher = "/home/user/.local/share/furokuya/bin/furokuya"
+    entry = tmp_path / "proc" / "123"  # its environ is gone already
+    entry.mkdir(parents=True)
+    (entry / "cmdline").write_bytes(f"bash\0{launcher}\0--daemon\0".encode())
+    script = f'set -e\n{func}\nFUROKUYA_PROC_DIR="{tmp_path / "proc"}"\nstop_hand_started_daemon "{launcher}"\necho "went on"\n'
+    _home, out, _calls = _run(tmp_path, script, _tool_bin(tmp_path))
+    assert out == "went on\n"
+
+
 def test_install_stops_the_hand_started_daemon_before_restarting_the_unit():
     func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
     body = func[func.index("install_furokuya_service() {"):]

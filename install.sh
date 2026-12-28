@@ -389,11 +389,12 @@ stop_hand_started_daemon() {
             continue
         fi
         home=""  # of a program that is just starting another one, /proc says nothing: leave it alone
-        while IFS= read -r -d '' arg; do
+        # And one that has just ended has no entry any more, which may not stop the installation.
+        { while IFS= read -r -d '' arg; do
             case "${arg}" in
                 HOME=*) home="${arg#HOME=}" ;;
             esac
-        done 2>/dev/null < "${dir}/environ"
+        done < "${dir}/environ"; } 2>/dev/null || true
         [ "${home}" = "${HOME}" ] || continue
         if kill -TERM "${pid}" 2>/dev/null; then
             stopped+=("${pid}")
