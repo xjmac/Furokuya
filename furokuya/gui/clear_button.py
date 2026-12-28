@@ -11,7 +11,7 @@ from typing import Any, Optional
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
-from .theme import COLOR_BORDER_FOCUSED, COLOR_PRIMARY, COLOR_SELECTED, COLOR_TEXT_DISABLED, COLOR_TEXT_PRIMARY
+from .theme import COLOR_BORDER_FOCUSED, COLOR_CANVAS, COLOR_PRIMARY, COLOR_SELECTED, COLOR_TEXT_DISABLED, COLOR_TEXT_PRIMARY
 
 _SMOOTH = 4  # drawn this much bigger, then shrunk
 
@@ -28,7 +28,7 @@ class Face(tkinter.Canvas):
     """What is seen of a button while it is clear."""
 
     def __init__(self, host: Any):
-        super().__init__(host, highlightthickness=0, borderwidth=0)
+        super().__init__(host, highlightthickness=0, borderwidth=0, background=COLOR_CANVAS)
         self._host, self._hover = host, False
         self.behind = self.create_image(0, 0, anchor="nw")
         self._images: list = []  # Tk forgets a picture nobody holds

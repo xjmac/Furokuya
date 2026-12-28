@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The picture of Furoko opening the workshop stays until everything in view is painted: the buttons, the picture of the selected game and the covers or the list. On a Steam Deck it went too early, and grey buttons on an empty page showed for a moment. The picture goes away from below, so the page is never blank in between.
+
 ## 0.4.0 (2026-12-28)
 
 - "Remove from Steam" works while Steam runs, in Game Mode too, when Steam's debugging connection is on, as it is with Decky. Before, the game stayed until Steam had been closed.

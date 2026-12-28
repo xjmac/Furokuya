@@ -7,7 +7,8 @@ import pytest
 from PIL import ImageStat
 
 from furokuya.controller_manager import ACTION_UP
-from furokuya.gui import opening
+from furokuya.gui import games_tab, opening
+from furokuya.gui.theme import COLOR_CANVAS
 from tests._window import APP_ID, make_game, open_window, pump
 
 
@@ -57,13 +58,53 @@ def test_it_goes_when_the_first_covers_are_painted(app, tmp_path):
     assert app._card_entries[0]["card"].winfo_viewable()
 
 
+@pytest.mark.parametrize("scan_ends", [False, True])
+@pytest.mark.parametrize("view", ["Posters", "List"])
+def test_on_a_slow_computer_it_stays_until_all_that_is_in_view_is_there(app, tmp_path, monkeypatch, view, scan_ends):
+    monkeypatch.setattr(games_tab, "_BATCH_S", -1)  # one card at a time
+    monkeypatch.setattr(games_tab, "_FIRST_BATCH", 1)
+    app.view_var.set(view)
+    seen, close = [], app.opening.close
+
+    def _close():
+        if app.opening.shown:
+            area = app.scrollable_games._parent_canvas.winfo_height()
+            lowest = max(entry["card"].winfo_y() for entry in app._card_entries)
+            seen.append((app.stage.scene is not None, app.stage._painted is not None, lowest >= area))
+        close()
+
+    app.opening.close = _close
+    app._populate_game_list({str(900001 + i): make_game(tmp_path) for i in range(40)}, final=False)
+    assert app.stage.scene is not None, "the stage does not wait for the last card"
+    if scan_ends:
+        app._scan_worker_done()
+        assert app.opening.shown
+    pump(app, lambda: not app.opening.shown)
+    assert seen == [(True, True, True)]
+    pump(app, lambda: len(app._card_entries) == 40)
+
+
+def test_it_goes_in_strips_and_keeps_its_picture_meanwhile(app, tmp_path):
+    pump(app, lambda: app.opening._size == (1280, 800))
+    heights, picture = [], app.opening._photo
+    app.opening._canvas.bind("<Configure>", lambda event: heights.append((event.height, app.opening._photo is picture)), add="+")
+    app._populate_game_list({APP_ID: make_game(tmp_path)}, final=False)
+    pump(app, lambda: not app.opening.shown)
+    assert len(heights) > 5 and heights == sorted(heights, reverse=True)
+    assert all(kept for _height, kept in heights)
+
+
+def test_the_buttons_have_the_colour_of_the_window_before_there_is_a_picture(app):
+    faces = [button.face for button in (*app._chip_buttons, *app.library_tabs.buttons, app.btn_search, app._sort_frame)]
+    assert {face.cget("background") for face in faces} == {COLOR_CANVAS}
+
+
 def test_it_goes_when_there_is_no_game(app):
     app._populate_game_list({})
     pump(app, lambda: not app.opening.shown)
 
 
-def test_it_goes_for_the_first_page(app, monkeypatch):
-    monkeypatch.setattr(opening, "_LONGEST_PAINT_MS", 60_000)  # the computer that runs the tests may be slow
+def test_it_goes_for_the_first_page(app):
     app._folder_missing = lambda: True
     drawn_when_closed, close = [], app.opening.close
 

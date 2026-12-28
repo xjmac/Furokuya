@@ -515,8 +515,8 @@ class GamesTabMixin(MixinHost):
         """
         self._all_supported_games = supported_games
         self._hide_empty_folder()
-        self._apply_filters_and_render()  # the first screen of covers is there when this returns
-        self.opening.close_when_drawn()
+        self._apply_filters_and_render()  # the first covers are there when this returns
+        self.opening.close_when_drawn(self._library_is_drawn)
         if not final:
             return
         finished = getattr(self, "_rescan_finished", None)
@@ -795,6 +795,21 @@ class GamesTabMixin(MixinHost):
         self._focused_app_id = order[index]
         return moved_from
 
+    def _show_first_scene(self) -> None:
+        """At the start the stage does not wait for the last card: until it has a game it is empty."""
+        if self.stage.shown and self.stage.scene is None:
+            self._apply_focus_visuals()
+            self._prev_focused_card_idx = None  # the cards still to come are painted at the end
+
+    def _library_is_drawn(self) -> bool:
+        """Whether everything in view is there: the stage with its game, and the cards down to the lower edge."""
+        if self._active_render_job is None:
+            return True
+        if self.stage.shown and self.stage.scene is None:
+            return False
+        height = self.scrollable_games._parent_canvas.winfo_height()
+        return any(entry["card"].winfo_y() >= height for entry in self._card_entries)  # one made just now is at 0
+
     def _rendered(self) -> None:
         """The last card is there."""
         self._active_render_job = None
@@ -821,6 +836,7 @@ class GamesTabMixin(MixinHost):
                 is_new = str(app_id) not in self._card_pool
                 if is_new and idx >= max(start_idx + 1, _FIRST_BATCH) and time.monotonic() > pause_at:
                     self._active_render_job = self.after(_BETWEEN_BATCHES_MS, lambda: render_batch(idx))
+                    self._show_first_scene()
                     return
                 status_info = self._get_game_status_info(app_id, game_data)
                 entry, reused = self._pooled_card(
@@ -872,6 +888,7 @@ class GamesTabMixin(MixinHost):
                 is_new = str(app_id) not in self._card_pool
                 if is_new and row_idx >= max(start_idx + 1, _FIRST_BATCH) and time.monotonic() > pause_at:
                     self._active_render_job = self.after(_BETWEEN_BATCHES_MS, lambda: render_batch(row_idx))
+                    self._show_first_scene()
                     return
                 entry, reused = self._pooled_card(
                     app_id,

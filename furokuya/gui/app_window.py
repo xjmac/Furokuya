@@ -1135,7 +1135,7 @@ class FurokuyaApp(
     def _scan_worker_done(self, generation: Optional[int] = None) -> None:
         """Main thread: the scan worker ended. Run one queued rescan, or unblock actions."""
         self._scan_running = False
-        self.opening.close()  # also when the scan failed
+        self.opening.close_when_drawn(self._library_is_drawn)  # also when the scan failed
         self._stop_progress(scan=True)
         if self._scan_requested:
             self._scan_requested = False

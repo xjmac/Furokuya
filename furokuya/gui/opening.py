@@ -1,7 +1,7 @@
 """What the window shows while it starts: Furoko opens the workshop.
 
 It is one picture over the whole window, painted before anything else is loaded. It
-goes away as soon as there is something to see behind it, and never makes anyone wait.
+goes away as soon as the page behind it is painted, and never makes anyone wait.
 """
 
 import logging
@@ -24,7 +24,7 @@ LINE = "Opening the workshop..."
 _DRAWN_FOR: Size = (1280, 800)  # the places of the words. On a Steam Deck the picture fits without scaling, too
 _HER_PLACE = (0.6, 0.5)  # stays in view when the window has another shape than the picture
 _LONGEST_WAIT_S = 0.5  # for a window manager that does not show the window
-_LONGEST_PAINT_MS = 500  # for a computer so busy that Tk is never idle
+_STRIPS = 16  # in which it goes away
 _LONGEST_SHOWN_MS = 15000  # then the window behind it says more, for example that it waits for a share
 
 # How far the start is. The bar moves when a step is done, not with the clock.
@@ -91,7 +91,7 @@ class OpeningScreen:
     def close_when_drawn(self, is_drawn: Callable[[], bool] = lambda: True) -> None:
         """Show what is behind it, once that is painted too and not only made.
 
-        ``is_drawn`` is for a page that begins to draw its picture a little later.
+        ``is_drawn`` is for a page that is not complete yet, or begins to draw its picture a little later.
         """
         if self._canvas is None or self._closing:
             return
@@ -99,17 +99,31 @@ class OpeningScreen:
         # Tk is idle when it has painted everything it knows of, and doing so can ask for more.
         idle, after = self._window.after_idle, self._window.after
 
-        def _look() -> None:
-            if is_drawn():
-                self.close()
-            else:
-                after(10, _wait)
+        def _look(was_drawn: bool) -> None:
+            drawn = self._canvas is None or is_drawn()
+            if drawn and was_drawn:
+                self._roll_up(_STRIPS)
+            else:  # what was made just now is painted before the next look
+                after(1 if drawn else 10, lambda: _wait(drawn))
 
-        def _wait() -> None:
-            idle(lambda: after(1, lambda: idle(_look)))
+        def _wait(was_drawn: bool) -> None:
+            idle(lambda: after(1, lambda: idle(lambda: _look(was_drawn))))
 
-        _wait()
-        self._window.after(_LONGEST_PAINT_MS, self.close)
+        _wait(False)
+
+    def _roll_up(self, strips: int) -> None:
+        """Take the picture away from below, strip by strip.
+
+        Nothing is painted under it, so at once the whole window would be one plain colour for a moment.
+        """
+        if self._canvas is None:
+            return
+        if strips <= 1:
+            self.close()
+            return
+        self._canvas.place(relheight=(strips - 1) / _STRIPS)
+        # What came to light is painted before Tk is idle again.
+        self._window.after(1, lambda: self._window.after_idle(self._roll_up, strips - 1))
 
     def close(self) -> None:
         """Show what is behind it now. It does not come back."""
@@ -119,7 +133,7 @@ class OpeningScreen:
 
     def _resized(self, event: Any) -> None:
         size = event.width, event.height
-        if self._canvas is None or min(size) <= 1 or size == self._size:
+        if self._canvas is None or min(size) <= 1 or size == self._size or self._canvas.place_info()["relheight"] != "1":
             return
         self._size = size
         try:
