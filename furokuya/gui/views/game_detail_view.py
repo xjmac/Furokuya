@@ -3,6 +3,7 @@
 import logging
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Container, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 import customtkinter as ctk
@@ -14,6 +15,7 @@ from ...types import LibraryGame, LibraryStatusInfo, PatchData, PatchQuestion
 from ...steam_play import steam_game_id
 from ...vndb_scanner import VNDBScanner
 
+from ...novel_parts import Novel, includes
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
 from .. import dialogs, furoko, hidden_games, patch_question
@@ -22,7 +24,7 @@ from ..constants import APPLY, GET_PATCH, HIDE, PLAY, SHOW_AGAIN
 from ..focus import MOVES, in_rows, step
 from ..icons import icon
 from ..links import open_link
-from ..look import dimmed, first_lines, text_width, wrapped
+from ..look import BADGES, dimmed, first_lines, text_width, wrapped
 from ..page_layout import page_layout
 from ..page_parts import DARK, LIGHT, OUTLINE, NoteLine, PageStrip, StepList, StripButton, SwitchRow, fade, paint_ring
 from ..page_questions import CoverChoice, StripQuestion
@@ -33,11 +35,13 @@ from ..status import facts, status_lines, status_word, strip_colors, strip_text,
 from ..theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_2,
+    COLOR_ON_SELECTED,
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
     MIN_TOUCH_TARGET,
     PLAIN_BUTTON,
+    SELECTED_BUTTON,
     STRIP_FAILED,
     STRIP_NOTICE,
     STRIP_READY,
@@ -73,6 +77,7 @@ LUNA_UNREADABLE = "Steam's options can't be read"
 _WORKER_POLL_MS = 30
 _PICTURE_DELAY_MS = 60  # the picture follows the window once its size stays
 _HINT_BAR = 44  # below the page
+_PART_WIDTH, _PART_GAP = 170, 8  # the least width of a button for a part of the novel
 _STORY_END = 12  # the least room below the story
 _INSET = 6  # the ring around a button in the story sticks out of it that much to the left
 
@@ -141,7 +146,13 @@ class GamePage(ctk.CTkFrame):
         self.game_data = game_data
         self.status_info = status_info
         self.on_back = on_back
-        # In reading order: the strip, the lines below it, the story, the actions.
+        # In reading order: the parts on the picture, the strip, the lines below it, the story, the actions.
+        finder = getattr(self.parent, "novel_of", None)
+        novel = finder(self.app_id) if finder is not None else None
+        # The parts of the novel this game is one of, and a button for each. Only some have room.
+        self._novel_parts: Optional[Novel] = novel if isinstance(novel, Novel) else None
+        self._part_buttons: List[Any] = []
+        self._parts_shown: List[Any] = []
         self._action_buttons: List[Any] = []
         self._focused_btn_idx = 0
         self.confirming = False
@@ -279,6 +290,8 @@ class GamePage(ctk.CTkFrame):
         self._btn_hide: Any = None
         if self.run is None and self.result is None:
             self._add_hide_button()
+        if self._novel_parts is not None:
+            self._add_part_buttons(self._novel_parts)
         self._strip = PageStrip(self, self.layout, self._new_button)
         self._strip.grid(row=1, column=0, sticky="ew")
         self._lines = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0, height=0)
@@ -297,9 +310,10 @@ class GamePage(ctk.CTkFrame):
             self._steps.pack(anchor="w")
             self._focused_btn_idx = -1
         else:
+            self._focused_btn_idx = (self._btn_hide is not None) + len(self._parts_shown)  # the first one on the strip
             self._build_actions(self._side)
             if self.result is not None and not self.result.worked:
-                self._focused_btn_idx = 1  # the details, and not the next try
+                self._focused_btn_idx += 1  # the details, and not the next try
         self._show_status()
         self._build_lines()
         self._place_parts()
@@ -318,7 +332,6 @@ class GamePage(ctk.CTkFrame):
             height=MIN_TOUCH_TARGET, corner_radius=0, fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2, font=font,
         )
         self._btn_hide.place(relx=1, x=-24, y=14, anchor="ne")
-        self._focused_btn_idx = 1
 
     def _place_parts(self) -> None:
         """The sizes that follow from the width and height of the page."""
@@ -337,7 +350,82 @@ class GamePage(ctk.CTkFrame):
         self._side.grid(pady=(gap + 6, layout.sized(16, 10)))
         self._banner_height = layout.banner(below, choosing)
         self._story_room = layout.height - self._banner_height - layout.strip - below - gap
+        self._place_part_buttons()
         self._paint_picture()
+
+    # ------------------------------------------------------------ the parts of the novel
+
+    def _add_part_buttons(self, novel: Novel) -> None:
+        """One for each part, on the picture. Each says what can be done with its part, as the covers do."""
+        games = getattr(self.parent, "_all_supported_games", {})
+        for app_id, _name in novel.parts:
+            game = games.get(app_id)
+            if game is None:
+                continue
+            chosen = app_id == self.app_id
+            word = status_word(self.parent._get_game_status_info(app_id, game))
+            sign = BADGES.get(word)
+            button = self._new_button(
+                self, f"part {app_id}", "", partial(self._show_part, app_id, True), height=MIN_TOUCH_TARGET,
+                image=icon(sign[0], 18, COLOR_ON_SELECTED if chosen else sign[1]) if sign else None, compound="right",
+                font=ctk.CTkFont(size=self.layout.sized(16, 15), weight="bold"),
+                **(SELECTED_BUTTON if chosen else {"fg_color": COLOR_CANVAS, "hover_color": COLOR_ELEVATION_2}),
+            )
+            button._part = app_id
+            self._part_buttons.append(button)
+        self._parts_shown = self._parts_with_room()
+
+    def _parts_with_room(self) -> List[Any]:
+        """This part and those around it."""
+        fitting = max((self.layout.width - 2 * self.layout.margin + _PART_GAP) // (_PART_WIDTH + _PART_GAP), 1)
+        chosen = next((i for i, button in enumerate(self._part_buttons) if button._part == self.app_id), 0)
+        first = max(min(chosen - fitting // 2, len(self._part_buttons) - fitting), 0)
+        return self._part_buttons[first:first + fitting]
+
+    def _place_part_buttons(self) -> None:
+        if self._novel_parts is None or not self._part_buttons:
+            return
+        shown, margin = self._parts_with_room(), self.layout.margin
+        changed, self._parts_shown = shown != self._parts_shown, shown
+        left, y = margin, self._banner_height - MIN_TOUCH_TARGET - 14
+        if y < 14 + MIN_TOUCH_TARGET + 8:  # a low picture: beside the way back
+            left, y = 24 + 100 + 12, 14
+        room = self.layout.width - margin - left
+        width = min((room + _PART_GAP) // len(shown) - _PART_GAP, 300)
+        for button in self._part_buttons:
+            if button not in shown:
+                button.place_forget()
+                continue
+            name = self._novel_parts.name_of(button._part)
+            text = first_lines(button.cget("font"), name, max(width - (54 if button.cget("image") else 24), 20), 1)
+            button.configure(width=width, text=text)
+            button.place(x=left + shown.index(button) * (width + _PART_GAP), y=y)
+        if changed and self._action_buttons:
+            self._collect_buttons()
+
+    def _show_part(self, app_id: str, keep_focus: bool = False) -> None:
+        """Open the page of another part of this novel."""
+        game = self.parent._all_supported_games.get(app_id)
+        if game is None or app_id == self.app_id:
+            return
+        page = self.parent.open_game_detail(app_id, game)
+        if page is None:
+            return
+        page.opened_by_press()
+        if keep_focus:
+            page.focus_on(f"part {app_id}")
+
+    def focus_on(self, name: str) -> None:
+        names = [button._action_name for button in self._action_buttons]
+        if name in names:
+            self._focused_btn_idx = names.index(name)
+            self._paint_button_focus()
+
+    def next_part(self, step: int) -> None:
+        """L1 and R1 go through the parts of the novel. Not while the page asks something."""
+        ids = [button._part for button in self._part_buttons]
+        if self._confirm is None and len(ids) > 1 and self.app_id in ids:
+            self._show_part(ids[(ids.index(self.app_id) + step) % len(ids)])
 
     def _resized(self, event: Any) -> None:
         if event.width <= 1 or event.height <= 1:
@@ -702,7 +790,7 @@ class GamePage(ctk.CTkFrame):
             return
         gap = big(10, 6)
         used = self._height_of(self.lbl_title)
-        facts = self._facts()
+        facts = " ".join(filter(None, (self._facts(), includes(self.game_data.get("addons")))))
         if facts:
             label = self._tell(facts, big(16, 15), COLOR_TEXT_SECONDARY, gap - 2)
             used += self._height_of(label) + gap
@@ -1150,7 +1238,7 @@ class GamePage(ctk.CTkFrame):
     def _far_parts(self) -> List[Any]:
         """What steps back while the strip asks something."""
         on_picture = [self._back] + ([self._btn_hide] if self._btn_hide is not None else [])
-        return [*on_picture, self._lines, self._story, self._side]
+        return [*on_picture, *self._part_buttons, self._lines, self._story, self._side]
 
     def _do_remove(self):
         runner = getattr(self.parent, "run_remove_non_steam", None)
@@ -1368,8 +1456,10 @@ class GamePage(ctk.CTkFrame):
         """The rows the pad moves through, as they stand on the page."""
         more = [self._btn_synopsis_more] if self._btn_synopsis_more is not None else []
         lines = [[button] for button in self._line_buttons]
+        hide = [self._btn_hide] if self._btn_hide is not None else []
         side = [list(row) for row in in_rows(self._side_buttons, self.layout.columns)]
-        return [[self._btn_hide] if self._btn_hide is not None else [], self._strip.buttons, *lines, more, *side]
+        rows = [hide, self._parts_shown, self._strip.buttons, *lines, more, *side]
+        return [row for row in rows if row]
 
     def _collect_buttons(self) -> None:
         """After a part of the page was made again. The focus stays on the button with the same name."""
@@ -1397,6 +1487,8 @@ class GamePage(ctk.CTkFrame):
             found.append(("A", "Switch" if is_switch else button.cget("text")))
         if ("A", BACK) not in found:
             found.append(("B", BACK))
+        if len(self._part_buttons) > 1:
+            found.append(("L1 R1", "Other games"))
         if self._scroll._parent_canvas.yview() != (0.0, 1.0):
             found.append(("R-stick", "Scroll"))
         return found

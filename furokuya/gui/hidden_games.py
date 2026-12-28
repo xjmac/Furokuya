@@ -4,7 +4,7 @@ Only the window leaves hidden games out: nothing changes for the game, its patch
 The helpers take the app as an argument, like the ones in ``outcomes``.
 """
 
-from typing import Any, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from ..types import LibraryGame
 from . import jobs
@@ -17,18 +17,28 @@ def is_hidden(app: Any, app_id: str) -> bool:
 
 
 def hide(app: Any, app_id: str, game_data: LibraryGame) -> None:
-    name = game_data.get("name") or str(app_id)
-    _change(app, app_id, name, f"{name} is hidden. You find it under Hidden.")
+    title, games = _on_cover(app, app_id, game_data)
+    _change(app, dict(games), f"{title} is hidden. You find it under Hidden.")
 
 
 def show_again(app: Any, app_id: str, game_data: LibraryGame) -> None:
-    name = game_data.get("name") or str(app_id)
-    _change(app, app_id, None, f"{name} is back in the library.")
+    title, games = _on_cover(app, app_id, game_data)
+    _change(app, dict.fromkeys(games), f"{title} is back in the library.")
 
 
-def _change(app: Any, app_id: str, title: Optional[str], message: str) -> None:
-    """Hide the game under ``title``, or show it again without one. The library follows at the place where it was."""
-    saved = app.config_manager.note_hidden_game(str(app_id), title)
+def _on_cover(app: Any, app_id: str, game_data: LibraryGame) -> Tuple[str, Dict[str, str]]:
+    """The title on the cover of this game, and the names of all games that share it. They go and come back together."""
+    novel = app.novel_of(app_id)
+    if novel is None:
+        name = game_data.get("name") or str(app_id)
+        return name, {str(app_id): name}
+    games = app._all_supported_games
+    return novel.title, {part: games[part].get("name") or part for part, _name in novel.parts}
+
+
+def _change(app: Any, titles: Dict[str, Optional[str]], message: str) -> None:
+    """Hide each game under its title, or show it again without one. The library follows at the place where it was."""
+    saved = all([app.config_manager.note_hidden_game(app_id, title) for app_id, title in titles.items()])
     if app._game_page is not None:
         app._close_game_page()
         place = app._library_scroll[0] if app._library_scroll else None

@@ -399,6 +399,9 @@ class NavigationMixin(MixinHost):
         if action in (ACTION_PREV_TAB, ACTION_NEXT_TAB, ACTION_SEARCH):
             # The filter chips and the search box belong to the library view.
             # With a game page open they are hidden, so these presses do nothing there.
+            if view == "DETAIL" and page is not None and action != ACTION_SEARCH:
+                page.next_part(-1 if action == ACTION_PREV_TAB else 1)
+                return
             if view != "LIBRARY" or self._empty_folder:
                 logger.debug("Ignored %s: the library header is not shown", action)
                 return
@@ -565,6 +568,7 @@ class NavigationMixin(MixinHost):
             self._scroll_to_focus = False
 
     def _focus_card_of(self, app_id: str) -> None:
+        app_id = self._cover_of.get(app_id, app_id)
         for index, entry in enumerate(self._card_entries):
             if str(entry.get("app_id")) == app_id:
                 self._focused_card_idx = index

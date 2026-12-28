@@ -110,6 +110,7 @@ class PatchQuestion(TypedDict):
     name: str
     candidates: List[PatchCandidate]
     answer: Optional[str]  # the app id the user chose, "" for none of them, None while it is open
+    one_of: int  # so many patches are for one game and its add-ons, or 0. Furokuya uses one of them
 
 
 class PatchRelease(TypedDict, total=False):
@@ -189,6 +190,8 @@ class ScanGameSummary(TypedDict, total=False):
     vndb_rating: Optional[float]
     developer: Optional[str]
     released: Optional[str]
+    installed_addons: List[str]  # only when there are any: the app ids of the DLC in the game's folder
+    addons: List[str]  # and what those are called beside the title
 
 
 class LibraryStatusInfo(TypedDict, total=False):
@@ -233,4 +236,6 @@ class LibraryGame(TypedDict, total=False):
     patch_data: Optional[PatchData]
     vn_info: Optional[VNInfo]
     vndb: VNInfo
+    installed_addons: List[str]  # the app ids of the DLC in the game's folder
+    addons: List[str]  # and what those are called beside the title
     status_info: LibraryStatusInfo

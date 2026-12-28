@@ -4,12 +4,13 @@ Library toolbar, filtering, sorting, and poster/list rendering.
 
 import logging
 from functools import partial
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import customtkinter as ctk
 
 from ..controller_manager import ACTION_DOWN
 from ..steam_play import steam_game_id
+from ..novel_parts import Novel, find_novels, includes
 from ..types import LibraryGame, LibraryStatusInfo
 from .constants import (
     APPLY,
@@ -175,14 +176,14 @@ class GamesTabMixin(MixinHost):
 
     def _count_filters(self) -> None:
         listed = self._listed_games()
-        infos = [self._get_game_status_info(app_id, game) for app_id, game in listed.items()]
-        checking = any(info.get("checking") for info in infos)  # then only their number is certain
+        infos = [(app_id, self._get_game_status_info(app_id, game)) for app_id, game in listed.items()]
+        checking = any(info.get("checking") for _app_id, info in infos)  # then only their number is certain
         self._filter_counts = {
-            fid: sum(self._filter_matches(info, fid) for info in infos)
+            fid: self._count_covers(app_id for app_id, info in infos if self._filter_matches(info, fid))
             for fid in FILTER_ORDER
             if fid == "all" or not checking
         }
-        self._filter_counts["hidden"] = len(self._library_games()) - len(listed)
+        self._filter_counts["hidden"] = self._count_covers(self._library_games()) - self._count_covers(listed)
         self._show_hidden_filter(self._filter_counts["hidden"] > 0)
         self._label_filters()
         self.library_tabs.refresh(self._without_hidden, self._all_supported_games)
@@ -238,6 +239,36 @@ class GamesTabMixin(MixinHost):
                 button.pack(side="left", padx=(0, gap))
             else:
                 button.pack_forget()
+
+    def _count_covers(self, app_ids: Iterable[str]) -> int:
+        """How many covers these games have. The parts of a novel share one."""
+        return len({self._novels[app_id].parts if app_id in self._novels else app_id for app_id in app_ids})
+
+    def _one_per_novel(self, games: Dict[str, LibraryGame]) -> Dict[str, Any]:
+        """One game for each novel: the part opened last, or else the one with something to do."""
+        self._cover_of = {}
+        by_novel: Dict[Any, List[str]] = {}
+        for app_id in games:
+            if app_id in self._novels:
+                by_novel.setdefault(self._novels[app_id].parts, []).append(app_id)
+        for parts, matching in by_novel.items():
+            app_ids = [app_id for app_id, _name in parts]
+
+            def _first(app_id: str) -> Tuple[bool, bool, int, int]:
+                info = self._get_game_status_info(app_id, games[app_id])
+                chosen = self._chosen_parts.get(app_id) == app_id
+                return not chosen, not info.get("is_installed", True), ready_first(info), app_ids.index(app_id)
+
+            self._cover_of.update(dict.fromkeys(app_ids, min(matching, key=_first)))
+        return {app_id: game for app_id, game in games.items() if self._cover_of.get(app_id, app_id) == app_id}
+
+    def novel_of(self, app_id: str) -> Optional[Novel]:
+        """The novel this game is a part of, when the library has other parts of it."""
+        return self._novels.get(str(app_id))
+
+    def _name_on_cover(self, app_id: str, game_data: LibraryGame) -> str:
+        novel = self.novel_of(app_id)
+        return novel.title if novel is not None else game_data.get("name", "")
 
     def _library_sections(self, games: bool = True) -> List[Section]:
         """What the pad can reach in the library view, from top to bottom. ``games=False`` leaves the games out."""
@@ -436,6 +467,9 @@ class GamesTabMixin(MixinHost):
     def open_game_detail(self, app_id: str, game_data: LibraryGame):
         """Opens the in-window game page for a library card."""
         status_info = self._get_game_status_info(app_id, game_data)
+        novel = self.novel_of(app_id)
+        if novel is not None:
+            self._chosen_parts.update(dict.fromkeys((part for part, _name in novel.parts), str(app_id)))
         return self._open_game_page(app_id, game_data, status_info)
 
     def press_card(self, app_id: str, game_data: LibraryGame) -> None:
@@ -537,6 +571,10 @@ class GamesTabMixin(MixinHost):
         self._paint_filter_chips()
         self._paint_view_toggle()
 
+        # A novel of which one game is hidden and another is not has a cover in both places.
+        listed = self._without_hidden(self._all_supported_games)
+        hidden = {app_id: game for app_id, game in self._all_supported_games.items() if app_id not in listed}
+        self._novels = {**find_novels(listed), **find_novels(hidden)}
         self._count_filters()
         if not self._all_supported_games:
             ctk.CTkLabel(
@@ -570,7 +608,11 @@ class GamesTabMixin(MixinHost):
                 continue
             matched_games[app_id] = game_data
 
-        total_vns = len(games)
+        matched_games = self._one_per_novel(matched_games)
+        if anchor is not None:
+            anchor = self._cover_of.get(anchor, anchor)
+
+        total_vns = self._count_covers(games)
         if not matched_games:
             ctk.CTkLabel(
                 self.scrollable_games,
@@ -635,13 +677,14 @@ class GamesTabMixin(MixinHost):
             return
         jobs.library_status(self, status, COLOR_TEXT_MUTED)
 
-    def _card_signature(self, view: str, game_data: LibraryGame, status_info: LibraryStatusInfo) -> tuple:
+    def _card_signature(self, view: str, app_id: str, game_data: LibraryGame, status_info: LibraryStatusInfo) -> tuple:
         """Everything a card draws; a card is reused only while this stays equal."""
         return (
             view,
             self._library_layout,
             id(game_data),
             game_data.get("name", ""),
+            self.novel_of(app_id),
             status_info.get("status_word") or status_word(status_info),
             bool(status_info.get("show_backup_mark") or show_backup_mark(status_info)),
             status_info.get("rating"),
@@ -672,7 +715,7 @@ class GamesTabMixin(MixinHost):
             keep = False
             if game_data is not None:
                 info = game_data.get("status_info") or self._compute_status_info(app_id, game_data)
-                keep = signature == self._card_signature(view, game_data, info)
+                keep = signature == self._card_signature(view, app_id, game_data, info)
             if not keep:
                 del pool[app_id]
                 try:
@@ -693,7 +736,7 @@ class GamesTabMixin(MixinHost):
             return found[1], True
         info = self._get_game_status_info(app_id, game_data)
         entry = create()
-        pool[key] = (self._card_signature(self._pending_card_view, game_data, info), entry)
+        pool[key] = (self._card_signature(self._pending_card_view, key, game_data, info), entry)
         return entry, False
 
     def _focused_card_app_id(self) -> Optional[str]:
@@ -769,6 +812,7 @@ class GamesTabMixin(MixinHost):
                         self.cover_manager,
                         on_select=self.press_card,
                         layout=layout,
+                        name=self._name_on_cover(app_id, game_data),
                         row_idx=idx // col_count,
                         col_idx=idx % col_count,
                         ground=self.stage.ground if layout.staged else COLOR_CANVAS,
@@ -869,8 +913,11 @@ class GamesTabMixin(MixinHost):
                 line = status_lines(info)[1]
         elif self._asks_about_patch(app_id, word):
             ink, says, line = ink_of(STRIP_NOTICE), "Is this your patch?", "A patch may be for this game."
-        made = facts(novel or vn_info, info, on_vndb=False)
-        return Scene(app_id, game_data.get("name", ""), made, ink, says, line, self._next_step(app_id, game_data))
+        made = includes(game_data.get("addons")) or facts(novel or vn_info, info, on_vndb=False)
+        parts = self.novel_of(app_id)
+        if parts is not None:
+            made = f"{parts.name_of(app_id)}. One of {len(parts.parts)} games."
+        return Scene(app_id, self._name_on_cover(app_id, game_data), made, ink, says, line, self._next_step(app_id, game_data))
 
     def _asks_about_patch(self, app_id: str, word: str) -> bool:
         return word not in ("Ready", "Patched") and any(asked["answer"] is None for asked in self.repo.questions_for(app_id))

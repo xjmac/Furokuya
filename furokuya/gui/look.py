@@ -189,14 +189,14 @@ def letter_cover(title: str, size: Tuple[int, int]) -> Image.Image:
     return picture
 
 
-_BADGES = {"Ready": ("download", COLOR_PRIMARY), "Patched": ("check", STRIP_PATCHED[0])}
+BADGES = {"Ready": ("download", COLOR_PRIMARY), "Patched": ("check", STRIP_PATCHED[0])}
 
 
 def badged(picture: Image.Image, word: str) -> Image.Image:
     """The cover with a round sign in its lower corner, for a game with a patch."""
-    if word not in _BADGES:
+    if word not in BADGES:
         return picture
-    name, color = _BADGES[word]
+    name, color = BADGES[word]
     side = max(round(picture.width * 0.2), 24)
     sign = disc(name, side, color, COLOR_ON_PRIMARY)
     x, y = (picture.width - side - round(side * 0.27), picture.height - side - round(side * 0.27))

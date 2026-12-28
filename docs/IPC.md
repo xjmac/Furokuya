@@ -333,7 +333,11 @@ lists an English 18+ patch for the game; many have none.
 page was opened in the window, which asks VNDB for them; a scan does not. `released`
 is `YYYY-MM-DD`, or only `YYYY-MM` or `YYYY`. `has_clean_backup` is a backup of the
 original game; `has_backup` alone may hold patched files. `backup_unreadable` and
-`patch_questions` are there only when they apply. A scan sees what the window learned
+`patch_questions` are there only when they apply. A game's DLC, such as the later
+seasons of a novel, has no entry of its own while the game is in the list:
+`installed_addons` then has the app ids of the DLC that is installed, and `addons` what
+they are called beside the title, such as `"Season 2"`. Both are missing when there
+is none. A scan sees what the window learned
 from VNDB since; the daemon itself never asks VNDB.
 
 The daemon asks no questions: `restore_via_steam` starts at once (it purges
@@ -496,7 +500,8 @@ are left, `scan_games` adds `patch_questions` to the entry of each of them:
       { "app_id": "900001", "name": "Sample Saga Vol. 1" },
       { "app_id": "900002", "name": "Sample Saga Vol. 2" }
     ],
-    "answer": null
+    "answer": null,
+    "one_of": 0
   }
 ]
 ```
@@ -504,7 +509,9 @@ are left, `scan_games` adds `patch_questions` to the entry of each of them:
 `answer` is `null` while the question is open, the chosen `app_id`, or `""` for
 none of them. The key is missing when there is no question. One candidate alone is
 possible: the number in the patch's name is then not in the title, or the patch is a
-`.part2.rar` (or a later one) without its first piece. Ask the user, and
+`.part2.rar` (or a later one) without its first piece. `one_of` above 0 is another
+reason: so many patches are for this game and its DLC, and Furokuya uses one of them.
+Choosing one answers the others with `""`. Ask the user, and
 send the answer with `choose_patch_game`. `apply_patch` on a game whose only patch
 has an open question changes nothing and answers `"error_code": "patch_ambiguous"`
 with the same `patch_questions`.

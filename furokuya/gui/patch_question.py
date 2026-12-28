@@ -38,6 +38,11 @@ def ask_lines(question: PatchQuestion) -> Tuple[str, str]:
             f"{name} may be for this game.",
             "It may also be a piece of a split archive whose first piece is missing.",
         )
+    if question.get("one_of"):
+        return (
+            f"{name} is one of {question['one_of']} patches for this game and its add-ons.",
+            "Furokuya uses one of them. Choose which.",
+        )
     if not others:
         return f"{name} may be for this game.", "The part number in its name is not in the title of the game."
     more = "one more" if others == 1 else f"{others} more"

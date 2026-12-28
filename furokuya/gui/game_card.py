@@ -62,7 +62,8 @@ class GameCardMixin(MixinHost):
         name_str = game_data.get("name", "").lower()
         vn_title_str = vn_info.get("vn_title", "").lower()
         vn_id_str = vn_info.get("vn_id", "").lower()
-        search_haystack = f"{name_str} {vn_title_str} {str(app_id)} {vn_id_str}".strip()
+        addons = " ".join(game_data.get("addons") or ()).lower()
+        search_haystack = f"{name_str} {addons} {vn_title_str} {str(app_id)} {vn_id_str}".strip()
 
         info: LibraryStatusInfo = {
             "is_installed": is_installed,
@@ -112,6 +113,7 @@ class GameCardMixin(MixinHost):
         """One library row: a slice of the cover, the title, the rating, and the status strip at the right end."""
         status_info = self._get_game_status_info(app_id, game_data)
         name = game_data.get("name", "")
+        novel = self.novel_of(app_id)
         # The room around the row is for the focus ring.
         card = ctk.CTkFrame(
             parent, fg_color=COLOR_CANVAS, corner_radius=0, border_width=0, height=layout.thumb[1] + 10
@@ -132,7 +134,7 @@ class GameCardMixin(MixinHost):
         self._banner_widgets.setdefault(str(app_id), []).append((lbl_thumb, name, layout.thumb))
         ctk.CTkLabel(
             row,
-            text=name,
+            text=f"{novel.title} ({len(novel.parts)} games)" if novel is not None else name,
             font=ctk.CTkFont(size=16 if layout.compact else 17, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY if status_info.get("is_installed", True) else COLOR_TEXT_MUTED,
             anchor="w",

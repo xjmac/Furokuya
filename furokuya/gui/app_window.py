@@ -39,7 +39,9 @@ from ..controller_manager import (
 from ..cover_art_manager import DOWNLOAD_POOL_SIZE, CoverArtManager
 from ..ipc_service import BUILD_MISMATCH_ERROR_CODE, FurokuyaService
 from ..non_steam_manager import NonSteamManager
+from ..novel_parts import Novel, fold_addons
 from ..scan_status import ScanStatus
+from ..steam_scanner import SteamScanner
 from ..steamgriddb_client import SteamGridDBClient
 from ..steamos_helper import SteamOSHelper
 from ..swap_recovery import game_folder_exists
@@ -238,6 +240,9 @@ class FurokuyaApp(
         # Card focus follows the game, not the slot, across list rebuilds.
         self._focused_app_id: Optional[str] = None
         self._card_order: list = []
+        self._novels: Dict[str, Novel] = {}  # those that are several games, by the app id of each
+        self._cover_of: Dict[str, str] = {}  # part of a novel -> the part its cover opens
+        self._chosen_parts: Dict[str, str] = {}  # the same, for the part opened last
         self._focused_header_idx = 0
         self._focused_tab_idx = 0
         self._focused_notice_idx = 0
@@ -654,7 +659,7 @@ class FurokuyaApp(
             page = self._game_page
             self._game_page = None
             page.destroy()
-        self._selected_app_id = None
+        shown, self._selected_app_id = self._selected_app_id, None
         self._patch_result = None
         if self._settings_page is None:
             self._focused_zone = "LIBRARY"
@@ -665,6 +670,9 @@ class FurokuyaApp(
                 canvas.yview_moveto(self._library_scroll[0])
             except Exception:
                 pass
+        if shown is not None and self._cover_of.get(shown, shown) != shown:
+            # Another part of the novel was opened than its cover stands for. Now it is that one's.
+            self._apply_filters_and_render(place=canvas.yview()[0] if canvas else None)
         self._apply_focus_visuals()
 
     def update_controller_prompts(self, active_zone: str = "LIBRARY"):
@@ -974,6 +982,7 @@ class FurokuyaApp(
                     game_data["name"] = patch_name
 
             supported[app_id] = cast(LibraryGame, game_data)
+        fold_addons(supported, SteamScanner.get_addons(all_games))
 
         # Pre-compute status & search index for each supported game in background
         for aid, gdata in list(supported.items()):

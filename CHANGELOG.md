@@ -21,6 +21,9 @@
 
 ### Library
 
+- Add-ons no longer stand in the library beside their game. "Sample VN - Season 1" with two more seasons as DLC is one cover now, "Sample VN", and says which seasons are installed with it. Steam's own files say what is an add-on, so this works offline.
+- Separate games that share a page on VNDB, such as the chapters of one novel, have one cover too. It opens the one you opened last, or else one with something to do. The page of the game has a button for each of them, and L1 and R1 (F1 and F2) go through them. Each keeps its own patch, backup and folder.
+- A patch named after an add-on ("Sample VN Season 2"), or with the add-on's id in its `patch.json`, goes into the game that holds the add-on. When there are several patches for one such game, Furokuya asks which one to use.
 - You can hide a game: "Hide from library" on its page. The new filter "Hidden" is there while any game is hidden, and "Show in library" puts a game back.
 - Settings has a new section, "Library": show Japanese and Western visual novels together, only one kind, or each in a library of its own. Separate libraries have a row above the filters to switch between them. Furokuya goes by the language a visual novel was written in, as VNDB knows it.
 

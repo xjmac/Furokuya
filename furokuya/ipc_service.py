@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 from .version import APP_NAME, get_version
 from .config_manager import ConfigManager, SettingsSnapshot, config_snapshot
 from .steam_scanner import SteamScanner
+from .novel_parts import fold_addons
 from .patch_repository import PatchRepository
 from .backup_manager import BackupManager, BackupStatus
 from .patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
@@ -465,6 +466,7 @@ class FurokuyaService:
                 continue
             if entry is not None:
                 summary[str(raw_id)] = entry
+        fold_addons(summary, SteamScanner.get_addons(all_games))
         return summary
 
     def _game_summary(
@@ -501,6 +503,8 @@ class FurokuyaService:
         }
         if backup.unreadable:
             entry["backup_unreadable"] = True
+        if gdata.get("installed_addons"):
+            entry["installed_addons"] = list(gdata["installed_addons"])
         questions = self.repo.questions_for(app_id)
         if questions:
             entry["patch_questions"] = questions

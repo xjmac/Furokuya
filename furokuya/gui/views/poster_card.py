@@ -57,12 +57,16 @@ def create_poster_card(
     cover_manager: Any,
     on_select: Callable[[str, LibraryGame], None],
     layout: LibraryLayout,
+    name: str = "",
     row_idx: int = 0,
     col_idx: int = 0,
     ground: str = COLOR_CANVAS,
     on_point: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
-    """Portrait card. The whole card opens the game page. ``on_point`` hears that the mouse moves over it."""
+    """Portrait card. The whole card opens the game page. ``on_point`` hears that the mouse moves over it.
+
+    ``name`` stands below the cover when that is not only for this game.
+    """
     width, height = layout.cover
     framed = (width + 2 * RING_SPACE, height + 2 * RING_SPACE)
     card = ctk.CTkFrame(
@@ -85,7 +89,7 @@ def create_poster_card(
         font = ctk.CTkFont(size=15, weight="bold")
         title = ctk.CTkLabel(
             card,
-            text=in_two_lines(game_data.get("name", ""), partial(text_width, font), width),
+            text=in_two_lines(name or game_data.get("name", ""), partial(text_width, font), width),
             font=font,
             text_color=COLOR_TEXT_PRIMARY if status_info.get("is_installed", True) else COLOR_TEXT_MUTED,
             justify="left",

@@ -19,6 +19,7 @@ from .exceptions import PatchSourceError
 from .patch_manifest import MAX_MANIFEST_BYTES, ManifestError, parse_manifest
 from .patch_titles import NO_MATCH, Match, TitleIndex, in_doubt, is_generic, repeats
 from .scan_status import COMPLETE, FAILED, NOT_CONFIGURED, PARTIAL, ScanStatus, folder_problem, smb_problem
+from .steam_addons import Addon
 from .types import PatchData, PatchQuestion
 from .utils import find_database_file as _find_db, redact_secret, user_folder
 
@@ -128,14 +129,16 @@ class PatchRepository:
             return self._titles
         installed: Dict[str, Dict[str, Any]] = {}
         owned: Dict[str, Dict[str, Any]] = {}
+        addons: Dict[str, Addon] = {}
         try:
             from .steam_scanner import SteamScanner
 
             installed = SteamScanner.get_installed_games()
             owned = SteamScanner.get_owned_games()
+            addons = SteamScanner.get_addons({**owned, **installed})
         except Exception as e:
             logger.debug(f"Could not index Steam games for patch title map: {e}")
-        titles = TitleIndex(installed, owned, self.find_database_file(self.bundled_db_path))
+        titles = TitleIndex(installed, owned, self.find_database_file(self.bundled_db_path), addons)
         try:
             titles.load_database()
         except (OSError, ValueError) as e:
@@ -243,22 +246,32 @@ class PatchRepository:
         # (rank, patch, app id, title): one with a patch.json comes before one the
         # user chose the game of, and that one before one Furokuya matched by its name.
         assigned: List[Tuple[int, FoundPatch, str, str]] = []
+        game_of = self._title_index().game_of if found else {}
+        rivals = self._rivals(found, game_of)
         for patch in found:
             match = patch.match
             if patch.explicit:
-                assigned.append((0, patch, str(match.app_id), ""))
+                assigned.append((0, patch, game_of.get(str(match.app_id), str(match.app_id)), ""))
                 continue
+            one_of = rivals.get(match.app_id or "", [])
+            if one_of:
+                match = in_doubt(match)
             names = {match.app_id: match.title or patch.name} if match.app_id else dict(match.candidates)
             choice = choices.get(patch.location)
             if match.app_id and choice is None:
                 assigned.append((2, patch, match.app_id, names[match.app_id]))
                 continue
             answer = self._valid_answer(choice, set(names))
+            if one_of and answer is None and any(
+                self._valid_answer(choices.get(other.location), set(names)) for other in one_of
+            ):
+                answer = ""  # the user chose another one of them
             questions.append({
                 "patch": patch.location,
                 "name": patch.name,
                 "candidates": [{"app_id": app_id, "name": name} for app_id, name in names.items()],
                 "answer": answer,
+                "one_of": len(one_of),
             })
             if answer:
                 assigned.append((1, patch, answer, names[answer]))
@@ -281,6 +294,19 @@ class PatchRepository:
         self.available_patches = patches
         self.questions = questions
         self.unused_archives = unused
+
+    @staticmethod
+    def _rivals(found: List[FoundPatch], game_of: Dict[str, str]) -> Dict[str, List[FoundPatch]]:
+        """The patches of each game with add-ons that has several, so that the user has to choose one.
+
+        One for "Season 2" and one for "Season 3" are both for the game that holds the seasons.
+        """
+        rivals: Dict[str, List[FoundPatch]] = {app_id: [] for app_id in game_of.values()}
+        for patch in found:
+            if not patch.explicit and patch.match.app_id in rivals:
+                rivals[patch.match.app_id].append(patch)
+        named = {game_of.get(str(patch.match.app_id), str(patch.match.app_id)) for patch in found if patch.explicit}
+        return {app_id: patches for app_id, patches in rivals.items() if len(patches) > 1 and app_id not in named}
 
     def _choices(self) -> Dict[str, Any]:
         if isinstance(self.cm, ConfigManager):
@@ -316,12 +342,11 @@ class PatchRepository:
         asked = [candidate["app_id"] for candidate in question["candidates"]]
         if app_id and app_id not in asked:
             raise ValueError(f"The patch {question['name']} cannot be for app {app_id}.")
-        choice = {"app_id": app_id, "asked": asked}
-        if isinstance(self.cm, ConfigManager):
-            saved = self.cm.remember_patch_choice(location, choice)
-        else:
-            self.cm.config.setdefault(PATCH_CHOICES_KEY, {})[location] = choice
-            saved = True
+        saved = self._remember(location, {"app_id": app_id, "asked": asked})
+        if app_id and question["one_of"]:
+            for other in self.questions:  # the one chosen before gives way
+                if other is not question and other["one_of"] and other["answer"] == app_id:
+                    saved = self._remember(other["patch"], {"app_id": "", "asked": asked}) and saved
         # A scan that runs now reads the answers when it is done.
         if self._refresh_lock.acquire(blocking=False):
             try:
@@ -329,6 +354,12 @@ class PatchRepository:
             finally:
                 self._refresh_lock.release()
         return saved
+
+    def _remember(self, location: str, choice: Dict[str, Any]) -> bool:
+        if isinstance(self.cm, ConfigManager):
+            return self.cm.remember_patch_choice(location, choice)
+        self.cm.config.setdefault(PATCH_CHOICES_KEY, {})[location] = choice
+        return True
 
     @staticmethod
     def _archive_of(patch: FoundPatch) -> str:
@@ -352,6 +383,8 @@ class PatchRepository:
     def _record_for(patch: FoundPatch, app_id: str, title: Optional[str]) -> PatchData:
         """The record of ``patch`` for one game. What a patch.json says about the game stays."""
         if patch.explicit:
+            if str(patch.record["steam_app_id"]) != app_id:  # the one of an add-on
+                return cast(PatchData, {**patch.record, "steam_app_id": app_id})
             return cast(PatchData, patch.record)
         return cast(PatchData, {"steam_app_id": app_id, "game_name": title or patch.name, **patch.record})
 

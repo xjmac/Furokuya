@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, Hashable, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from .archive_types import later_volume, strip_archive_suffix
+from .steam_addons import Addon
 from .utils import extract_part_numbers, labelled_part_numbers
 
 _MARKS = str.maketrans("", "", "™®©℠")
@@ -290,6 +291,7 @@ class TitleIndex:
         installed: Dict[str, Dict[str, Any]],
         owned: Dict[str, Dict[str, Any]],
         database: Optional[Path] = None,
+        addons: Optional[Dict[str, Addon]] = None,
     ) -> None:
         self._database = _Database({})
         self._titles = _Titles()
@@ -299,8 +301,14 @@ class TitleIndex:
             str(app_id) for app_id, game in installed.items() if game.get("is_installed", True)
         )
         self._owned: FrozenSet[str] = frozenset(str(app_id) for app_id in (*installed, *owned))
+        #: The game of each add-on. A patch for "Sample VN Season 2" goes into the folder of "Sample VN".
+        self.game_of: Dict[str, str] = {
+            app_id: addon.game for app_id, addon in (addons or {}).items() if addon.game in self._owned
+        }
         for app_id, game in {**owned, **installed}.items():
             name = game.get("name")
+            if str(app_id) in self.game_of and (addons or {})[str(app_id)].name:
+                name = (addons or {})[str(app_id)].name
             if isinstance(name, str) and name and not name.startswith("Steam App #"):
                 self._steam_names[str(app_id)] = name
                 self._steam_keys[str(app_id)] = self._titles.add(str(app_id), name)
@@ -368,8 +376,23 @@ class TitleIndex:
             return NO_MATCH
         known = self._known.get(query)
         if known is None:
-            known = self._known[query] = self._look_up(query)
+            known = self._known[query] = self._for_games(self._look_up(query))
         return known
+
+    def _for_games(self, match: Match) -> Match:
+        """``match`` with the game in place of its add-ons."""
+        if match.app_id in self.game_of:
+            game = self.game_of[str(match.app_id)]
+            return Match(game, self.name(game))
+        if not any(app_id in self.game_of for app_id, _title in match.candidates):
+            return match
+        left: Dict[str, str] = {}
+        for app_id, title in match.candidates:
+            game = self.game_of.get(app_id, app_id)
+            left.setdefault(game, title if game == app_id else self.name(game))
+        if len(left) == 1 and len(match.candidates) > 1:
+            return Match(*next(iter(left.items())))
+        return Match(None, None, tuple(left.items()))
 
     def _look_up(self, query: str) -> Match:
         name = PatchName(query)

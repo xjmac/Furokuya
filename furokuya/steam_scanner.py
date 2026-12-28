@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 import vdf
 
 from .shortcuts_vdf import computed_appid, field, has_furokuya_tag, shortcut_appid
+from .steam_addons import Addon, find_addons
 from .steam_paths import active_account_id, library_folders, profile_dirs
 from .swap_recovery import game_folder_exists, put_back_missing_game
 
@@ -134,6 +135,10 @@ class SteamScanner:
                         "is_installed": SteamScanner._has_game_folder(folder),
                         "steam_app_id": str(app_id),
                         "state_flags": int(flags) if flags.isascii() and flags.isdigit() else None,
+                        "installed_addons": sorted({
+                            str(field(depot, "dlcappid", "")) for depot in field(app_state, "InstalledDepots", {}).values()
+                            if isinstance(depot, dict)
+                        } - {"", "0", str(app_id)}),
                     }
             except Exception as e:
                 logger.warning(f"Failed to parse {acf_file}: {e}")
@@ -197,6 +202,11 @@ class SteamScanner:
             key += 1
         logger.warning("The shortcut '%s' shares its app id %s with another game; listed as %s", game["name"], app_id, key)
         return str(key)
+
+    @staticmethod
+    def get_addons(games: Dict[str, Dict[str, Any]]) -> Dict[str, Addon]:
+        """The add-ons among these games of the two methods above and below, by their app id."""
+        return find_addons(SteamScanner.get_steam_root(), games)
 
     @staticmethod
     def get_owned_games() -> Dict[str, Dict[str, Any]]:

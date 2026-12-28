@@ -84,13 +84,13 @@ class LibraryTabs:
         if not self.separate:
             self.frame.grid_remove()
             return
-        origins = [self.origin_of(game) for game in listed(all_games).values()]
+        origins = {app_id: self.origin_of(game) for app_id, game in listed(all_games).items()}
         shown, current = self._shown(), self.current()
         for library, button in zip(origin.LIBRARIES, self.buttons):
             if library not in shown:
                 button.pack_forget()
                 continue
-            count = sum(origin.shown(origin.SEPARATE, library, one) for one in origins)
+            count = self._app._count_covers(app_id for app_id, one in origins.items() if origin.shown(origin.SEPARATE, library, one))
             text = f"{origin.LABELS[library]} {count}"
             button.configure(**(SELECTED_BUTTON if library == current else TAB_BUTTON))
             if text != button.cget("text"):
@@ -107,7 +107,7 @@ class LibraryTabs:
     def left_out(self, all_games: Games) -> str:
         """What the setting keeps out of the library, or nothing when that is no game."""
         choice = origin.chosen(self._app.config_manager.config)
-        count = len(all_games) - len(self.games(all_games))
+        count = self._app._count_covers(all_games) - self._app._count_covers(self.games(all_games))
         if choice not in (origin.ONLY_JAPANESE, origin.ONLY_WESTERN) or not count:
             return ""
         kind = "Japanese" if choice == origin.ONLY_JAPANESE else "Western"
@@ -124,5 +124,5 @@ class LibraryTabs:
                 if library != current and origin.shown(origin.SEPARATE, library, self.origin_of(game)) and matches(app_id, game)
             ]
             if games:
-                found.append(f"{len(games)} in {origin.LABELS[library]}")
+                found.append(f"{self._app._count_covers(games)} in {origin.LABELS[library]}")
         return f"The search finds {' and '.join(found)}." if found else ""
