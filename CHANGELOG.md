@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-28)
+
 ### New name
 
 - VN Patch Manager (VNPM) is now called Furokuya (付録屋), with a new icon, logo and Steam pictures. The code, the command (`furokuya`), the folders, the user service (`furokuya.service`), the daemon's socket and the files next to your games have the new name too.

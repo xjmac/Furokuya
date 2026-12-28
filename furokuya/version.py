@@ -19,7 +19,7 @@ import subprocess
 import sys
 from typing import Dict, List, Optional
 
-DEFAULT_VERSION = "0.2.0"
+DEFAULT_VERSION = "0.3.0"
 APP_NAME = "Furokuya"
 BUILD_INFO_NAME = "build_info.json"
 
