@@ -28,7 +28,7 @@ from ..controller_manager import (
 from ..steamos_helper import SteamOSHelper
 from . import outside_changes
 from .button_names import KEYS
-from .constants import FILTER_ORDER, SORT_ORDER
+from .constants import SORT_ORDER
 from .focus import MOVES, Control, Section, ends_row, step
 from .library_layout import RING_WIDTH, is_compact
 from .mixin_host import MixinHost
@@ -343,8 +343,8 @@ class NavigationMixin(MixinHost):
 
     def _cycle_filter(self, step: int):
         current = self._canonical_filter()
-        index = FILTER_ORDER.index(current)
-        nxt = FILTER_ORDER[(index + step) % len(FILTER_ORDER)]
+        shown = self._shown_filters()
+        nxt = shown[(shown.index(current) + step) % len(shown)]
         self._focus_on(f"filter {nxt}")
         self._select_filter(nxt)
 

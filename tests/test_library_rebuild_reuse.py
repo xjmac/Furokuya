@@ -286,7 +286,7 @@ def test_smb_saved_view_shows_checking_then_the_real_status(app, tmp_path):
     assert app._all_supported_games["900001"]["status_info"]["status_word"] == "Checking"
     assert "No patch known" not in _card_texts(app)
     # Only the number of games is certain so far.
-    assert [button.cget("text") for button in app._chip_buttons] == ["All 1", "Ready", "Patched", "Missing", "Backup"]
+    assert [button.cget("text") for button in app._chip_buttons[:-1]] == ["All 1", "Ready", "Patched", "Missing", "Backup"]
 
     gate.set()
     assert _pump(app, lambda: not app._scan_running)

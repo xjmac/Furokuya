@@ -16,9 +16,9 @@ from ...vndb_scanner import VNDBScanner
 
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
-from .. import dialogs, furoko, patch_question
+from .. import dialogs, furoko, hidden_games, patch_question
 from ..button_names import KEYS
-from ..constants import APPLY, GET_PATCH, PLAY
+from ..constants import APPLY, GET_PATCH, HIDE, PLAY, SHOW_AGAIN
 from ..focus import MOVES, in_rows, step
 from ..icons import icon
 from ..links import open_link
@@ -52,7 +52,7 @@ _STEAM_CLOSED_NOTE = (
 
 
 BACK = "Back to library"
-AT_ONCE = (APPLY, PLAY)  # these start something without a question
+AT_ONCE = (APPLY, PLAY, HIDE, SHOW_AGAIN)  # these do something without a question
 # So long they take no press where they came up under a finger, or right after the press that opened the page.
 NEW_APPLY_PAUSE_MS = 600
 MORE, LESS = "Read the full synopsis", "Show less"
@@ -152,7 +152,7 @@ class GamePage(ctk.CTkFrame):
         self._after_answer: List[Callable[[], None]] = []
         self._undo_fade: Optional[Callable[[], None]] = None
         self._destroyed = False
-        self._apply_waits = False  # and "Play" with it
+        self._apply_waits = 0  # so many of the buttons in AT_ONCE take no press yet
         self._moved: Container[str] = ()  # buttons that take no click until then
         self._no_clicks_until = 0.0
         # Luna state read off the Tk thread; None until the check has finished.
@@ -276,6 +276,9 @@ class GamePage(ctk.CTkFrame):
             command=lambda: self._confirm is None and self._go_back(),
         )
         self._back.place(x=24, y=14)
+        self._btn_hide: Any = None
+        if self.run is None and self.result is None:
+            self._add_hide_button()
         self._strip = PageStrip(self, self.layout, self._new_button)
         self._strip.grid(row=1, column=0, sticky="ew")
         self._lines = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0, height=0)
@@ -303,6 +306,19 @@ class GamePage(ctk.CTkFrame):
         self._show_story()
         self._look_for_copies()
         self._look_for_picture()
+
+    def _add_hide_button(self) -> None:
+        """On the picture, across from the way back. Up from the strip leads there; the focus starts in the strip."""
+        hidden = hidden_games.is_hidden(self.parent, self.app_id)
+        change = hidden_games.show_again if hidden else hidden_games.hide
+        text = SHOW_AGAIN if hidden else HIDE
+        font = ctk.CTkFont(size=17, weight="bold")
+        self._btn_hide = self._new_button(
+            self, text, text, lambda: change(self.parent, self.app_id, self.game_data), width=text_width(font, text) + 32,
+            height=MIN_TOUCH_TARGET, corner_radius=0, fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2, font=font,
+        )
+        self._btn_hide.place(relx=1, x=-24, y=14, anchor="ne")
+        self._focused_btn_idx = 1
 
     def _place_parts(self) -> None:
         """The sizes that follow from the width and height of the page."""
@@ -1127,9 +1143,14 @@ class GamePage(ctk.CTkFrame):
             ),
             "Keep it", "Remove", _answered,
         )
-        self._undo_fade = fade(self._back, self._lines, self._story, self._side)
+        self._undo_fade = fade(*self._far_parts())
         self._paint_picture()
         self._tell_hints()
+
+    def _far_parts(self) -> List[Any]:
+        """What steps back while the strip asks something."""
+        on_picture = [self._back] + ([self._btn_hide] if self._btn_hide is not None else [])
+        return [*on_picture, self._lines, self._story, self._side]
 
     def _do_remove(self):
         runner = getattr(self.parent, "run_remove_non_steam", None)
@@ -1213,7 +1234,7 @@ class GamePage(ctk.CTkFrame):
 
         While a patch is applied there is nothing to press at once, so no button has the focus then.
         When that one is gone, its nearest neighbour gets the focus, but never
-        "Apply patch" or "Play": the press that was meant for the old button would start it.
+        one of ``AT_ONCE``, such as "Apply patch": the press that was meant for the old button would start it.
         With nothing else left, no action has the focus until the user moves it.
         """
         names, index = place
@@ -1271,7 +1292,7 @@ class GamePage(ctk.CTkFrame):
             left_copies=self._left_copies,
             shown=self._shown,
             synopsis_open=self._synopsis_expanded,
-            apply_waits=self._apply_waits,
+            apply_waits=self._apply_waits > 0,
         )
 
     def take_over(self, old: PageView) -> None:
@@ -1308,18 +1329,18 @@ class GamePage(ctk.CTkFrame):
                 self._let_apply_wait(button)
 
     def _let_apply_wait(self, button: Any) -> None:
-        """The other actions ask first or change no game file, but "Apply patch" and "Play" start at once.
+        """The other actions ask first or change no game file, but those in ``AT_ONCE`` act at once.
 
         It came up where something else was, so a press right now was meant for that.
         """
-        self._apply_waits = True
+        self._apply_waits += 1
         color = button.cget("text_color")
         button.configure(state="disabled", text_color_disabled=color)
 
         def ready() -> None:
-            self._apply_waits = False
             if button.winfo_exists():
                 button.configure(state="normal")
+            self._apply_waits -= 1  # last: whoever waits for it may press any of them then
 
         self.winfo_toplevel().after(NEW_APPLY_PAUSE_MS, ready)
 
@@ -1347,7 +1368,8 @@ class GamePage(ctk.CTkFrame):
         """The rows the pad moves through, as they stand on the page."""
         more = [self._btn_synopsis_more] if self._btn_synopsis_more is not None else []
         lines = [[button] for button in self._line_buttons]
-        return [self._strip.buttons, *lines, more, *(list(row) for row in in_rows(self._side_buttons, self.layout.columns))]
+        side = [list(row) for row in in_rows(self._side_buttons, self.layout.columns)]
+        return [[self._btn_hide] if self._btn_hide is not None else [], self._strip.buttons, *lines, more, *side]
 
     def _collect_buttons(self) -> None:
         """After a part of the page was made again. The focus stays on the button with the same name."""

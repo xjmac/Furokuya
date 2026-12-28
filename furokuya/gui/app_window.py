@@ -107,7 +107,7 @@ from .steam_gate import (
 logger = logging.getLogger(__name__)
 
 # From this window width on, Settings sits beside what it was opened from.
-_COUNTS_FROM = 880  # in a narrower window the filters go without their numbers
+_COUNTS_FROM = (880, 1000)  # in a narrower window the filters go without their numbers. The second: with "Hidden"
 
 CONFIG_NOT_SAVED_NOTE = " Furokuya's settings could not be saved; see ~/.local/share/furokuya/furokuya.log."
 
@@ -241,6 +241,7 @@ class FurokuyaApp(
         self._focused_notice_idx = 0
         self._focused_first_run_idx = 1  # "Choose folder"
         self._filter_counts: Dict[str, int] = {}
+        self._hidden_filter_shown = False
         self._counts_fit = True
         self._library_bar_shown = True
         self._window_left_in_search = False
@@ -512,7 +513,7 @@ class FurokuyaApp(
         """Words beside the icons where the bar has room for them, and no numbers in a very narrow one."""
         width = self.winfo_width() / self.header._get_widget_scaling()
         compact = is_compact(width)
-        shape = (compact, width >= _COUNTS_FROM)
+        shape = (compact, width >= _COUNTS_FROM[self._hidden_filter_shown])
         if shape == getattr(self, "_header_shape", None):
             return
         self._header_shape = shape
@@ -522,7 +523,7 @@ class FurokuyaApp(
         self.header.grid_configure(padx=margin)
         for button in self._chip_buttons:
             button.configure(font=ctk.CTkFont(size=size, weight="bold"))
-            button.pack(side="left", padx=(0, 2 if compact else 4))
+        self._place_filters()
         for widget in (
             self.btn_search, self._sort_frame, self.btn_view, self.btn_refresh, self.btn_add_non_steam, self.btn_settings,
         ):
@@ -1024,7 +1025,7 @@ class FurokuyaApp(
 
     def _show_scan_note(self) -> None:
         """Main thread: say what the scan could not read, and what the user can do about it."""
-        text = patch_question.scan_note(self.repo, self._all_supported_games)
+        text = patch_question.scan_note(self.repo, self._listed_games())
         if not text and self._is_offline():
             text = "Offline: showing saved data (patch share or VNDB not reachable)."
         if text:

@@ -154,9 +154,9 @@ def test_game_detail_modal_lifecycle_and_controller(tmp_path):
 
     # Move right then left
     modal._handle_controller_input(ACTION_RIGHT)
-    assert modal._focused_btn_idx == 1
+    assert modal._focused_btn_idx == 2
     modal._handle_controller_input(ACTION_LEFT)
-    assert modal._focused_btn_idx == 0
+    assert modal._focused_btn_idx == 1  # above it is only "Hide from library"
 
     # Test selecting the primary action button ([A] Apply Patch)
     modal._handle_controller_input(ACTION_SELECT)

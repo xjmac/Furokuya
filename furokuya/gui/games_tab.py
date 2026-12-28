@@ -18,13 +18,14 @@ from .constants import (
     GET_PATCH,
     OPEN,
     PLAY,
+    SHOW_AGAIN,
     SORT_ORDER,
 )
-from . import jobs, patch_question
+from . import hidden_games, jobs, patch_question
 from .action_state import game_action_blocked
 from .focus import Control, Section, in_rows
 from .icons import icon
-from .library_layout import RING_SPACE, LibraryLayout, layout_for
+from .library_layout import RING_SPACE, LibraryLayout, is_compact, layout_for
 from .links import open_link
 from .look import text_width
 from .mixin_host import MixinHost
@@ -163,23 +164,64 @@ class GamesTabMixin(MixinHost):
 
     def _label_filters(self) -> None:
         """Every filter says how many games it shows, once that is known."""
+        sides = 14 if self._counts_fit else 5 if self._hidden_filter_shown else 10
         for fid, button in zip(FILTER_ORDER, self._chip_buttons):
             count = self._filter_counts.get(fid)
             text = FILTER_LABELS[fid]
             if count is not None and self._counts_fit:
                 text += f" {count}"
             if text != button.cget("text"):
-                fit_button(button, text, sides=14 if self._counts_fit else 10)
+                fit_button(button, text, sides=sides)
 
     def _count_filters(self) -> None:
-        infos = [self._get_game_status_info(app_id, game) for app_id, game in self._all_supported_games.items()]
+        listed = self._listed_games()
+        infos = [self._get_game_status_info(app_id, game) for app_id, game in listed.items()]
         checking = any(info.get("checking") for info in infos)  # then only their number is certain
         self._filter_counts = {
             fid: sum(self._filter_matches(info, fid) for info in infos)
             for fid in FILTER_ORDER
             if fid == "all" or not checking
         }
+        self._filter_counts["hidden"] = len(self._all_supported_games) - len(listed)
+        self._show_hidden_filter(self._filter_counts["hidden"] > 0)
         self._label_filters()
+
+    def _listed_games(self) -> Dict[str, LibraryGame]:
+        """The games of the library without the hidden ones."""
+        hidden = self.config_manager.hidden_games()
+        return {app_id: game for app_id, game in self._all_supported_games.items() if str(app_id) not in hidden}
+
+    def _shown_filters(self) -> List[str]:
+        return [fid for fid in FILTER_ORDER if fid != "hidden" or self._hidden_filter_shown]
+
+    def _show_hidden_filter(self, shown: bool) -> None:
+        """The filter for hidden games is there while there are any."""
+        if shown == self._hidden_filter_shown:
+            return
+        focused = self._focused_name("HEADER")
+        self._hidden_filter_shown = shown
+        if not shown and self._canonical_filter() == "hidden":
+            self.filter_var.set("all")
+            self._paint_filter_chips()
+        self._fit_header()  # it may have no room for the numbers any more, or room again
+        self._place_filters()
+        if not self._counts_fit:
+            for button in self._chip_buttons:
+                button.configure(text="")  # there is more or less room for each: its width is measured again
+        # The controls behind it moved one place. The bar goes on remembering the same one.
+        header = next(one for one in self._library_sections(games=False) if one.zone == "HEADER")
+        names = [control.name for control in header.controls]
+        self._focused_header_idx = names.index(focused) if focused in names else 0
+
+    def _place_filters(self) -> None:
+        """The filters from left to right, with less room between them in a small window."""
+        gap = 2 if is_compact(self.winfo_width() / self.header._get_widget_scaling()) else 4
+        shown = self._shown_filters()
+        for fid, button in zip(FILTER_ORDER, self._chip_buttons):
+            if fid in shown:
+                button.pack(side="left", padx=(0, gap))
+            else:
+                button.pack_forget()
 
     def _library_sections(self, games: bool = True) -> List[Section]:
         """What the pad can reach in the library view, from top to bottom. ``games=False`` leaves the games out."""
@@ -187,6 +229,7 @@ class GamesTabMixin(MixinHost):
         filters = [
             Control(f"filter {fid}", button, partial(self._select_filter, fid), ring)
             for fid, button in zip(FILTER_ORDER, self._chip_buttons)
+            if fid != "hidden" or self._hidden_filter_shown
         ]
         search = self._search_frame if self._search_open() else self.btn_search
         sections = [
@@ -473,8 +516,14 @@ class GamesTabMixin(MixinHost):
         search_query = self.search_var.get().strip().lower()
         active_filter = self.filter_var.get()
         view_mode = self.view_var.get()
+        listed = self._listed_games()
+        if self._canonical_filter() == "hidden":
+            games = {app_id: game for app_id, game in self._all_supported_games.items() if app_id not in listed}
+            active_filter = "all"
+        else:
+            games = listed
         matched_games = {}
-        for app_id, game_data in self._all_supported_games.items():
+        for app_id, game_data in games.items():
             status_info = game_data.get("status_info") or self._compute_status_info(app_id, game_data)
             game_data["status_info"] = status_info
             if not self._filter_matches(status_info, active_filter):
@@ -486,7 +535,7 @@ class GamesTabMixin(MixinHost):
                     continue
             matched_games[app_id] = game_data
 
-        total_vns = len(self._all_supported_games)
+        total_vns = len(games)
         if not matched_games:
             ctk.CTkLabel(
                 self.scrollable_games,
@@ -538,7 +587,7 @@ class GamesTabMixin(MixinHost):
         else:
             self._render_poster_view(sorted_games)
         status = "" if len(matched_games) == total_vns else f"Showing {len(matched_games)} of {total_vns} games."
-        note = patch_question.scan_note(self.repo, self._all_supported_games)
+        note = patch_question.scan_note(self.repo, listed)
         if moved_from is not None and self._focused_zone == "LIBRARY":
             gone = (self._all_supported_games.get(moved_from) or {}).get("name") or moved_from
             status = f"{status} {gone} is no longer in this view.".lstrip()
@@ -789,6 +838,8 @@ class GamesTabMixin(MixinHost):
 
     def _next_step(self, app_id: str, game_data: LibraryGame) -> str:
         """What the button on the stage does for this game, and X. ``OPEN`` when its page has to say more first."""
+        if hidden_games.is_hidden(self, app_id):
+            return SHOW_AGAIN
         info = self._get_game_status_info(app_id, game_data)
         word, installed = info.get("status_word") or status_word(info), info.get("is_installed", True)
         if self._patch_run is not None and self._patch_run.app_id == app_id:
@@ -855,6 +906,8 @@ class GamesTabMixin(MixinHost):
             url = vndb_url(self._get_game_status_info(app_id, game_data))
             if url:
                 open_link(self, url)
+        elif step == SHOW_AGAIN:
+            hidden_games.show_again(self, app_id, game_data)
         elif step == PLAY:
             self.run_play(app_id, game_data)
         else:

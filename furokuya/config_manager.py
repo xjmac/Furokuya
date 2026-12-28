@@ -25,6 +25,9 @@ PATCH_CHOICES_KEY = "patch_choices"
 # The non-Steam games Furokuya added to Steam: the app id of the shortcut and the title.
 ADDED_SHORTCUTS_KEY = "added_shortcuts"
 
+# The games the user took out of the library: the app id and the title.
+HIDDEN_GAMES_KEY = "hidden_games"
+
 # A save that races a writer on another thread is retried this many times.
 _SNAPSHOT_ATTEMPTS = 5
 
@@ -493,16 +496,41 @@ class ConfigManager:
             return dict(saved) if isinstance(saved, dict) else {}
 
     def note_added_shortcut(self, app_id: int, title: Optional[str]) -> bool:
-        """Remember a game Furokuya added, or forget it when ``title`` is None. False when that could not be saved."""
+        """Remember a game Furokuya added, or forget it when ``title`` is None. False when that could not be saved.
+
+        Either way it is not hidden any more: who adds a game again wants to see it.
+        """
         with self._lock:
+            shown = self.note_hidden_game(str(app_id), None)
             added = self.added_shortcuts()
             if added.get(str(app_id)) == title:
-                return True
+                return shown
             if title is None:
                 del added[str(app_id)]
             else:
                 added[str(app_id)] = title
             return self.update_and_save({ADDED_SHORTCUTS_KEY: added})
+
+    def hidden_games(self) -> Dict[str, Any]:
+        """The titles of the games the user hid from the library, by app id."""
+        with self._lock:
+            hidden = self.config.get(HIDDEN_GAMES_KEY)
+            return dict(hidden) if isinstance(hidden, dict) else {}
+
+    def note_hidden_game(self, app_id: str, title: Optional[str]) -> bool:
+        """Hide a game, or show it again when ``title`` is None. False when it could not be saved.
+
+        It then counts until Furokuya closes.
+        """
+        with self._lock:
+            hidden = self.hidden_games()
+            if title is None and app_id not in hidden:
+                return True
+            if title is None:
+                del hidden[app_id]
+            else:
+                hidden[app_id] = title
+            return self.update_and_save({HIDDEN_GAMES_KEY: hidden})
 
     def update_and_save(
         self, changes: Dict[str, Any], remove: tuple = (), *, user_confirmed: bool = False

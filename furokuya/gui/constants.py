@@ -12,14 +12,18 @@ from .theme import (
     POSTER_CARD_SIZE,
 )
 
-FILTER_ORDER = ["all", "ready", "patched", "missing", "backup"]
+FILTER_ORDER = ["all", "ready", "patched", "missing", "backup", "hidden"]
 FILTER_LABELS: dict[str, str] = {
     "all": "All",
     "ready": "Ready",
     "patched": "Patched",
     "missing": "Missing",
     "backup": "Backup",
+    "hidden": "Hidden",  # only there while a game is hidden
 }
+
+HIDE = "Hide from library"
+SHOW_AGAIN = "Show in library"
 
 # The next step for a game, in the words of its button
 APPLY = "Apply patch"
@@ -50,6 +54,8 @@ THUMB_SIZE_CAPSULE = POSTER_CARD_SIZE
 __all__ = [
     "FILTER_ORDER",
     "FILTER_LABELS",
+    "HIDE",
+    "SHOW_AGAIN",
     "SORT_ORDER",
     "APPLY",
     "GET_PATCH",

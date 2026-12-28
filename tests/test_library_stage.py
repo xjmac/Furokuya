@@ -214,7 +214,7 @@ def test_the_buttons_of_the_bar_show_the_picture_behind_them(app, tmp_path):
     library(app, tmp_path)
     app.update()
     pictures = set()
-    for button in (*app._chip_buttons, app.btn_search, app._sort_frame, app.btn_settings, app.stage.button):
+    for button in (*app._chip_buttons[:-1], app.btn_search, app._sort_frame, app.btn_settings, app.stage.button):
         assert button.face.winfo_ismapped()
         pictures.add(button.face.itemcget(button.face.behind, "image"))
         left, top = button.face.coords(button.face.behind)

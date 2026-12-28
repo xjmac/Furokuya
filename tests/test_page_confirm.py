@@ -108,7 +108,7 @@ def test_a_refresh_that_had_to_wait_is_shown_after_the_answer(app, tmp_path):
     _rescan(app, make_game(tmp_path, word="Patched"))
     assert app._game_page is page
     app._handle_controller_action(ACTION_BACK)
-    assert app._game_page._action_buttons[1].cget("text") == "Re-apply"
+    assert app._game_page._action_buttons[2].cget("text") == "Re-apply"
 
 
 def test_the_confirmed_action_uses_the_data_of_now(app, tmp_path):
@@ -155,7 +155,7 @@ def test_focus_never_lands_on_apply_by_itself(app, tmp_path, was_on):
     open_page(app, tmp_path, word="Patched", has_clean_backup=True)
     _focus(app, was_on)
     _rescan(app, make_game(tmp_path, word="Ready"))
-    assert app._game_page.focus_place()[0][0] == "Apply patch"
+    assert app._game_page.focus_place()[0][1] == "Apply patch"
     assert _focused(app) != "Apply patch"
     app._handle_controller_action(ACTION_SELECT)
     app.run_patch.assert_not_called()
@@ -164,16 +164,16 @@ def test_focus_never_lands_on_apply_by_itself(app, tmp_path, was_on):
 def test_focus_skips_apply_when_it_is_the_nearest_action_left(app, tmp_path):
     page = open_page(app, tmp_path, word="Ready")
     names = page.focus_place()[0]
-    assert names[:2] == ["Apply patch", "Play"] and len(names) > 2  # both start something at once
+    assert names[:3] == ["Hide from library", "Apply patch", "Play"] and len(names) > 3  # all three act at once
     page.restore_focus((["Apply patch", "An action that is gone"], 1))
-    assert _focused(app) == names[2]
+    assert _focused(app) == names[3]
     app._handle_controller_action(ACTION_SELECT)
     app.run_patch.assert_not_called()
 
 
 def test_nothing_has_the_focus_when_only_apply_is_left(app, tmp_path):
     page = open_page(app, tmp_path, word="Ready")
-    del page._action_buttons[1:]
+    page._action_buttons = [page._strip.buttons[0]]
     page.restore_focus((["An action that is gone"], 0))
     app._handle_controller_action(ACTION_SELECT)
     app.run_patch.assert_not_called()

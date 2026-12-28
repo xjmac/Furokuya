@@ -326,7 +326,7 @@ def test_populate_game_list_with_items_grid(app_instance, mock_steam_structure, 
     app_instance.view_var.set("Posters")
     app_instance._populate_game_list(filtered_games)
     assert app_instance.lbl_status.cget("text") == ""  # the filters say how many there are
-    assert [button.cget("text") for button in app_instance._chip_buttons] == [
+    assert [button.cget("text") for button in app_instance._chip_buttons[:-1]] == [
         "All 2", "Ready 0", "Patched 1", "Missing 0", "Backup 1"
     ]
 

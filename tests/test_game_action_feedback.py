@@ -62,7 +62,7 @@ def _show_library(app, game):
 
 
 def _primary_text(page):
-    return page._action_buttons[0].cget("text")
+    return page._strip.buttons[0].cget("text")
 
 
 def test_quick_action_asks_before_applying(app, tmp_path):
@@ -116,7 +116,7 @@ def test_game_page_apply_button_stays_one_press(app, tmp_path):
     _show_library(app, game)
     page = app.open_game_detail(APP_ID, game)
     with patch.object(app, "run_patch") as run_patch:
-        page._invoke(0)
+        page._invoke(page._action_buttons.index(page._strip.buttons[0]))
         run_patch.assert_called_once()
     assert not page.confirming
 

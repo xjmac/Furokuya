@@ -68,6 +68,7 @@ Left in place on purpose, and listed at the end:
 - A game whose manifest is still there but whose folder is gone is shown as not installed.
 - Automatically identifies installed Visual Novels using `appmanifest` files and internal database matching.
 - The desktop window and Quick Access use one list. It also has every installed game Furokuya patched or backed up, so that it can be restored when VNDB no longer lists it. Every Steam game with a page on VNDB appears, installed or not, with or without a known patch; one without says "No patch known". A DLC that only patches a game is left out. A non-Steam shortcut of the Steam account in use appears when Furokuya added it, whatever its title, or when its title is that of a visual novel VNDB knows on Steam. A patch file alone does not add a Steam game.
+- "Hide from library", at the top right of a game's page (Up with the pad), takes the game out of the library, also out of its searches and counts. While a game is hidden there is one more filter, "Hidden", at the end of the row. "Show in library" puts a game back: on its page, with the button at the top of that filter, or with X. Hiding changes nothing in Steam, in the game or its patch, and Quick Access and `furokuya --list` still have the game. A non-Steam game you add again is shown again.
 
 ## Patches
 

@@ -80,9 +80,10 @@ def test_the_bar_fits_every_window(app, tmp_path, size):
     show_library(app, {str(900001 + n): make_game(tmp_path, str(900001 + n), word="Missing") for n in range(120)})
     app.geometry(size)
     settle(app)
-    assert right_edge(app._chip_buttons[-1]) < app.btn_search.winfo_rootx()
+    filters = [button for button in app._chip_buttons if button.winfo_ismapped()]
+    assert right_edge(filters[-1]) < app.btn_search.winfo_rootx()
     assert right_edge(app.btn_settings) <= right_edge(app)
-    for button in (*app._chip_buttons, app.btn_search, app.btn_view, app.btn_refresh, app.btn_add_non_steam):
+    for button in (*filters, app.btn_search, app.btn_view, app.btn_refresh, app.btn_add_non_steam):
         assert min(button.winfo_width(), button.winfo_height()) >= theme.MIN_TOUCH_TARGET
         assert button._text_label is None or button._text_label.winfo_reqwidth() <= button.winfo_width()
 

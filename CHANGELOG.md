@@ -19,6 +19,10 @@
 - When a patch is done, the page says "All patched!", how many files were done and whether there is a backup, and leads back to the library.
 - When a patch fails, the page itself says why and whether the game was changed, with "Try again" and "Show details". A dialog appears only if you left the page.
 
+### Library
+
+- You can hide a game: "Hide from library" on its page. The new filter "Hidden" is there while any game is hidden, and "Show in library" puts a game back.
+
 ### Playing
 
 - The page of an installed game has a Play button, also when there is no patch for it. It starts the game through Steam, non-Steam games too.
