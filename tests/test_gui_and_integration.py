@@ -254,6 +254,7 @@ def test_refresh_data_matches_scan_games(app_instance, tmp_path):
     app_instance.vndb_scanner.cache = {}
     app_instance.vndb_scanner.sync_vndb_snapshot = MagicMock(return_value=False)
     app_instance.vndb_scanner.check_app_ids = MagicMock(return_value={})
+    app_instance.vndb_scanner.search_novels = MagicMock(return_value=[])
     app_instance.cover_manager.download_cover = MagicMock(return_value=False)
     app_instance.cover_manager.download_hero = MagicMock(return_value=False)
     app_instance.config_manager.config["local_path"] = str(tmp_path)

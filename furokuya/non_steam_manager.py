@@ -2,7 +2,7 @@ import contextlib
 import re
 import logging
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 try:
     import vdf
@@ -86,6 +86,7 @@ class NonSteamManager:
         self.cover_manager = cover_manager or CoverArtManager()
         self.config_manager = config_manager  # remembers the added games, for the library
         self._title_index: dict[str, _Known] = {}
+        self._without_and: dict[str, _Known] = {}
         self._title_list: list[_Known] = []
         self._indexed: Optional[tuple] = None  # the state of the list from VNDB these were made of
 
@@ -94,6 +95,7 @@ class NonSteamManager:
 
         VNDB's main title is often the Japanese one in Latin letters. The title on Steam, the titles in other
         languages and the aliases come with the list Furokuya downloads. The last two count only as the whole name.
+        All of them are also looked up without "and", for a name that has it where the title has "&".
         """
         cache = self.vndb_scanner.cache
         state = (id(cache), len(cache), cache.get("_last_snapshot_sync"))
@@ -115,26 +117,33 @@ class NonSteamManager:
         ]
         titles.extend(on_steam)
         self._add_clear(index, on_steam)
-        self._add_clear(index, [
+        others = [
             _Known(title, "", aid_str, entry)
-            for aid_str, entry in records for title in entry.get("other_titles") or [] if self._says_enough(title)
-        ])
+            for aid_str, entry in records for title in entry.get("other_titles") or [] if self.says_enough(title)
+        ]
+        self._add_clear(index, others)
+        without_and: dict[str, _Known] = {}
+        self._add_clear(without_and, [
+            known for known in (*titles, *others) if self.says_enough(novel_search.without_and(known.title))
+        ], novel_search.without_and)
         index.pop("", None)
-        self._title_index, self._title_list, self._indexed = index, titles, state
+        self._title_index, self._without_and, self._title_list, self._indexed = index, without_and, titles, state
 
-    def _add_clear(self, index: dict[str, _Known], titles: list[_Known]) -> None:
+    def _add_clear(
+        self, index: dict[str, _Known], titles: list[_Known], spelled: Callable[[str], str] = str
+    ) -> None:
         """Add titles that are not in the index yet. One that several novels share names none of them."""
         added: dict[str, _Known] = {}
         shared = set()
         for known in titles:
-            letters = self._letters(known.title)
+            letters = self._letters(spelled(known.title))
             if added.setdefault(letters, known).entry.get("vn_id") != known.entry.get("vn_id"):
                 shared.add(letters)
         for letters, known in added.items():
             if letters not in shared:
                 index.setdefault(letters, known)
 
-    def _says_enough(self, alias: Any) -> bool:
+    def says_enough(self, alias: Any) -> bool:
         """An alias may be only the first letters of a title, such as "KF2", which can be the folder of any game."""
         return isinstance(alias, str) and (not alias.isascii() or len(self._letters(alias)) > self.MIN_PHRASE_LENGTH)
 
@@ -232,8 +241,8 @@ class NonSteamManager:
 
     @staticmethod
     def _spaced_words(text: str) -> str:
-        """The words of ``text`` in lower case, with one space around each."""
-        words = re.findall(r"[^\W_]+", text.lower())
+        """The words of ``text`` in lower case, with one space around each. "and" is left out, as "&" is."""
+        words = re.findall(r"[^\W_]+", novel_search.without_and(text))
         return f" {' '.join(words)} "
 
     def _clear_phrase_match(self, name: str) -> Optional[_Known]:
@@ -293,14 +302,11 @@ class NonSteamManager:
         self._ensure_title_index()
 
         # Stage 1: Exact / Normalized Match (O(1) dictionary lookup)
-        for query in candidates:
-            q_clean = query.lower()
-            q_alpha = re.sub(r'\W+', '', q_clean)
-            if not q_alpha:
-                continue
-
-            if q_alpha in self._title_index:
-                return self._title_index[q_alpha].match()
+        for index, spelled in ((self._title_index, str), (self._without_and, novel_search.without_and)):
+            for query in candidates:
+                known = index.get(self._letters(spelled(query)))
+                if known is not None:
+                    return known.match()
 
         # Stage 2: one title and the name share a phrase that is most of both
         for query in candidates:

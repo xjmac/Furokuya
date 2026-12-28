@@ -125,6 +125,7 @@ _RECORD_TYPES: dict[str, tuple[type, ...]] = {
 
 
 _OTHER_NOVELS = "_other_novels"  # in the cache file, beside the records by app id
+_NOVELS_BY_NAME = "_novels_by_name"  # there too: what VNDB said about the names of non-Steam games
 
 
 def _is_number(value: Any) -> bool:
@@ -348,6 +349,12 @@ class VNDBScanner:
                 self.cache[key] = {
                     **value, **{vn_id: self._with_details(record, value.get(vn_id)) for vn_id, record in mine_too.items()}
                 }
+            elif key == _NOVELS_BY_NAME and isinstance(value, dict):
+                merged = self._novels_by_name()
+                for name, answer in value.items():
+                    if name not in merged or self._stamp(answer) > self._stamp(merged[name]):
+                        merged[name] = answer
+                self.cache[key] = merged
             elif not key.startswith("_"):
                 mine = self.cache[key]
                 newer, older = (value, mine) if self._stamp(value) > self._stamp(mine) else (mine, value)
@@ -469,6 +476,39 @@ class VNDBScanner:
         if query is None:
             return []
         return novel_search.read_novels(self._post_query(query, url=self.NOVEL_URL))
+
+    def _novels_by_name(self) -> dict[str, Any]:
+        stored = self.cache.get(_NOVELS_BY_NAME)
+        return {name: answer for name, answer in stored.items() if isinstance(answer, dict)} if isinstance(stored, dict) else {}
+
+    def novel_named(self, name: str) -> Optional[VNInfo]:
+        """The novel VNDB has under this name, when ``ask_for_names`` found one. Never uses the network."""
+        return self.record_of(self._novels_by_name().get(name.casefold()))
+
+    def ask_for_names(self, names: Iterable[str]) -> None:
+        """Ask VNDB which novels have these names, and remember the answers. Uses the network.
+
+        For games the downloaded list does not have, because that has only novels with a Steam release. A novel
+        counts only when it alone has exactly this name. An answer is asked for again when it is as old as that
+        of a Steam game may get, and stays until there is a new one.
+        """
+        with self._updating():
+            known = self._novels_by_name()
+            waiting = sorted(
+                {name.casefold() for name in names if self._entry_expired(cast(VNInfo, known.get(name.casefold(), {})))},
+                key=lambda name: (self._asked.get(name, 0.0), name),
+            )
+            answers: dict[str, Any] = {}
+            for name in waiting[:self.BATCH_SIZE]:
+                self._asked[name] = time.monotonic()
+                novels = self.search_novels(name)
+                if novels is None:
+                    break
+                novel = novel_search.named(novels, name)
+                answers[name] = {**(novel.record if novel else {}), "is_vn": novel is not None, "cached_at": time.time()}
+            if answers:
+                self.cache[_NOVELS_BY_NAME] = {**self._novels_by_name(), **answers}
+                self._save_cache()
 
     def steam_app_of(self, vn_id: str) -> str:
         """The app id of a novel on Steam, or "" when it is not there. The game itself rather than an addition to it."""

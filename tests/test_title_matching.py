@@ -104,3 +104,29 @@ ALIASED = {
 def test_a_game_is_found_by_an_alias_or_a_title_in_another_language(name, novel):
     manager = NonSteamManager(None, SimpleNamespace(cache={}, get_cached_vns=lambda: ALIASED), SimpleNamespace())
     assert manager.match_vn_metadata(name)["vndb_id"] == novel
+
+
+def _with_titles(*novels):
+    catalogue = {str(900001 + i): {"vn_id": f"v{i}", **novel} for i, novel in enumerate(novels)}
+    return NonSteamManager(None, SimpleNamespace(cache={}, get_cached_vns=lambda: catalogue), SimpleNamespace())
+
+
+@pytest.mark.parametrize("known", [
+    {"vn_title": "Lantern & Harbor"}, {"vn_title": "Lantern and Harbor"},
+    {"vn_title": "Akari", "steam_title": "Lantern & Harbor"}, {"vn_title": "Akari", "other_titles": ["Lantern & Harbor"]},
+])
+@pytest.mark.parametrize("name", ["Lantern And Harbor", "Lantern & Harbor", "lantern_and_harbor", "Lantern Harbor"])
+def test_and_is_the_same_as_the_sign_for_it(known, name):
+    assert _match(_with_titles(known), name)[1]
+
+
+def test_only_the_word_and_is_left_out():
+    assert not _match(_with_titles({"vn_title": "Sandy Island"}), "Sy Isl")[1]
+
+
+def test_two_novels_that_differ_only_in_and_are_told_apart_or_left_alone():
+    manager = _with_titles({"vn_title": "Lantern Harbor"}, {"vn_title": "Lantern and Harbor"})
+    assert manager.match_vn_metadata("Lantern and Harbor")["vndb_id"] == "v1"
+    assert manager.match_vn_metadata("Lantern Harbor")["vndb_id"] == "v0"
+    manager = _with_titles({"vn_title": "A", "other_titles": ["Lantern Harbor"]}, {"vn_title": "B", "other_titles": ["Lantern & Harbor"]})
+    assert manager.match_vn_metadata("Lantern and Harbor")["vndb_id"] is None

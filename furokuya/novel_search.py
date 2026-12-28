@@ -7,7 +7,7 @@ whatever the title of the shortcut is.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
 from .vndb_details import read_details
 
@@ -19,6 +19,7 @@ FIELDS = (
 # "v97", "97" is a title, and the address of the page
 _ID = re.compile(r"(?:(?:https?://)?(?:www\.)?vndb\.org/)?(v[1-9]\d*)(?:[/?#].*)?", re.IGNORECASE)
 _NOVEL_ID = re.compile(r"v[1-9]\d*")
+_AND = re.compile(r"(?<![^\W_])and(?![^\W_])")
 
 
 class Novel(NamedTuple):
@@ -51,6 +52,11 @@ def _letters(name: str) -> str:
     return re.sub(r"[\W_]+", "", name.casefold())
 
 
+def without_and(name: str) -> str:
+    """``name`` in lower case without the word "and", so that "Cat and Dog", "Cat & Dog" and "Cat Dog" are one name."""
+    return _AND.sub(" ", name.lower())
+
+
 def _other_titles(row: Mapping[str, Any]) -> List[str]:
     """The aliases of a novel and its titles in other languages, each once."""
     aliases, titles = row.get("aliases"), row.get("titles")
@@ -71,6 +77,24 @@ def query_for(text: str) -> Optional[Dict[str, Any]]:
     if found := _ID.fullmatch(text):
         return {**asked, "filters": ["id", "=", found.group(1).lower()]}
     return {**asked, "filters": ["search", "=", text], "sort": "searchrank"}
+
+
+def named(novels: Sequence[Novel], name: str) -> Optional[Novel]:
+    """The novel that has exactly this name, as its title or another one of its names. None when several have it.
+
+    "and" and "&" are the same, but a novel that has the name as it is written comes first.
+    """
+    for spelled in (str, without_and):
+        wanted = _letters(spelled(name))
+        having = [
+            novel for novel in novels if wanted and wanted in (
+                _letters(spelled(title))
+                for title in (novel.record["vn_title"], novel.original_title, *novel.record["other_titles"])
+            )
+        ]
+        if having:
+            return having[0] if len(having) == 1 else None
+    return None
 
 
 def read_novels(answer: Any) -> Optional[List[Novel]]:

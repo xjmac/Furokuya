@@ -202,3 +202,84 @@ def test_a_non_steam_game_with_its_english_title_is_japanese(app, tmp_path):
     app.service._include_in_library = lambda *_args: True
     found = app._build_supported_games({"-5": {"name": "Sample Lantern", "path": str(tmp_path), "is_non_steam": True}})
     assert app.library_tabs.origin_of(found["-5"]) == "japanese" and found["-5"]["name"] == "Sample Lantern"
+
+
+# -- games the downloaded list does not have
+
+
+def novel_row(vn_id="v900200", title="Mihon no Minato", aliases=("Lantern & Harbor",), language="ja"):
+    return {"id": vn_id, "title": title, "aliases": list(aliases), "olang": language}
+
+
+def answer_with(scanner, *answers):
+    """VNDB gives these answers one after another. Returns the texts it was asked for."""
+    asked, waiting = [], list(answers)
+
+    def post(payload, **_kwargs):
+        asked.append(payload["filters"][2])
+        rows = waiting.pop(0)
+        return None if rows is None else {"results": rows}
+
+    scanner._post_query = post
+    return asked
+
+
+def test_an_added_game_that_is_not_on_steam_is_looked_up_once(app, tmp_path):
+    app.config_manager.note_added_shortcut(5, "Lantern And Harbor")
+    games = {
+        "5": {"name": "Lantern And Harbor", "path": str(tmp_path), "is_non_steam": True, "shortcut_app_id": "5"},
+        "6": {"name": "Some Web Browser", "path": str(tmp_path), "is_non_steam": True, "shortcut_app_id": "6"},
+        "900001": {"name": "Some Steam Game", "path": str(tmp_path)},
+    }
+    asked = answer_with(app.vndb_scanner, [novel_row()])
+    assert app._names_to_ask(games) == ["Lantern And Harbor"]
+    app.vndb_scanner.ask_for_names(app._names_to_ask(games))
+    app.vndb_scanner.ask_for_names(app._names_to_ask(games))
+    assert asked == ["lantern and harbor"]
+    found = app._build_supported_games(games)
+    assert app.library_tabs.origin_of(found["5"]) == "japanese"
+    assert found["5"]["name"] == "Lantern And Harbor" and found["5"]["vndb"]["vn_id"] == "v900200"
+
+
+def test_the_users_own_choice_is_not_looked_up(app, tmp_path):
+    app.config_manager.note_added_shortcut(5, "Lantern And Harbor")
+    app.config_manager.note_chosen_novel(5, {"vn_id": "v7", "vn_title": "Another"})
+    games = {"5": {"name": "Lantern And Harbor", "path": str(tmp_path), "is_non_steam": True, "shortcut_app_id": "5"}}
+    assert app._names_to_ask(games) == []
+
+
+@pytest.mark.parametrize("rows", [
+    [],
+    [novel_row(aliases=["Lantern & Harbor 2"])],
+    [novel_row(), novel_row("v900201", "Betsu no Minato")],
+])
+def test_an_uncertain_answer_names_no_novel_and_is_asked_again_later(tmp_path, rows):
+    scanner = scanner_with(tmp_path, {})
+    asked = answer_with(scanner, rows, [novel_row()])
+    scanner.ask_for_names(["Lantern and Harbor"])
+    scanner.ask_for_names(["Lantern and Harbor"])
+    assert scanner.novel_named("Lantern and Harbor") is None and len(asked) == 1
+    scanner.cache["_novels_by_name"]["lantern and harbor"]["cached_at"] -= scanner.NEGATIVE_TTL_SECONDS + 1
+    scanner.ask_for_names(["Lantern and Harbor"])
+    assert scanner.novel_named("Lantern and Harbor")["vn_id"] == "v900200"
+
+
+def test_the_answers_outlast_a_failure_and_a_restart(tmp_path):
+    scanner = scanner_with(tmp_path, {})
+    asked = answer_with(scanner, [novel_row()], None)
+    scanner.ask_for_names(["Lantern & Harbor"])
+    scanner.cache["_novels_by_name"]["lantern & harbor"]["cached_at"] -= scanner.CACHE_TTL_SECONDS + 1
+    scanner.ask_for_names(["Lantern & Harbor"])
+    assert len(asked) == 2 and scanner.novel_named("Lantern & Harbor")["original_language"] == "ja"
+    scanner._save_cache()
+    assert scanner_with(tmp_path, {}).novel_named("LANTERN & Harbor")["vn_id"] == "v900200"
+
+
+def test_two_processes_keep_each_others_answers(tmp_path):
+    one, two = scanner_with(tmp_path, {}), scanner_with(tmp_path, {})
+    answer_with(one, [novel_row()])
+    answer_with(two, [novel_row("v900201", "Betsu no Minato", [])])
+    one.ask_for_names(["Lantern & Harbor"])
+    two.ask_for_names(["Betsu no Minato"])
+    again = scanner_with(tmp_path, {})
+    assert again.novel_named("Lantern & Harbor") and again.novel_named("Betsu no Minato")

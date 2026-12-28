@@ -54,6 +54,7 @@ def test_the_window_shows_the_game_it_just_added(steam):
     with open_window() as app:
         app.steam_scanner = app.service.steam_scanner = SteamScanner()
         app.non_steam_manager.steam_root = steam.root
+        app.vndb_scanner.search_novels = lambda _text: []
         add_page(app, steam.game, TITLE).add()
         pump(app, lambda: app._all_supported_games and not app._scan_running and not app._rescan_pending)
         assert [game["name"] for game in app._all_supported_games.values()] == [TITLE]

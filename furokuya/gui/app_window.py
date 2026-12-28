@@ -861,6 +861,7 @@ class FurokuyaApp(
                 )
                 if outdated:
                     self.vndb_scanner.check_app_ids(outdated)
+                self.vndb_scanner.ask_for_names(self._names_to_ask(all_games))
 
                 # 4. The games to show.
                 supported = self._build_supported_games(all_games)
@@ -941,6 +942,25 @@ class FurokuyaApp(
         for worker in workers:
             worker.join()
 
+    def _names_to_ask(self, all_games: Dict[str, Any]) -> List[str]:
+        """The titles of the non-Steam games in the library that the downloaded list does not have.
+
+        Other programs in Steam are none of VNDB's business, and a very short title can be that of any game.
+        """
+        chosen = self.config_manager.chosen_novels()
+        names = []
+        for app_id, game in all_games.items():
+            if not game.get("is_non_steam") or str(game.get("shortcut_app_id") or app_id) in chosen:
+                continue
+            name = self.service.shortcut_title(game)
+            if (
+                self.service._include_in_library({**game, "name": name}, {}, None)
+                and self.non_steam_manager.says_enough(name)
+                and not self.non_steam_manager.match_vn_metadata(name).get("vndb_id")
+            ):
+                names.append(name)
+        return names
+
     def _build_supported_games(self, all_games: Dict[str, Any]) -> Dict[str, LibraryGame]:
         """The list of FurokuyaService.scan_games and every other game Furokuya changed, with status info computed."""
         supported: Dict[str, LibraryGame] = {}
@@ -976,6 +996,8 @@ class FurokuyaApp(
                     matched_info = self.service._vn_info_for(matched_aid) if matched_aid else {}
                     if matched_info:
                         display_vn = cast(VNInfo, dict(matched_info))
+                else:
+                    display_vn = self.vndb_scanner.novel_named(game_data["name"]) or display_vn
 
             game_data["vndb"] = display_vn
 

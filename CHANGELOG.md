@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Library
+
+- A non-Steam game is also recognised when its title has "and" where VNDB has "&", or the other way round.
+- Furokuya looks up the non-Steam games you added on VNDB when its downloaded list does not have them: that list has only visual novels with a Steam release. Only an exact title or alias that a single visual novel has counts. VNDB gets the titles of those games, and the answers are remembered.
+
 ## 0.3.0 (2026-12-28)
 
 ### New name
