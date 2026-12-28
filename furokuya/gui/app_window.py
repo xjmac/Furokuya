@@ -60,7 +60,7 @@ from .constants import (
     FILTER_ORDER,
     SORT_ORDER,
 )
-from . import closing, dialogs, jobs, look, outside_changes, patch_question, updates
+from . import closing, dialogs, jobs, look, opening, outside_changes, patch_question, updates
 from .action_state import (
     BUSY_MESSAGE,
     LAUNCHING_MESSAGE,
@@ -156,7 +156,7 @@ class FurokuyaApp(
         look.use_font(self)
 
         self.title(f"{APP_NAME} - Steam Deck & Linux Native")
-        self.protocol("WM_DELETE_WINDOW", lambda: closing.request_close(self))
+        self.protocol("WM_DELETE_WINDOW", lambda: None)  # what closing needs is not there yet
         self._setup_window_icon()
 
         # Screen-aware responsive geometry (optimized for Steam Deck 1280x800 and handhelds)
@@ -184,6 +184,8 @@ class FurokuyaApp(
 
         # OLED Pitch Black Window Background
         self.configure(fg_color=COLOR_BG_BLACK)
+        self.opening = opening.OpeningScreen(self)
+        self.opening.paint_now()
 
         # Initialize Core Systems
         self.config_manager = ConfigManager()
@@ -280,7 +282,10 @@ class FurokuyaApp(
         self._build_shell()
         self._remember_protontricks()
         self._setup_games_tab()
+        self.opening.stay_on_top()
         self._sync_layout()
+        self.opening.step(opening.WINDOW_BUILT)
+        self.protocol("WM_DELETE_WINDOW", lambda: closing.request_close(self))
         self.bind("<Configure>", self._on_root_configure, add="+")
 
         # Bind controller navigation & keyboard shortcuts
@@ -365,12 +370,14 @@ class FurokuyaApp(
             host.pack_propagate(False)  # the page gets the size of the window, not the other way round
 
         self._build_footer()
+        self.opening.stay_on_top()
         self._fit_header()
 
     def _build_header(self):
         """The filters on the left, everything else that acts on the whole library on the right."""
         self.header = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
         self.header.grid(row=0, column=0, sticky="ew")
+        self.opening.stay_on_top()  # some widgets have what is waiting drawn at once while they are made
         self.header.grid_columnconfigure(1, weight=1)
         self._filter_frame = ctk.CTkFrame(self.header, fg_color="transparent")
         self._filter_frame.grid(row=1, column=0, sticky="w")
@@ -835,6 +842,7 @@ class FurokuyaApp(
                 installed_games = self.steam_scanner.get_installed_games()
                 owned_games = self.steam_scanner.get_owned_games()
                 all_games = {**owned_games, **installed_games}
+                self.run_on_main_thread(self.opening.step, opening.GAMES_FOUND)
                 for app_id, game in installed_games.items():
                     if game.get("old_app_id"):
                         self.cover_manager.adopt_art(app_id, game["old_app_id"])
@@ -848,6 +856,7 @@ class FurokuyaApp(
                         logger.warning("Could not build the saved library view: %s", exc, exc_info=True)
                         saved = {}
                     if saved:
+                        self.run_on_main_thread(self.opening.step, opening.LIBRARY_READ)
                         if self.config_manager.config.get("mode", "local") == "smb":
                             # No patch map on disk: say "checking" instead of "no patch".
                             self._mark_checking(saved)
@@ -1128,6 +1137,7 @@ class FurokuyaApp(
     def _scan_worker_done(self, generation: Optional[int] = None) -> None:
         """Main thread: the scan worker ended. Run one queued rescan, or unblock actions."""
         self._scan_running = False
+        self.opening.close()  # also when the scan failed
         self._stop_progress(scan=True)
         if self._scan_requested:
             self._scan_requested = False

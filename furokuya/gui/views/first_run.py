@@ -78,6 +78,9 @@ class FirstRunPage(ctk.CTkFrame):
             [control("add", self.btn_add)],
         ]
 
+    def is_drawn(self) -> bool:
+        return self._drawn != (0, 0) and self._draw_job is None
+
     def _resized(self, _event: Any) -> None:
         scale = self._get_widget_scaling()
         size = round(self.winfo_width() / scale), round(self.winfo_height() / scale)

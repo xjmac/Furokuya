@@ -137,6 +137,7 @@ class NavigationMixin(MixinHost):
 
     def _took(self, pad: bool) -> None:
         """The user pressed something on a pad, or on the keyboard or the mouse."""
+        self.opening.close()  # whoever does not want to wait gets the window, for example for Settings
         if pad:
             self._pad_pressed_at = time.monotonic()
         elif time.monotonic() - self._pad_pressed_at < _PAD_ECHO_S:

@@ -1,0 +1,140 @@
+"""What the window shows while it starts: Furoko opens the workshop.
+
+It is one picture over the whole window, painted before anything else is loaded. It
+goes away as soon as there is something to see behind it, and never makes anyone wait.
+"""
+
+import logging
+import time
+import tkinter
+from typing import Any, Callable, Optional, Tuple
+
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
+
+from ..version import APP_NAME
+from .furoko import PICTURES
+from .look import FONT_FOLDER
+from .theme import COLOR_CANVAS, COLOR_ELEVATION_3, COLOR_PRIMARY, COLOR_TEXT_PRIMARY
+
+logger = logging.getLogger(__name__)
+
+Size = Tuple[int, int]
+
+LINE = "Opening the workshop..."
+_DRAWN_FOR: Size = (1280, 800)  # the places of the words. On a Steam Deck the picture fits without scaling, too
+_HER_PLACE = (0.6, 0.5)  # stays in view when the window has another shape than the picture
+_LONGEST_WAIT_S = 0.5  # for a window manager that does not show the window
+_LONGEST_PAINT_MS = 500  # for a computer so busy that Tk is never idle
+_LONGEST_SHOWN_MS = 15000  # then the window behind it says more, for example that it waits for a share
+
+# How far the start is. The bar moves when a step is done, not with the clock.
+BEGUN, WINDOW_BUILT, GAMES_FOUND, LIBRARY_READ = 0.12, 0.4, 0.6, 0.8
+
+
+def picture(size: Size) -> Image.Image:
+    """The workshop with the words, for a window of this size."""
+    width, height = size
+    small = width <= _DRAWN_FOR[0] and height <= _DRAWN_FOR[1]
+    with Image.open(PICTURES / f"opening-{800 if small else 1200}.jpg") as opened:
+        shown = opened.convert("RGB")
+    if shown.size != size:
+        shown = ImageOps.fit(shown, size, Image.Resampling.BICUBIC, centering=_HER_PLACE)
+    scale = min(width / _DRAWN_FOR[0], height / _DRAWN_FOR[1])
+    draw = ImageDraw.Draw(shown)
+    for text, weight, points, left, above in ((APP_NAME, "Bold", 66, 44, 110), (LINE, "Medium", 24, 47, 54)):
+        font = ImageFont.truetype(str(FONT_FOLDER / f"ZenKakuGothicNew-{weight}.ttf"), max(round(points * scale), 8))
+        draw.text((left * scale, height - above * scale), text, COLOR_TEXT_PRIMARY, font, anchor="lm")
+    return shown
+
+
+class OpeningScreen:
+    """Covers the window from its first moment until ``close``."""
+
+    def __init__(self, window: Any):
+        self._window = window
+        self._done = BEGUN
+        self._size: Size = (0, 0)
+        self._closing = False
+        self._photo: Optional[ImageTk.PhotoImage] = None
+        self._canvas: Optional[tkinter.Canvas] = tkinter.Canvas(
+            window, background=COLOR_CANVAS, highlightthickness=0, borderwidth=0
+        )
+        self._picture = self._canvas.create_image(0, 0, anchor="nw")
+        self._track = self._canvas.create_rectangle(0, 0, 0, 0, fill=COLOR_ELEVATION_3, width=0)
+        self._bar = self._canvas.create_rectangle(0, 0, 0, 0, fill=COLOR_PRIMARY, width=0)
+        self._canvas.bind("<Configure>", self._resized)
+        self._canvas.place(relx=0, rely=0, relwidth=1, relheight=1)
+        window.after(_LONGEST_SHOWN_MS, self.close)
+
+    @property
+    def shown(self) -> bool:
+        return self._canvas is not None
+
+    def paint_now(self) -> None:
+        """Get the picture onto the screen before the slow parts of the start, during which nothing is painted."""
+        give_up = time.monotonic() + _LONGEST_WAIT_S
+        self._window.update()
+        while self._photo is None and time.monotonic() < give_up:
+            time.sleep(0.005)
+            self._window.update()
+
+    def step(self, done: float) -> None:
+        """Move the bar to one of the steps above."""
+        self._done = max(self._done, done)
+        self._draw_bar()
+
+    def stay_on_top(self) -> None:
+        """The parts of the window that were made since lie below it."""
+        if self._canvas is not None:
+            tkinter.Misc.lift(self._canvas)  # a canvas has a ``lift`` of its own, for what is drawn on it
+
+    def close_when_drawn(self, is_drawn: Callable[[], bool] = lambda: True) -> None:
+        """Show what is behind it, once that is painted too and not only made.
+
+        ``is_drawn`` is for a page that begins to draw its picture a little later.
+        """
+        if self._canvas is None or self._closing:
+            return
+        self._closing = True
+        # Tk is idle when it has painted everything it knows of, and doing so can ask for more.
+        idle, after = self._window.after_idle, self._window.after
+
+        def _look() -> None:
+            if is_drawn():
+                self.close()
+            else:
+                after(10, _wait)
+
+        def _wait() -> None:
+            idle(lambda: after(1, lambda: idle(_look)))
+
+        _wait()
+        self._window.after(_LONGEST_PAINT_MS, self.close)
+
+    def close(self) -> None:
+        """Show what is behind it now. It does not come back."""
+        canvas, self._canvas, self._photo = self._canvas, None, None
+        if canvas is not None:
+            canvas.destroy()
+
+    def _resized(self, event: Any) -> None:
+        size = event.width, event.height
+        if self._canvas is None or min(size) <= 1 or size == self._size:
+            return
+        self._size = size
+        try:
+            self._photo = ImageTk.PhotoImage(picture(size), master=self._canvas)
+        except OSError as exc:  # the start goes on without it
+            logger.warning("Could not show the picture for the start: %s", exc)
+            self.close()
+            return
+        self._canvas.itemconfigure(self._picture, image=self._photo)
+        self._draw_bar()
+
+    def _draw_bar(self) -> None:
+        if self._canvas is None:
+            return
+        width, height = self._size
+        top = height - max(round(height / 160), 3)
+        self._canvas.coords(self._track, 0, top, width, height)
+        self._canvas.coords(self._bar, 0, top, round(width * self._done), height)

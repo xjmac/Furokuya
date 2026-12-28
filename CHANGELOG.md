@@ -11,6 +11,10 @@
 - Furokuya guesses better which file starts a game: it knows the usual engines of visual novels, such as Unity, Ren'Py, KiriKiri and RPG Maker, and leaves out helper programs such as `notification_helper.exe`.
 - A title, visual novel or starting file you correct is remembered for that folder, and so is "Not a game".
 
+### Start
+
+- While Furokuya starts, the window shows Furoko opening the workshop instead of an empty page. The picture is there before the library is read and goes as soon as the first covers are painted, so nobody waits for it. The bar at its lower edge moves with the steps of the start. Any key or button takes the picture away.
+
 ### Library
 
 - Furokuya starts faster, above all on a Steam Deck. The library is complete in about half the time and the window hardly stands still meanwhile. The titles of all visual novels are worked out once and kept in `~/.cache/furokuya/titles.json`, covers are read in the background, and the result of a scan is shown before VNDB has answered.

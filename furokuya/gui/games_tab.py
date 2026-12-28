@@ -339,6 +339,7 @@ class GamesTabMixin(MixinHost):
 
     def _show_empty_folder(self):
         self._empty_folder = True
+        self.opening.close_when_drawn(self.first_run.is_drawn)
         if self._focused_zone in ("LIBRARIES", "HEADER"):  # they are hidden now
             self._focused_zone = "LIBRARY"
         self._show_stage(False)
@@ -512,7 +513,8 @@ class GamesTabMixin(MixinHost):
         """
         self._all_supported_games = supported_games
         self._hide_empty_folder()
-        self._apply_filters_and_render()
+        self._apply_filters_and_render()  # the first screen of covers is there when this returns
+        self.opening.close_when_drawn()
         if not final:
             return
         finished = getattr(self, "_rescan_finished", None)

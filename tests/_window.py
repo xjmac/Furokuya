@@ -14,11 +14,16 @@ APP_ID = "900001"
 
 
 @contextlib.contextmanager
-def open_window(geometry="1280x800"):
-    """The main window without its start scan. Steam, VNDB and the art sources answer with nothing."""
+def open_window(geometry="1280x800", opening=False):
+    """The main window without its start scan. Steam, VNDB and the art sources answer with nothing.
+
+    The picture for the start is gone, unless ``opening`` is set: only a scan takes it away.
+    """
     with patch.object(FurokuyaApp, "refresh_data"), patch.object(FurokuyaApp, "_ensure_game_mode_focus"):
         # The second one takes the focus half a second after the start, which on a busy computer is in the middle of a test.
         app = FurokuyaApp()
+    if not opening:
+        app.opening.close()
     app.geometry(geometry)
     app.steam_scanner.get_steam_root = lambda: None
     app.steam_scanner.get_installed_games = MagicMock(return_value={})
