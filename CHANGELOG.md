@@ -22,6 +22,7 @@
 ### Playing
 
 - The page of an installed game has a Play button, also when there is no patch for it. It starts the game through Steam, non-Steam games too.
+- In the library, the button of a game with nothing to patch says "Play" instead of "Open" and starts it. X does what that button says, and the bottom bar names it. "Re-apply" is on the page of the game now.
 
 ### Patches
 

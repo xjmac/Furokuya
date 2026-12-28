@@ -20,6 +20,13 @@ FILTER_LABELS: dict[str, str] = {
     "missing": "Missing",
     "backup": "Backup",
 }
+
+# The next step for a game, in the words of its button
+APPLY = "Apply patch"
+GET_PATCH = "Get the patch"
+PLAY = "Play"
+OPEN = "Open"  # its page
+
 SORT_ORDER = ["Ready first", "A-Z", "Z-A", "Rating"]
 
 # Window Dimensions & Geometry
@@ -44,6 +51,10 @@ __all__ = [
     "FILTER_ORDER",
     "FILTER_LABELS",
     "SORT_ORDER",
+    "APPLY",
+    "GET_PATCH",
+    "PLAY",
+    "OPEN",
     "DEFAULT_GEOMETRY",
     "STEAM_DECK_GEOMETRY",
     "COMPACT_GEOMETRY",

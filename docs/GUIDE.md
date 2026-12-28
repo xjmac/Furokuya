@@ -200,8 +200,8 @@ Left in place on purpose, and listed at the end:
 ## The window and the Steam Deck
 
 - Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.
-- The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step.
-- "Play" on a game's page starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
+- The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step. X does the same as that button. A press on the cover opens the game's page, where you also find "Re-apply" for a patched game.
+- "Play" on a game's page, or in the library when there is nothing to patch, starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
 - The bottom bar shows the keys, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense, whichever was used last. In Game Mode it always shows those of the pad.
 - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 

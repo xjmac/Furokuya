@@ -9,10 +9,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import customtkinter as ctk
 
 from ..controller_manager import ACTION_DOWN
+from ..steam_play import steam_game_id
 from ..types import LibraryGame, LibraryStatusInfo
 from .constants import (
+    APPLY,
     FILTER_LABELS,
     FILTER_ORDER,
+    GET_PATCH,
+    OPEN,
+    PLAY,
     SORT_ORDER,
 )
 from . import jobs, patch_question
@@ -756,20 +761,39 @@ class GamesTabMixin(MixinHost):
         word = info.get("status_word") or status_word(info)
         vn_info = info.get("vn_info") or {}
         novel = self.vndb_scanner.stored_details(str(vn_info["vn_id"])) if vn_info.get("vn_id") else {}
-        ink, says, line, button = ink_of(strip_colors(word)), strip_text(word), status_lines(info)[0], "Open"
+        ink, says, line = ink_of(strip_colors(word)), strip_text(word), status_lines(info)[0]
         if self._patch_run is not None and self._patch_run.app_id == app_id:
             ink, says, line = ink_of(STRIP_READY), "Patching", "The page of the game shows how far it is."
         elif word == "Ready":
-            if info.get("is_installed", True):
-                button = "Apply patch"
-            else:
+            if not info.get("is_installed", True):
                 line = status_lines(info)[1]
-        elif word != "Patched" and any(asked["answer"] is None for asked in self.repo.questions_for(app_id)):
+        elif self._asks_about_patch(app_id, word):
             ink, says, line = ink_of(STRIP_NOTICE), "Is this your patch?", "A patch may be for this game."
-        elif word == "Missing" and vndb_url(info):
-            button = "Get the patch"
         made = facts(novel or vn_info, info, on_vndb=False)
-        return Scene(app_id, game_data.get("name", ""), made, ink, says, line, button)
+        return Scene(app_id, game_data.get("name", ""), made, ink, says, line, self._next_step(app_id, game_data))
+
+    def _asks_about_patch(self, app_id: str, word: str) -> bool:
+        return word not in ("Ready", "Patched") and any(asked["answer"] is None for asked in self.repo.questions_for(app_id))
+
+    def _next_step(self, app_id: str, game_data: LibraryGame) -> str:
+        """What the button on the stage does for this game, and X. ``OPEN`` when its page has to say more first."""
+        info = self._get_game_status_info(app_id, game_data)
+        word, installed = info.get("status_word") or status_word(info), info.get("is_installed", True)
+        if self._patch_run is not None and self._patch_run.app_id == app_id:
+            return OPEN
+        if word == "Ready":
+            return APPLY if installed else OPEN
+        if self._asks_about_patch(app_id, word):
+            return OPEN
+        if word == "Missing" and vndb_url(info):
+            return GET_PATCH
+        return PLAY if installed and steam_game_id(app_id, game_data) else OPEN
+
+    def _hinted_step(self) -> Optional[str]:
+        """What X does for the selected game. None when it does the same as A, or no game is selected."""
+        entry = self._selected_entry()
+        step = self._next_step(str(entry["app_id"]), entry["game_data"]) if entry is not None else OPEN
+        return step if step != OPEN else None
 
     def _stage_picture_of(self, app_id: str, title: str, size: Tuple[int, int]) -> Tuple[Any, Callable[[], Any]]:
         state = self.cover_manager.banner_state(app_id)
@@ -781,10 +805,7 @@ class GamesTabMixin(MixinHost):
         game_data = self._all_supported_games.get(app_id)
         if scene is None or game_data is None:
             return
-        if scene.button == "Open":
-            self.press_card(app_id, game_data)
-        else:
-            self._run_card_primary(app_id, game_data)
+        self._run_card_primary(app_id, game_data, scene.button)
 
     def _point_at(self, app_id: str) -> None:
         """The mouse moves over a card. It is selected when the pointer stays: on the way to the button it is not."""
@@ -806,21 +827,23 @@ class GamesTabMixin(MixinHost):
         self._focused_zone = "LIBRARY"
         self._apply_focus_visuals()
 
-    def _run_card_primary(self, app_id: str, game_data: LibraryGame):
-        """X on a card: apply, re-apply, or open VNDB. Clean cards do nothing noisy.
+    def _run_card_primary(self, app_id: str, game_data: LibraryGame, step: str = "") -> None:
+        """X on a card, or the button on the stage, which says what it does (``step``).
 
-        Apply and re-apply never run straight from the card: the game page opens
-        with a confirm, on desktop (x key) and on a controller alike.
+        A patch never runs straight from the card: the game page opens with a confirm.
         """
-        status_info = self._get_game_status_info(app_id, game_data)
-        word = status_info.get("status_word") or status_word(status_info)
-        if word in ("Ready", "Patched"):
+        step = step or self._next_step(app_id, game_data)
+        if step == APPLY:
             if game_action_blocked(self):
                 return
-            page = self._open_game_page(app_id, game_data, status_info)
+            page = self.open_game_detail(app_id, game_data)
             if page is not None:
                 page.confirm_primary()
-        elif word == "Missing":
-            url = vndb_url(status_info)
+        elif step == GET_PATCH:
+            url = vndb_url(self._get_game_status_info(app_id, game_data))
             if url:
                 open_link(self, url)
+        elif step == PLAY:
+            self.run_play(app_id, game_data)
+        else:
+            self.press_card(app_id, game_data)

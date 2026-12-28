@@ -681,7 +681,9 @@ class FurokuyaApp(
             name = self._focused_name(active_zone)
             hints = [("A", {"choose folder": "Choose folder", "settings": "Settings"}.get(name, "Select"))]
         else:
-            hints = [("A", "Open"), ("X", "Apply patch"), ("Y", "Search"), ("L1 R1", "Filter"), ("Menu", "Scan")]
+            step = self._hinted_step()
+            quick = [("X", step)] if step is not None else []
+            hints = [("A", "Open"), *quick, ("Y", "Search"), ("L1 R1", "Filter"), ("Menu", "Scan")]
         self.lbl_prompt_hints.show(hints)
         self.lbl_status.show()  # there may be more or less room beside them
 

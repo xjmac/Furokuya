@@ -6,8 +6,8 @@ import pytest
 from PIL import Image, ImageStat
 
 from tests._window import make_game, open_window, pump, show_library, texts
-from furokuya.controller_manager import ACTION_RIGHT, ACTION_SEARCH
-from furokuya.gui import furoko
+from furokuya.controller_manager import ACTION_QUICK_ACTION, ACTION_RIGHT, ACTION_SEARCH
+from furokuya.gui import furoko, games_tab
 from furokuya.gui.library_layout import RING_SPACE, layout_for, stage_height
 from furokuya.gui.look import stage_ground, stage_picture
 from furokuya.gui.theme import COLOR_CANVAS, STRIP_NOTICE, STRIP_READY, ink_of
@@ -97,9 +97,9 @@ def test_every_status_has_its_words_and_its_button(deck, tmp_path):
     said = {app_id: (select(deck, app_id).word, deck.stage.button.cget("text")) for app_id in WORDS}
     assert said == {
         "900001": ("Ready to patch", "Apply patch"),
-        "900002": ("Patched", "Open"),
+        "900002": ("Patched", "Play"),
         "900003": ("Patch missing", "Get the patch"),
-        "900004": ("No patch known", "Open"),
+        "900004": ("No patch known", "Play"),
     }
 
 
@@ -107,6 +107,43 @@ def test_a_game_that_is_not_installed_cannot_be_patched_from_here(deck, tmp_path
     library(deck, tmp_path, is_installed=False)
     scene = select(deck, "900001")
     assert scene.button == "Open" and scene.line == "Install the game in Steam first."
+    assert select(deck, "900004").button == "Open"  # and it cannot be played
+
+
+def test_x_does_what_the_button_says_and_the_hint_names_it(deck, tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(games_tab, "open_link", lambda _app, url: opened.append(url))
+    deck.run_play = MagicMock()
+    games = library(deck, tmp_path)
+    for app_id, step in {"900001": "Apply patch", "900002": "Play", "900003": "Get the patch", "900004": "Play"}.items():
+        assert select(deck, app_id).button == step
+        assert step in deck.lbl_prompt_hints.cget("text")
+    for app_id in ("900002", "900004"):
+        select(deck, app_id)
+        deck._handle_controller_action(ACTION_QUICK_ACTION)
+        deck.run_play.assert_called_with(app_id, games[app_id])
+        deck.stage.button.invoke()
+    assert deck.run_play.call_count == 4 and deck._game_page is None
+    select(deck, "900003")
+    deck._handle_controller_action(ACTION_QUICK_ACTION)
+    assert opened == ["https://vndb.org/v900003"]
+
+
+def test_without_a_next_step_x_opens_the_page_and_has_no_hint(deck, tmp_path):
+    library(deck, tmp_path, is_installed=False)
+    select(deck, "900004")
+    hint = deck.lbl_prompt_hints.cget("text")
+    assert "Open" in hint and "Play" not in hint and "Apply patch" not in hint
+    deck._handle_controller_action(ACTION_QUICK_ACTION)
+    assert deck._game_page is not None
+
+
+def test_a_cover_still_opens_the_page_of_a_game_that_can_be_played(deck, tmp_path):
+    deck.run_play = MagicMock()
+    games = library(deck, tmp_path)
+    deck.press_card("900004", games["900004"])
+    assert deck._game_page is not None
+    deck.run_play.assert_not_called()
 
 
 def test_a_patch_that_may_be_for_the_game_is_mentioned(deck, tmp_path):
@@ -128,14 +165,11 @@ def test_a_running_patch_is_said_on_the_stage(deck, tmp_path):
 
 def test_the_button_is_for_the_game_on_the_stage(deck, tmp_path):
     library(deck, tmp_path)
-    deck.press_card, deck._run_card_primary = MagicMock(), MagicMock()
-    select(deck, "900001")
-    deck.stage.button.invoke()
-    assert deck._run_card_primary.call_args.args[0] == "900001"
-    deck.press_card.assert_not_called()
+    deck.run_play = MagicMock()
     select(deck, "900002")
+    deck._focus_card_of("900004")  # the stage follows a moment later
     deck.stage.button.invoke()
-    assert deck.press_card.call_args.args[0] == "900002"
+    assert deck.run_play.call_args.args[0] == "900002"
 
 
 # ------------------------------------------------------------ the covers

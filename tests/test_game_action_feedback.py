@@ -65,12 +65,8 @@ def _primary_text(page):
     return page._action_buttons[0].cget("text")
 
 
-@pytest.mark.parametrize(
-    "word, title",
-    [("Ready", "Apply patch"), ("Patched", "Re-apply patch")],
-)
-def test_quick_action_asks_before_applying(app, tmp_path, word, title):
-    _show_library(app, _game(tmp_path, word))
+def test_quick_action_asks_before_applying(app, tmp_path):
+    _show_library(app, _game(tmp_path, "Ready"))
     confirms = []
     assert app._game_page is None
 
@@ -85,7 +81,7 @@ def test_quick_action_asks_before_applying(app, tmp_path, word, title):
             app._handle_controller_action(ACTION_QUICK_ACTION)
 
         run_patch.assert_not_called()
-        assert [c[0] for c in confirms] == [title]
+        assert [c[0] for c in confirms] == ["Apply patch"]
         assert "Sample VN" in confirms[0][1]
         assert app._game_page is not None and app._game_page.confirming
         assert app._focused_zone == "CONFIRM"

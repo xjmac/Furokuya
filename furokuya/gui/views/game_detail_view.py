@@ -18,6 +18,7 @@ from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
 from .. import dialogs, furoko, patch_question
 from ..button_names import KEYS
+from ..constants import APPLY, GET_PATCH, PLAY
 from ..focus import MOVES, in_rows, step
 from ..icons import icon
 from ..links import open_link
@@ -50,8 +51,6 @@ _STEAM_CLOSED_NOTE = (
 )
 
 
-APPLY = "Apply patch"
-PLAY = "Play"
 BACK = "Back to library"
 AT_ONCE = (APPLY, PLAY)  # these start something without a question
 # So long they take no press where they came up under a finger, or right after the press that opened the page.
@@ -762,7 +761,7 @@ class GamePage(ctk.CTkFrame):
         if word == "Patched":
             return ("Re-apply", self._reapply)
         if word == "Missing" and vndb_url(self.status_info):
-            return ("Get the patch", self._open_vndb)
+            return (GET_PATCH, self._open_vndb)
         return None
 
     def _new_button(self, parent: Any, name: str, text: str, press: Optional[Callable[[], Any]], **look: Any) -> Any:
@@ -1011,15 +1010,11 @@ class GamePage(ctk.CTkFrame):
             runner(self.app_id, self.game_data)
 
     def confirm_primary(self):
-        """Ask before the card quick action (x key or controller X) applies a patch.
+        """Ask before "Apply patch" in the library applies a patch.
 
         The game page's own Apply button stays one press; Re-apply always asks.
         """
-        word = status_word(self.status_info)
-        if word == "Patched":
-            self._reapply()
-            return
-        if word != "Ready":
+        if status_word(self.status_info) != "Ready":
             return
         name = self.game_data.get("name", "this game")
         self._open_confirm(

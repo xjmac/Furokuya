@@ -209,7 +209,7 @@ def test_bind_tap_recursive_reaches_children(app):
 @pytest.mark.parametrize(
     "zone, named",
     [
-        ("LIBRARY", ["Open", "Apply patch", "F1 F2  Filter", "F5  Scan"]),
+        ("LIBRARY", ["Open", "F1 F2  Filter", "F5  Scan"]),
         ("HEADER", ["Back", "F1 F2  Filter"]),
     ],
 )
