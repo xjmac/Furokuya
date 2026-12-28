@@ -59,12 +59,6 @@ class GameCardMixin(MixinHost):
             elif patch_name:
                 game_data["name"] = patch_name
 
-        name_str = game_data.get("name", "").lower()
-        vn_title_str = vn_info.get("vn_title", "").lower()
-        vn_id_str = vn_info.get("vn_id", "").lower()
-        addons = " ".join(game_data.get("addons") or ()).lower()
-        search_haystack = f"{name_str} {addons} {vn_title_str} {str(app_id)} {vn_id_str}".strip()
-
         info: LibraryStatusInfo = {
             "is_installed": is_installed,
             "is_patched": is_patched,
@@ -77,13 +71,23 @@ class GameCardMixin(MixinHost):
             "rating": vn_info.get("rating"),
             "vn_info": vn_info,
             "patch_info": patch_info,
-            "search_haystack": search_haystack,
+            "search_haystack": self._search_text(app_id, game_data),
         }
         word = status_word(info)
         info["status_word"] = word
         info["status_text"] = word
         info["show_backup_mark"] = show_backup_mark(info)
         return info
+
+    @staticmethod
+    def _search_text(app_id: str, game_data: LibraryGame) -> str:
+        """Everything the search finds a game by, also the other titles and the aliases of the novel."""
+        novel = game_data.get("vndb") or {}
+        parts = [
+            game_data.get("name"), " ".join(game_data.get("addons") or ()), novel.get("vn_title"), str(app_id), novel.get("vn_id"),
+            *(novel.get("other_titles") or ()),
+        ]
+        return "\n".join(part for part in parts if part).lower()
 
     def _get_game_status_info(self, app_id: str, game_data: LibraryGame) -> LibraryStatusInfo:
         """Returns pre-computed status info or computes on demand."""

@@ -632,7 +632,7 @@ Each pending change has `id`, `kind`, `queued_at`, `plugin_failed`, the
 | `remove_shortcut` | `app_name`, `appid_32` and/or `exe_path` (at least one) | `SteamClient.Apps.RemoveShortcut(...)` |
 
 `novel` is the visual novel the user chose on VNDB (`vn_id`, `vn_title`, `rating`, `votecount`,
-`original_language`), or `null`. The file writer remembers it for the library; Steam itself has no place for it.
+`original_language`, `other_titles`), or `null`. The file writer remembers it for the library; Steam itself has no place for it.
 
 `luna_option` with `enabled: true` is refused when Steam is the Flatpak version
 (it cannot see the wrapper) and when LunaTranslator is no longer installed. The

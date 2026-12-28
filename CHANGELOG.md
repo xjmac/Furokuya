@@ -26,6 +26,7 @@
 
 ### Library
 
+- The search in the library also finds a visual novel by its other titles and its aliases on VNDB: "Funbag Fantasy" finds Kyonyuu Fantasy. "Search VNDB" did already, and now shows the name it was found by.
 - Add-ons no longer stand in the library beside their game. "Sample VN - Season 1" with two more seasons as DLC is one cover now, "Sample VN", and says which seasons are installed with it. Steam's own files say what is an add-on, so this works offline.
 - Separate games that share a page on VNDB, such as the chapters of one novel, have one cover too. It opens the one you opened last, or else one with something to do. The page of the game has a button for each of them, and L1 and R1 (F1 and F2) go through them. Each keeps its own patch, backup and folder.
 - A patch named after an add-on ("Sample VN Season 2"), or with the add-on's id in its `patch.json`, goes into the game that holds the add-on. When there are several patches for one such game, Furokuya asks which one to use.
@@ -114,6 +115,7 @@
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own Furokuya shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.
 - Steam libraries: a damaged list, a damaged entry or a missing drive no longer hides the games of the others, the older file format is read, and a Flatpak Steam is not mixed up with a native one. A game whose folder was deleted is shown as not installed.
 - Adding a game: a catalogue title is used only when it clearly fits the folder's name (a folder called "Killing Game" became "NG"), and the window asks which file starts the game when several could.
+- Games can be added while Steam runs, also in Game Mode, and are in Steam within seconds. With Steam's debugging connection on, as with Decky, they have their title and cover at once. Otherwise Steam calls them after their file until it has been closed once.
 
 ### Art and VNDB
 

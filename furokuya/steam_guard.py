@@ -620,6 +620,15 @@ def _same_shortcut(a: Change, b: Change) -> bool:
     )
 
 
+def shortcut_waits(change: Mapping[str, Any], share_dir: Optional[Path] = None) -> bool:
+    """True when a waiting change may be about the shortcut ``change`` adds: applied later, it would undo it."""
+    entry = validate_change(change)
+    return any(
+        item["kind"] in (KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT) and _same_shortcut(entry, item)
+        for item in load_pending(share_dir)
+    )
+
+
 def _must_stay_in_order(a: Change, b: Change) -> bool:
     """True when applying two changes the other way round could end differently."""
     if not _account_overlaps(a, b):

@@ -24,7 +24,8 @@ ROW = {
     "image": {"url": "https://t.example/1.jpg", "thumbnail": "https://t.example/1.t.jpg", "sexual": 0.2},
 }
 LOAD_DETAILS = VNDBScanner.load_details  # conftest.py puts another in its place
-CHOSEN = {"vn_id": "v900001", "vn_title": "Sample no Uta", "rating": 7.8, "votecount": 12, "original_language": "ja"}
+CHOSEN = {"vn_id": "v900001", "vn_title": "Sample no Uta", "rating": 7.8, "votecount": 12, "original_language": "ja",
+          "other_titles": ["見本の唄"]}
 
 
 def novels(*rows):
@@ -52,6 +53,14 @@ def test_what_vndb_is_asked(text, filters):
 def test_an_answer():
     novel, = novels(ROW)
     assert novel.record == CHOSEN and novel.about == "見本の唄 · Sample Studio, 2003"
+
+
+def test_an_answer_says_by_which_other_name_it_was_found():
+    novel, = novels({**ROW, "aliases": ["Song of Samples"], "titles": [{"title": "The Specimen", "latin": None}, 7]})
+    assert novel.record["other_titles"] == ["見本の唄", "The Specimen", "Song of Samples"]
+    assert novel.about_for("the specimen!") == "The Specimen · Sample Studio, 2003"
+    assert novel.about_for("song of") == "Song of Samples · Sample Studio, 2003"
+    assert novel.about_for("sample NO uta") == novel.about_for("something else") == novel.about
 
 
 def test_damaged_answers():
@@ -85,6 +94,22 @@ def test_no_answer_is_not_nothing_found(scanner):
     assert scanner.search_novels("Sample") is None
     scanner._post_query.return_value = {"results": []}
     assert scanner.search_novels("Sample") == []
+
+
+def test_the_search_in_the_library_finds_an_alias(temp_config_dir):
+    with open_window() as app:
+        novel = {"vn_id": "v7", "vn_title": "Kyonyuu Fantasy", "other_titles": ["KF", "Funbag Fantasy"]}
+        game = {"name": "My game", "vndb": novel, "path": None}
+        game["status_info"] = app._compute_status_info("5", game)
+        for text in ("funbag", "kyonyuu", "my game", "v7"):
+            assert app._search_finds(text, "5", game), text
+        assert not app._search_finds("honeydew", "5", game)
+
+
+def test_the_aliases_of_a_chosen_novel_are_kept(scanner):
+    """One without a Steam release is in no list that Furokuya downloads."""
+    chosen, = novels({**ROW, "aliases": ["Song of Samples"]})
+    assert scanner.record_of(chosen.record)["other_titles"] == ["見本の唄", "Song of Samples"]
 
 
 def test_a_novel_on_steam_has_the_record_of_its_game(scanner):

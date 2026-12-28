@@ -124,7 +124,7 @@ class NovelPage(OverlayPage):
             rating = novel.record["rating"]
             row = Row(
                 self.list, "cover", novel.record["vn_title"], width=self.width, height=sized(94, 80), size=sized(20, 18),
-                below=novel.about or novel.record["vn_id"], note=f"{rating:.1f}" if rating else "", press=press,
+                below=novel.about_for(self.text) or novel.record["vn_id"], note=f"{rating:.1f}" if rating else "", press=press,
                 canvas=self.list._parent_canvas, sign=self._thumb()[0],
             )
             row.pack(anchor="w")

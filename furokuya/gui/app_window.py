@@ -955,6 +955,7 @@ class FurokuyaApp(
             game_path = Path(game_data["path"]) if game_data.get("path") else None
             if is_non_steam:
                 game_data["is_installed"] = bool(game_path and game_folder_exists(game_path))
+                game_data["name"] = self.service.shortcut_title(cast(Dict[str, Any], game_data))
 
             vn_info = self.service._vn_info_for(app_key)
             patch_info = self.repo.available_patches.get(app_key)

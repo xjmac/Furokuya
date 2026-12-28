@@ -7,12 +7,13 @@ import functools
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import customtkinter as ctk
 from PIL import Image, ImageOps
 
-from .. import places
+from .. import places, steam_guard, steam_live
+from ..exceptions import SteamLiveError
 from ..novel_search import Novel
 from ..pictures import open_picture
 from ..shortcuts_vdf import ShortcutRef
@@ -29,7 +30,7 @@ from .page_parts import OUTLINE, StripButton
 from .parts import Hint
 from .picker_parts import RING_SPACE, Field, Row
 from .scroll_focus import FittedScrollFrame
-from .steam_gate import finish_steam_change, gate_steam_write, queued_message, write_in_order
+from .steam_gate import finish_steam_change, gate_steam_write, queued_message, steam_wait_active, write_in_order
 from .theme import COLOR_ELEVATION_1, COLOR_SUCCESS, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_PROBLEM, STRIP_READY
 from .touch import open_keyboard_on_tap
 
@@ -449,6 +450,7 @@ class AddPage(OverlayPage):
 
     def _register(self, title: str, *, replaces: Optional[ShortcutRef] = None) -> None:
         app, game_path, novel = self.app, self.game_path, self.novel
+        file_name = Path(self._starts_with).name
         change = {
             "kind": "add_shortcut",
             "game_path": str(game_path),
@@ -459,9 +461,8 @@ class AddPage(OverlayPage):
             "novel": self.novel,
         }
 
-        added = jobs.on_main_thread(app, self._added)
-
         def work() -> None:
+            added = jobs.on_main_thread(app, self._added)
             success, message = False, ""
 
             def write() -> bool:
@@ -480,7 +481,39 @@ class AddPage(OverlayPage):
                 success, message = False, str(exc)
             added(success, message)
 
-        def start() -> None:
+        def work_live() -> None:
+            """Steam runs: it adds the game itself, and nothing has to be closed."""
+            added, not_live = jobs.on_main_thread(app, self._added), jobs.on_main_thread(app, no_live)
+            try:
+                app_id, titled = app.non_steam_manager.add_to_running_steam(game_path, title, novel)
+            except SteamLiveError as exc:
+                logger.info("The running Steam did not add %s: %s", game_path, exc)
+                not_live()
+                return
+            except Exception as exc:
+                logger.error("Could not add the game: %s", exc, exc_info=True)
+                added(False, str(exc))
+                return
+            message = f"Added '{title}' to Steam."
+            if not titled:
+                try:
+                    steam_guard.queue_change(change, steam_root=app.non_steam_manager.steam_root)
+                    message += f" Steam calls it '{file_name}' until Steam has been closed once."
+                except (OSError, ValueError) as exc:
+                    logger.warning("The title of the shortcut %s does not wait in the queue: %s", app_id, exc)
+                    message += f" Steam calls it '{file_name}'. You can rename it there."
+            added(True, message)
+
+        def no_live() -> None:
+            self._adding = False
+            if self.alive():
+                self._show_state()
+                self._focus(STRIP)
+                gate()
+            else:
+                self._added(False, "Steam did not take it. Add it again.")
+
+        def start(work: Callable[[], None] = work) -> None:
             # Closed while Furokuya waited for Steam to exit: nothing is added.
             if not self.alive() or self._busy():
                 return
@@ -496,9 +529,25 @@ class AddPage(OverlayPage):
             self.close()
             app.lbl_status.configure(text=queued_message(entry), text_color=COLOR_SUCCESS)
 
-        gate_steam_write(
-            app, change, start, action="Adding this shortcut", on_queued=queued, on_cancel=self._not_added, host=self.scrim
-        )
+        def gate() -> None:
+            gate_steam_write(
+                app, change, start, action="Adding this shortcut", on_queued=queued, on_cancel=self._not_added, host=self.scrim
+            )
+
+        if replaces is None and self._steam_can_add(change):
+            start(work_live)
+        else:
+            gate()
+
+    def _steam_can_add(self, change: Mapping[str, Any]) -> bool:
+        """Whether the Steam that runs can be asked. Not while an older change for this shortcut waits."""
+        if steam_wait_active(self.app):
+            return False
+        try:
+            return steam_live.available(self.app.non_steam_manager.steam_root) and not steam_guard.shortcut_waits(change)
+        except (OSError, ValueError) as exc:
+            logger.warning("Could not tell whether the running Steam can add a game: %s", exc)
+            return False
 
     def _not_added(self) -> None:
         if self.alive():

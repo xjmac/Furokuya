@@ -400,6 +400,13 @@ class FurokuyaService:
                         keys.add(normalized)
         return keys
 
+    def shortcut_title(self, gdata: Dict[str, Any]) -> str:
+        """The name of a non-Steam game. Steam names one after its file until it can get its title."""
+        name = str(gdata.get("name") or "")
+        if name and name == Path(str(gdata.get("exe_path") or "")).name:
+            return str(self.config_manager.added_shortcuts().get(str(gdata.get("shortcut_app_id"))) or name)
+        return name
+
     def _include_in_library(
         self,
         gdata: Dict[str, Any],
@@ -475,6 +482,8 @@ class FurokuyaService:
         """The library entry of one game, or None when it is not listed."""
         if not app_id or app_id == "0":
             return None
+        if gdata.get("is_non_steam"):
+            gdata = {**gdata, "name": self.shortcut_title(gdata)}
         install_path = gdata.get("path")
         patch_data = self.repo.available_patches.get(app_id)
         vn_info = self._vn_info_for(app_id)

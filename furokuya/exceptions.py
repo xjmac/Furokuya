@@ -114,6 +114,10 @@ class SteamStartError(FurokuyaError):
     """Steam could not be asked to start a game. The message is for the user."""
     pass
 
+class SteamLiveError(FurokuyaError):
+    """The running Steam did not add a game. It can still be added the way that needs Steam to be closed."""
+    pass
+
 class LunaError(FurokuyaError):
     """Raised when optional LunaTranslator install, launch, or Steam launch-option work fails."""
     pass

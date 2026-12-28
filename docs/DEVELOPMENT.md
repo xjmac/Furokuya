@@ -90,6 +90,7 @@ Furokuya/
 │   ├── config_manager.py     # config.json, its backup and its recovery
 │   ├── safe_write.py         # Atomic file replacement and bounded backups
 │   ├── steam_guard.py        # No Steam file is written while Steam runs; the queue of waiting changes
+│   ├── steam_live.py         # Adds a game through the Steam that runs, which writes its files itself
 │   ├── steam_files.py        # The one way to change localconfig.vdf and shortcuts.vdf
 │   ├── steam_paths.py        # Which Steam install and which account is used
 │   ├── shortcuts_vdf.py      # Reads and writes shortcuts.vdf

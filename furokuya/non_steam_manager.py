@@ -1,3 +1,4 @@
+import contextlib
 import re
 import logging
 from pathlib import Path
@@ -8,8 +9,8 @@ try:
 except ImportError:
     vdf = None
 
-from . import novel_search, steam_guard, steam_paths
-from .exceptions import SteamFileError, SteamRunningError
+from . import novel_search, steam_guard, steam_live, steam_paths
+from .exceptions import SteamFileError, SteamLiveError, SteamRunningError
 from .config_manager import ConfigManager
 from .shortcuts_vdf import (
     FUROKUYA_TAG,
@@ -517,23 +518,69 @@ class NonSteamManager:
 
         # Auto-fetch VNDB/Steam cover artwork if no custom artwork provided
         if not custom_artwork and appid_32:
-            try:
-                cam = self.cover_manager
-                meta = self.match_of(novel) if novel else self.match_vn_metadata(app_name)
-                mock_game_data = {
-                    "name": app_name,
-                    "is_non_steam": True,
-                    "vndb": {
-                        "vn_id": meta.get("vndb_id"),
-                        "matched_app_id": meta.get("matched_app_id")
-                    }
-                }
-                cam.download_cover(str(appid_32), game_data=mock_game_data)
-                cam.fill_grid_from_cache(str(appid_32), steam_root=self.steam_root)
-            except Exception as ex:
-                logger.warning(f"Failed to auto-fetch cover art for non-Steam game '{app_name}': {ex}")
+            self._fetch_art(appid_32, app_name, novel)
 
         return True, f"Successfully registered '{app_name}' in Steam profile {user_dir.name}.", appid_32
+
+    def _fetch_art(self, appid_32: int, app_name: str, novel: Optional[dict[str, Any]]) -> None:
+        """Find a cover and fill the empty slots of the shortcut with it. The game works without."""
+        try:
+            cam = self.cover_manager
+            meta = self.match_of(novel) if novel else self.match_vn_metadata(app_name)
+            mock_game_data = {
+                "name": app_name,
+                "is_non_steam": True,
+                "vndb": {
+                    "vn_id": meta.get("vndb_id"),
+                    "matched_app_id": meta.get("matched_app_id")
+                }
+            }
+            cam.download_cover(str(appid_32), game_data=mock_game_data)
+            cam.fill_grid_from_cache(str(appid_32), steam_root=self.steam_root)
+        except Exception as ex:
+            logger.warning(f"Failed to auto-fetch cover art for non-Steam game '{app_name}': {ex}")
+
+    def add_to_running_steam(
+        self, game_path: Path, app_name: str, novel: Optional[dict[str, Any]] = None
+    ) -> tuple[int, bool]:
+        """Have the Steam that runs add a game that it does not have yet.
+
+        Returns the id of the shortcut, and whether it has its title: Steam's
+        own link cannot give it one, only its debugging connection can. Raises
+        SteamLiveError when the game has to be added with
+        ``register_non_steam_game``. Not for the Tk thread.
+        """
+        exe_file = self.find_game_executable(game_path)
+        user_dir, reason = self._active_user_dir()
+        if exe_file is None or user_dir is None:
+            raise SteamLiveError(reason or f"No executable found in {game_path}")
+        config_dir = user_dir / "config"
+        shortcuts_file = config_dir / "shortcuts.vdf"
+        try:
+            data = load_shortcuts_vdf(shortcuts_file)
+        except (ShortcutsVdfError, OSError) as exc:
+            raise SteamLiveError(f"Steam's list of games could not be read. {exc}") from exc
+        if find_entry_by_exe(data[shortcuts_key(data)], str(exe_file)) is not None:
+            raise SteamLiveError("Steam has a shortcut for this game, and it has to be changed.")
+
+        appid_32 = steam_live.add(exe_file, shortcuts_file, self.steam_root)
+        self._note_added(appid_32, app_name)
+        novel = self._note_novel(appid_32, novel)
+        connection = steam_live.connect()
+        try:
+            titled = connection is not None and steam_live.rename(
+                connection, appid_32, app_name, exe_file, shortcuts_file
+            )
+            grid_dir = config_dir / "grid"
+            with contextlib.suppress(OSError):  # the game is in Steam already, with or without pictures
+                grid_dir.mkdir(parents=True, exist_ok=True)
+            self._fetch_art(appid_32, app_name, novel)
+            if connection is not None:
+                steam_live.show_pictures(connection, appid_32, grid_dir)
+        finally:
+            if connection is not None:
+                connection.close()
+        return appid_32, titled
 
     def _note_added(self, appid_32: int, title: Optional[str]) -> None:
         """The library lists a game Furokuya added also when no catalogue knows its title. None forgets it."""

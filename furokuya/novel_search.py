@@ -13,7 +13,8 @@ from .vndb_details import read_details
 
 MAX_FOUND = 20
 FIELDS = (
-    "title, alttitle, olang, rating, votecount, released, developers.name, image.url, image.thumbnail, image.sexual"
+    "title, alttitle, aliases, titles.title, titles.latin, olang, rating, votecount, released, developers.name, "
+    "image.url, image.thumbnail, image.sexual"
 )
 # "v97", "97" is a title, and the address of the page
 _ID = re.compile(r"(?:(?:https?://)?(?:www\.)?vndb\.org/)?(v[1-9]\d*)(?:[/?#].*)?", re.IGNORECASE)
@@ -32,8 +33,33 @@ class Novel(NamedTuple):
     @property
     def about(self) -> str:
         """What tells it apart from others with a similar title."""
+        return self.about_for("")
+
+    def about_for(self, text: str) -> str:
+        """The same, with the name that ``text`` was found by when that is none of the two titles."""
         made = ", ".join(filter(None, (self.maker, self.year)))
-        return " · ".join(filter(None, (self.original_title, made)))
+        return " · ".join(filter(None, (self._other_name(text) or self.original_title, made)))
+
+    def _other_name(self, text: str) -> str:
+        wanted = _letters(text)
+        if not wanted or any(wanted in _letters(title) for title in (self.record["vn_title"], self.original_title)):
+            return ""
+        return next((name for name in self.record["other_titles"] if wanted in _letters(name)), "")
+
+
+def _letters(name: str) -> str:
+    return re.sub(r"[\W_]+", "", name.casefold())
+
+
+def _other_titles(row: Mapping[str, Any]) -> List[str]:
+    """The aliases of a novel and its titles in other languages, each once."""
+    aliases, titles = row.get("aliases"), row.get("titles")
+    found = [row.get("alttitle")]
+    for title in titles if isinstance(titles, list) else []:
+        if isinstance(title, dict):
+            found += [title.get("title"), title.get("latin")]
+    found += aliases if isinstance(aliases, list) else []
+    return list(dict.fromkeys(name for name in found if isinstance(name, str) and name.strip() and name != row.get("title")))
 
 
 def query_for(text: str) -> Optional[Dict[str, Any]]:
@@ -66,6 +92,7 @@ def _read(row: Any) -> Optional[Novel]:
         "rating": round(rating / 10.0, 1) if is_number and rating else None,
         "votecount": row.get("votecount"),
         "original_language": row.get("olang"),
+        "other_titles": _other_titles(row),
     })
     if record is None:
         return None
@@ -88,10 +115,12 @@ def usable(saved: Any) -> Optional[Dict[str, Any]]:
     if not (isinstance(vn_id, str) and _NOVEL_ID.fullmatch(vn_id) and isinstance(title, str) and title.strip()):
         return None
     rating, votes, language = saved.get("rating"), saved.get("votecount"), saved.get("original_language")
+    others = saved.get("other_titles")
     return {
         "vn_id": vn_id,
         "vn_title": title,
         "rating": rating if isinstance(rating, (int, float)) and not isinstance(rating, bool) else None,
         "votecount": votes if isinstance(votes, int) and not isinstance(votes, bool) else 0,
         "original_language": language if isinstance(language, str) else None,
+        "other_titles": [title for title in others if isinstance(title, str)] if isinstance(others, list) else [],
     }
