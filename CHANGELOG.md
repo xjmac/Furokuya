@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 (2026-12-28)
+
 - "Remove from Steam" works while Steam runs, in Game Mode too, when Steam's debugging connection is on, as it is with Decky. Before, the game stayed until Steam had been closed.
 - The page of a game that is not from Steam has a new button, "Change novel" or "Find on VNDB". It says which visual novel the game is, at once and without closing Steam.
 - After you choose a visual novel for a game you add, Furokuya shows its names on VNDB: English, Japanese and the aliases. The one you searched for is chosen already, and you can type another.
