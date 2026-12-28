@@ -1,4 +1,4 @@
-"""A game stays in the window's library when VNDB withdraws the patch it was patched with."""
+"""A game Furokuya changed stays in the window's library when VNDB no longer lists it."""
 
 from unittest.mock import patch
 
@@ -25,15 +25,14 @@ def _install(folder):
     return {"name": "Sample VN", "path": str(folder), "is_installed": True}
 
 
-@pytest.mark.parametrize("record", [{"is_vn": True, "vn_title": "Sample VN"}, {"is_vn": False}])
 @pytest.mark.parametrize("state, listed", [("patched", True), ("backup", True), ("untouched", False)])
-def test_a_game_that_furokuya_changed_stays_in_the_library(app, tmp_path, record, state, listed):
+def test_a_game_that_furokuya_changed_stays_in_the_library(app, tmp_path, state, listed):
     game = _install(tmp_path / "game")
     if state == "patched":
         (tmp_path / "game" / ".patch_applied.json").write_text("{}")
     if state == "backup":
         BackupManager.create_backup(tmp_path / "game", APP_ID, "Sample VN")
-    app.vndb_scanner.bundled_db, app.vndb_scanner.cache = {}, {APP_ID: record}
+    app.vndb_scanner.bundled_db, app.vndb_scanner.cache = {}, {APP_ID: {"is_vn": False}}
     games = app._build_supported_games({APP_ID: game, "900002": {"name": "Not installed", "path": ""}})
     assert list(games) == ([APP_ID] if listed else [])
     if listed:

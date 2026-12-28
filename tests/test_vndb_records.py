@@ -155,6 +155,14 @@ def test_the_order_of_the_rows_makes_no_difference(make):
     assert records[0]["vn_id"] == "v2" and records[0]["steam_title"] == "Sample VN"
 
 
+@pytest.mark.parametrize("marks, addon", [([True], True), ([True, False], False), ([None], False)])
+def test_an_app_that_is_only_a_patch_is_an_addon(make, marks, addon):
+    """A free 18+ DLC has a Steam id of its own. A game that a patch release links to as well stays a game."""
+    scanner = make()
+    assert _sync(scanner, [_row(steam_rel_id=f"r{number}", steam_patch=mark) for number, mark in enumerate(marks)])
+    assert scanner.cache[APP_ID]["is_addon"] is addon
+
+
 def test_a_bundle_stays_with_the_novel_it_was_shown_as(make):
     scanner = make({APP_ID: _vn()})
     assert _sync(scanner, [_row(vn_id="v2", vn_title="Sample VN Two", c_votecount=900), _row()])

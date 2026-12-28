@@ -937,7 +937,7 @@ class FurokuyaApp(
             vn_info = self.service._vn_info_for(app_key)
             patch_info = self.repo.available_patches.get(app_key)
             if not self.service._include_in_library(game_data, vn_info, patch_info):
-                # VNDB may withdraw a patch. A game that has it must still be here to be restored.
+                # VNDB may remove a game. One that Furokuya changed must still be here to be restored.
                 if not self.service.changed_by_furokuya(game_path):
                     continue
 

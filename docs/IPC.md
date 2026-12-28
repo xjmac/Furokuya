@@ -322,10 +322,10 @@ The result of `scan_games` is a map from `app_id` to the game:
 }
 ```
 
-It holds the visual novels that have an English 18+ patch on VNDB, installed or not,
-and every installed game that Furokuya patched or has a backup of. Such a game stays in
-the list when VNDB no longer has its patch, so that it can be restored;
-`has_vndb_18_patch` is then `false`.
+It holds the visual novels VNDB knows on Steam, installed or not, and every installed
+game that Furokuya patched or has a backup of. Such a game stays in the list when VNDB
+no longer has it, so that it can be restored. `has_vndb_18_patch` says whether VNDB
+lists an English 18+ patch for the game; many have none.
 `has_local_patch` says that the patch folder has a patch for the game. `path` and
 `library_path` can be `""` for a game that is not installed. `vndb_rating` (0 to 10),
 `developer` and `released` can be `null`. The last two are known only once the game's
@@ -378,7 +378,7 @@ it back and the game counts as installed. A scan never waits for another action.
 A job for a game that Steam does not have installed answers `"error_code":
 "game_not_installed"`. `apply_patch` and `fix_codecs` answer `"game_not_listed"` when
 the game is installed but `scan_games` leaves it out, because VNDB does not know it
-as a visual novel with an English 18+ patch and Furokuya has not added or changed it.
+as a visual novel and Furokuya has not added or changed it.
 `restore_backup` and `restore_via_steam` do not look at the list.
 
 `backup_unreadable: true` is added to the entry of a game whose backup cannot be

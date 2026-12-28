@@ -85,7 +85,7 @@
 - Non-Steam games keep their saves: updating or replacing a shortcut no longer gives it a new id, after which Steam started the game with an empty Proton prefix. That also holds when its title changes. Shortcuts that older versions changed keep the id they have now; [the guide](docs/GUIDE.md#changes-to-steam) says where the old saves are.
 - A non-Steam game is now known by the id Steam uses for it. For a game you added in Steam itself, the LunaTranslator option, the art and the video fix used to go to an id Steam does not know. Covers, art and patch files stored under the old id are taken over.
 - Shortcuts are recognised by the path of their executable. Furokuya asks before it replaces a different one, replaces only the one it showed, also when the change is applied later, and removes nothing when it cannot tell which one is meant.
-- A non-Steam game you add with Furokuya is always in the library. It was added to Steam, but Furokuya only listed it when its title was exactly that of a visual novel with an English 18+ patch. If a game you added before is still missing, add it again: its shortcut is kept.
+- A non-Steam game you add with Furokuya is always in the library. It was added to Steam, but Furokuya only listed it when its title was exactly that of a visual novel VNDB knows. If a game you added before is still missing, add it again: its shortcut is kept.
 - A non-Steam game on a mounted network folder stays in the library, as not installed, while the network drive does not answer. It used to disappear.
 - Only the non-Steam games of the Steam account in use are listed.
 - Non-Steam shortcuts and their art go to the active Steam account only. The app's Add and Remove, and the installer's own Furokuya shortcut, no longer write to every profile under the Steam folder. With several profiles and no recorded login, nothing is written and a message explains why.
@@ -94,6 +94,7 @@
 
 ### Art and VNDB
 
+- The library lists every game in your Steam library that has a page on VNDB. It used to list only those with an English 18+ patch on VNDB. A game without one says "No patch known" and comes after those you can patch. The same goes for the daemon's `scan_games`, and for non-Steam games with the title of such a novel. A DLC that only patches a game is not listed as a game of its own.
 - Steam grid art is replaced in place with no backup. A manual pick overwrites the grid file atomically (temporary file in the same folder, then rename). Furokuya no longer creates `grid-backups`; folders left by earlier versions are not deleted.
 - Steam art: a game that is added again gets its art back, removing one deletes its art in every format, and reinstalling Furokuya keeps the art you picked for its own shortcut.
 - The artwork browser no longer says "Applied" when the picture did not reach Steam because it is not known which account is in use. It says whether Furokuya kept the picture for its own pages, and what to do.

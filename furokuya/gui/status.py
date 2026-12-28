@@ -81,7 +81,7 @@ def status_lines(status_info: LibraryStatusInfo) -> Tuple[str, ...]:
         return "The original game is in place.", saved
     if word == "Checking":
         return ("Furokuya looks for a patch.",)
-    return "VNDB lists no patch for this game.", "If you have one, save it to your patch folder, then scan."
+    return "VNDB lists no English 18+ patch for this game.", "If you have one, save it to your patch folder, then scan."
 
 
 def facts(novel: Mapping[str, Any], status_info: LibraryStatusInfo, on_vndb: bool = True) -> str:

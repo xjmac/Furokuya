@@ -43,7 +43,7 @@ It needs no root access. Run the same line again to update. The guide has [more 
 | The game does not work with the patch | Open the game and press **Restore backup**. Your saves stay |
 | The backup is missing or damaged | Press **Restore via Steam** to repair the game (Steam games only) |
 | Videos do not play | Press **Fix video** |
-| A game is not listed | Furokuya lists Steam games for which VNDB knows an English 18+ patch. Add others with **Add a game** |
+| A game is not listed | Furokuya lists every game in your Steam library that has a page on [VNDB](https://vndb.org). Add others with **Add a game** |
 
 ## What else can you do?
 

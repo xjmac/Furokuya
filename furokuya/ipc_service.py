@@ -16,6 +16,7 @@ import logging
 import threading
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
@@ -373,11 +374,12 @@ class FurokuyaService:
         return name or "Unknown"
 
     @staticmethod
+    @lru_cache(maxsize=65536)  # the catalog has over 10,000 games, and every shortcut is compared with all of them
     def _normalize_library_title(value: object) -> str:
         return "".join(ch for ch in str(value or "").casefold() if ch.isalnum())
 
     def _catalog_title_keys(self) -> set[str]:
-        """Normalized titles of visual novels that have an English 18+ patch."""
+        """Normalized titles of the visual novels VNDB knows on Steam."""
         keys: set[str] = set()
         for source in (self.vndb_scanner.bundled_db, self.vndb_scanner.cache):
             if not isinstance(source, dict):
@@ -385,7 +387,7 @@ class FurokuyaService:
             for entry in list(source.values()):  # another thread may add one
                 if not isinstance(entry, dict):
                     continue
-                if not (entry.get("is_vn") and entry.get("has_18plus_en_patch")):
+                if not entry.get("is_vn"):
                     continue
                 for field in ("vn_title", "steam_title"):
                     normalized = self._normalize_library_title(entry.get(field))
@@ -399,8 +401,9 @@ class FurokuyaService:
         vn_info: Dict[str, Any],
         patch_data: Optional[PatchData],
     ) -> bool:
-        """List a visual novel with an English 18+ patch.
+        """List every game VNDB knows as a visual novel, with or without a known patch.
 
+        A DLC that only patches a novel has its own Steam id, but is no game of its own.
         A file in the patch folder does not make a regular Steam game a visual
         novel. A non-Steam shortcut is listed when Furokuya added it, or when its name
         is a catalog title.
@@ -414,12 +417,13 @@ class FurokuyaService:
                 return False
             return (
                 bool(gdata.get("made_by_furokuya"))
-                or self._normalize_library_title(gname) in self._catalog_title_keys()
                 or str(gdata.get("shortcut_app_id") or "") in self.config_manager.added_shortcuts()
+                or self._normalize_library_title(gname) in self._catalog_title_keys()
             )
-        if patch_data is not None and not (vn_info.get("is_vn") and vn_info.get("has_18plus_en_patch")):
+        if not vn_info.get("is_vn"):
             return False
-        return bool(vn_info.get("is_vn") and vn_info.get("has_18plus_en_patch"))
+        # Steam installs a DLC into the folder of its game, so what is installed is a game.
+        return bool(gdata.get("is_installed", True)) or not vn_info.get("is_addon")
 
     @staticmethod
     def changed_by_furokuya(install_path: Any) -> bool:
@@ -431,7 +435,7 @@ class FurokuyaService:
         )
 
     def scan_games(self) -> Dict[str, ScanGameSummary]:
-        """Return visual novels that have an English 18+ patch, and installed games Furokuya changed.
+        """Return the games VNDB knows as visual novels, and installed games Furokuya changed.
 
         Steam's artwork cache lists every app the client has seen, often as
         ``Steam App #``. Those records are not the library.
@@ -469,7 +473,7 @@ class FurokuyaService:
         patch_data = self.repo.available_patches.get(app_id)
         vn_info = self._vn_info_for(app_id)
         if listed_only and not self._include_in_library(gdata, vn_info, patch_data):
-            # VNDB may withdraw a patch. A game that has it must still be here to be restored.
+            # VNDB may remove a game. One that Furokuya changed must still be here to be restored.
             if not self.changed_by_furokuya(install_path):
                 return None
         is_patched = bool(install_path and PatchExecutionEngine.get_patch_status(install_path, patch_data, vn_info))
@@ -571,8 +575,8 @@ class FurokuyaService:
         else:
             name = gdata.get("name") or f"Game {app_id}"
             error = (
-                f"{name} is installed, but Furokuya does not list it: it is not known as a visual novel with an "
-                "English 18+ patch."
+                f"{name} is installed, but Furokuya does not list it: VNDB does not know it as a "
+                "visual novel."
             )
             code = GAME_NOT_LISTED_ERROR_CODE
         return {"success": False, "error": error, "error_code": code, "logs": []}

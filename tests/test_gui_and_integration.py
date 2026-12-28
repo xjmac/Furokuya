@@ -189,10 +189,9 @@ def test_refresh_data_filtering(app_instance, mock_steam_structure, mock_patch_r
     assert "905555" in filtered
     assert filtered["905555"]["name"] == "Synthetic Uninstalled VN"
 
-    # Local patches do not add a visual novel that lacks the English 18+ flag.
-    assert "900001" not in filtered
-    assert "900002" not in filtered
-    assert "907777" not in filtered
+    # A visual novel needs no known patch to be listed.
+    assert {"900001", "900002", "907777"} <= set(filtered)
+    # Local patches do not add a game VNDB does not know.
     assert "909999" not in filtered
     assert "900003" not in filtered
 
@@ -212,6 +211,8 @@ def test_refresh_data_matches_scan_games(app_instance, tmp_path):
     games = {
         "0": {"name": "Steam App #0", "path": "", "is_installed": False},
         "900010": {"name": "Ordinary Game", "path": "", "is_installed": False},
+        "900020": {"name": "Synthetic Novel Without Patch", "path": "", "is_installed": False},
+        "900021": {"name": "Steam App #900021", "path": "", "is_installed": False},
         "900077": {"name": "Steam App #900077", "path": "", "is_installed": False},
         "900088": {
             "name": "Furokuya",
@@ -240,6 +241,8 @@ def test_refresh_data_matches_scan_games(app_instance, tmp_path):
             "steam_title": "Synthetic Catalog Novel",
         },
         "900010": {"is_vn": False},
+        "900020": {"is_vn": True, "has_18plus_en_patch": False, "vn_title": "Synthetic Novel Without Patch"},
+        "900021": {"is_vn": True, "is_addon": True, "vn_title": "Synthetic Novel Without Patch"},  # its DLC
     }
     app_instance.steam_scanner.get_installed_games = MagicMock(return_value={})
     app_instance.steam_scanner.get_owned_games = MagicMock(return_value=games)
@@ -259,16 +262,16 @@ def test_refresh_data_matches_scan_games(app_instance, tmp_path):
 
     desktop_ids = {str(aid) for aid in app_instance._all_supported_games}
     daemon_ids = set(app_instance.service.scan_games())
-    assert desktop_ids == daemon_ids == {"900077", "900100"}
+    assert desktop_ids == daemon_ids == {"900020", "900077", "900100"}
 
 
-def test_refresh_data_strictly_excludes_natively_adult_and_non_patch_games(app_instance, tmp_path):
+def test_refresh_data_lists_novels_without_a_patch_but_no_other_games(app_instance, tmp_path):
     # Game with generic 'patch' file
     generic_dir = tmp_path / "SyntheticGeneric"
     generic_dir.mkdir()
     (generic_dir / "patch").write_text("dummy")
 
-    # Game with assets.rpa but natively 18+
+    # A novel that is adult as it is sold, so there is no patch for it
     native_dir = tmp_path / "SyntheticNativeAdult"
     native_dir.mkdir()
     (native_dir / "game").mkdir()
@@ -281,21 +284,24 @@ def test_refresh_data_strictly_excludes_natively_adult_and_non_patch_games(app_i
     app_instance.steam_scanner.get_owned_games = MagicMock(return_value=owned)
     app_instance.steam_scanner.get_installed_games = MagicMock(return_value=owned)
     app_instance.repo.available_patches = {}
-    app_instance.vndb_scanner.get_cached_vns = MagicMock(return_value={
-        "906440": {"is_vn": False, "has_18plus_en_patch": False},
-        "901770": {"is_vn": True, "has_18plus_en_patch": False}
-    })
+    app_instance.vndb_scanner.bundled_db = {
+        "906440": {"is_vn": False},
+        "901770": {"is_vn": True, "is_natively_18": True, "has_18plus_en_patch": False},
+    }
+    app_instance.vndb_scanner.cache = {}
+    app_instance.cover_manager.download_cover = MagicMock(return_value=False)
+    app_instance.cover_manager.download_hero = MagicMock(return_value=False)
     app_instance.vndb_scanner.sync_vndb_snapshot = MagicMock(return_value=True)
 
     app_instance.config_manager.config["local_path"] = str(tmp_path)
     run_refresh(app_instance)
     assert "906440" not in app_instance._all_supported_games
-    assert "901770" not in app_instance._all_supported_games
+    assert app_instance._all_supported_games["901770"]["status_info"]["status_word"] == "Clean"
 
 
 def test_populate_game_list_empty(app_instance):
     app_instance._populate_game_list({})
-    assert "No patchable visual novels found" in app_instance.lbl_status.cget("text")
+    assert "No visual novels found" in app_instance.lbl_status.cget("text")
 
 
 def test_populate_game_list_with_items_grid(app_instance, mock_steam_structure, mock_patch_repo):

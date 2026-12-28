@@ -24,6 +24,7 @@ WITH steam_releases AS (
         rel.title AS steam_rel_title,
         rel.minage AS steam_minage,
         rel.uncensored AS steam_uncensored,
+        rel.patch AS steam_patch,
         COALESCE(rel.released, 20100101) AS steam_released,
         v.id AS vn_id,
         v.title AS vn_title,
@@ -57,6 +58,7 @@ SELECT
     sr.steam_rel_title,
     sr.steam_minage,
     sr.steam_uncensored,
+    sr.steam_patch,
     sr.steam_released,
     sr.vn_id,
     sr.vn_title,
@@ -85,6 +87,7 @@ _ROW_TYPES: dict[str, tuple[type, ...]] = {
     "steam_rel_title": (str,),
     "steam_minage": (int,),
     "steam_uncensored": (bool,),
+    "steam_patch": (bool,),
     "steam_released": (int,),
     "c_rating": (int, float),
     "c_votecount": (int,),
@@ -484,7 +487,7 @@ class VNDBScanner:
             self._asked.update(dict.fromkeys(batch, time.monotonic()))
             data = self._post_query_all({
                 "filters": ["or"] + [["extlink", "=", ["steam", int(a)]] for a in batch],
-                "fields": "id, title, minage, uncensored, released, extlinks.id, extlinks.name, "
+                "fields": "id, title, minage, uncensored, patch, released, extlinks.id, extlinks.name, "
                           "vns.id, vns.title, vns.rating, vns.votecount",
                 "results": 50
             })
@@ -537,6 +540,7 @@ class VNDBScanner:
                         "steam_rel_title": release.get("title"),
                         "steam_minage": release.get("minage"),
                         "steam_uncensored": release.get("uncensored"),
+                        "steam_patch": release.get("patch"),
                         "steam_released": _date_number(release.get("released")),
                         "vn_id": novel.get("id"),
                         "vn_title": novel.get("title"),
@@ -639,6 +643,7 @@ class VNDBScanner:
             "votecount": novel.get("c_votecount") or 0,
             "is_vn": True,
             "is_natively_18": any(map(self._natively_18, rows)),
+            "is_addon": all(row.get("steam_patch") is True for row in rows),
             "has_18plus_en_patch": bool(patches),
             "patch_releases": list(patches.values()),
             "cached_at": now,

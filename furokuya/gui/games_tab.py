@@ -443,12 +443,12 @@ class GamesTabMixin(MixinHost):
         if not self._all_supported_games:
             ctk.CTkLabel(
                 self.scrollable_games,
-                text="No patchable visual novels found.",
+                text="No visual novels found.",
                 font=ctk.CTkFont(size=15),
                 text_color=COLOR_TEXT_MUTED,
             ).pack(pady=40)
             self._show_stage(False)
-            jobs.library_status(self, "Scan complete. No patchable visual novels found.", COLOR_TEXT_MUTED)
+            jobs.library_status(self, "Scan complete. No visual novels found.", COLOR_TEXT_MUTED)
             self._card_order = []
             self._sync_card_pool({})
             return

@@ -128,6 +128,7 @@ class VNInfo(TypedDict, total=False):
     rating: Optional[float]  # 1 to 10
     votecount: int
     is_natively_18: bool
+    is_addon: bool  # the app is only a patch for the novel, such as an 18+ DLC
     has_18plus_en_patch: bool
     patch_releases: List[PatchRelease]
     cached_at: float
