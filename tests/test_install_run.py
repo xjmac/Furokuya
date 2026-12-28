@@ -14,6 +14,7 @@ from tests._installed import write_script
 from tests._installer import DONE, Computer
 from furokuya import luna
 from furokuya.patch_execution import resolve_tool
+from furokuya.version import DEFAULT_VERSION
 
 @pytest.fixture
 def computer(tmp_path):
@@ -363,10 +364,10 @@ def test_a_7zip_that_runs_right_now_can_be_replaced(computer):
 def test_the_installed_copy_says_which_version_it_is(computer):
     source = computer.source()
     assert computer.install(source).returncode == 0
-    assert computer.run([str(computer.launcher), "--version"]).stdout == "furokuya 0.2.0\n"  # copied files, no history
+    assert computer.run([str(computer.launcher), "--version"]).stdout == f"furokuya {DEFAULT_VERSION}\n"  # copied files, no history
     computer.serve_source(source)
     assert computer.run(["bash"], data=computer.script.encode()).returncode == 0
-    assert computer.run([str(computer.launcher), "--version"]).stdout == "furokuya 0.2.0+g1234567\n"
+    assert computer.run([str(computer.launcher), "--version"]).stdout == f"furokuya {DEFAULT_VERSION}+g1234567\n"
 
 
 def test_the_luna_wrapper_is_brought_up_to_date(computer):

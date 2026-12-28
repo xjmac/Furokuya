@@ -96,6 +96,8 @@ Furokuya/
 │   ├── steamos_helper.py     # Game Mode, the on-screen keyboard and opening links
 │   ├── qr.py                 # QR codes for links in Game Mode
 │   ├── launch_notice.py      # The window that says why an installed Furokuya cannot start
+│   ├── updater.py            # Finds a newer release and runs its installer
+│   ├── update_window.py      # Stands in for the window while an update is put in place
 │   ├── version.py            # Version from git or build_info.json
 │   ├── types.py              # Types of the records the modules share
 │   ├── exceptions.py         # Furokuya's own errors
@@ -172,6 +174,15 @@ Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, susp
 - The on-screen keyboard: it opens when you tap a field in Settings or on the page that adds a game and does not cover that field, it closes when the pad leaves the search box, and stays closed after the Steam menu was open.
 - Dialogs, the page that adds a game and the artwork browser at the Deck's size: every button in sight, and long texts scroll with a finger and with the pad.
 - The signs of a DualSense in the bottom bar, with a real one, connected directly and through Steam, also next to the buttons of a Steam Deck.
+
+## Making a release
+
+The window offers the newest release on GitHub that is not a draft or a pre-release. A tag alone is not enough.
+
+1. Set the new version in `DEFAULT_VERSION` in `furokuya/version.py` and in `pyproject.toml`, run `uv lock`, and give the "Unreleased" part of `CHANGELOG.md` the version and the date. Merge that.
+2. Publish a release on GitHub from that commit on `main`, with a tag of the form `v0.3.0`. Any other form is refused by the window. Its description is shown in Settings as "What is new", without Markdown and cut after about 2,500 characters, so put the most important lines first.
+
+An older Furokuya runs the `install.sh` of the new release. What they say to each other therefore stays the same: the variables `FUROKUYA_RELEASE`, `FUROKUYA_COMMIT` and `FUROKUYA_UPDATE_WINDOW`, the lines `@step TEXT` and `@ready`, and the answer `go`.
 
 ## Roadmap
 

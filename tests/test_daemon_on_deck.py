@@ -207,22 +207,26 @@ fake() {{  # fake <pid> <cgroup text> <argv...>
     mkdir -p "$FUROKUYA_PROC_DIR/$pid"
     printf '%s\0' "$@" > "$FUROKUYA_PROC_DIR/$pid/cmdline"
     printf '%s' "$cgroup" > "$FUROKUYA_PROC_DIR/$pid/cgroup"
+    printf 'HOME=%s\0' "$HOME" > "$FUROKUYA_PROC_DIR/$pid/environ"
 }}
 sleep 60 & hand=$!
 sleep 60 & via_python=$!
 sleep 60 & unit=$!
 sleep 60 & other_tool=$!
 sleep 60 & not_daemon=$!
+sleep 60 & starting=$!
 fake "$hand" "0::/user.slice/app.slice" "{launcher}" --daemon
 fake "$via_python" "0::/user.slice/app.slice" python3 -m furokuya --daemon
 fake "$unit" "0::/user.slice/user@1000.service/app.slice/furokuya.service" "{launcher}" --daemon
 fake "$other_tool" "0::/user.slice" /usr/bin/other-tool --daemon
 fake "$not_daemon" "0::/user.slice" "{launcher}" --version
+fake "$starting" "0::/user.slice" "{launcher}" --daemon
+: > "$FUROKUYA_PROC_DIR/$starting/environ"
 stop_hand_started_daemon "{launcher}"
-for name in hand via_python unit other_tool not_daemon; do
+for name in hand via_python unit other_tool not_daemon starting; do
     if kill -0 "${{!name}}" 2>/dev/null; then echo "alive $name"; else echo "stopped $name"; fi
 done
-kill "$unit" "$other_tool" "$not_daemon" 2>/dev/null
+kill "$unit" "$other_tool" "$not_daemon" "$starting" 2>/dev/null
 """
 
 
@@ -239,6 +243,7 @@ def test_install_stops_only_a_hand_started_furokuya_daemon(tmp_path):
         "unit": "alive",  # the unit-managed daemon is left to systemd
         "other_tool": "alive",  # another program that merely takes --daemon
         "not_daemon": "alive",  # the Furokuya launcher without --daemon (the app itself)
+        "starting": "alive",  # /proc does not say yet whose home it has
     }
     assert "Stopped a Furokuya daemon that was started by hand" in out
     assert calls == []

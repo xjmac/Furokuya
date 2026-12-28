@@ -181,12 +181,12 @@ def _git(folder, *args):
     )
 
 
-def _installed(tmp_path, source, commit=""):
+def _installed(tmp_path, source, commit="", release=""):
     """The package folder of a copy, with what install.sh records about ``source``."""
     package = tmp_path / "installed" / "furokuya"
     package.mkdir(parents=True, exist_ok=True)
     done = subprocess.run(
-        [sys.executable, "-I", str(Path(version.__file__)), str(source), str(package / "build_info.json"), commit],
+        [sys.executable, "-I", str(Path(version.__file__)), str(source), str(package / "build_info.json"), commit, release],
         capture_output=True, text=True,
     )
     assert done.returncode == 0, done.stderr
@@ -213,6 +213,12 @@ def test_an_installed_copy_knows_the_version_of_the_checkout_it_came_from(tmp_pa
 def test_a_download_says_its_commit_and_counts_nothing(tmp_path):
     package = _installed(tmp_path, tmp_path, "1234567" + "a" * 33)
     assert get_version(package.parent) == f"{DEFAULT_VERSION}+g1234567"
+
+
+def test_a_release_has_its_own_version(tmp_path):
+    package = _installed(tmp_path, tmp_path, "1234567" + "a" * 33, "1.4.0")
+    assert get_version(package.parent) == "1.4.0"
+    assert json.loads((package / "build_info.json").read_text())["commit"].startswith("1234567")
 
 
 def test_a_copy_of_unknown_origin_claims_nothing(tmp_path):

@@ -9,6 +9,11 @@
 - A plugin for the Quick Access menu has to use the new socket, `$XDG_RUNTIME_DIR/furokuya/furokuya.sock`.
 - The repository is https://github.com/xjmac/Furokuya now. The installer goes on working if it gets another name.
 
+### Updates
+
+- Furokuya updates itself from the window, also with a controller in Game Mode. When there is a new release on GitHub, the window says so, and the new section Updates in Settings shows what is new. "Update and restart" gets the new version ready while the window is open, then closes it and opens the new one. Until then it can be cancelled, and a failed update leaves the installed version as it was.
+- Only numbered releases are offered. Furokuya asks GitHub at each start, which can be turned off.
+
 ### Furoko
 
 - Furoko, who works at Furokuya, is in the window now. A game without art gets one of six covers with her instead of a letter, and always the same one. Selected, it has her large at the top. These pictures are only in the window: Steam's art stays as it is.
@@ -237,6 +242,7 @@
 - The installer waits for an open Furokuya window and stops the daemon after its running job, then starts it again. It does not download 7-Zip again when it is up to date, and lists what failed at the end with exit status 1.
 - The installer removes Furokuya's own `7z` when that does not run, cannot be downloaded again and the system has a working one. It said that Furokuya uses the working one, and Furokuya went on with the broken one.
 - The installer downloads 7-Zip again when an interruption left an empty `7z`. It took that for a working one.
+- The installer no longer stops the daemon of another home folder that is just starting.
 - `curl … | bash` always installs from GitHub. Started in a folder that held a `furokuya` folder, it installed that one. Install folders with spaces, `%`, `$` or quotes in their path work.
 - An installed copy knows its version and commit (`0.2.0+g1234567`).
 - Several VNPMs that start at once with a damaged Python environment no longer break each other's repair. A daemon that cannot repair it offline tries again after 10 seconds, and later only every 10 minutes.

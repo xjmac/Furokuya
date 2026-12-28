@@ -52,6 +52,8 @@ _DEFAULTS: Dict[str, Any] = {
     # "together", "only_japanese", "only_western" or "separate" (origin.py)
     "libraries": "together",
     "library_sort": "A-Z",  # the order of the library used last, one of SORT_ORDER (gui/constants.py)
+    "check_for_updates": True,  # ask GitHub for a newer release at every start
+    "update_seen": "",  # the newest version whose page was opened, so the notice about it is not shown again
 }
 
 

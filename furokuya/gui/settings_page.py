@@ -25,10 +25,13 @@ from .touch import open_keyboard_on_tap
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
-PATCHES, LIBRARY, BACKUPS, ARTWORK, LUNA = "patches", "library", "backups", "artwork", "luna"
+PATCHES, LIBRARY, BACKUPS, ARTWORK, LUNA, UPDATES = (
+    "patches", "library", "backups", "artwork", "luna", "updates"
+)
 _SECTIONS = (
     (PATCHES, "archive", "Patches"), (LIBRARY, "grid", "Library"), (BACKUPS, "copy", "Backups"),
     (ARTWORK, "picture", "Artwork"), (LUNA, "chat", "LunaTranslator"),
+    (UPDATES, "download", "Updates"),
 )
 _LINE = 660  # wider lines are hard to read
 
@@ -82,6 +85,8 @@ class SettingsPage(ColumnPage):
         if self.section == ARTWORK != section:
             self.save_key()
         self.section = section
+        if section == UPDATES:
+            self.app.updates.seen()
         self._list_sections()
         self._draw()
         self._focus(ITEMS)
@@ -105,7 +110,7 @@ class SettingsPage(ColumnPage):
         self.list.grid(row=0, column=0, rowspan=2, sticky="nsew")
         {
             PATCHES: self._draw_patches, LIBRARY: self._draw_library, BACKUPS: self._draw_backups,
-            ARTWORK: self._draw_artwork, LUNA: self._draw_luna,
+            ARTWORK: self._draw_artwork, LUNA: self._draw_luna, UPDATES: self._draw_updates,
         }[self.section]()
         self._stretch()
 
@@ -407,6 +412,51 @@ class SettingsPage(ColumnPage):
             )
         else:
             self._text(f"Games start with it through protontricks-launch ({found[0]}).")
+
+    # -- updates
+
+    def _draw_updates(self) -> None:
+        updates, sized = self.app.updates, self.layout.sized
+        release = updates.release
+        version = f"Version {get_version()}"
+        if not updates.possible:
+            self._heading("Updates")
+            self._card("download", "Furokuya", version)
+            self._text(
+                "This copy was not made by the installer, so Furokuya cannot update it from here. "
+                "Update it the way you got it."
+            )
+            return
+        if updates.installing:
+            self._heading(f"Getting Furokuya {release.version} ready")
+            self._card("download", updates.step, "Furokuya closes and opens again when it is ready")
+            self._buttons(("Cancel", updates.cancel))
+            self._text("Your settings, patches and backups stay as they are. Until it is done, no game can be patched or restored.")
+            return
+        if release is not None:
+            self._heading(f"Furokuya {release.version} is here")
+            self._card("download", f"Furokuya {release.version}", f"You have {version[0].lower()}{version[1:]}")
+            self._buttons(
+                ("Update and restart", updates.install), ("Open on GitHub", functools.partial(open_link, self.app, release.url))
+            )
+        else:
+            self._heading("Updates")
+            self._card("download", "Furokuya", version, updates.note)
+            self._buttons(("Look for an update", updates.look))
+        if updates.problem:
+            self._text(updates.problem, COLOR_ERROR)
+        name = "Look for updates at the start"
+        toggle = ToggleRow(
+            self.list, name, bool(self.app.config_manager.config.get("check_for_updates", True)),
+            lambda on: self.app._save_settings({"check_for_updates": on}),
+            below="Furokuya asks GitHub for the newest release", width=self.width, height=sized(76, 66),
+            size=sized(18, 17), canvas=self.list._parent_canvas,
+        )
+        toggle.pack(anchor="w", pady=(sized(12, 6), 0))
+        self._add_row(Item(name, toggle.toggle, "Turn on or off", widget=toggle))
+        if release is not None and release.notes:
+            self._text("What is new", COLOR_TEXT_PRIMARY, above=sized(24, 12))
+            self._text(release.notes, above=1)
 
     # -- leaving, and what shows the buttons of the pad
 

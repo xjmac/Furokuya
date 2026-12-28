@@ -34,6 +34,7 @@ FLOORS = {
     "furokuya/install_lock.py": FLOOR,
     "furokuya/launch_notice.py": FLOOR,
     "furokuya/left_copies.py": FLOOR,
+    "furokuya/updater.py": FLOOR,
     # These sit about 1.5 points below what the suite reached when they were set, because
     # another Python version can differ a little. With more than 91.5% the floor is FLOOR.
     "furokuya/safe_write.py": 89.0,
@@ -68,6 +69,7 @@ FLOORS = {
     "furokuya/gui/settings_tab.py": FLOOR,
     "furokuya/gui/status.py": FLOOR,
     "furokuya/gui/steam_gate.py": FLOOR,
+    "furokuya/gui/updates.py": FLOOR,
     "furokuya/gui/touch.py": 86.0,
     "furokuya/gui/views/game_detail_view.py": FLOOR,
     "furokuya/gui/views/poster_card.py": FLOOR,

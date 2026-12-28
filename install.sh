@@ -35,6 +35,45 @@ DAEMON_WAS=""     # "unit" or "hand" while the daemon is stopped for the swap
 HAND_STARTED_DAEMON=false
 PROBLEMS=()       # what failed after the new version was in place
 
+# --- furokuya_update ---
+# Furokuya's window updates itself with this script (furokuya/updater.py). It sets these three,
+# reads the lines "@step TEXT" and "@ready", and answers "go". An older Furokuya runs the
+# script of a newer release, so none of this may change.
+RELEASE="${FUROKUYA_RELEASE:-}"              # its tag, such as v0.3.0
+RELEASE_COMMIT="${FUROKUYA_COMMIT:-}"        # the commit of that tag
+UPDATE_WINDOW="${FUROKUYA_UPDATE_WINDOW:-}"  # the process of the window that waits for this script
+unset FUROKUYA_RELEASE FUROKUYA_COMMIT FUROKUYA_UPDATE_WINDOW
+
+step() {
+    [ -z "${UPDATE_WINDOW}" ] || printf '@step %s\n' "$1"
+}
+
+another_window_is_open() {
+    local pid
+    own_processes window "${INSTALL_DIR}"
+    for pid in "${OWN_PIDS[@]}"; do
+        [ "${pid}" = "${UPDATE_WINDOW}" ] || return 0
+    done
+    return 1
+}
+
+# Everything is prepared. The window closes itself after its "go"; without that it is gone or gave up.
+let_the_window_close() {
+    local answer="" tries=0
+    printf '@ready\n'
+    read -r answer || true
+    [ "${answer}" = go ] || return 1
+    while [ "${tries}" -lt 150 ]; do
+        own_processes window "${INSTALL_DIR}"
+        [ "${#OWN_PIDS[@]}" -gt 0 ] || return 0
+        sleep 0.2
+        tries=$((tries + 1))
+    done
+    echo "❌ Error: A Furokuya window is still open. Nothing was changed."
+    return 1
+}
+# --- end furokuya_update ---
+
 # 7-Zip 26.04 standalone console build. `l -ba -slt` lists members and
 # `x -y -oDIR` extracts. The archive's 7zz is installed under the name 7z.
 SEVEN_ZIP_VERSION="26.04"
@@ -68,7 +107,7 @@ fetch_checked() {
 # --- end fetch_checked ---
 
 # --- fetch_source_tree ---
-# Downloads the newest commit on main, not a release. The check below shows that the
+# Downloads the newest commit on main, or the release an update is for. The check below shows that the
 # archive is of the commit GitHub named, so it finds a mixed-up or cut-off download.
 # It is no proof of who wrote it: that rests on GitHub and HTTPS alone. The Python
 # runtime and 7-Zip are compared with a SHA-256 that is part of this script.
@@ -76,7 +115,9 @@ fetch_source_tree() {
     local dest_dir="$1"
     local api="https://api.github.com/repos/xjmac/Furokuya/commits/main"
     local sha tar_file
-    if ! sha=$(curl -fsSL \
+    if [ -n "${RELEASE}" ]; then
+        sha="${RELEASE_COMMIT}"
+    elif ! sha=$(curl -fsSL \
         -H "Accept: application/vnd.github+json" \
         -H "User-Agent: furokuya-install" \
         "${api}" | "${BASE_PY}" -I -c 'import json,sys; print(json.load(sys.stdin)["sha"])'); then
@@ -169,7 +210,7 @@ copy_source() {
         fi
     done
     # An installed copy has no git history to work its version out from.
-    "${BASE_PY}" -I "${STAGE}/furokuya/version.py" "${src}" "${STAGE}/furokuya/build_info.json" "${SOURCE_COMMIT}" || return 1
+    "${BASE_PY}" -I "${STAGE}/furokuya/version.py" "${src}" "${STAGE}/furokuya/build_info.json" "${SOURCE_COMMIT}" "${RELEASE#v}" || return 1
     find "${STAGE}" -type d -name __pycache__ -prune -exec rm -rf {} + || return 1
     copy_innoextract "${src}/tools/innoextract"
 }
@@ -347,7 +388,7 @@ stop_hand_started_daemon() {
         if [ -r "${dir}/cgroup" ] && [[ "$(< "${dir}/cgroup")" == *"${FUROKUYA_SERVICE_NAME}"* ]]; then
             continue
         fi
-        home="${HOME}"
+        home=""  # of a program that is just starting another one, /proc says nothing: leave it alone
         while IFS= read -r -d '' arg; do
             case "${arg}" in
                 HOME=*) home="${arg#HOME=}" ;;
@@ -483,7 +524,12 @@ echo ""
 
 # 0. Nothing is changed while a window is open: it would go on with old and new
 #    modules side by side.
-if ! wait_for_furokuya_to_close "${INSTALL_DIR}"; then
+if [ -n "${UPDATE_WINDOW}" ]; then
+    if another_window_is_open; then
+        echo "❌ Error: Furokuya is open a second time. Close the other window first. Nothing was changed."
+        exit 1
+    fi
+elif ! wait_for_furokuya_to_close "${INSTALL_DIR}"; then
     echo ""
     echo "Nothing was changed."
     exit 1
@@ -498,6 +544,7 @@ if command -v flock >/dev/null 2>&1; then
     fi
 fi
 trap finish_or_undo EXIT  # also when it is interrupted
+step "Downloading Furokuya ${RELEASE#v}"
 
 # 1. Check Python and Tkinter availability. On SteamOS the bundled runtime is
 #    always used, even when the system python3 has Tkinter.
@@ -554,7 +601,11 @@ if [ -n "${SCRIPT_DIR}" ] && [ -d "${SCRIPT_DIR}/furokuya" ] && [ -d "${SCRIPT_D
     echo "📂 Installing from local source..."
     SOURCE="${SCRIPT_DIR}"
 else
-    echo "🌐 Downloading the latest Furokuya source (the newest commit on main) from GitHub..."
+    if [ -n "${RELEASE}" ]; then
+        echo "🌐 Downloading Furokuya ${RELEASE#v} from GitHub..."
+    else
+        echo "🌐 Downloading the latest Furokuya source (the newest commit on main) from GitHub..."
+    fi
     TMP_DIR="$(mktemp -d)"
     if ! fetch_source_tree "${TMP_DIR}"; then
         exit 1
@@ -1020,6 +1071,7 @@ fi
 # The virtual environment is built by the launcher from the pinned
 # furokuya/requirements-lock.txt, so install and repair share one code path.
 echo "📦 Setting up the isolated Python environment (pinned packages)..."
+step "Preparing the new version"
 if ! "${STAGE}/bin/furokuya" --furokuya-prepare; then
     echo "❌ Error: The Python environment could not be set up. Nothing was changed. See ${INSTALL_DIR}/furokuya.log"
     exit 1
@@ -1060,9 +1112,12 @@ if ! move_from_vnpm --check "${PREPARED}/bin/python3" "${STAGE}"; then
     echo "This installation moves VNPM to its new name, Furokuya. Nothing was changed yet. Run the installer again after that."
     exit 1
 fi
+step "Waiting until nothing else uses Furokuya"
 pause_daemon
 # Stopping the daemon can take long enough for a window to be opened.
-if ! wait_for_furokuya_to_close "${INSTALL_DIR}"; then
+if [ -n "${UPDATE_WINDOW}" ]; then
+    let_the_window_close || exit 1
+elif ! wait_for_furokuya_to_close "${INSTALL_DIR}"; then
     echo ""
     echo "Nothing was changed."
     exit 1

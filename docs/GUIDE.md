@@ -34,9 +34,21 @@ curl -sSL https://raw.githubusercontent.com/xjmac/Furokuya/main/install.sh | bas
 Good to know:
 
 - It installs the newest commit on the `main` branch, not a numbered release. It asks GitHub which commit that is and checks that the archive it gets is of that commit. This finds a mixed-up or cut-off download. It does not prove who wrote the code: there is no signature, and the check trusts GitHub and the HTTPS connection. The Python runtime and 7-Zip are different: their SHA-256 is written in the script, and any other file is refused.
-- Run it again to update. The new version is made complete beside the installed one, and only then takes its place. Without internet, or when something fails before that, the installed version stays as it was. An installation that is cut off while it swaps is finished the next time Furokuya starts. A 7-Zip and Python packages that are up to date are not downloaded again.
+- Run it again to get the newest commit, or use the [updates from the window](#updates-from-the-window). The new version is made complete beside the installed one, and only then takes its place. Without internet, or when something fails before that, the installed version stays as it was. An installation that is cut off while it swaps is finished the next time Furokuya starts. A 7-Zip and Python packages that are up to date are not downloaded again.
 - Close Furokuya's window first; the installer waits for that, or stops when it has no terminal to ask in. It stops the daemon, which finishes its running job (that can take as long as the job), and starts it again.
 - If something fails after the new version is in place, such as the Steam shortcut, the rest is still done, the script lists it and exits with status 1.
+
+### Updates from the window
+
+Settings has a section **Updates**. When a newer release of Furokuya is on GitHub, a yellow line in the window says so and leads there. "Update and restart" does the rest, also with a controller in Game Mode.
+
+- Only numbered releases count, never the newest commit on `main`. If you ran the installer after the newest release, you may have a newer Furokuya than that, and then no update is offered.
+- Furokuya downloads the installer of that release from GitHub and runs it. While the window is open, the new version is made complete beside the installed one. Until then you can cancel, and nothing is changed. Then the window closes, the new version is put in place, and Furokuya opens again.
+- No game can be patched or restored meanwhile. A patch the daemon is working on is finished first.
+- Furokuya asks GitHub at each start. You can turn that off there and look for an update yourself.
+- What the installer said is in `~/.local/share/furokuya/update.log`.
+- Steam keeps running, so new Steam pictures of Furokuya itself only come with the installer, run while Steam is closed.
+- A copy that was not made by the installer, such as one started with `./start.sh`, cannot be updated this way.
 
 ### Files and settings
 

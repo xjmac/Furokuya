@@ -25,7 +25,7 @@ Close Steam. On a Steam Deck, switch to Desktop Mode. Then run this in a termina
 curl -sSL https://raw.githubusercontent.com/xjmac/Furokuya/main/install.sh | bash
 ```
 
-It needs no root access. Run the same line again to update. The guide has [more about the installer](docs/GUIDE.md#install-and-update) and [how to uninstall](docs/GUIDE.md#uninstall).
+It needs no root access. Later, Furokuya tells you when there is a new release and updates itself, from **Settings > Updates**. The guide has [more about the installer](docs/GUIDE.md#install-and-update) and [how to uninstall](docs/GUIDE.md#uninstall).
 
 ## Patch a game
 

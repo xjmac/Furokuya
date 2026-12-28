@@ -60,7 +60,7 @@ from .constants import (
     FILTER_ORDER,
     SORT_ORDER,
 )
-from . import closing, dialogs, jobs, look, outside_changes, patch_question
+from . import closing, dialogs, jobs, look, outside_changes, patch_question, updates
 from .action_state import (
     BUSY_MESSAGE,
     LAUNCHING_MESSAGE,
@@ -203,6 +203,8 @@ class FurokuyaApp(
         self._scan_requested = False
         self._scan_requested_manual = False
         self._settings_save_error: Optional[str] = None
+        self.updates = updates.Updates(self)
+        self.after_closing: Optional[Callable[[], None]] = None  # what the program does when the window is gone
         self._settings_page: Optional[SettingsPage] = None
         self._art_settings_changed = False
         self._pending_success_message: Optional[Tuple[str, str]] = None
@@ -300,6 +302,7 @@ class FurokuyaApp(
         self.after(900, self._schedule_pad_focus_sync)
         self.after(800, self._apply_pending_steam_changes)
         outside_changes.start(self)
+        self.updates.start()
         if getattr(self.config_manager, "load_warning", None):
             self.after(300, self._show_config_load_warning)
 
@@ -448,6 +451,7 @@ class FurokuyaApp(
         self.config_banner = NoticeStrip(self.notices)
         self.lbl_config_warning = self.config_banner.label
         self.btn_dismiss_config_warning = self.config_banner.button
+        self.update_banner = NoticeStrip(self.notices)
 
         self.progress_bar = ctk.CTkProgressBar(
             self,
@@ -506,7 +510,7 @@ class FurokuyaApp(
 
     def _notices_changed(self) -> None:
         """A notice came or went. The focus does not stay on one that is gone."""
-        if self.status_strip.grid_info() or self.config_banner.grid_info():
+        if any(strip.grid_info() for strip in (self.status_strip, self.config_banner, self.update_banner)):
             self.notices.grid(row=3, column=0, sticky="ew")
         else:
             self.notices.grid_remove()
@@ -547,7 +551,7 @@ class FurokuyaApp(
         self.library_tabs.fit(compact)
         self.library_tabs.refresh(self._without_hidden, self._all_supported_games)
         self.lbl_status.grid(padx=margin)
-        for strip in (self.status_strip, self.config_banner):
+        for strip in (self.status_strip, self.config_banner, self.update_banner):
             strip.set_margin(margin)
         self._sync_hint_bar()
 

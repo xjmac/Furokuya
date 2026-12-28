@@ -7,7 +7,7 @@ Computes semantic versions automatically from Git tags and commit offsets:
 An installed copy has no repository: install.sh runs this file to record the version
 and the commit of what it installs in BUILD_INFO_NAME. A download from GitHub has no
 history to count commits in, so its version is DEFAULT_VERSION with the commit behind it
-('0.2.0+g1234567'). Changed files in the checkout add '+modified'.
+('0.2.0+g1234567'), or that of the release an update from the window has downloaded. Changed files in the checkout add '+modified'.
 Without either it falls back to importlib.metadata or DEFAULT_VERSION.
 """
 
@@ -42,8 +42,13 @@ def _git(root: Path, *args: str) -> Optional[str]:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def build_info(source: Path, downloaded_commit: str = "") -> Dict[str, str]:
-    """What can be said about the source in ``source``: ``version``, and ``commit`` when it is known."""
+def build_info(source: Path, downloaded_commit: str = "", release: str = "") -> Dict[str, str]:
+    """What can be said about the source in ``source``: ``version``, and ``commit`` when it is known.
+
+    ``release`` is the version of the release that was downloaded, if it was one.
+    """
+    if downloaded_commit and release:
+        return {"version": release, "commit": downloaded_commit}
     if downloaded_commit:
         return {"version": f"{DEFAULT_VERSION}+g{downloaded_commit[:7]}", "commit": downloaded_commit}
     commit = _git(source, "rev-parse", "HEAD") if (source / ".git").exists() else None
@@ -147,11 +152,11 @@ __all__ = ["APP_NAME", "APP_VERSION", "__version__", "DEFAULT_VERSION", "get_ver
 
 
 def _record(args: List[str]) -> int:
-    """``version.py SOURCE OUTPUT [COMMIT]``, run by install.sh."""
-    if len(args) not in (2, 3):
-        print("Usage: version.py SOURCE OUTPUT [COMMIT]", file=sys.stderr)
+    """``version.py SOURCE OUTPUT [COMMIT [RELEASE]]``, run by install.sh."""
+    if len(args) not in (2, 3, 4):
+        print("Usage: version.py SOURCE OUTPUT [COMMIT [RELEASE]]", file=sys.stderr)
         return 2
-    info = build_info(Path(args[0]), args[2] if len(args) == 3 else "")
+    info = build_info(Path(args[0]), *args[2:])
     Path(args[1]).write_text(json.dumps(info) + "\n", encoding="utf-8")
     return 0
 

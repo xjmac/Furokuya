@@ -249,6 +249,8 @@ def main(argv: Optional[List[str]] = None):
             app.mainloop()
         finally:
             restore_signals()
+        if app.after_closing is not None:
+            app.after_closing()  # an update goes on, and this program does not
     if code:
         sys.exit(code)
 
