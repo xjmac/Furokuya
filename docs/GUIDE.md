@@ -126,6 +126,7 @@ Left in place on purpose, and listed at the end:
 - The bundled `innoextract` reads installers made with Inno Setup up to 6.0.5.
 - Furokuya reads VNDB's whole list of Steam releases at most once a day (`--sync-vndb` does it at once). It makes the record of every game in it anew, so a patch that VNDB withdrew goes. Games that are not in the list keep their record. After 7 days without a new one a game is asked about by itself, 15 games per scan: unknown ones first, then the oldest. It is dropped only when VNDB does not know it two times in a row. While VNDB cannot be reached, the old record stays in use.
 - An empty or damaged answer of VNDB does not count as a sync; the next scan tries again.
+- Settings > Advanced says when the list was last fetched. "Update now" fetches it at once. When it could not be fetched for two weeks, counted from the first failure, a yellow line in the window says so and leads there. Once followed, that line stays away until updating has worked again; Settings goes on saying it.
 - A failed partial SMB copy relies on the temp-folder cleanup; the game is left untouched.
 - "Keep the password out of logs" covers Furokuya's own messages only. `smbprotocol` debug logging is not scrubbed.
 - UNC sources in status rely on `.patch_applied.json` and signature files only.

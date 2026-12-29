@@ -53,7 +53,7 @@ def shown_on(page, canvas):
     return page.lake._colors[str(canvas)]
 
 
-@pytest.mark.parametrize("section", ["patches", "games", "library", "backups", "artwork", "luna", "updates"])
+@pytest.mark.parametrize("section", ["patches", "games", "library", "backups", "artwork", "luna", "updates", "advanced"])
 def test_every_section_of_the_settings_shows_the_lake(app, section):
     app._open_settings(section)
     page = app._settings_page

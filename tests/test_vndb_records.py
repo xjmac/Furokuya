@@ -59,9 +59,9 @@ def _vn(age=0.0, **values):
 )
 def test_an_empty_or_strange_snapshot_is_no_success(make, answer):
     scanner = make({APP_ID: _vn()})
-    before = json.dumps(scanner.cache)
+    before = json.dumps(scanner.cache[APP_ID])
     assert _sync(scanner, answer) is False
-    assert json.dumps(scanner.cache) == before
+    assert json.dumps(scanner.cache[APP_ID]) == before
     assert _sync(scanner, [_row()]) is True  # the next scan tries again
 
 

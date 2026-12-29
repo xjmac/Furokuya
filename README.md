@@ -47,7 +47,7 @@ It needs no root access. Later, Furokuya tells you when there is a new release a
 | The game does not work with the patch | Open the game and press **Restore backup**, or **Restore via Steam** if you saved none (Steam games only). Your saves stay |
 | The backup is missing or damaged | Press **Restore via Steam** to repair the game (Steam games only) |
 | Videos do not play | Press **Fix video** |
-| A game is not listed | Furokuya lists every game in your Steam library that has a page on [VNDB](https://vndb.org). Add others with **Add a game** |
+| A game is not listed | Furokuya lists every game in your Steam library that has a page on [VNDB](https://vndb.org). It fetches the list of them once a day; for a page that is new, press **Update now** under **Settings > Advanced**. Add other games with **Add a game** |
 
 ## What else can you do?
 

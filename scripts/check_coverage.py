@@ -70,6 +70,7 @@ FLOORS = {
     "furokuya/gui/status.py": FLOOR,
     "furokuya/gui/steam_gate.py": FLOOR,
     "furokuya/gui/updates.py": FLOOR,
+    "furokuya/gui/vndb_list.py": FLOOR,
     "furokuya/gui/touch.py": 86.0,
     "furokuya/gui/views/game_detail_view.py": FLOOR,
     "furokuya/gui/views/poster_card.py": FLOOR,

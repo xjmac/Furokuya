@@ -26,13 +26,13 @@ from .touch import open_keyboard_on_tap
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
-PATCHES, GAMES, LIBRARY, BACKUPS, ARTWORK, LUNA, UPDATES = (
-    "patches", "games", "library", "backups", "artwork", "luna", "updates"
+PATCHES, GAMES, LIBRARY, BACKUPS, ARTWORK, LUNA, UPDATES, ADVANCED = (
+    "patches", "games", "library", "backups", "artwork", "luna", "updates", "advanced"
 )
 _SECTIONS = (
     (PATCHES, "archive", "Patches"), (GAMES, "folder", "Game folders"), (LIBRARY, "grid", "Library"), (BACKUPS, "copy", "Backups"),
     (ARTWORK, "picture", "Artwork"), (LUNA, "chat", "LunaTranslator"),
-    (UPDATES, "download", "Updates"),
+    (UPDATES, "download", "Updates"), (ADVANCED, "sliders", "Advanced"),
 )
 _LINE = 660  # wider lines are hard to read
 
@@ -88,6 +88,8 @@ class SettingsPage(ColumnPage):
         self.section = section
         if section == UPDATES:
             self.app.updates.seen()
+        if section == ADVANCED:
+            self.app.vndb_list.seen()
         self._list_sections()
         self._draw()
         self._focus(ITEMS)
@@ -112,6 +114,7 @@ class SettingsPage(ColumnPage):
         {
             PATCHES: self._draw_patches, GAMES: self._draw_games, LIBRARY: self._draw_library, BACKUPS: self._draw_backups,
             ARTWORK: self._draw_artwork, LUNA: self._draw_luna, UPDATES: self._draw_updates,
+            ADVANCED: self._draw_advanced,
         }[self.section]()
         self._stretch()
 
@@ -513,6 +516,26 @@ class SettingsPage(ColumnPage):
         if release is not None and release.notes:
             self._text("What is new", COLOR_TEXT_PRIMARY, above=sized(24, 12))
             self._text(release.notes, above=1)
+
+    # -- advanced
+
+    def _draw_advanced(self) -> None:
+        novels = self.app.vndb_list
+        self._heading("The list of visual novels")
+        self._card("list", "VNDB's list", novels.age(), novels.note)
+        update = ("Update now", novels.update)
+        if novels.stuck:
+            # An old Furokuya may no longer know how to ask.
+            self._buttons(update, ("Look for a newer Furokuya", functools.partial(self.open_section, UPDATES)))
+            self._text(novels.warning(), COLOR_ERROR)
+        else:
+            self._buttons(update)
+        if novels.problem:
+            self._text(novels.problem, COLOR_ERROR)
+        self._text(
+            "Furokuya uses it to recognize your visual novels and to know which patches there are. It fetches the whole list "
+            "from VNDB by itself, at most once a day while you use it. Without internet, the last one stays in use."
+        )
 
     # -- leaving, and what shows the buttons of the pad
 

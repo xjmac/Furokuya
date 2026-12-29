@@ -131,6 +131,7 @@ _RECORD_TYPES: dict[str, tuple[type, ...]] = {
 
 
 _OTHER_NOVELS = "_other_novels"  # in the cache file, beside the records by app id
+_SYNC_FAILING_SINCE = "_sync_failing_since"  # there too: the first failure to fetch the whole list after it last worked
 _NOVELS_BY_NAME = "_novels_by_name"  # there too: what VNDB said about the names of non-Steam games
 
 
@@ -251,6 +252,8 @@ class VNDBScanner:
         self._updates_lock = threading.Lock()
         # One question about details at a time: the page of a game may be built again while it waits.
         self._details_lock = threading.Lock()
+        # One download of the whole list at a time: a scan and the button in Settings may want it at once.
+        self._sync_lock = threading.Lock()
         self._cache_stamp = self._file_stamp()
         self.cache = self._load_cache()
 
@@ -345,7 +348,7 @@ class VNDBScanner:
     def _take_newer(self, other: dict[str, Any]) -> None:
         """Take over from ``other`` what is missing here, or was asked later than here."""
         for key, value in other.items():
-            if key == "_last_snapshot_sync":
+            if key in ("_last_snapshot_sync", _SYNC_FAILING_SINCE):
                 if self._age(value) is not None and (self._age(self.cache.get(key)) is None or value > self.cache[key]):
                     self.cache[key] = value
             elif key not in self.cache:
@@ -832,8 +835,31 @@ class VNDBScanner:
         and updates the local cache.
         Enforces a 24-hour cooldown unless force=True to respect VNDB server load.
         """
-        with self._updating():
+        with self._sync_lock, self._updating():
             return self._sync_vndb_snapshot(timeout_sec, force)
+
+    def list_date(self) -> tuple[Optional[float], bool]:
+        """When the list of visual novels was made, and whether this device fetched it itself.
+
+        Otherwise it is the one that came with Furokuya. None when there is no list at all.
+        """
+        synced = self.cache.get("_last_snapshot_sync")
+        if self._age(synced) is not None:
+            return synced, True
+        return max(map(self._stamp, self.bundled_db.values()), default=0.0) or None, False
+
+    def failing_since(self) -> Optional[float]:
+        """Since when fetching the whole list has failed every time. None when it worked the last time, or was never tried."""
+        since, (synced, own) = self.cache.get(_SYNC_FAILING_SINCE), self.list_date()
+        if since is None or self._age(since) is None or own and synced is not None and synced >= since:
+            return None
+        return since
+
+    def _note_failed_sync(self) -> None:
+        """Remember the first of several failures. The others change nothing, so they do not write the file again."""
+        if self.failing_since() is None:
+            self.cache[_SYNC_FAILING_SINCE] = time.time()
+            self._save_cache()
 
     def _synced_by_older_version(self) -> bool:
         """Whether the last list is from a Furokuya that did not ask for all that this one needs yet."""
@@ -880,6 +906,7 @@ class VNDBScanner:
             if isinstance(e, requests.exceptions.ConnectionError):
                 self._mark_offline()
             logger.error(f"Error syncing VNDB snapshot: {e}")
+            self._note_failed_sync()
             return False
 
     def _post_query_all(self, payload: dict) -> Optional[dict]:

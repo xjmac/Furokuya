@@ -60,7 +60,7 @@ from .constants import (
     FILTER_ORDER,
     SORT_ORDER,
 )
-from . import closing, dialogs, jobs, look, opening, outside_changes, patch_question, updates
+from . import closing, dialogs, jobs, look, opening, outside_changes, patch_question, updates, vndb_list
 from .action_state import (
     BUSY_MESSAGE,
     LAUNCHING_MESSAGE,
@@ -210,6 +210,7 @@ class FurokuyaApp(
         self._scan_requested_manual = False
         self._settings_save_error: Optional[str] = None
         self.updates = updates.Updates(self)
+        self.vndb_list = vndb_list.VndbList(self)
         self.after_closing: Optional[Callable[[], None]] = None  # what the program does when the window is gone
         self._settings_page: Optional[SettingsPage] = None
         self._art_settings_changed = False
@@ -464,6 +465,7 @@ class FurokuyaApp(
         self.lbl_config_warning = self.config_banner.label
         self.btn_dismiss_config_warning = self.config_banner.button
         self.update_banner = NoticeStrip(self.notices)
+        self.vndb_banner = NoticeStrip(self.notices)
 
         self.progress_bar = ctk.CTkProgressBar(
             self,
@@ -522,7 +524,7 @@ class FurokuyaApp(
 
     def _notices_changed(self) -> None:
         """A notice came or went. The focus does not stay on one that is gone."""
-        if any(strip.grid_info() for strip in (self.status_strip, self.config_banner, self.update_banner)):
+        if any(strip.grid_info() for strip in (self.status_strip, self.config_banner, self.update_banner, self.vndb_banner)):
             self.notices.grid(row=3, column=0, sticky="ew")
         else:
             self.notices.grid_remove()
@@ -563,7 +565,7 @@ class FurokuyaApp(
         self.library_tabs.fit(compact)
         self.library_tabs.refresh(self._without_hidden, self._all_supported_games)
         self.lbl_status.grid(padx=margin)
-        for strip in (self.status_strip, self.config_banner, self.update_banner):
+        for strip in (self.status_strip, self.config_banner, self.update_banner, self.vndb_banner):
             strip.set_margin(margin)
         self._sync_hint_bar()
 
@@ -893,6 +895,7 @@ class FurokuyaApp(
                     self.run_on_main_thread(self._show_vndb_news, news, generation)
                     self.run_on_main_thread(self._start_cover_prefetch, news)
                 self.run_on_main_thread(self._show_offline_note)
+                self.run_on_main_thread(self.vndb_list.scanned)
 
             except Exception as e:
                 err_msg = str(e)

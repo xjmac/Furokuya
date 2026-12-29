@@ -550,7 +550,7 @@ class NavigationMixin(MixinHost):
         """The buttons of the notices that are shown, from top to bottom."""
         return [
             Control(name, strip.button, strip.button.invoke, (3, 0))
-            for name, strip in (("problem", self.status_strip), ("settings file", self.config_banner), ("update", self.update_banner))
+            for name, strip in (("problem", self.status_strip), ("settings file", self.config_banner), ("update", self.update_banner), ("VNDB list", self.vndb_banner))
             if strip.grid_info() and strip.action_text
         ]
 

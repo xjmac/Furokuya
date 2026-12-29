@@ -59,6 +59,7 @@ _DEFAULTS: Dict[str, Any] = {
     "library_sort": "A-Z",  # the order of the library used last, one of SORT_ORDER (gui/constants.py)
     "check_for_updates": True,  # ask GitHub for a newer release at every start
     "update_seen": "",  # the newest version whose page was opened, so the notice about it is not shown again
+    "vndb_warning_seen": 0,  # the start of the failures (failing_since) whose notice was followed to Settings
 }
 
 
