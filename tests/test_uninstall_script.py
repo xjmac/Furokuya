@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import vdf
 
-from furokuya import luna, steam_paths
+from furokuya import game_starter, luna, steam_paths
 from furokuya.shortcuts_vdf import load_shortcuts_vdf
 
 REPO = Path(__file__).resolve().parent.parent
@@ -186,6 +186,22 @@ def test_purge_also_deletes_luna_settings_and_config(machine):
     assert result.returncode == 0, result.stdout
     assert machine.installed_files() == ["bin/luna-launch"]
     assert not machine.config.parent.exists()
+
+
+def test_the_starter_goes_from_the_launch_options_and_leaves_a_stub(machine):
+    starter = game_starter.path(machine.install)
+    game_starter.ensure(machine.install)
+    game_starter.change(APP, game_starter.JAPANESE, machine.install)
+    cleared = machine.add_profile("10001", f'gamemoderun "{starter}" %command% -a')
+    kept = machine.add_profile("10002", f'bash "{starter}" %command%')
+
+    result = machine.run()
+
+    assert machine.options(cleared) == "gamemoderun %command% -a"
+    assert machine.options(kept) == f'bash "{starter}" %command%' and "still name Furokuya's starter" in result.stdout
+    assert machine.installed_files() == ["bin/furokuya-launch"]
+    machine.wrapper = starter
+    machine.assert_game_starts()
 
 
 def test_without_luna_nothing_of_the_install_folder_stays(machine):

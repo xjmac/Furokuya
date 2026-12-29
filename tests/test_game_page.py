@@ -337,12 +337,12 @@ def test_remove_is_asked_in_the_strip(app, tmp_path, monkeypatch, game_mode, sec
 @pytest.mark.parametrize("way", [[ACTION_SELECT], [ACTION_BACK], [ACTION_RIGHT, ACTION_LEFT, ACTION_SELECT], [ACTION_RIGHT, ACTION_BACK]])
 def test_the_page_is_as_it_was_after_keep_it(app, tmp_path, way):
     page = open_shortcut(app, tmp_path)
-    proton = next(button for button in page._side_buttons if button._action_name == "Proton version")
-    faded = proton.cget("fg_color")
+    advanced = next(button for button in page._side_buttons if button._action_name == "Advanced settings")
+    faded = advanced.cget("fg_color")
     press(app, *way)
     app.run_remove_non_steam.assert_not_called()
     assert app._game_page is page and page._strip.word.cget("text") == "No patch known"
-    assert proton.cget("fg_color") != faded
+    assert advanced.cget("fg_color") != faded
     names, index = page.focus_place()
     assert names[index] == "Remove from Steam" and app._focused_zone == "DETAIL"
 

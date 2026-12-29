@@ -221,7 +221,7 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
         app_id="900020",
     )
 
-    # Re-open modal to test Fix video, which the page of the Proton versions offers
+    # Re-open modal to test Fix video, which "Advanced settings" offers
     modal2 = show_game_detail_modal(
         parent=root,
         app_id="900020",

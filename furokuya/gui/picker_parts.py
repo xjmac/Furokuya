@@ -199,16 +199,21 @@ class ToggleRow(Ringed):
         look: Look = PLAIN,
         below: str = "",
         canvas: Any = None,
+        symbol: str = "",
     ):
         super().__init__(parent)
         surface, _hovered, ink, soft = look
         self.surface = ctk.CTkFrame(self, fg_color=surface, corner_radius=4, width=width, height=height)
         self.surface.pack(padx=RING_SPACE, pady=RING_SPACE)
         self.surface.grid_propagate(False)
-        self.surface.grid_columnconfigure(0, weight=1)
+        self.surface.grid_columnconfigure(1, weight=1)
         self.surface.grid_rowconfigure(0, weight=1)
+        if symbol:  # in line with a Row beside it
+            big = size + 12 if below else 24
+            ctk.CTkLabel(self.surface, text="", image=icon(symbol, big, ink), width=big).grid(row=0, column=0, padx=(20, 0))
+            width -= big + 16
         words = ctk.CTkFrame(self.surface, fg_color="transparent")
-        words.grid(row=0, column=0, sticky="w", padx=(20, 12))
+        words.grid(row=0, column=1, sticky="w", padx=(16 if symbol else 20, 12))
         ctk.CTkLabel(
             words, text=name, font=ctk.CTkFont(size=size, weight="bold"), text_color=ink, height=size + 8
         ).pack(anchor="w")
@@ -224,7 +229,7 @@ class ToggleRow(Ringed):
         )
         if on:
             self.switch.select()
-        self.switch.grid(row=0, column=1, padx=(0, 12))
+        self.switch.grid(row=0, column=2, padx=(0, 12))
 
     def toggle(self) -> None:
         self.switch.toggle()

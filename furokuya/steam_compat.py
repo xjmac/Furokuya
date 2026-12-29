@@ -190,22 +190,18 @@ def steam_takes_it() -> bool:
     return True
 
 
-_ASK = """
-const details = () => new Promise((resolve) => {
-  let watch, done = (value) => { setTimeout(() => watch?.unregister?.(), 0); resolve(value); };
-  watch = SteamClient.Apps.RegisterForAppDetails(%(id)d, (found) => { if (found) done(found); });
-  setTimeout(() => done(null), 1500);
-});
+_ASK = steam_live.DETAILS + """
 if (typeof SteamClient.Apps.SpecifyCompatTool !== 'function') return null;
 await SteamClient.Apps.SpecifyCompatTool(%(id)d, %(tool)s);
+let now = null;
 for (let i = 0; i < 4; i++) {
-  const now = await details();
+  now = await details();
   // Without a choice of the user Steam names its default there, with a lower priority than that of a choice.
   if (now && (now.strCompatToolName ?? '') === %(tool)s) return true;
   if (now && %(tool)s === '' && now.nCompatToolPriority < 250) return true;
   await new Promise((resolve) => setTimeout(resolve, 300));
 }
-return false;
+return now ? `Steam still has "${now.strCompatToolName}", priority ${now.nCompatToolPriority}` : 'Steam says nothing about the game';
 """
 
 
@@ -222,6 +218,6 @@ def tell_steam(steam_root: Path, app_id: str, tool: str, share_dir: Optional[Pat
     finally:
         connection.close()
     if answer is not True:
-        raise SteamLiveError("Steam did not change the Proton version.")
+        raise SteamLiveError(f"Steam did not change the Proton version ({answer}).")
     steam_guard.drop_pending_proton(app_id, share_dir)
     _note(app_id, before, tool, share_dir)

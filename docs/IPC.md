@@ -631,6 +631,7 @@ Each pending change has `id`, `kind`, `queued_at`, `plugin_failed`, the
 | `add_shortcut` | `game_path`, `app_name`, `replace_same_name`, `replace_exe`, `replace_appid_32`, `novel` | `SteamClient.Apps.AddShortcut(...)` |
 | `remove_shortcut` | `app_name`, `appid_32` and/or `exe_path` (at least one) | `SteamClient.Apps.RemoveShortcut(...)` |
 | `proton_version` | `app_id` (of a shortcut: its own id), `tool` (Steam's name for it, `""`: Steam chooses), `app_name` | `SteamClient.Apps.SpecifyCompatTool(app_id, tool)` |
+| `starter_option` | the fields of `luna_option`, and `app_name` | the same as for `luna_option`, and `SetShortcutLaunchOptions` for a shortcut |
 
 `novel` is the visual novel the user chose on VNDB (`vn_id`, `vn_title`, `rating`, `votecount`,
 `original_language`, `other_titles`), or `null`. The file writer remembers it for the library; Steam itself has no place for it.

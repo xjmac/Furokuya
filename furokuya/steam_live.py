@@ -120,6 +120,15 @@ def add(exe: Path, shortcuts_file: Path, steam_root: Optional[Path]) -> int:
 # ---------------------------------------------------------------- the debugging connection
 
 
+# What Steam knows about a game, for code that begins with it. ``%(id)d`` is the id of the game.
+DETAILS = """
+const details = () => new Promise((resolve) => {
+  let watch, done = (value) => { setTimeout(() => watch?.unregister?.(), 0); resolve(value); };
+  watch = SteamClient.Apps.RegisterForAppDetails(%(id)d, (found) => { if (found) done(found); });
+  setTimeout(() => done(null), 1500);
+});
+"""
+
 class Connection:
     """A WebSocket to Steam's own page, enough to run one line of code at a time."""
 

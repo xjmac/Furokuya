@@ -416,24 +416,26 @@ def remove_own_shortcuts(
     return removed, errors
 
 
-def clear_luna_launch_option(wrapper_path: Path, userdata_dirs: Optional[List[Path]] = None) -> bool:
-    """Strip the Furokuya LunaTranslator wrapper from every Steam launch option.
+def clear_luna_launch_option(
+    wrapper_path: Path, userdata_dirs: Optional[List[Path]] = None, what: str = "LunaTranslator", flag: str = "--clear-luna"
+) -> bool:
+    """Strip Furokuya's LunaTranslator wrapper, or another one, from every Steam launch option.
 
     Returns True when every Steam file that named the wrapper was cleared.
     """
     from furokuya.steam_launch_options import clear_luna_launch_options
 
     if steam_running_skip(
-        "clearing the LunaTranslator launch option",
-        _rerun_command("--clear-luna", str(wrapper_path)),
+        f"clearing the {what} launch option",
+        _rerun_command(flag, str(wrapper_path)),
     ):
         return False
     if userdata_dirs is None:
         userdata_dirs = find_steam_userdata_dirs(all_roots=True)
-    result = clear_luna_launch_options(wrapper_path=Path(wrapper_path), userdata_dirs=userdata_dirs)
+    result = clear_luna_launch_options(wrapper_path=Path(wrapper_path), userdata_dirs=userdata_dirs, what=what)
     changed = int(result.get("changed") or 0)
     if changed:
-        print(f"✅ Removed the LunaTranslator launch option from {changed} Steam file(s).")
+        print(f"✅ Removed the {what} launch option from {changed} Steam file(s).")
     for error in result.get("errors") or []:
         print(f"Warning: {error}")
     return bool(result.get("success"))
@@ -455,6 +457,9 @@ def main():
         ok = clear_luna_launch_option(Path(sys.argv[2]))
         sys.exit(0 if ok else 1)
 
+    if len(sys.argv) > 2 and sys.argv[1] == "--clear-starter":
+        sys.exit(0 if clear_luna_launch_option(Path(sys.argv[2]), what="Furokuya", flag="--clear-starter") else 1)
+
     if len(sys.argv) > 1 and sys.argv[1] == "--remove":
         launcher = Path(sys.argv[2]) if len(sys.argv) > 2 else None
         if "--all-profiles" in sys.argv[3:]:
@@ -470,6 +475,7 @@ def main():
         print("       python3 add_to_steam.py --remove [path_to_furokuya_executable]")
         print("       python3 add_to_steam.py --remove <path_to_furokuya_executable> --all-profiles")
         print("       python3 add_to_steam.py --clear-luna <path_to_luna-launch>")
+        print("       python3 add_to_steam.py --clear-starter <path_to_furokuya-launch>")
         print("       python3 add_to_steam.py --steam-running")
         sys.exit(1)
 

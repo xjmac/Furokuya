@@ -64,13 +64,13 @@ curl -sSL https://raw.githubusercontent.com/xjmac/Furokuya/main/uninstall.sh | b
 
 Close Furokuya's window and exit Steam first (from Game Mode, switch to Desktop Mode). The uninstaller waits for an open window as the installer does. While Steam runs the uninstaller deletes nothing: run in a terminal it asks you to close Steam and checks again, and piped as above it stops and says so.
 
-It stops the daemon (and starts it again if it has to give up before deleting anything), removes Furokuya's own shortcut from every Steam profile, clears LunaTranslator launch options, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
+It stops the daemon (and starts it again if it has to give up before deleting anything), removes Furokuya's own shortcut from every Steam profile, clears the launch options of LunaTranslator and of Furokuya's own starter, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
 
 It also turns off [the connection to the running Steam](#changing-steam-while-it-runs) if Furokuya turned it on.
 
 Left in place on purpose, and listed at the end:
 
-- `~/.local/share/furokuya/bin/luna-launch`, if LunaTranslator was ever set up: a small stub, so a Steam launch option that still names it keeps starting the game.
+- `~/.local/share/furokuya/bin/luna-launch`, if LunaTranslator was ever set up: a small stub, so a Steam launch option that still names it keeps starting the game. The same goes for `furokuya-launch` beside it, if you ever turned on "Japanese language and time".
 - Furokuya's settings and cover art cache, and LunaTranslator's `userconfig` and `cache` under `~/.local/share/furokuya/lunatranslator/`. To delete these too, answer yes when asked, or pass `--purge` (`... | bash -s -- --purge`).
 - Your Furokuya files, if `~/.local/share/furokuya` is a link to another folder: the script names that folder and only empties it when you agree in a terminal.
 - `~/.local/bin/furokuya`, if it does not start this install.
@@ -235,9 +235,9 @@ Left in place on purpose, and listed at the end:
 
 ### Changing Steam while it runs
 
-The first time you add, rename or remove a game while Steam runs, Furokuya asks whether it may change Steam directly. You can also turn that on or off in Settings > Steam.
+The first time you add, rename or remove a game, or change its Proton version or launch options, while Steam runs, Furokuya asks whether it may change Steam directly. You can also turn that on or off in Settings > Steam.
 
-- **On:** new titles, removed games and the covers of games you add are in Steam right away. Steam has to be restarted once before this works, and once more after you turn it off.
+- **On:** new titles, removed games, the covers of games you add, another Proton version and the "Japanese language and time" switch are in Steam right away. Steam has to be restarted once before this works, and once more after you turn it off.
 - **Off:** you have to restart Steam to apply such changes, on SteamOS from Desktop Mode, as described above.
 
 What it does: Steam has a debugging connection, which it opens when the empty file `.cef-enable-remote-debugging` is in its folder. Furokuya makes that file, as the installer of Decky does. Steam listens only on the device itself (`127.0.0.1`, port 8080), so other devices on your network cannot use it. Decky has a setting of its own that opens it to the network; Furokuya does not touch that.
@@ -257,9 +257,15 @@ What the risk is: the connection has no password. While it is on, any program on
 - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step. X does the same as that button. A press on the cover opens the game's page, where you also find "Re-apply" for a patched game.
 - "Play" on a game's page, or in the library when there is nothing to patch, starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
 - Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is the version chosen for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. What Furokuya does not know is left out.
-- "Proton version" on the same page lists the Proton versions that are installed, the newest first, and "Steam's choice". It changes Steam's own setting for the game, the one under Properties > Compatibility, and counts from the next start. "Undo" brings back what was set before Furokuya's first change. A version you chose in Steam after that is yours, so Furokuya does not undo it.
-- The page says first when a change counts. While Steam is closed it is made at once. While Steam runs, Furokuya asks Steam to make it when Steam's debugging connection is on, as it is with Decky. Else it offers to exit Steam on the desktop, and in Game Mode the change waits until Steam is closed. To give up a change that waits, choose the version that is set now.
+- "Advanced settings" on the same page has the Proton version, the Japanese language, "Fix video", and the launch options Steam has for the game. Furokuya shows those as they are; to change your own part, open the game's Properties in Steam.
+- "Proton version" there lists the Proton versions that are installed, the newest first, and "Steam's choice". It changes Steam's own setting for the game, the one under Properties > Compatibility, and counts from the next start. "Undo" brings back what was set before Furokuya's first change. A version you chose in Steam after that is yours, so Furokuya does not undo it.
+- The page says first when a change counts. While Steam is closed it is made at once. While Steam runs, Furokuya asks Steam to make it when [the Steam debugger](#changing-steam-while-it-runs) is on. Else it offers to exit Steam on the desktop, and in Game Mode the change waits until Steam is closed. To give up a change that waits, choose the version that is set now.
 - Furokuya does not download Proton versions. ProtonPlus does, for example GE-Proton. A game made for Linux that gets a Proton version runs as its Windows version, which Steam then downloads.
+- "Japanese language and time" there starts a game as on a Japanese computer: Proton gets `HOST_LC_ALL=ja_JP.UTF-8` and `TZ=Asia/Tokyo`. It helps with garbled text and with games that refuse to run elsewhere. It does not translate anything, and does nothing for a game that runs without Proton.
+  - Furokuya puts a starter of its own, `~/.local/share/furokuya/bin/furokuya-launch`, in front of `%command%` in the game's launch options and leaves the rest as it is. The settings are in `~/.local/share/furokuya/launch/`, one file per game. The starter reads them and then starts the game, also when they are missing or damaged.
+  - The first time needs Steam, in the same way as the Proton version. After that a change counts from the next start of the game, also while Steam runs. Turning it off works at once too. The starter then leaves the launch options, when Steam runs perhaps only after it closes.
+  - When your own launch options set a Japanese language already (`HOST_LC_ALL`, `LC_ALL` or `LANG`), the page says "Set by you" and Furokuya leaves it alone.
+  - It is not possible with the Flatpak version of Steam, which cannot see Furokuya's folder.
 - The bottom bar shows the keys, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense, whichever was used last. In Game Mode it always shows those of the pad.
 - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
@@ -294,7 +300,7 @@ What the risk is: the connection has no password. While it is on, any program on
 
 ## Fix video
 
-- "Fix video" is on the "Proton version" page of a game. Try another Proton version first: that can be undone.
+- "Fix video" is under "Advanced settings" on the page of a game. Try another Proton version first: that can be undone.
 - Applies Proton video codec fixes for a game from the desktop window or from the daemon. The prefix in the Steam library that holds the game is used first; the message says so when only another library has one. The first run keeps a copy of the registry as `user.reg.furokuya_bak` in the prefix.
 
 ## LunaTranslator

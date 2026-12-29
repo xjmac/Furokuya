@@ -22,7 +22,7 @@ from ...vndb_scanner import VNDBScanner
 from ...novel_parts import Novel, includes
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
-from .. import dialogs, furoko, hidden_games, novel_choice, patch_question, proton_choice, title_choice
+from .. import advanced_page, dialogs, furoko, hidden_games, novel_choice, patch_question, proton_choice, title_choice
 from ..button_names import KEYS
 from ..constants import APPLY, GET_PATCH, HIDE, PLAY, SHOW_AGAIN
 from ..focus import MOVES, in_rows, step
@@ -987,7 +987,7 @@ class GamePage(ctk.CTkFrame):
         if self.status_info.get("is_installed", True) and not non_steam:
             self._side_button("Restore via Steam", self._steam_restore)
         if self.status_info.get("is_installed", True):
-            self._side_button("Proton version", self._change_proton)  # "Fix video" is on its page
+            self._side_button("Advanced settings", self._advanced)  # "Fix video" is there
         else:
             self._side_button("Fix video", self._fix_video)
         self._side_button("Artwork", self._artwork)
@@ -1212,8 +1212,8 @@ class GamePage(ctk.CTkFrame):
             self._apply,
         )
 
-    def _change_proton(self) -> None:
-        proton_choice.change(self.parent, self.app_id, self.game_data, self._fix_video)
+    def _advanced(self) -> None:
+        advanced_page.show(self.parent, self.app_id, self.game_data)
 
     def _fix_video(self):
         name = self.game_data.get("name", "this game")

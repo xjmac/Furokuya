@@ -270,6 +270,10 @@ steam_names_luna_wrapper() {
     any_steam_file file_names_luna_wrapper localconfig.vdf shortcuts.vdf
 }
 
+steam_names_starter() {
+    any_steam_file file_names_starter localconfig.vdf shortcuts.vdf
+}
+
 file_names_launcher() {
     file_names_path "$1" "${LAUNCHER}" && return 0
     file_names_path "$1" "$(readlink -f "${LAUNCHER}")" && return 0
@@ -277,10 +281,19 @@ file_names_launcher() {
 }
 
 file_names_luna_wrapper() {
-    file_names_path "$1" "${LUNA_WRAPPER}" && return 0
+    file_names_wrapper "$1" "${LUNA_WRAPPER}"
+}
+
+file_names_starter() {
+    file_names_wrapper "$1" "${STARTER}"
+}
+
+file_names_wrapper() {
+    local name="${2##*/}"
+    file_names_path "$1" "$2" && return 0
     # shellcheck disable=SC2016,SC2088  # the text itself, as a user may have typed it
-    grep -aqF -e '$HOME/.local/share/furokuya/bin/luna-launch' -e '${HOME}/.local/share/furokuya/bin/luna-launch' \
-        -e '~/.local/share/furokuya/bin/luna-launch' "$1"
+    grep -aqF -e '$HOME/.local/share/furokuya/bin/'"${name}" -e '${HOME}/.local/share/furokuya/bin/'"${name}" \
+        -e '~/.local/share/furokuya/bin/'"${name}" "$1"
 }
 
 # True when the file holds exactly this path, not a longer one that starts with it.
@@ -358,6 +371,12 @@ HAD_LUNA_WRAPPER=false
 if [ -e "${LUNA_WRAPPER}" ] || [ -L "${LUNA_WRAPPER}" ] || steam_names_luna_wrapper; then
     HAD_LUNA_WRAPPER=true
 fi
+# The same for the one that starts games with Furokuya's settings for them.
+STARTER="${INSTALL_DIR}/bin/furokuya-launch"
+HAD_STARTER=false
+if [ -e "${STARTER}" ] || [ -L "${STARTER}" ] || steam_names_starter; then
+    HAD_STARTER=true
+fi
 
 # Steam rewrites shortcuts.vdf and localconfig.vdf when it exits, so nothing is
 # written or deleted while it runs: Furokuya's own shortcut would be left dead.
@@ -402,7 +421,7 @@ fi
 
 # 1c. Put the passthrough stub in place before anything is deleted.
 if [ "$HAD_LUNA_WRAPPER" = true ]; then
-    if ! write_luna_stub; then
+    if ! write_stub "${LUNA_WRAPPER}" luna_stub_text; then
         echo "❌ Could not write ${LUNA_WRAPPER}, which Steam launch options may still use to start games."
         echo ""
         echo "Nothing was deleted."
@@ -410,6 +429,21 @@ if [ "$HAD_LUNA_WRAPPER" = true ]; then
     fi
     if steam_names_luna_wrapper; then
         problem "Some Steam launch options still name LunaTranslator's wrapper. Those games keep starting through ${LUNA_WRAPPER}; edit their Launch Options in Steam to remove it."
+    fi
+fi
+if [ "$HAD_STARTER" = true ]; then
+    if [ "$STEAM_RUNNING" = false ] && [ -n "${HELPER_PYTHON}" ]; then
+        echo "🎮 Removing Furokuya's starter from Steam launch options..."
+        run_helper "${STEAM_HELPER}" --clear-starter "${STARTER}" || true
+    fi
+    if ! write_stub "${STARTER}" starter_stub_text; then
+        echo "❌ Could not write ${STARTER}, which Steam launch options may still use to start games."
+        echo ""
+        echo "Nothing was deleted."
+        return 1
+    fi
+    if steam_names_starter; then
+        problem "Some Steam launch options still name Furokuya's starter. Those games keep starting through ${STARTER}; edit their Launch Options in Steam to remove it."
     fi
 fi
 
@@ -488,6 +522,9 @@ fi
 # 6. Say what is left
 if [ "$HAD_LUNA_WRAPPER" = true ]; then
     KEPT+=("${LUNA_WRAPPER}, a passthrough stub that starts the game for any launch option that still names it (safe to delete once no Steam launch option names it)")
+fi
+if [ "$HAD_STARTER" = true ]; then
+    KEPT+=("${STARTER}, which does the same for launch options that still name Furokuya's starter")
 fi
 echo ""
 if [ "${#KEPT[@]}" -gt 0 ]; then
@@ -626,7 +663,10 @@ has_luna_settings() {
 remove_app_files() {
     local real="" copy
     local -a keep=()
-    [ "$HAD_LUNA_WRAPPER" = true ] && keep+=(bin)
+    local -a wrappers=()
+    [ "$HAD_LUNA_WRAPPER" = true ] && wrappers+=(luna-launch)
+    [ "$HAD_STARTER" = true ] && wrappers+=(furokuya-launch)
+    [ "${#wrappers[@]}" -gt 0 ] && keep+=(bin)
     if [ "$PURGE_DATA" = false ]; then
         if has_luna_settings "${INSTALL_DIR}/lunatranslator"; then
             keep+=(lunatranslator)
@@ -658,7 +698,7 @@ remove_app_files() {
         echo "ℹ️  ${INSTALL_DIR} is a link. Furokuya's files are really in ${real}."
         if ! folder_is_an_install "${real}" || [ ! -t 0 ] || ! ask_yes "Delete everything in ${real}?"; then
             KEPT+=("Furokuya's files in ${real} (delete that folder yourself if you do not need it)")
-            if [ "$HAD_LUNA_WRAPPER" = true ]; then
+            if [ "${#wrappers[@]}" -gt 0 ]; then
                 KEPT+=("the link ${INSTALL_DIR}, because the passthrough stub is behind it")
             else
                 rm -f "${INSTALL_DIR}" || problem "Could not delete the link ${INSTALL_DIR}"
@@ -675,8 +715,8 @@ remove_app_files() {
         return 0
     fi
     remove_all_but "${INSTALL_DIR}" "${keep[@]}"
-    if [ "$HAD_LUNA_WRAPPER" = true ]; then
-        remove_all_but "${INSTALL_DIR}/bin" luna-launch
+    if [ "${#wrappers[@]}" -gt 0 ]; then
+        remove_all_but "${INSTALL_DIR}/bin" "${wrappers[@]}"
     fi
     for copy in lunatranslator lunatranslator.furokuya-old lunatranslator.furokuya-partial; do
         case " ${keep[*]} " in
@@ -699,9 +739,17 @@ folder_is_an_install() {
 }
 
 luna_stub_text() {
+    stub_text '# luna-launch: passthrough stub left by Furokuya after LunaTranslator was removed.'
+}
+
+starter_stub_text() {
+    stub_text '# furokuya-launch: passthrough stub left by Furokuya when it was uninstalled.'
+}
+
+stub_text() {
     printf '%s\n' \
         '#!/bin/sh' \
-        '# luna-launch: passthrough stub left by Furokuya after LunaTranslator was removed.' \
+        "$1" \
         '# Steam launch options that still name this file just run the game.' \
         'if [ "$#" -eq 0 ]; then' \
         '    exit 0' \
@@ -709,20 +757,20 @@ luna_stub_text() {
         'exec "$@"'
 }
 
-# Leave a passthrough stub where the LunaTranslator wrapper was, so any launch
+# Leave a passthrough stub, whose text the command $2 prints, where the wrapper $1 was, so any launch
 # option Steam still holds keeps starting the game. Written beside it and moved
 # over it: there is a working file at every moment.
-write_luna_stub() {
-    local partial="${LUNA_WRAPPER}.furokuya-partial"
-    if [ -f "${LUNA_WRAPPER}" ] && [ "$(cat "${LUNA_WRAPPER}")" = "$(luna_stub_text)" ]; then
-        [ -x "${LUNA_WRAPPER}" ] || chmod 755 "${LUNA_WRAPPER}"
+write_stub() {
+    local wrapper="$1" text="$2" partial="$1.furokuya-partial"
+    if [ -f "${wrapper}" ] && [ "$(cat "${wrapper}")" = "$("${text}")" ]; then
+        [ -x "${wrapper}" ] || chmod 755 "${wrapper}"
         return
     fi
     if [ -L "${INSTALL_DIR}" ] && [ ! -e "${INSTALL_DIR}" ]; then
         rm -f "${INSTALL_DIR}" || return 1  # a dead link: nothing can start through it
     fi
     mkdir -p "${INSTALL_DIR}/bin" || return 1
-    if ! luna_stub_text > "${partial}" || ! chmod 755 "${partial}" || ! mv -fT "${partial}" "${LUNA_WRAPPER}"; then
+    if ! "${text}" > "${partial}" || ! chmod 755 "${partial}" || ! mv -fT "${partial}" "${wrapper}"; then
         rm -f "${partial}"
         return 1
     fi

@@ -5,17 +5,16 @@ import os
 import re
 import threading
 import time
-from unittest.mock import MagicMock
 
 import pytest
 import vdf
 
-from tests._window import APP_ID, footer, make_game, only_dialog, open_window, pump, texts
+from tests._window import APP_ID, footer, make_game, open_window, pump, texts
 from tests.test_steam_live import Debugger, steam as running_steam  # noqa: F401
 from furokuya import steam_compat, steam_guard, steam_live
 from furokuya.exceptions import SteamFileError, SteamLiveError, SteamRunningError
-from furokuya.gui import proton_choice
-from furokuya.gui.dialogs import open_dialogs, open_overlays
+from furokuya.gui import advanced_page, proton_choice
+from furokuya.gui.dialogs import open_overlays
 from furokuya.steam_compat import Setting
 
 OTHER = "900002"
@@ -234,7 +233,7 @@ def test_without_a_plain_yes_nothing_counts_as_changed(live, root, problem, monk
 
 
 @pytest.fixture
-def app(root):
+def app(steam_question_answered, root):
     with open_window() as window:
         window.steam_scanner.get_steam_root = lambda: root
         yield window
@@ -246,7 +245,15 @@ def open_page(app, tmp_path, root, **more):
     app._mount_game_page()
     page = app._game_page
     pump(app, page.running_looked_up.is_set)
-    page._change_proton()
+    return open_choices(app)
+
+
+def open_choices(app):
+    """The way a person goes there."""
+    app._game_page._advanced()
+    page = open_overlays(app)[-1]
+    pump(app, lambda: page.found is not None)
+    page.items[0].press()
     return choices(app)
 
 
@@ -271,12 +278,11 @@ def shows(app, text):
 def test_choose_and_undo_while_steam_is_closed(app, tmp_path, root):
     page = open_page(app, tmp_path, root)
     assert [item.name for item in page.items] == ["", "proton_experimental", "ge-proton10-34", "proton_9"]
-    assert proton_choice.AT_ONCE in texts(page.scrim) and [button.name for button in page.buttons] == ["cancel", "video"]
+    assert proton_choice.AT_ONCE in texts(page.scrim) and [button.name for button in page.buttons] == ["cancel"]
     pick(app, page, "GE-Proton10-34")
     assert mapping(root)[APP_ID] == "GE-Proton10-34" and "starts with GE-Proton 10-34" in footer(app)
     assert shows(app, "Runs with GE-Proton 10-34, set by you.")
-    app._game_page._change_proton()
-    page = choices(app)
+    page = open_choices(app)
     assert page.focused().name == "ge-proton10-34" and "Set now" in texts(page.scrim) and "Set before" in texts(page.scrim)
     page.buttons[-1].press()
     pump(app, lambda: APP_ID not in mapping(root) and not proton_choice.jobs.busy(app))
@@ -289,21 +295,11 @@ def test_the_one_that_is_set_changes_nothing(app, tmp_path, root):
     assert (root / "config" / "config.vdf").read_text() == before
 
 
-def test_fix_video_is_on_the_same_page(app, tmp_path, root):
-    app.run_fix_video = MagicMock()
+def test_cancel_leads_back_to_the_page_before(app, tmp_path, root):
     page = open_page(app, tmp_path, root)
-    page.buttons[1].press()
-    assert app._game_page.confirming and open_overlays(app) == open_dialogs(app)
-    app.run_fix_video.assert_not_called()
-    assert only_dialog(app).title == "Fix video"
-    app._game_page._accept_confirm()
-    app.run_fix_video.assert_called_once()
-
-
-def test_a_game_that_is_not_installed_has_no_proton_button(app, tmp_path):
-    game = make_game(tmp_path, is_installed=False)
-    names = [button._action_name for button in app._open_game_page(APP_ID, game, game["status_info"])._action_buttons]
-    assert "Fix video" in names and "Proton version" not in names
+    page.buttons[0].press()
+    (before,) = open_overlays(app)
+    assert isinstance(before, advanced_page.AdvancedPage) and APP_ID not in mapping(root)
 
 
 def test_a_version_that_is_gone_is_still_named(app, tmp_path, root):
@@ -323,8 +319,7 @@ def test_game_mode_says_first_that_it_waits(app, tmp_path, root, monkeypatch):
     app.update()
     assert APP_ID not in mapping(root) and steam_guard.PENDING_LABEL in footer(app)
     assert shows(app, "Proton 9.0 once Steam is closed.")
-    app._game_page._change_proton()
-    page = choices(app)
+    page = open_choices(app)
     assert "Once Steam is closed" in texts(page.scrim)
     pick(app, page, "")  # what is set now: the change is given up
     assert steam_guard.pending_proton(APP_ID) is None and not shows(app, "once Steam is closed")

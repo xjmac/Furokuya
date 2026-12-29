@@ -1,4 +1,4 @@
-"""Find and remove Furokuya's wrapper in Steam launch-option text.
+"""Find and remove Furokuya's wrappers in Steam launch-option text.
 
 Steam hands launch options to a shell, so the text is read as shell words
 (quotes, backslashes, ``$HOME`` and ``~``) instead of being searched for the
@@ -7,7 +7,7 @@ it:
 
 - in command position: ``"W" %command%``, ``PROTON_LOG=1 "W" %command%``;
 - in front of ``%command%`` after a program that runs its arguments, which is
-  where Furokuya puts it: ``gamemoderun "W" %command%``.
+  where Furokuya puts it: ``gamemoderun "W" %command%``. Another wrapper of Furokuya may stand between the two.
 
 Anything else that names the wrapper (``bash "W" %command%``,
 ``VAR=W %command%``, ``bash -c "W ..."``) is left as it is. The file Furokuya keeps
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import List, NamedTuple, Optional
 
 COMMAND_TOKEN = "%command%"
+WRAPPER_NAMES = frozenset({"luna-launch", "furokuya-launch"})
 
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _HOME_VAR = re.compile(r"\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})")
@@ -151,6 +152,8 @@ def _removable(words: List[Word], index: int) -> bool:
         return bool(after) or all(item.command == word.command for item in words)
     if any(os.path.basename(item.value) in _INTERPRETERS for item in before):
         return False
+    while after and os.path.basename(after[0].value) in WRAPPER_NAMES:
+        after = after[1:]
     return bool(after) and COMMAND_TOKEN in after[0].value
 
 

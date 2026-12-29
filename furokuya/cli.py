@@ -183,11 +183,12 @@ def _favor_the_window() -> None:
     gc.freeze()
 
 
-def _refresh_luna_wrapper() -> None:
-    """The wrapper Steam starts was written by the Furokuya that switched it on, perhaps an old one."""
-    from .luna import refresh_wrapper
+def _refresh_wrappers() -> None:
+    """What Steam starts games through was written by the Furokuya that switched it on, perhaps an old one."""
+    from . import game_starter, luna
 
-    refresh_wrapper()
+    luna.refresh_wrapper()
+    game_starter.refresh()
 
 
 def main(argv: Optional[List[str]] = None):
@@ -219,7 +220,7 @@ def main(argv: Optional[List[str]] = None):
     code = 0
     if args.daemon:
         from .ipc_service import run_ipc_server
-        _refresh_luna_wrapper()
+        _refresh_wrappers()
         code = run_ipc_server()
     elif args.list:
         code = cmd_list_games(args)
@@ -245,7 +246,7 @@ def main(argv: Optional[List[str]] = None):
         logging.getLogger(__name__).info("Furokuya %s starting the GUI", VERSION)
         from .gui import FurokuyaApp
         from .gui.closing import close_on_signals
-        _refresh_luna_wrapper()
+        _refresh_wrappers()
         try:
             app = FurokuyaApp()
         except Exception as exc:

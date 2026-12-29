@@ -350,7 +350,7 @@ def test_uninstall_script_clears_luna_option_and_leaves_stub():
     # The stub the script writes is the same passthrough stub Furokuya leaves.
     for line in luna.PASSTHROUGH_SCRIPT.splitlines():
         assert f"'{line}'" in stub, line
-    assert 'chmod 755 "${LUNA_WRAPPER}"' in stub
+    assert 'chmod 755 "${wrapper}"' in stub
     assert luna.luna_wrapper_path(Path("/home/user/.local/share/furokuya")) == Path(
         "/home/user/.local/share/furokuya/bin/luna-launch"
     )

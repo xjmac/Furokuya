@@ -13,7 +13,7 @@ from ..patch_execution import PatchExecutionEngine
 from ..proton_builds import shown_name
 from ..steam_compat import Setting, Tool
 from ..types import GameData, LibraryGame
-from . import closing, dialogs, jobs
+from . import closing, connection_question, dialogs, jobs
 from .action_state import game_action_blocked
 from .column_page import ITEMS, Item, OverlayPage, Work
 from .page_parts import OUTLINE, StripButton
@@ -62,14 +62,15 @@ def place_of(app: Any, app_id: str, game_data: LibraryGame) -> Optional[Place]:
     return Place(Path(steam_root), steam_id, library, library / "steamapps" / "compatdata" / steam_id)
 
 
-def _when(steam_root: Path) -> str:
+def when_it_counts(steam_root: Path) -> str:
     """When a choice counts, for the page to say before anything is chosen."""
     if not steam_guard.is_steam_running(steam_root=steam_root) or steam_compat.steam_takes_it():
         return AT_ONCE
     return ONCE_CLOSED if steam_guard.is_game_mode() else AFTER_EXIT
 
 
-def change(app: Any, app_id: str, game_data: LibraryGame, fix_video: Callable[[], None]) -> None:
+def change(app: Any, app_id: str, game_data: LibraryGame, back: Callable[[], None]) -> None:
+    """``back`` opens the page this one was opened from."""
     place = place_of(app, app_id, game_data)
     if place is None:
         app.lbl_status.configure(text="Furokuya does not know where Steam keeps this game's settings.", text_color=COLOR_ERROR)
@@ -78,11 +79,11 @@ def change(app: Any, app_id: str, game_data: LibraryGame, fix_video: Callable[[]
     def read() -> Choice:
         return Choice(
             steam_compat.setting(place.steam_root, place.app_id), steam_compat.tools(place.steam_root, place.library),
-            place.compatdata.is_dir(), _when(place.steam_root),
+            place.compatdata.is_dir(), when_it_counts(place.steam_root),
             steam_guard.pending_proton(place.app_id),
         )
 
-    ProtonPage(app, str(game_data.get("name") or app_id), read, functools.partial(_chosen, app, place, game_data), fix_video)
+    ProtonPage(app, str(game_data.get("name") or app_id), read, functools.partial(_chosen, app, place, game_data), back)
 
 
 class ProtonPage(OverlayPage):
@@ -92,11 +93,11 @@ class ProtonPage(OverlayPage):
     """
 
     def __init__(
-        self, app: Any, name: str, read: Callable[[], Choice], on_pick: Callable[[str, bool], None], fix_video: Callable[[], None],
+        self, app: Any, name: str, read: Callable[[], Choice], on_pick: Callable[[str, bool], None], back: Callable[[], None],
         *, host: Any = None,
     ):
         super().__init__(app, host, TITLE)
-        self.name, self.on_pick, self.fix_video = name, on_pick, fix_video
+        self.name, self.on_pick, self.back = name, on_pick, back
         self.choice: Optional[Choice] = None
         self._build()
         self._draw()
@@ -125,9 +126,7 @@ class ProtonPage(OverlayPage):
         self._show_question()
 
     def _show_question(self) -> None:
-        choice, buttons = self.choice, [
-            StripButton("cancel", "Cancel", self.close, OUTLINE), StripButton("video", "Fix video", self._video, OUTLINE),
-        ]
+        choice, buttons = self.choice, [StripButton("cancel", "Cancel", self.go_back, OUTLINE)]
         if choice is not None and choice.setting.undo is not None:
             buttons.append(StripButton("undo", "Undo", functools.partial(self.choose, choice.setting.undo)))
         self._show_strip(STRIP_NOTICE, TITLE, (self.name, choice.when if choice is not None else ""), *buttons)
@@ -180,13 +179,10 @@ class ProtonPage(OverlayPage):
             if choice is not None and tool.lower() != (choice.setting.tool if choice.waiting is None else choice.waiting).lower():
                 self.on_pick(tool, tool.lower() == choice.setting.tool.lower())
 
-    def _video(self) -> None:
+    def go_back(self) -> None:
         if not self.closed:
             self.close()
-            self.fix_video()
-
-    def go_back(self) -> None:
-        self.close()
+            self.back()
 
     def _hints(self) -> List[Hint]:
         return self._common_hints("Cancel")
@@ -260,7 +256,12 @@ def _chosen(app: Any, place: Place, game_data: LibraryGame, tool: str, is_set: b
             app._remount_game_page()
         finish_steam_change(app)
 
-    if steam_guard.is_steam_running(steam_root=place.steam_root):
-        start(live)
-    else:
-        ask()
+    def go() -> None:
+        if game_action_blocked(app):
+            return
+        if steam_guard.is_steam_running(steam_root=place.steam_root):
+            start(live)
+        else:
+            ask()
+
+    connection_question.before_change(app, go)

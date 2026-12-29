@@ -54,7 +54,9 @@ KIND_CLEAR_LUNA = "clear_luna"
 KIND_ADD_SHORTCUT = "add_shortcut"
 KIND_REMOVE_SHORTCUT = "remove_shortcut"
 KIND_PROTON = "proton_version"
-CHANGE_KINDS: Tuple[str, ...] = (KIND_LUNA_OPTION, KIND_CLEAR_LUNA, KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_PROTON)
+KIND_STARTER = "starter_option"
+CHANGE_KINDS: Tuple[str, ...] = (KIND_LUNA_OPTION, KIND_CLEAR_LUNA, KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_PROTON, KIND_STARTER)
+_OPTIONS = (KIND_LUNA_OPTION, KIND_STARTER)  # a wrapper in the launch options of one game
 
 STEAM_RUNNING_MESSAGE = (
     "Steam is running. Steam rewrites its config files when it exits, so Furokuya "
@@ -503,7 +505,7 @@ def needs_account(change: Mapping[str, Any]) -> bool:
     """True for a change to one account's profile. Removing LunaTranslator's option covers every profile."""
     kind = change.get("kind")
     return kind in (KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT) or (
-        kind == KIND_LUNA_OPTION and bool(change.get("enabled"))
+        kind in _OPTIONS and bool(change.get("enabled"))
     )
 
 
@@ -523,12 +525,14 @@ def validate_change(change: Mapping[str, Any]) -> Change:
 
 def _validate_fields(change: Mapping[str, Any]) -> Change:
     kind = change.get("kind")
-    if kind == KIND_LUNA_OPTION:
+    if kind in _OPTIONS:
         app_id = str(change.get("app_id") or "")
         if not _is_number(app_id):
-            raise ValueError("luna_option needs a numeric app_id")
+            raise ValueError(f"{kind} needs a numeric app_id")
+        named = {"app_name": _required_text(change, "app_name")} if kind == KIND_STARTER else {}
         return {
             "kind": kind,
+            **named,
             "app_id": app_id,
             "enabled": bool(change.get("enabled")),
             "is_non_steam": bool(change.get("is_non_steam")),
@@ -594,7 +598,7 @@ def _replaces(new: Change, old: Change) -> bool:
     """
     if new["kind"] != old["kind"] or not _account_overlaps(new, old):
         return False
-    if new["kind"] == KIND_LUNA_OPTION:
+    if new["kind"] in _OPTIONS:
         return (new["app_id"], new["is_non_steam"]) == (old["app_id"], old["is_non_steam"]) and (
             old["enabled"] or not new["enabled"]
         )
@@ -657,7 +661,7 @@ def _must_stay_in_order(a: Change, b: Change) -> bool:
         return a["kind"] == b["kind"] and a["app_id"] == b["app_id"]
     if not _account_overlaps(a, b):
         return False
-    luna = [item for item in (a, b) if item["kind"] in (KIND_LUNA_OPTION, KIND_CLEAR_LUNA)]
+    luna = [item for item in (a, b) if item["kind"] in (*_OPTIONS, KIND_CLEAR_LUNA)]
     if not luna:
         return _same_shortcut(a, b)
     if len(luna) == 2:
@@ -756,6 +760,17 @@ def pending_proton(app_id: str, share_dir: Optional[Path] = None) -> Optional[st
     return waiting[-1] if waiting else None
 
 
+def drop_pending_starter(app_id: str, share_dir: Optional[Path] = None) -> int:
+    """Forget what waits for Furokuya's starter in the launch options of this game."""
+    return _drop_where(lambda item: item["kind"] == KIND_STARTER and item["app_id"] == app_id, share_dir)
+
+
+def pending_starter(app_id: str, share_dir: Optional[Path] = None) -> Optional[bool]:
+    """Whether the launch options name Furokuya's starter once Steam is closed, or None when nothing waits."""
+    waiting = [item["enabled"] for item in load_pending(share_dir) if item["kind"] == KIND_STARTER and item["app_id"] == app_id]
+    return waiting[-1] if waiting else None
+
+
 def withdraw_change(change_id: str, share_dir: Optional[Path] = None) -> bool:
     """Take back a queued change whose action did not go ahead."""
     return _drop_where(lambda item: item.get("id") == change_id, share_dir) > 0
@@ -814,7 +829,7 @@ def default_handlers(
     """Writers for each change kind. ``non_steam_manager`` builds a NonSteamManager on first use."""
     from .luna import ensure_wrapper_for_option
     from .shortcuts_vdf import ShortcutRef
-    from .steam_launch_options import apply_luna_launch_option, clear_luna_launch_options
+    from .steam_launch_options import apply_launch_wrapper, apply_luna_launch_option, clear_luna_launch_options
 
     manager_cache: Dict[str, Any] = {}
 
@@ -876,12 +891,22 @@ def default_handlers(
         steam_compat.write(root, change["app_id"], change["tool"])
         return True, "The Proton version was changed."
 
+    def _starter(change: Change) -> Tuple[bool, str]:
+        from . import game_starter
+
+        result = apply_launch_wrapper(
+            change["app_id"], bool(change["enabled"]), wrapper_path=Path(change["wrapper_path"]),
+            is_non_steam=bool(change["is_non_steam"]), steam_root=steam_root, prepare=game_starter.ensure, what="Furokuya",
+        )
+        return bool(result.get("success")), str(result.get("message") or "")
+
     return {
         KIND_LUNA_OPTION: _luna_option,
         KIND_CLEAR_LUNA: _clear,
         KIND_ADD_SHORTCUT: _add,
         KIND_REMOVE_SHORTCUT: _remove,
         KIND_PROTON: _proton,
+        KIND_STARTER: _starter,
     }
 
 
@@ -900,6 +925,8 @@ def describe_change(change: Mapping[str, Any]) -> str:
         from .proton_builds import shown_name
 
         return f"Set the Proton version of '{change.get('app_name')}' to {shown_name(str(change.get('tool'))) or 'the choice of Steam'}"
+    if kind == KIND_STARTER:
+        return f"{'Use' if change.get('enabled') else 'Remove'} Furokuya's start settings for '{change.get('app_name')}'"
     return str(kind)
 
 

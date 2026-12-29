@@ -1205,6 +1205,10 @@ if [ -f "${INSTALL_DIR}/bin/luna-launch" ]; then
     run_installed -c 'import sys; from pathlib import Path; from furokuya.luna import refresh_wrapper; refresh_wrapper(Path(sys.argv[1]))' \
         "${INSTALL_DIR}" || problem "The LunaTranslator wrapper could not be brought up to date."
 fi
+if [ -f "${INSTALL_DIR}/bin/furokuya-launch" ]; then
+    run_installed -c 'import sys; from pathlib import Path; from furokuya.game_starter import ensure; ensure(Path(sys.argv[1]))' \
+        "${INSTALL_DIR}" || problem "Furokuya's starter for games could not be brought up to date."
+fi
 
 # 7. Add to Steam Game Mode with Custom Artwork. add_to_steam.py skips this
 #    step while Steam runs (Steam would undo it on exit) and prints how to

@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 SECTION = "steam"  # of the settings page
 ASKED_KEY = "steam_connection_asked"
 TITLE = "Update Steam without restarting it?"
-WHAT = "add, rename and remove your games in Steam"  # what goes over the connection today
+WHAT = "add, rename and remove your games in Steam, and change how they start,"  # what goes over the connection today
 GUIDE = "https://github.com/xjmac/Furokuya/blob/main/docs/GUIDE.md#changing-steam-while-it-runs"
 
 _STATES = {

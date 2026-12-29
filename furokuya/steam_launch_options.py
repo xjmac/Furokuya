@@ -31,8 +31,9 @@ from .steam_files import SteamEdit, edit_steam_file, lossy_file_error
 
 logger = logging.getLogger(__name__)
 
+LUNA = "LunaTranslator"  # what the option is for, in messages
 FLATPAK_MESSAGE = (
-    "LunaTranslator launch options do not work with the Flatpak version of Steam. Flatpak keeps Steam away from "
+    "{what} launch options do not work with the Flatpak version of Steam. Flatpak keeps Steam away from "
     "the folder Furokuya's wrapper is in, so the game would not start. Nothing was changed. To use this option, "
     "install Steam as a normal package instead of the Flatpak."
 )
@@ -41,7 +42,7 @@ NO_ACTIVE_ACCOUNT_MESSAGE = (
     "Log in to Steam with the account you play on, exit Steam, then try again."
 )
 KEPT_OPTION_MESSAGE = (
-    "This launch option uses the LunaTranslator wrapper in a way Furokuya does not edit, so it was left as it is. "
+    "This launch option uses the {what} wrapper in a way Furokuya does not edit, so it was left as it is. "
     "The game still starts. To change it, open the game's Properties in Steam and edit Launch Options."
 )
 
@@ -95,10 +96,14 @@ def _atomic_write_text(path: Path, text: str, *, before_replace: Optional[Callab
     atomic_write_text(Path(path), text, before_replace=before_replace)
 
 
-def luna_unsupported_reason(steam_root: Optional[Path] = None) -> str:
-    """Why the wrapper must not be added for this Steam install (or the resolved one), or ""."""
+def unsupported_reason(steam_root: Optional[Path] = None, what: str = LUNA) -> str:
+    """Why a wrapper must not be added for this Steam install (or the resolved one), or ""."""
     root = steam_root if steam_root is not None else steam_paths.resolve_steam_root()
-    return FLATPAK_MESSAGE if steam_paths.is_flatpak_root(root) else ""
+    return FLATPAK_MESSAGE.format(what=what) if steam_paths.is_flatpak_root(root) else ""
+
+
+def luna_unsupported_reason(steam_root: Optional[Path] = None) -> str:
+    return unsupported_reason(steam_root)
 
 
 def _values_ci(mapping: Any, name: str) -> List[Any]:
@@ -297,7 +302,12 @@ def _apply_file(
     return _FileResult(found=found, changed=edit.written, kept=kept, backup=edit.backup)
 
 
-def apply_luna_launch_option(
+def apply_luna_launch_option(app_id: str, enabled: bool, **options: Any) -> Dict[str, Any]:
+    """``apply_launch_wrapper`` for the wrapper of LunaTranslator."""
+    return apply_launch_wrapper(app_id, enabled, **options)
+
+
+def apply_launch_wrapper(
     app_id: str,
     enabled: bool,
     *,
@@ -306,8 +316,9 @@ def apply_luna_launch_option(
     steam_root: Optional[Path] = None,
     userdata_dirs: Optional[Sequence[Path]] = None,
     prepare: Optional[Callable[[], None]] = None,
+    what: str = LUNA,
 ) -> Dict[str, Any]:
-    """Write or strip the Furokuya Luna wrapper on an existing Steam app or shortcut.
+    """Write or strip one of Furokuya's wrappers on an existing Steam app or shortcut.
 
     Call this only after the user confirms. It never adds a library entry.
     The wrapper is added in the active account's profile only and stripped from
@@ -321,7 +332,7 @@ def apply_luna_launch_option(
     if enabled:
         roots = [steam_root] if userdata_dirs is None else [*([steam_root] if steam_root else []), *userdata_dirs]
         for root in roots:
-            reason = luna_unsupported_reason(root)
+            reason = unsupported_reason(root, what)
             if reason:
                 return {"success": False, "message": reason, "backups": []}
     if steam_guard.is_steam_running(steam_root=steam_root):
@@ -378,14 +389,34 @@ def apply_luna_launch_option(
             "backups": backups,
         }
     if kept:
-        return {"success": False, "message": KEPT_OPTION_MESSAGE, "backups": backups, "changed": changed}
+        return {"success": False, "message": KEPT_OPTION_MESSAGE.format(what=what), "backups": backups, "changed": changed}
     action = "wrote" if enabled else "removed"
     return {
         "success": True,
-        "message": f"LunaTranslator launch option {action}.",
+        "message": f"{what} launch option {action}.",
         "backups": backups,
         "changed": changed,
     }
+
+
+def read_launch_options(app_id: str, *, is_non_steam: bool = False, steam_root: Optional[Path] = None) -> str:
+    """The launch options Steam has written down for this game, in the profile in use, or else in any.
+
+    Raises LunaError, ShortcutsVdfError or OSError when a file cannot be read.
+    """
+    root = steam_root or steam_paths.resolve_steam_root()
+    active = steam_paths.active_userdata_dir(root)
+    found = ""
+    for user_dir in [active] if active is not None else resolve_userdata_dirs(steam_root):
+        path = Path(user_dir) / "config" / ("shortcuts.vdf" if is_non_steam else "localconfig.vdf")
+        if not path.is_file():
+            continue
+        if is_non_steam:
+            entries = _find_shortcuts(load_shortcuts_vdf(path), str(app_id))
+            found = found or next((text for text in map(_read_options, entries) if text), "")
+        else:
+            found = found or _cached_launch_options(path).get(str(app_id), "")
+    return found
 
 
 def read_luna_launch_option(
@@ -466,6 +497,7 @@ def clear_luna_launch_options(
     wrapper_path: Path,
     steam_root: Optional[Path] = None,
     userdata_dirs: Optional[Sequence[Path]] = None,
+    what: str = LUNA,
 ) -> Dict[str, Any]:
     """Strip the Furokuya wrapper from every existing app and shortcut that has it.
 
@@ -493,7 +525,7 @@ def clear_luna_launch_options(
         if not path.is_file():
             continue
         try:
-            written, error = _clear_file(path, wrapper_path, backups, steam_root)
+            written, error = _clear_file(path, wrapper_path, backups, steam_root, what)
         except SteamRunningError as exc:
             errors.append(str(exc))
             steam_running = True
@@ -534,7 +566,7 @@ def _wrapper_places(value: Any, wrapper_path: Path, trail: Tuple[str, ...] = ())
 
 
 def _clear_file(
-    path: Path, wrapper_path: Path, backups: List[str], steam_root: Optional[Path]
+    path: Path, wrapper_path: Path, backups: List[str], steam_root: Optional[Path], what: str = LUNA
 ) -> Tuple[bool, Optional[str]]:
     """Strip the wrapper from one Steam file. Returns (written, error text or None).
 
@@ -560,18 +592,18 @@ def _clear_file(
         logger.error("Could not change %s: %s", path, exc)
         if not _file_names_wrapper(path, wrapper_path):
             return False, None
-        return False, f"{path}: could not change the file ({exc}). The LunaTranslator option was left in place."
+        return False, f"{path}: could not change the file ({exc}). The {what} option was left in place."
     if edit.backup is not None:
         backups.append(str(edit.backup))
     if places:
         return edit.written, (
-            f"{path}: still names the LunaTranslator wrapper in a way Furokuya does not edit ({', '.join(places)}). "
+            f"{path}: still names the {what} wrapper in a way Furokuya does not edit ({', '.join(places)}). "
             "It was left as it is. To change it, edit the game's Launch Options in Steam."
         )
     if _file_names_wrapper(path, wrapper_path):
         # For example the first of two options with one name: only the last one is read.
         return edit.written, (
-            f"{path}: still names the LunaTranslator wrapper in a place Furokuya cannot read. "
+            f"{path}: still names the {what} wrapper in a place Furokuya cannot read. "
             "To change it, edit the games' Launch Options in Steam."
         )
     return edit.written, None
