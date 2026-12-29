@@ -35,7 +35,7 @@ pyright
 - Ruff uses the rules `E`, `F` and `W` on every Python file.
 - pyright checks the whole package. mypy checks it too, except the window (`furokuya/gui/`).
 - To see the coverage as CI does, run `python -m pytest -n 4 --cov=furokuya --cov-report=json --cov-fail-under=80 tests/` with a display, then `python scripts/check_coverage.py coverage.json`.
-- LunaTranslator tests mock the GitHub releases API and never download the real zip.
+- LunaTranslator tests mock the GitHub releases API and never download the real zip. Those of innoextract never download it either.
 
 CI runs these checks on Ubuntu 24.04 for Python 3.10 through 3.14. It also runs the tests without a display, runs them with the oldest packages `pyproject.toml` allows, and checks the shell scripts with `bash -n` and `shellcheck`.
 

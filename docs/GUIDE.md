@@ -52,7 +52,7 @@ Settings has a section **Updates**. When a newer release of Furokuya is on GitHu
 
 ### Files and settings
 
-The installer puts `7z` and `innoextract` in `~/.local/share/furokuya/bin`. `innoextract` is part of this repository. It is the program of the official 1.9 release, unchanged; [how that was checked](../tools/innoextract/ORIGIN.md). Settings, including an SMB password, are stored in `~/.config/furokuya/config.json` with mode `0600`. A save writes a temporary file in that directory, fsyncs it, and replaces `config.json`, so a crash mid-save leaves the previous settings. When the window or a daemon you started by hand has no terminal, its output is added to `~/.local/share/furokuya/furokuya.log`, which becomes `furokuya.log.1` once it is larger than 1 MiB. The daemon of the user unit writes to the journal (`journalctl --user -u furokuya`). Commands such as `furokuya --list` always print to where they were called from, so `furokuya --list > games.txt` works, and relative paths are those of the folder you are in. The desktop window names that log in the footer when its own output is not a terminal.
+The installer puts `7z` in `~/.local/share/furokuya/bin`. `innoextract` is downloaded into the same folder the first time a patch needs it; [where it comes from](INNOEXTRACT.md). Settings, including an SMB password, are stored in `~/.config/furokuya/config.json` with mode `0600`. A save writes a temporary file in that directory, fsyncs it, and replaces `config.json`, so a crash mid-save leaves the previous settings. When the window or a daemon you started by hand has no terminal, its output is added to `~/.local/share/furokuya/furokuya.log`, which becomes `furokuya.log.1` once it is larger than 1 MiB. The daemon of the user unit writes to the journal (`journalctl --user -u furokuya`). Commands such as `furokuya --list` always print to where they were called from, so `furokuya --list > games.txt` works, and relative paths are those of the folder you are in. The desktop window names that log in the footer when its own output is not a terminal.
 
 ## Uninstall
 
@@ -97,6 +97,7 @@ Left in place on purpose, and listed at the end:
 - Names have to match the title of the game. Capitals, punctuation, words such as "patch", "R18", "Uncensor" or "English", version numbers and joined-up words (`SampleVN`) do not matter. Part numbers do, in any form (`Vol. 2`, `Part 2`, `II`, or just `2`): a patch for part 2 is never offered for part 1. A partial title does not match.
 - When a name still fits several games, Furokuya asks which one it is for and remembers the answer.
 - Supports standard archive formats (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`, etc.). `7z` listings stop after 5 minutes and extracts after 15. An archive, or the tree it unpacks, is refused when it has more than 100,000 files or more than 32 GiB, when it holds links, or when it needs a password.
+- Recognises installers (`.exe`) made with Inno Setup by what is in the file, and matches them with a game like archives. Furokuya unpacks them with `innoextract` instead of running them. The first time, it downloads that small program from its official release and checks it; without internet such a patch has to wait. An installer made with Inno Setup 6.3 or newer is run with Proton. Other programs are left alone: name them in a `patch.json`.
 - Finds the files a patch replaces as Windows does, without regard to case: `Data.xp3` replaces `data.xp3`.
 - A `patch.json` says exactly what goes where, in several steps if needed. [docs/PATCH_JSON.md](PATCH_JSON.md) has every key and an example of every step.
 
@@ -123,7 +124,9 @@ Left in place on purpose, and listed at the end:
 - A new SMB login is used at once, except while a patch is still copied with the old one; then Furokuya asks to try again in a moment.
 - A patch or a step that brings no files is an error, and the game is not marked as patched.
 - When an SMB share sends nothing for 60 seconds while a patch is copied, the job fails and the game is left untouched. Wake the NAS and try again.
-- The bundled `innoextract` reads installers made with Inno Setup up to 6.0.5.
+- `innoextract` reads installers made with Inno Setup up to 6.2. It takes out the files, but does nothing else the installer would do, such as renaming one. Furokuya says so after such a patch: check in the game whether it works. When the installer does not say plainly where its files belong, Furokuya changes nothing.
+- An installer inside an archive is not recognised. Unpack the archive yourself.
+- Furokuya looks into at most 10 `.exe` files of a folder.
 - Furokuya reads VNDB's whole list of Steam releases at most once a day (`--sync-vndb` does it at once). It makes the record of every game in it anew, so a patch that VNDB withdrew goes. Games that are not in the list keep their record. After 7 days without a new one a game is asked about by itself, 15 games per scan: unknown ones first, then the oldest. It is dropped only when VNDB does not know it two times in a row. While VNDB cannot be reached, the old record stays in use.
 - An empty or damaged answer of VNDB does not count as a sync; the next scan tries again.
 - Settings > Advanced says when the list was last fetched. "Update now" fetches it at once. When it could not be fetched for two weeks, counted from the first failure, a yellow line in the window says so and leads there. Once followed, that line stays away until updating has worked again; Settings goes on saying it.
@@ -295,9 +298,8 @@ and the uninstaller removes it from there. What Furoko says on the covers is dra
 Mochiy Pop One and Zen Maru Gothic, under the
 [same license](../furokuya/gui/pictures/furoko/OFL.txt).
 
-The bundled `innoextract` is a separate program under
-[its own license](../tools/innoextract/LICENSE), as are
-[the libraries in it](../tools/innoextract/license).
+`innoextract` is a separate program by Daniel Scharrer that Furokuya downloads when a patch needs it.
+Its license is put beside it. [More about innoextract](INNOEXTRACT.md).
 
 The offline list of visual novels, `vndb_steam_database.json`, is not under the GPL. It holds data from
 [VNDB](https://vndb.org), made available under the

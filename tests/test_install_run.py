@@ -33,8 +33,6 @@ def test_a_fresh_install_works_and_an_offline_reinstall_needs_no_download(comput
     assert computer.run([str(computer.home / ".local/bin/furokuya"), "--version"]).stdout.startswith("furokuya ")
     seven = computer.run([str(computer.install_dir / "bin/7z"), "i"])
     assert "7-Zip from the test" in seven.stdout
-    assert (computer.install_dir / "bin/innoextract").read_bytes() == (source / "tools/innoextract/innoextract").read_bytes()
-    assert os.access(computer.install_dir / "bin/innoextract", os.X_OK)
     before, downloads = computer.installed(), len(computer.calls("curl"))
 
     computer.offline.touch()
@@ -245,7 +243,7 @@ def test_an_incomplete_source_is_refused(computer):
     assert result.returncode == 1 and "scripts is not included" in result.stdout and computer.versions() == {"old"}
 
 
-@pytest.mark.parametrize("item", ["assets", "innoextract", "furokuya.py"])
+@pytest.mark.parametrize("item", ["assets", "scripts", "furokuya.py"])
 def test_a_file_that_cannot_be_copied_stops_it_before_anything_changes(computer, item):
     computer.install(computer.source("old", app=True))
     before = computer.installed()

@@ -137,7 +137,7 @@ sys.exit(os.path.exists({str(self.offline)!r}))
     def source(self, name: str = "source", *, app: bool = False) -> Path:
         """A copy of this repository. With ``app``, the window and the daemon are the stand-in, and a version file names it."""
         path = self.tmp / name
-        for folder in ("furokuya", "assets", "scripts", "tools"):
+        for folder in ("furokuya", "assets", "scripts"):
             shutil.copytree(ROOT / folder, path / folder, ignore=shutil.ignore_patterns("__pycache__"))
         for file in ("furokuya.py", "vndb_steam_database.json"):
             shutil.copy(ROOT / file, path / file)

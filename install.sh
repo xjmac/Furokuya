@@ -180,21 +180,6 @@ is_steamos() {
 # --- end is_steamos ---
 
 # Everything below writes to STAGE only.
-copy_innoextract() {
-    local src="$1"
-    if [ ! -f "${src}/innoextract" ] || [ ! -f "${src}/LICENSE" ] || [ ! -f "${src}/version" ]; then
-        echo "❌ Error: innoextract is not included in this Furokuya source (${src})."
-        return 1
-    fi
-    cp "${src}/innoextract" "${STAGE}/bin/innoextract" || return 1
-    cp "${src}/LICENSE" "${STAGE}/bin/innoextract.LICENSE" || return 1
-    cp "${src}/version" "${STAGE}/bin/innoextract.version" || return 1
-    if [ -d "${src}/license" ]; then
-        cp -r "${src}/license" "${STAGE}/bin/innoextract-licenses" || return 1
-    fi
-    chmod 755 "${STAGE}/bin/innoextract" || return 1
-}
-
 copy_source() {
     local src="$1" item
     for item in furokuya assets scripts; do
@@ -211,8 +196,7 @@ copy_source() {
     done
     # An installed copy has no git history to work its version out from.
     "${BASE_PY}" -I "${STAGE}/furokuya/version.py" "${src}" "${STAGE}/furokuya/build_info.json" "${SOURCE_COMMIT}" "${RELEASE#v}" || return 1
-    find "${STAGE}" -type d -name __pycache__ -prune -exec rm -rf {} + || return 1
-    copy_innoextract "${src}/tools/innoextract"
+    find "${STAGE}" -type d -name __pycache__ -prune -exec rm -rf {} +
 }
 
 # --- install_7zip ---
@@ -894,7 +878,7 @@ finish_update() {
             [ -e "${item}" ] && [ "${item}" != "${stage}/bin" ] || continue
             put_in_place "${item}" "${SCRIPT_DIR}/${item#"${stage}/"}" || return 1
         done
-        for item in furokuya assets scripts bin/innoextract-licenses; do
+        for item in furokuya assets scripts; do
             rm -rf "${SCRIPT_DIR}/${item}.furokuya-old"
         done
     fi

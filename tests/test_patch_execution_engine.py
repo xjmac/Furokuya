@@ -308,8 +308,7 @@ def test_apply_patch_extract_inno_setup_missing_binary(temp_config_dir, mock_ste
     with _empty_tool_bin(tmp_path), patch("shutil.which", return_value=None):
         with pytest.raises(Exception) as exc_info:
             PatchExecutionEngine.apply_patch(game_data, patch_data, cm, lambda m: None)
-        assert "innoextract was not found" in str(exc_info.value)
-        assert "pacman" not in str(exc_info.value)
+        assert "is not an installer made with Inno Setup" in str(exc_info.value)
 
 
 def test_apply_patch_extract_inno_setup_failure_exit_code(temp_config_dir, mock_steam_structure, mock_patch_repo, tmp_path):

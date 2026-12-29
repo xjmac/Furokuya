@@ -69,9 +69,10 @@ one. An archive with a password or with links in it is refused.
 
 ### `extract_inno_setup`
 
-Unpacks an installer made with Inno Setup (up to 6.0.5) without running it. When it has
+Unpacks an installer made with Inno Setup (up to 6.2) without running it. When it has
 an `app` folder inside, only that one is copied. Try this first for a `setup.exe`: it is
-faster than running it, and it changes nothing outside the game.
+faster than running it, and it changes nothing outside the game. The program for it,
+[innoextract](INNOEXTRACT.md), is downloaded the first time.
 
 ```json
 { "type": "extract_inno_setup", "source": "setup.exe", "destination": "{game_dir}/" }

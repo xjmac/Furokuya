@@ -1,26 +1,25 @@
-# innoextract in this folder
+# innoextract
 
-`innoextract` is a 64-bit x86 Linux program. It calls itself innoextract 1.9 and
-reads installers made with Inno Setup up to 6.0.5.
+`innoextract` unpacks patches that come as an installer made with Inno Setup. It is not
+part of Furokuya: Furokuya downloads the official 1.9 release (under 1 MB) the first time a
+patch needs it, and keeps the program in `~/.local/share/furokuya/bin`. A download that is
+not exactly the file described here is thrown away. An `innoextract` that is already in that
+folder, such as the one Furokuya 0.4.1 and older brought along, or on the `PATH` is used as it is.
+
+It is a 64-bit x86 Linux program and reads installers made with Inno Setup up to 6.2. Those
+of 6.4 and 6.5 were tried and do not work; 6.3 has a new format too. Furokuya sees the format
+in the file, and downloads nothing for an installer that innoextract cannot read.
 
     SHA-256 7a8ad941deeb0de8d1f804830f339fd17e27cfbce473615d79d1d65c106884e9
     BuildID 685029d4de72a886ce3f9c10aeb949bf5b7b717b (SHA-1)
 
-`tests/test_bundled_innoextract.py` checks that the program still has this SHA-256.
+`furokuya/inno_setup.py` has this checksum and the one of the release below.
 
 ## Where it comes from
 
-It is the 64-bit program of the official innoextract 1.9 Linux release by Daniel
-Scharrer. On 2026-12-25 these files were compared with that release, byte for byte,
-and all are identical:
-
-| Here | In the release |
-|---|---|
-| `innoextract` | `bin/amd64/innoextract` |
-| `LICENSE` | `license/innoextract.LICENSE` |
-| the 7 files in `license/` | `license/` |
-
-`version` and this file are Furokuya's own.
+It is `bin/amd64/innoextract` of the official innoextract 1.9 Linux release by Daniel
+Scharrer. Its license, `license/innoextract.LICENSE`, is put beside it. The release also
+holds the licenses of the libraries in the program.
 
 The release is `innoextract-1.9-linux.tar.xz`, 890320 bytes:
 
@@ -30,7 +29,9 @@ The release is `innoextract-1.9-linux.tar.xz`, 890320 bytes:
 - <https://constexpr.org/innoextract/files/innoextract-1.9-linux.tar.xz>
 - <https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-linux.tar.xz>
 
-What was checked:
+Furokuya asks GitHub first, and the author's site when GitHub does not answer.
+
+What was checked on 2026-12-25:
 
 - Both addresses give the same archive and the same signature file.
 - The MD5 sum is the one on <https://constexpr.org/innoextract/>. The author
@@ -45,7 +46,7 @@ key itself. Nobody has built the program from its source code to compare the two
 ## How to repeat the check
 
 Run this in the main folder of the repository. It needs `curl`, `gpg` and `tar`, and
-prints `identical` at the end.
+prints `OK` twice at the end.
 
 ```bash
 (
@@ -58,11 +59,10 @@ prints `identical` at the end.
   gpg --dearmor -o "$dir/key.gpg" "$dir/key.asc"
   gpgv --keyring "$dir/key.gpg" "$dir/$file.sig" "$dir/$file"
   tar -xJf "$dir/$file" -C "$dir"
-  release="$dir/innoextract-1.9-linux"
-  cmp "$release/bin/amd64/innoextract" tools/innoextract/innoextract
-  cmp "$release/license/innoextract.LICENSE" tools/innoextract/LICENSE
-  diff -r "$release/license" tools/innoextract/license
-  echo identical
+  sha256sum -c <<SUMS
+008efe5011476ccc4aae17c3e22038b5a1bc5c7aad2b9d4d869537bf3874d21f  $dir/$file
+7a8ad941deeb0de8d1f804830f339fd17e27cfbce473615d79d1d65c106884e9  $dir/innoextract-1.9-linux/bin/amd64/innoextract
+SUMS
 )
 ```
 

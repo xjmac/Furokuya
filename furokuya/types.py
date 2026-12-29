@@ -79,12 +79,14 @@ def tell_user(log_callback: Optional[LogCallback], sentences: Iterable[str]) -> 
 
 
 class PatchAction(TypedDict, total=False):
-    type: str  # e.g., "copy_file", "extract_archive", "innoextract"
+    type: str  # e.g., "copy_file", "extract_archive", "extract_inno_setup"
     source: str
     destination: str
     target: str
     source_dir: str
     args: List[str]
+    recognized: bool  # Furokuya recognised the installer itself, no patch.json names it
+    alone: bool  # the installer needs no other files of its folder, except its own .bin files
 
 
 class PatchData(TypedDict, total=False):

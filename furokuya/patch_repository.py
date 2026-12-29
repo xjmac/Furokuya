@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, cast
 
+from . import inno_setup
 from .archive_types import first_volumes, is_split_piece, later_volume
 from .backup_manager import BackupManager
 from .config_manager import PATCH_CHOICES_KEY, ConfigManager, config_snapshot
@@ -38,6 +39,10 @@ SMB_SCAN_STALL_TIMEOUT = 30.0
 # How deep below the patch folder the scan looks. Links on a share that lead back
 # to a folder above would otherwise never end.
 MAX_SCAN_DEPTH = 10
+# How many programs of one folder the scan looks into.
+MAX_PROGRAMS = 10
+# In the name of an installer: "Sample VN Setup.exe", "SampleVN_Setup_v1.1.exe".
+_INSTALLER_WORD = re.compile(r"(?i)(?:^|[\s_.-])(?:setup|installer|install)(?=$|[\s_.-])")
 # Folders a disk or a NAS makes by itself: often closed to the user, and never a place for patches.
 _SYSTEM_FOLDERS = {"lost+found", "$recycle.bin", "system volume information", "#recycle", "@eadir"}
 # After a failed connect the next scans skip the NAS for this long.
@@ -363,9 +368,9 @@ class PatchRepository:
 
     @staticmethod
     def _archive_of(patch: FoundPatch) -> str:
-        """The archive of a patch without a patch.json, or "" when it is no archive."""
+        """The archive or installer of a patch without a patch.json, or "" when it is neither."""
         action = {} if patch.explicit else patch.record["actions"][0]
-        return str(action["source"]) if action.get("type") == "extract_archive" else ""
+        return str(action["source"]) if action.get("type", "copy_file") != "copy_file" else ""
 
     def unused_note(self, app_id: str) -> str:
         """A sentence about the other archives in the folder of this game's patch, or ""."""
@@ -493,6 +498,23 @@ class PatchRepository:
             match=match,
         )
 
+    @staticmethod
+    def _installer_step(name: str, found: inno_setup.Format, own_folder: bool) -> Dict[str, Any]:
+        """The step for an Inno Setup installer: unpack it, or run it when it is too new for that.
+
+        One that runs may need the files beside it, if the folder is only for this patch.
+        """
+        if inno_setup.is_readable(found):
+            return {
+                "type": "extract_inno_setup", "source": name, "destination": "{game_dir}/",
+                "recognized": True, "alone": True,
+            }
+        return {
+            "type": "run_proton_executable", "source": name,
+            "args": ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR={game_dir_win}"],
+            "recognized": True, "alone": not own_folder,
+        }
+
     def _records_for_directory(
         self,
         *,
@@ -503,6 +525,7 @@ class PatchRepository:
         readme_candidates: list,
         explicit: Optional[dict],
         source_dir: str,
+        installer_format: Callable[[str], Optional[inno_setup.Format]] = lambda _name: None,
     ) -> tuple[List[FoundPatch], bool]:
         """Return the patches in one directory and whether descent should stop.
 
@@ -534,7 +557,19 @@ class PatchRepository:
         found: List[FoundPatch] = []
         of_folder: Optional[FoundPatch] = None
         archives = first_volumes(files)
-        folder = self._match_readme_or_name(readme_candidates, folder_name) if archives else NO_MATCH
+        programs = [name for name in files if name.lower().endswith(".exe")][:MAX_PROGRAMS]
+        folder = self._match_readme_or_name(readme_candidates, folder_name) if archives or programs else NO_MATCH
+
+        def add(name: str, match: Match, step: Dict[str, Any]) -> None:
+            nonlocal of_folder
+            if match is not folder:
+                found.append(self._auto(folder_name, match, [step], source_dir, archive=name))
+            elif of_folder is None:
+                of_folder = self._auto(f"{folder_name}/{name}", match, [step], source_dir)
+                found.append(of_folder)
+            else:
+                of_folder.unused.append(name)
+
         incomplete: Set[str] = set()
         for arc, title in archives.items():
             match = self._match_archive(title, folder, folder_name)
@@ -550,14 +585,14 @@ class PatchRepository:
                     )
                 continue
             if match.app_id or match.candidates:
-                actions = [{"type": "extract_archive", "source": arc, "destination": "{game_dir}/"}]
-                if match is not folder:
-                    found.append(self._auto(folder_name, match, actions, source_dir, archive=arc))
-                elif of_folder is None:
-                    of_folder = self._auto(f"{folder_name}/{arc}", match, actions, source_dir)
-                    found.append(of_folder)
-                else:
-                    of_folder.unused.append(arc)
+                add(arc, match, {"type": "extract_archive", "source": arc, "destination": "{game_dir}/"})
+        for program in programs:
+            title = program[:-len(".exe")]
+            match = self._match_archive(_INSTALLER_WORD.sub("", title) or title, folder, folder_name)
+            if match.app_id or match.candidates:  # else it is not worth reading
+                made_with = installer_format(program)
+                if made_with is not None:
+                    add(program, match, self._installer_step(program, made_with, match is folder))
         for piece in files:
             if is_split_piece(piece) and piece.endswith(".001"):
                 match = self._match(piece)
@@ -660,7 +695,16 @@ class PatchRepository:
             readme_candidates=readme_candidates,
             explicit=explicit,
             source_dir=label,
+            installer_format=lambda name: self._installer_format(source, path, name),
         )
+
+    @staticmethod
+    def _installer_format(source, path, name: str) -> Optional[inno_setup.Format]:
+        try:
+            return inno_setup.quick_format(lambda offset, size: source.read_file(path, name, size, offset))
+        except OSError as exc:
+            logger.debug(f"Could not look into {name}: {exc}")
+            return None
 
     def _current_config(self):
         """The scan's own settings copy, or a fresh locked copy outside a scan."""
@@ -1101,12 +1145,13 @@ class _LocalPatchSource:
                     continue
         return files, subdirs
 
-    def read_file(self, path: Path, name: str, limit: int) -> bytes:
-        """The first ``limit`` bytes of a file. Raises ``OSError``."""
+    def read_file(self, path: Path, name: str, limit: int, offset: int = 0) -> bytes:
+        """``limit`` bytes of a file, from its start or from ``offset``. Raises ``OSError``."""
         # Not blocking: opening a named pipe would wait for a writer for ever.
         with open(path / name, "rb", opener=lambda file, flags: os.open(file, flags | os.O_NONBLOCK)) as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise OSError("not a regular file")
+            handle.seek(offset)
             return handle.read(limit)
 
 
@@ -1185,15 +1230,17 @@ class _SmbPatchSource:
                 subdirs.append((entry.name, rf"{path}\{entry.name}"))
         return files, subdirs
 
-    def read_file(self, path: str, name: str, limit: int) -> bytes:
-        """The first ``limit`` bytes of a file. Raises ``OSError``."""
-        return self._call(self._read, rf"{path}\{name}", limit)
+    def read_file(self, path: str, name: str, limit: int, offset: int = 0) -> bytes:
+        """``limit`` bytes of a file, from its start or from ``offset``. Raises ``OSError``."""
+        return self._call(self._read, rf"{path}\{name}", limit, offset)
 
     @staticmethod
-    def _read(path: str, limit: int) -> bytes:
+    def _read(path: str, limit: int, offset: int = 0) -> bytes:
         assert smbclient is not None  # smb_session has looked
         try:
             with smbclient.open_file(path, mode="rb") as handle:
+                if offset:
+                    handle.seek(offset)
                 return handle.read(limit)
         except SMBResponseException as exc:
             raise SMBOSError(exc.status, path) from exc

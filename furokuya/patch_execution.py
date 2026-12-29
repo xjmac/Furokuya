@@ -19,7 +19,7 @@ from pathlib import Path
 import logging
 from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Set, Tuple, Union
 
-from . import proton_builds, steam_app_state, tool_output, wine_processes
+from . import inno_setup, proton_builds, steam_app_state, tool_output, wine_processes
 from .archive_types import ARCHIVE_SUFFIXES, TAR_SUFFIXES
 from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
@@ -2210,6 +2210,27 @@ class PatchExecutionEngine:
             PatchExecutionEngine._remove_copy(folder)
 
     @staticmethod
+    def _innoextract_for(exe_file: Path, log_callback: Callable[[str], None]) -> str:
+        """The innoextract that can unpack this installer. Downloads it when it is not there yet."""
+        found = inno_setup.file_format(exe_file)
+        tool = resolve_tool("innoextract")
+        other = tool is not None and Path(tool).parent != tool_bin_dir()  # maybe a newer one
+        if found is not None and not inno_setup.is_readable(found) and not other:
+            raise PatchExtractionError(
+                f"{exe_file.name} was made with a version of Inno Setup that innoextract {inno_setup.VERSION} "
+                "cannot read. Use a run_proton_executable step in patch.json to run it instead."
+            )
+        if tool is not None:
+            return tool
+        if found is None:
+            raise PatchExtractionError(
+                f"{exe_file.name} is not an installer made with Inno Setup, so Furokuya cannot unpack it. "
+                "Use a run_proton_executable step in patch.json to run it instead."
+            )
+        log_callback("Downloading innoextract, which unpacks this installer (1 MB, only this once)...")
+        return inno_setup.download(tool_bin_dir())
+
+    @staticmethod
     def _unpack_inno(innoextract: str, exe_file: Path, extract_dir: Path) -> None:
         """Unpack an Inno Setup installer into ``extract_dir`` and check what it wrote."""
         cmd = [innoextract, "-s", "-d", str(extract_dir), str(exe_file)]
@@ -2320,7 +2341,8 @@ class PatchExecutionEngine:
 
         ``kind`` is ``"file"`` or ``"dir"``; ``("", "dir")`` is the whole folder.
         A copy or archive action needs only its own source; a 7z or rar archive
-        also needs its other volumes; an installer needs its own folder. Sources
+        also needs its other volumes; an installer needs its own folder, or only its
+        ``.bin`` files when the step says ``alone``. Sources
         that do not exist are left out (the action reports them). Entries inside
         a planned folder are dropped.
         """
@@ -2340,7 +2362,15 @@ class PatchExecutionEngine:
                 continue
             if action_type in PatchExecutionEngine._INSTALLER_ACTIONS and kind == "file":
                 parent = posixpath.dirname(rel)
-                picked[parent] = "dir"
+                if not action.get("alone"):
+                    picked[parent] = "dir"
+                    continue
+                picked[rel] = kind
+                volume = re.compile(re.escape(posixpath.basename(rel)[:-len(".exe")]) + r"-\d+[a-z]?\.bin", re.IGNORECASE)
+                for name in filter(volume.fullmatch, source.listdir(parent)):
+                    sibling = posixpath.join(parent, name)
+                    source.check(sibling)
+                    picked[sibling] = "file"
                 continue
             picked[rel] = kind
             if action_type == "extract_archive" and kind == "file":
@@ -2644,10 +2674,6 @@ class PatchExecutionEngine:
                     raw_dest = action.get('destination', '{game_dir}')
                     dest_path = PatchExecutionEngine._resolve_action_destination(raw_dest, stage_root)
 
-                    innoextract = resolve_tool("innoextract")
-                    if not innoextract:
-                        raise PatchExtractionError(missing_tool_message("innoextract"))
-
                     logger.debug(f"Checking for executable at: {exe_file}")
 
                     # 1. Check if the file actually exists
@@ -2660,6 +2686,7 @@ class PatchExecutionEngine:
                         logger.debug(f"Missing read permissions on {exe_file}. Attempting to fix...")
                         exe_file.chmod(0o644)
 
+                    innoextract = PatchExecutionEngine._innoextract_for(exe_file, log_callback)
                     log_callback("Extracting natively using innoextract...")
 
                     with PatchExecutionEngine._unpack_folder(temp_dir) as unpacked:
@@ -2667,6 +2694,11 @@ class PatchExecutionEngine:
                         # Inno Setup packages usually hide the actual game files
                         # inside an internal 'app/' folder. That is what we want then.
                         app_dir = unpacked / "app"
+                        if action.get("recognized") and not app_dir.is_dir():
+                            raise PatchExtractionError(
+                                f"{exe_file.name} does not say plainly where its files belong, so Furokuya changed "
+                                "nothing. A run_proton_executable step in a patch.json can run the installer instead."
+                            )
                         source_copy_dir = app_dir if app_dir.exists() else unpacked
 
                         log_callback("Copying extracted files to game directory...")
@@ -2674,6 +2706,12 @@ class PatchExecutionEngine:
                         installed = PatchExecutionEngine._merge_tree(
                             source_copy_dir, dest_path, confine_root=stage_root
                         )
+                    if action.get("recognized"):
+                        # What the installer does beside copying files, such as renaming one, is left out.
+                        held(UserNote(
+                            f"Furokuya unpacked {exe_file.name} instead of running it. "
+                            "Check in the game whether the patch works."
+                        ))
 
                 elif action_type == 'extract_archive':
                     arc_file = PatchExecutionEngine._resolve_action_source(

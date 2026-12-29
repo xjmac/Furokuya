@@ -4,6 +4,8 @@
 
 - The page of a game shows which engine it is made with, such as KiriKiri or Unity, and which Proton it runs with: the one you set in Steam, or else the one it ran with last. Furokuya only reads both. The engine comes from VNDB or from the game's files, so it is there without internet too. What is not known is left out.
 - Furokuya is now under the GNU General Public License, version 3, instead of the MIT License. You can still use, change and share it for free, but a version that someone passes on must stay under the same license, with its source code. Versions up to and including 0.4.1 stay under the MIT License.
+- Furokuya recognises patches that come as an installer made with Inno Setup, often a `setup.exe`, without a `patch.json`. It unpacks them without running them. Installers too new for that run with Proton.
+- `innoextract`, which unpacks those installers, no longer comes with Furokuya. It is downloaded from its official release and checked the first time a patch needs it. An installed copy stays in use.
 - Settings has a new section, "Advanced". It says when Furokuya last fetched VNDB's list of visual novels, which it does by itself once a day, and "Update now" fetches it at once. When that has not worked for two weeks, a yellow line in the window says so.
 - The list of visual novels that comes with Furokuya, for a first start without internet, is up to date again. It has 1,237 more games than the one from August, all the aliases for the search, and the engines.
 

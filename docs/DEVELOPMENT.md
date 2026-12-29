@@ -87,6 +87,7 @@ Furokuya/
 │   ├── steamgriddb_client.py # SteamGridDB, and why it did not answer
 │   ├── cover_art_manager.py  # Local caching and fetching of game cover art
 │   ├── archive_types.py      # The archive types Furokuya unpacks
+│   ├── inno_setup.py         # Recognises Inno Setup installers and downloads innoextract
 │   ├── installed_names.py    # Finds a game's file without regard to case
 │   ├── proton_builds.py      # Which Proton build an installer runs with
 │   ├── wine_processes.py     # The programs in a Proton prefix
@@ -113,6 +114,7 @@ Furokuya/
 ├── tests/                    # Automated unit and integration tests
 ├── docs/IPC.md               # JSON-RPC socket contract for furokuya --daemon
 ├── docs/PATCH_JSON.md        # How to write a patch.json
+├── docs/INNOEXTRACT.md       # Where innoextract comes from and how it was checked
 ├── docs/GUIDE.md             # User guide: every feature and limit
 ├── docs/COMMANDS.md          # The command line
 ├── docs/DEVELOPMENT.md       # This page
@@ -124,7 +126,6 @@ Furokuya/
 ├── setup.py, MANIFEST.in     # Put the offline VNDB list and the window icon into a wheel
 ├── vndb_steam_database.json  # Offline list of visual novels from VNDB
 ├── assets/                   # Icon and Steam art of Furokuya itself
-├── tools/innoextract/        # The bundled innoextract
 ├── typings/                  # Types of CustomTkinter for the type checks
 ├── uv.lock                   # Pinned runtime and dev dependencies
 ├── requirements.txt          # Runtime dependencies as ranges, for pip users
