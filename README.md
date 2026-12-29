@@ -55,7 +55,7 @@ It needs no root access. Later, Furokuya tells you when there is a new release a
 
 ![Furoko: What else can I do? Let me think…](docs/pictures/scene-more.jpg)
 
-- Unpack zip, rar, 7z and tar patches and many `setup.exe` installers, and run other Windows installers with the game's own Proton
+- Unpack zip, rar, 7z and tar patches and many `setup.exe` installers (also when they are inside an archive), and run other Windows installers with the game's own Proton
 - Start your games with **Play**, patched or not
 - See which engine a game is made with and which Proton it runs with, and switch to another Proton
 - Start a game as on a Japanese computer, with the Japanese language and time

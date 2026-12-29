@@ -39,6 +39,20 @@ _TIMEOUT = 30  # seconds without any answer
 # The newest format innoextract 1.9 reads. Inno Setup 6.1 and 6.2 write it; 6.3 has a new one.
 NEWEST_FORMAT = (6, 1)
 
+# So that an installer runs without questions and puts its files into the game.
+SILENT_ARGS = ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR={game_dir_win}")
+
+# Files an installer renames after unpacking them, which innoextract cannot see.
+# The game does not look at them under the name they have in the installer.
+RENAMES = {
+    "muvluv16.rio.drcruo1": "muvluv16.rio.ruo1",  # Muv-Luv, Director's Cut
+}
+# Files of such an installer that are left out when the game has its own.
+# Muv-Luv's patch brings an older program, and with that the game does not show the patch.
+KEEP_OF_GAME = {
+    "muvluv16.rio.drcruo1": ("muvluv16.exe",),
+}
+
 Format = Tuple[int, ...]
 # ``read(offset, size)`` gives the bytes there, fewer at the end of the file.
 Read = Callable[[int, int], bytes]
@@ -88,18 +102,27 @@ def quick_format(read: Read) -> Optional[Format]:
     return _format_in(data) if data.startswith(_MARK) else None
 
 
-def file_format(path: Path) -> Optional[Format]:
-    """Like ``quick_format`` for a file on this computer. Looks through all of it if it must."""
+def quick_file_format(path: Path) -> Optional[Format]:
+    """``quick_format`` for a file on this computer."""
     try:
         with open(path, "rb") as handle:
             def read(offset: int, size: int) -> bytes:
                 handle.seek(offset)
                 return handle.read(size)
 
-            found = quick_format(read)
-            if found:
-                return found
-            handle.seek(0)
+            return quick_format(read)
+    except OSError as exc:
+        logger.warning("Could not look into %s: %s", path.name, exc)
+        return None
+
+
+def file_format(path: Path) -> Optional[Format]:
+    """Like ``quick_format`` for a file on this computer. Looks through all of it if it must."""
+    found = quick_file_format(path)
+    if found:
+        return found
+    try:
+        with open(path, "rb") as handle:
             before = b""
             while block := handle.read(_BLOCK):
                 found = _format_in(before + block)

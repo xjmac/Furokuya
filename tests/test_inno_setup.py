@@ -4,6 +4,7 @@ import hashlib
 import io
 import struct
 import tarfile
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,10 +13,12 @@ import pytest
 import requests
 
 from tests._games import apply, game_record, make_game, make_patch
+from tests.test_proton_staging import _library
 from furokuya import inno_setup, patch_execution
 from furokuya.exceptions import FurokuyaError, PatchExtractionError
 from furokuya.patch_execution import PatchExecutionEngine
 from furokuya.patch_repository import PatchRepository
+from furokuya.steam_scanner import SteamScanner
 
 VN = "900001"
 STEP = {"type": "extract_inno_setup", "source": "setup.exe", "destination": "{game_dir}/"}
@@ -271,3 +274,114 @@ def test_the_user_is_told_to_check_the_game(tmp_path, release):
 def test_an_installer_with_files_for_an_unknown_place_changes_nothing(tmp_path, release):
     with pytest.raises(FurokuyaError, match="does not say plainly where its files belong"):
         recognized(tmp_path, release, 'mkdir "$3/tmp"; echo 1 > "$3/tmp/a.txt"\n', [])
+
+
+# ------------------------------------------------ an installer in an archive
+
+UNPACKS = 'mkdir "$3/app"; echo NEW > "$3/app/patch.xp3"\n'
+
+
+def zipped(files: dict) -> bytes:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return data.getvalue()
+
+
+def apply_zip(tmp_path, release, files, script=UNPACKS, **step):
+    release.folder.mkdir(parents=True)
+    (release.folder / "innoextract").write_text("#!/bin/sh\n" + script)
+    (release.folder / "innoextract").chmod(0o755)
+    game, logs = make_game(tmp_path), []
+    action = {"type": "extract_archive", "source": "p.zip", "destination": "{game_dir}/", "recognized": True, **step}
+    apply(tmp_path, game, make_patch(tmp_path, {"p.zip": zipped(files)}, [action]), logs)
+    return game, logs
+
+
+def test_the_scan_marks_the_step_for_an_archive_as_its_own(scan):
+    assert scan({"Sample VN.zip": b"PK"}).available_patches[VN]["actions"][0]["recognized"] is True
+
+
+def test_an_installer_in_an_archive_is_unpacked_too(tmp_path, release):
+    game, logs = apply_zip(tmp_path, release, {
+        "Patch/Setup.exe": installer(), "Patch/Setup-1.bin": b"1", "Patch/Read me.txt": b"x", "__MACOSX/Patch/._a": b"x",
+    })
+    assert (game / "patch.xp3").read_text() == "NEW\n" and not (game / "Patch").exists()
+    assert any("unpacked Setup.exe instead of running it" in line for line in logs)
+
+
+@pytest.mark.parametrize("files", [
+    {"game.exe": b"MZ" + bytes(5000), "readme.txt": b"x"}, {"data/script.dat": b"NEW"},
+])
+def test_an_archive_without_an_installer_is_copied_as_before(tmp_path, release, files):
+    game, logs = apply_zip(tmp_path, release, files)
+    assert all((game / name).read_bytes() == content for name, content in files.items())
+    assert not any("installer" in line for line in logs)
+
+
+def test_an_archive_with_other_files_is_copied_and_the_installer_named(tmp_path, release):
+    game, logs = apply_zip(tmp_path, release, {"tools/setup.exe": installer(), "patch.xp3": b"FILE"})
+    assert (game / "patch.xp3").read_bytes() == b"FILE" and (game / "tools/setup.exe").exists()
+    assert any("also holds an installer, setup.exe" in line for line in logs)
+
+
+def test_of_several_installers_the_user_has_to_choose(tmp_path, release):
+    with pytest.raises(FurokuyaError, match="several installers: English.exe, French.exe"):
+        apply_zip(tmp_path, release, {"English.exe": installer(), "French.exe": installer()})
+    assert not (tmp_path / "SampleVN" / "English.exe").exists()
+
+
+def test_a_patch_json_still_gets_what_it_asks_for(tmp_path, release):
+    game, _logs = apply_zip(tmp_path, release, {"setup.exe": installer()}, recognized=False)
+    assert (game / "setup.exe").exists() and not (game / "patch.xp3").exists()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_new_installer_in_an_archive_runs_and_cannot_touch_the_installed_game(tmp_path, monkeypatch, fails):
+    seen = tmp_path / "seen.txt"
+    # Writes into a file that is there, as some installers do. It must not be the one of the installed game.
+    lib, game, _proton, src = _library(tmp_path, f"""
+echo "$@" > "{seen}"
+cat "{tmp_path}/Library/steamapps/common/SampleVN/data.xp3" >> "{seen}"
+for last; do :; done
+folder="$(printf '%s' "${{last#/DIR=Z:}}" | tr '\\\\' /)"
+printf CHANGED > "$folder/data.xp3"
+cat "{tmp_path}/Library/steamapps/common/SampleVN/data.xp3" >> "{seen}"
+exit {int(fails)}
+""")
+    (src / "p.zip").write_bytes(zipped({"setup.exe": installer("6.5.2", 2)}))
+    data = {"steam_app_id": VN, "patch_source_dir": str(src), "actions": [
+        {"type": "extract_archive", "source": "p.zip", "destination": "{game_dir}/", "recognized": True},
+    ]}
+    record = {**game_record(game), "library_path": str(lib), "steam_app_id": VN}
+    monkeypatch.setattr(patch_execution, "PATCH_SOURCE_ROOT", tmp_path / "cache" / "patch-sources")
+    monkeypatch.setattr(SteamScanner, "get_steam_root", lambda: lib)
+    manager = SimpleNamespace(config={"mode": "local"})
+    if fails:
+        with pytest.raises(FurokuyaError):
+            PatchExecutionEngine.apply_patch(record, data, manager, lambda _line: None)
+    else:
+        assert PatchExecutionEngine.apply_patch(record, data, manager, lambda _line: None)
+    assert (game / "data.xp3").read_bytes() == (b"ORIGINAL-DATA" if fails else b"CHANGED")
+    assert "/VERYSILENT" in seen.read_text() and "setup.exe" in seen.read_text()
+    assert seen.read_text().endswith("ORIGINAL-DATAORIGINAL-DATA")
+    assert not (game / "setup.exe").exists()
+
+
+@pytest.mark.parametrize("has_program", [True, False])
+def test_the_muv_luv_patch_gets_the_name_the_game_reads_and_leaves_its_program(tmp_path, release, has_program):
+    game = make_game(tmp_path)
+    if has_program:
+        (game / "muvluv16.exe").write_text("STEAM")
+    release.folder.mkdir(parents=True)
+    (release.folder / "innoextract").write_text(
+        '#!/bin/sh\nmkdir "$3/app"; echo NEW > "$3/app/muvluv16.rio.drcruo1"; printf OLD > "$3/app/muvluv16.exe"\n'
+    )
+    (release.folder / "innoextract").chmod(0o755)
+    step = {"type": "extract_inno_setup", "source": "MuvLuv_DirectorsCut.exe", "destination": "{game_dir}/",
+            "recognized": True}
+    apply(tmp_path, game, make_patch(tmp_path, {"MuvLuv_DirectorsCut.exe": installer()}, [step]), [])
+    assert (game / "muvluv16.rio.ruo1").read_text() == "NEW\n"
+    assert not (game / "muvluv16.rio.drcruo1").exists()
+    assert (game / "muvluv16.exe").read_text() == ("STEAM" if has_program else "OLD")

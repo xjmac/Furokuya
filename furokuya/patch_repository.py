@@ -511,7 +511,7 @@ class PatchRepository:
             }
         return {
             "type": "run_proton_executable", "source": name,
-            "args": ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR={game_dir_win}"],
+            "args": list(inno_setup.SILENT_ARGS),
             "recognized": True, "alone": not own_folder,
         }
 
@@ -585,7 +585,9 @@ class PatchRepository:
                     )
                 continue
             if match.app_id or match.candidates:
-                add(arc, match, {"type": "extract_archive", "source": arc, "destination": "{game_dir}/"})
+                add(arc, match, {
+                    "type": "extract_archive", "source": arc, "destination": "{game_dir}/", "recognized": True,
+                })
         for program in programs:
             title = program[:-len(".exe")]
             match = self._match_archive(_INSTALLER_WORD.sub("", title) or title, folder, folder_name)

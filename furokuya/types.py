@@ -85,7 +85,7 @@ class PatchAction(TypedDict, total=False):
     target: str
     source_dir: str
     args: List[str]
-    recognized: bool  # Furokuya recognised the installer itself, no patch.json names it
+    recognized: bool  # Furokuya made the step up itself, no patch.json asks for it
     alone: bool  # the installer needs no other files of its folder, except its own .bin files
 
 

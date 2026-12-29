@@ -15,6 +15,8 @@ from furokuya.ipc_service import FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 
 APP_ID = "900001"
+# A scan reads the whole list of visual novels: seconds with coverage, far more on a busy computer.
+LONG = 30
 
 
 def _patch_folder(tmp_path):
@@ -41,7 +43,7 @@ def _count_walks(monkeypatch, repo, gate=None, entered=None):
         if entered is not None:
             entered.set()
         if gate is not None and len(walks) == 1:
-            gate.wait(5)
+            gate.wait(LONG)
         return original(source, root)
 
     monkeypatch.setattr(repo, "_walk_patches", counting)
@@ -59,15 +61,16 @@ def test_concurrent_ipc_scans_share_one_walk(temp_config_dir, tmp_path, monkeypa
     results = []
     first = threading.Thread(target=lambda: results.append(repo.refresh_patches(join_running=True)))
     first.start()
-    assert entered.wait(5)
+    assert entered.wait(LONG)
     second = threading.Thread(target=lambda: results.append(repo.refresh_patches(join_running=True)))
     second.start()
     time.sleep(0.2)
     assert second.is_alive()  # waiting for the running scan, not walking
     gate.set()
-    first.join(5)
-    second.join(5)
+    first.join(LONG)
+    second.join(LONG)
 
+    assert not first.is_alive() and not second.is_alive()
     assert len(walks) == 1
     assert APP_ID in repo.available_patches
 

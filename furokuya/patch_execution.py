@@ -275,6 +275,15 @@ class _SmbPatchSource:
                 self.copy_file(item, dest / item)
 
 
+# What an archive may hold beside an installer without being more than that installer.
+_BESIDE_INSTALLER = frozenset(
+    ".bin .txt .md .nfo .rtf .pdf .doc .docx .htm .html .url .jpg .jpeg .png .gif .bmp .webp .ico .md5 .sfv .sha256".split()
+)
+_NO_PATCH_NAMES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+# How many programs of one archive Furokuya looks into.
+MAX_PROGRAMS = 10
+
+
 def tool_bin_dir() -> Path:
     """Directory that holds ``7z`` and ``innoextract`` beside the furokuya launcher.
 
@@ -2252,6 +2261,35 @@ class PatchExecutionEngine:
         PatchExecutionEngine._finish_extract(extract_dir, before)
 
     @staticmethod
+    def _installer_in(folder: Path, archive_name: str) -> Tuple[Optional[Path], bool]:
+        """The Inno Setup installer in an unpacked archive, and whether the archive holds more than that.
+
+        A readme, a picture or the installer's own ``.bin`` files are nothing more.
+        """
+        files = [
+            path for path in sorted(folder.rglob("*"))
+            if path.is_file() and "__MACOSX" not in path.parts and path.name.lower() not in _NO_PATCH_NAMES
+        ]
+        programs = [path for path in files if path.suffix.lower() == ".exe"]
+        installers = [path for path in programs[:MAX_PROGRAMS] if inno_setup.quick_file_format(path) is not None]
+        if not installers:
+            return None, True
+        others = any(path not in installers and path.suffix.lower() not in _BESIDE_INSTALLER for path in files)
+        if len(installers) > 1 and not others:
+            raise PatchExtractionError(
+                f"{archive_name} holds several installers: {BackupManager.name_some([p.name for p in installers])}. "
+                "Unpack it yourself and keep only the one you want in the patch folder."
+            )
+        return installers[0], others
+
+    @staticmethod
+    def _unshare_files(folder: Path) -> None:
+        """Make every file in ``folder`` a copy of its own, not one the installed game shares."""
+        for path in [path for path in folder.rglob("*") if path.is_file() and not path.is_symlink()]:
+            if path.stat().st_nlink > 1:
+                BackupManager._place_file(path, path)
+
+    @staticmethod
     def _unpack_archive(arc_file: Path, extract_dir: Path, on_size: Optional[Callable[[int], None]] = None) -> None:
         """Unpack a zip, tar, 7z or rar archive into ``extract_dir`` and check the result.
 
@@ -2637,6 +2675,101 @@ class PatchExecutionEngine:
 
             supplied: Set[str] = set()  # every file the steps brought, changed or not
 
+            def unpack_installer(exe_file: Path, dest_path: Path, recognized: bool) -> List[Path]:
+                """Put the files of an Inno Setup installer into the game, without running it."""
+                innoextract = PatchExecutionEngine._innoextract_for(exe_file, log_callback)
+                log_callback("Extracting natively using innoextract...")
+
+                with PatchExecutionEngine._unpack_folder(temp_dir) as unpacked:
+                    PatchExecutionEngine._unpack_inno(innoextract, exe_file, unpacked)
+                    # Inno Setup packages usually hide the actual game files
+                    # inside an internal 'app/' folder. That is what we want then.
+                    app_dir = unpacked / "app"
+                    if recognized and not app_dir.is_dir():
+                        raise PatchExtractionError(
+                            f"{exe_file.name} does not say plainly where its files belong, so Furokuya changed "
+                            "nothing. A run_proton_executable step in a patch.json can run the installer instead."
+                        )
+                    source_copy_dir = app_dir if app_dir.exists() else unpacked
+                    if recognized:
+                        for name, own_files in inno_setup.KEEP_OF_GAME.items():
+                            for own in own_files if (app_dir / name).is_file() else ():
+                                if (dest_path / own).is_file():
+                                    (app_dir / own).unlink(missing_ok=True)
+                        for name, wanted in inno_setup.RENAMES.items():
+                            if (app_dir / name).is_file() and not (app_dir / wanted).exists():
+                                (app_dir / name).rename(app_dir / wanted)
+
+                    log_callback("Copying extracted files to game directory...")
+                    fits(PatchExecutionEngine._reject_unpacked_tree(source_copy_dir))
+                    installed = PatchExecutionEngine._merge_tree(
+                        source_copy_dir, dest_path, confine_root=stage_root
+                    )
+                if recognized:
+                    # What the installer does beside copying files, such as renaming one, is left out.
+                    held(UserNote(
+                        f"Furokuya unpacked {exe_file.name} instead of running it. "
+                        "Check in the game whether the patch works."
+                    ))
+                return installed
+
+            def run_installer(exe_file: Path, given_args: List[str]) -> None:
+                """Run a Windows installer with the game's Proton."""
+                steam_root = SteamScanner.get_steam_root()
+                library_path, prefix_id = PatchExecutionEngine._proton_location(game_data, app_id, steam_root)
+
+                # Proton/Wine maps the Linux root (/) to the Windows Z: drive.
+                # We must convert the path for Windows installers to understand it.
+                # Wine itself quotes an argument that has spaces. Quotes put in here
+                # would become part of the path.
+                win_install_dir = "Z:" + str(stage_root).replace('/', '\\')
+
+                args = []
+                for arg in given_args:
+                    arg_str = arg.replace("{game_dir}", str(stage_root))
+                    arg_str = arg_str.replace("{game_dir_win}", win_install_dir)
+                    args.append(arg_str)
+
+                compatdata_path = library_path / "steamapps" / "compatdata" / prefix_id
+                PatchExecutionEngine._require_idle_prefix(compatdata_path)
+                proton_bin = PatchExecutionEngine._proton_for_game(
+                    steam_root, library_path, prefix_id, compatdata_path, log_callback
+                )
+
+                # Set up environment variables required by Proton
+                env = os.environ.copy()
+                env["STEAM_COMPAT_DATA_PATH"] = str(compatdata_path)
+                env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(steam_root)
+                env["STEAM_COMPAT_APP_ID"] = prefix_id
+                # Explicitly set WINEPREFIX for better stability
+                env["WINEPREFIX"] = str(compatdata_path / "pfx")
+
+                cmd = [str(proton_bin), "run", str(exe_file)] + args
+                logger.debug(f"Running command: {cmd}")
+
+                exe_cwd = exe_file.parent
+                # Proton makes the prefix itself, but fails without the folder it goes into.
+                if not compatdata_path.exists() and (library_path / "steamapps").is_dir():
+                    log_callback("This game has not been started yet; Proton sets up its prefix first...")
+                    compatdata_path.mkdir(parents=True, exist_ok=True)
+                before_installer = PatchExecutionEngine._fingerprint_install(stage_root)
+                process = PatchExecutionEngine._run_proton(cmd, env, exe_cwd, proton_bin)
+                if process.returncode != 0:
+                    logger.error(f"Proton Error Output:\n{process.stderr}")
+                    raise ProtonExecutionError(PatchExecutionEngine._with_reason(
+                        f"Proton executable failed with code {process.returncode}", process
+                    ))
+                after_installer = PatchExecutionEngine._fingerprint_install(stage_root)
+                supplied.update({
+                    rel for rel, entry in after_installer.items() if before_installer.get(rel) != entry
+                })
+                if after_installer == before_installer:
+                    # Not an error: it may only have changed the registry.
+                    log_callback(UserNote(
+                        f"The installer {exe_file.name} finished without changing a file in the game folder. "
+                        "Check in the game whether the patch works."
+                    ))
+
             # 2. Execute Actions
             for i, action in enumerate(actions):
                 action_type = action.get('type')
@@ -2686,32 +2819,7 @@ class PatchExecutionEngine:
                         logger.debug(f"Missing read permissions on {exe_file}. Attempting to fix...")
                         exe_file.chmod(0o644)
 
-                    innoextract = PatchExecutionEngine._innoextract_for(exe_file, log_callback)
-                    log_callback("Extracting natively using innoextract...")
-
-                    with PatchExecutionEngine._unpack_folder(temp_dir) as unpacked:
-                        PatchExecutionEngine._unpack_inno(innoextract, exe_file, unpacked)
-                        # Inno Setup packages usually hide the actual game files
-                        # inside an internal 'app/' folder. That is what we want then.
-                        app_dir = unpacked / "app"
-                        if action.get("recognized") and not app_dir.is_dir():
-                            raise PatchExtractionError(
-                                f"{exe_file.name} does not say plainly where its files belong, so Furokuya changed "
-                                "nothing. A run_proton_executable step in a patch.json can run the installer instead."
-                            )
-                        source_copy_dir = app_dir if app_dir.exists() else unpacked
-
-                        log_callback("Copying extracted files to game directory...")
-                        fits(PatchExecutionEngine._reject_unpacked_tree(source_copy_dir))
-                        installed = PatchExecutionEngine._merge_tree(
-                            source_copy_dir, dest_path, confine_root=stage_root
-                        )
-                    if action.get("recognized"):
-                        # What the installer does beside copying files, such as renaming one, is left out.
-                        held(UserNote(
-                            f"Furokuya unpacked {exe_file.name} instead of running it. "
-                            "Check in the game whether the patch works."
-                        ))
+                    installed = unpack_installer(exe_file, dest_path, bool(action.get("recognized")))
 
                 elif action_type == 'extract_archive':
                     arc_file = PatchExecutionEngine._resolve_action_source(
@@ -2728,11 +2836,29 @@ class PatchExecutionEngine:
                         # Unpacked in the cache first, then copied into the game.
                         PatchExecutionEngine._unpack_archive(arc_file, unpacked, lambda size: fits(size, size))
                         PatchExecutionEngine._reject_unpacked_tree(unpacked)
-                        installed = PatchExecutionEngine._merge_tree(unpacked, dest_path, confine_root=stage_root)
+                        installer, others = (
+                            PatchExecutionEngine._installer_in(unpacked, arc_file.name)
+                            if action.get("recognized") else (None, False)
+                        )
+                        if installer is None or others:
+                            installed = PatchExecutionEngine._merge_tree(unpacked, dest_path, confine_root=stage_root)
+                            if installer is not None:
+                                held(UserNote(
+                                    f"{arc_file.name} also holds an installer, {installer.name}. "
+                                    "Furokuya put it into the game folder and did not run it."
+                                ))
+                        elif inno_setup.is_readable(inno_setup.file_format(installer) or ()):
+                            installed = unpack_installer(installer, dest_path, True)
+                        else:
+                            if not runs_proton:
+                                fits(live_size)
+                                log_callback("Copying the game to a staging folder for the installer...")
+                                PatchExecutionEngine._unshare_files(stage_root)
+                                runs_proton = True
+                            run_installer(installer, list(inno_setup.SILENT_ARGS))
+                            action_type = "run_proton_executable"  # it may change no file
 
                 elif action_type == 'run_proton_executable':
-                    steam_root = SteamScanner.get_steam_root()
-                    library_path, prefix_id = PatchExecutionEngine._proton_location(game_data, app_id, steam_root)
                     exe_file = PatchExecutionEngine._resolve_action_source(
                         action.get('source', ''), working_source
                     )
@@ -2742,57 +2868,7 @@ class PatchExecutionEngine:
                         files_present = [f.name for f in exe_file.parent.iterdir()] if exe_file.parent.exists() else []
                         raise ProtonExecutionError(f"Proton Error: File not found at '{shown_source}'.\nFiles in that folder: {files_present}")
 
-                    # Proton/Wine maps the Linux root (/) to the Windows Z: drive.
-                    # We must convert the path for Windows installers to understand it.
-                    # Wine itself quotes an argument that has spaces. Quotes put in here
-                    # would become part of the path.
-                    win_install_dir = "Z:" + str(stage_root).replace('/', '\\')
-
-                    args = []
-                    for arg in action.get('args', []):
-                        arg_str = arg.replace("{game_dir}", str(stage_root))
-                        arg_str = arg_str.replace("{game_dir_win}", win_install_dir)
-                        args.append(arg_str)
-
-                    compatdata_path = library_path / "steamapps" / "compatdata" / prefix_id
-                    PatchExecutionEngine._require_idle_prefix(compatdata_path)
-                    proton_bin = PatchExecutionEngine._proton_for_game(
-                        steam_root, library_path, prefix_id, compatdata_path, log_callback
-                    )
-
-                    # Set up environment variables required by Proton
-                    env = os.environ.copy()
-                    env["STEAM_COMPAT_DATA_PATH"] = str(compatdata_path)
-                    env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(steam_root)
-                    env["STEAM_COMPAT_APP_ID"] = prefix_id
-                    # Explicitly set WINEPREFIX for better stability
-                    env["WINEPREFIX"] = str(compatdata_path / "pfx")
-
-                    cmd = [str(proton_bin), "run", str(exe_file)] + args
-                    logger.debug(f"Running command: {cmd}")
-
-                    exe_cwd = exe_file.parent
-                    # Proton makes the prefix itself, but fails without the folder it goes into.
-                    if not compatdata_path.exists() and (library_path / "steamapps").is_dir():
-                        log_callback("This game has not been started yet; Proton sets up its prefix first...")
-                        compatdata_path.mkdir(parents=True, exist_ok=True)
-                    before_installer = PatchExecutionEngine._fingerprint_install(stage_root)
-                    process = PatchExecutionEngine._run_proton(cmd, env, exe_cwd, proton_bin)
-                    if process.returncode != 0:
-                        logger.error(f"Proton Error Output:\n{process.stderr}")
-                        raise ProtonExecutionError(PatchExecutionEngine._with_reason(
-                            f"Proton executable failed with code {process.returncode}", process
-                        ))
-                    after_installer = PatchExecutionEngine._fingerprint_install(stage_root)
-                    supplied |= {
-                        rel for rel, entry in after_installer.items() if before_installer.get(rel) != entry
-                    }
-                    if after_installer == before_installer:
-                        # Not an error: it may only have changed the registry.
-                        log_callback(UserNote(
-                            f"The installer {exe_file.name} finished without changing a file in the game folder. "
-                            "Check in the game whether the patch works."
-                        ))
+                    run_installer(exe_file, action.get('args', []))
                 else:
                     raise PatchExtractionError(f"Unknown patch action type: '{action_type}'. Check patch.json for errors.")
 
@@ -2886,9 +2962,7 @@ class PatchExecutionEngine:
                 "applied_timestamp": time.time(),
                 "status": "success",
                 "actions_applied": len(actions),
-                "proton_action_ran": any(
-                    action.get("type") == "run_proton_executable" for action in actions
-                ),
+                "proton_action_ran": runs_proton,
                 "source_path": str(source_dir) if source_dir else "",
                 "actions": actions,
                 "source_files": source_files,
