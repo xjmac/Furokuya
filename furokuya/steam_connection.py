@@ -1,8 +1,8 @@
 """Turns Steam's debugging connection on and off, which ``steam_live`` uses to change Steam while it runs.
 
 Steam opens the connection at its start when an empty file with a certain name is in its folder. It then listens on
-port 8080 of this device only, but every program on the device can control Steam through it. So Furokuya asks first
-(``gui/connection_question.py``).
+port 8080 of this device only (127.0.0.1, or ::1 when another program has that one), but every program on the device
+can control Steam through it. So Furokuya asks first (``gui/connection_question.py``).
 
 Decky needs the same file and makes it too. Furokuya therefore notes the file it made, with its time, and deletes only
 that one. A program that makes or touches the file later gives it another time, and it then counts as theirs.
@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import socket
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from . import config_manager, steam_live
 from .safe_write import atomic_write_text
@@ -28,7 +28,7 @@ DECKY = Path("homebrew") / "services" / "PluginLoader"
 OFF = "off"
 READY = "ready"  # on, and Steam is closed
 RESTART = "restart"  # on, but the Steam that runs started before that
-TAKEN = "taken"  # on, but something that is not Steam's page answers at the port
+TAKEN = "taken"  # on, but Steam does not answer, and other programs hold the port at each address it could use
 ON = "on"
 ENDING = "ending"  # off, but the Steam that runs still has it
 
@@ -94,8 +94,15 @@ def state(steam_root: Optional[Path], steam_runs: bool) -> str:
         return ON if on else ENDING
     if not on:
         return OFF
+    return RESTART if any(_is_free(address) for address in steam_live.DEBUGGERS) else TAKEN
+
+
+def _is_free(address: Tuple[str, int]) -> bool:
+    """Whether nothing listens there, so that Steam can. An address this device does not have is not free."""
     try:
-        socket.create_connection(steam_live.DEBUGGER, timeout=2).close()
+        socket.create_connection(address, timeout=2).close()
+    except ConnectionRefusedError:
+        return True
     except OSError:
-        return RESTART
-    return TAKEN
+        pass
+    return False

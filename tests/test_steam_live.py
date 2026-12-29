@@ -53,6 +53,9 @@ if Path({sentinel!r}).exists() and sys.argv[1].startswith(link):
 
 class FakeSteam:
     def __init__(self, tmp_path):
+        self.address = steam_live.DEBUGGERS[0]
+        self.held = []
+        self.other = None  # what a program at the other address answers with
         self.root = tmp_path / "Steam"
         self.config = self.root / "userdata" / "10001" / "config"
         self.shortcuts = self.config / "shortcuts.vdf"
@@ -82,6 +85,7 @@ class Page(socketserver.StreamRequestHandler):
         while (line := self.rfile.readline().strip()):
             name, _, value = line.decode().partition(": ")
             head[name.lower()] = value
+        assert head["host"] == steam_live._host(self.server.steam.address)
         if b" /json " in asked:
             pages = json.dumps([{"title": "Steam"}, {
                 "title": self.server.title, "webSocketDebuggerUrl": "ws://127.0.0.1:1/devtools/page/7",
@@ -161,8 +165,17 @@ def steam(tmp_path, monkeypatch):
     blocked = socket.create_connection
 
     def connect(address, *args, **kwargs):
-        if tuple(address) != steam_live.DEBUGGER:
+        if tuple(address) not in steam_live.DEBUGGERS:
             return blocked(address, *args, **kwargs)
+        if tuple(address) != made.address:
+            if made.other is None:
+                raise ConnectionRefusedError
+            ours, theirs = socket.socketpair()
+            theirs.sendall(made.other)
+            theirs.shutdown(socket.SHUT_WR)
+            made.held.append(theirs)
+            client = LocalSocket(fileno=ours.detach())
+            return client
         client = LocalSocket(socket.AF_UNIX)
         try:
             client.connect(str(tmp_path / "debugger"))
@@ -238,6 +251,17 @@ def test_a_call_that_fails_leaves_the_game_added(steam, debugger, manager, game,
 def test_another_program_at_that_port_is_left_alone(steam, debugger, manager, game):
     debugger.title = "Something else"
     assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, False)
+
+
+@pytest.mark.parametrize("answer", [
+    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 15\r\nConnection: close\r\n\r\n<!doctype html>",
+    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    b"SSH-2.0-Sample\r\n",
+    None,
+])
+def test_steam_is_found_at_its_second_address(steam, debugger, manager, game, answer):
+    steam.address, steam.other = ("::1", 8080), answer
+    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, True)
 
 
 def test_a_steam_that_does_not_add_it(steam, manager, game, monkeypatch):

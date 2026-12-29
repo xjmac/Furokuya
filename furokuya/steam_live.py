@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import http.client
 import io
 import json
 import logging
@@ -26,7 +27,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
 from . import steam_guard
@@ -38,7 +39,8 @@ from .shortcuts_vdf import ShortcutsVdfError, field, find_entry_by_exe, load_sho
 logger = logging.getLogger(__name__)
 
 SENTINEL = Path("/tmp/addnonsteamgamefile")  # Steam takes the path of a local file only while this one exists
-DEBUGGER = ("127.0.0.1", 8080)
+# Steam listens on the first of these that is free. The other one can belong to any program.
+DEBUGGERS = (("127.0.0.1", 8080), ("::1", 8080))
 STEAM_PAGE = "SharedJSContext"
 HAND_OVER_SECONDS = 15.0
 LISTED_SECONDS = 20.0
@@ -120,6 +122,11 @@ def add(exe: Path, shortcuts_file: Path, steam_root: Optional[Path]) -> int:
 # ---------------------------------------------------------------- the debugging connection
 
 
+def _host(address: Tuple[str, int]) -> str:
+    """As it stands in a web address."""
+    return f"[{address[0]}]:{address[1]}" if ":" in address[0] else f"{address[0]}:{address[1]}"
+
+
 # What Steam knows about a game, for code that begins with it. ``%(id)d`` is the id of the game.
 DETAILS = """
 const details = () => new Promise((resolve) => {
@@ -129,17 +136,18 @@ const details = () => new Promise((resolve) => {
 });
 """
 
+
 class Connection:
     """A WebSocket to Steam's own page, enough to run one line of code at a time."""
 
-    def __init__(self, path: str):
-        self._socket = socket.create_connection(DEBUGGER, timeout=ANSWER_SECONDS)
+    def __init__(self, address: Tuple[str, int], path: str):
+        self._socket = socket.create_connection(address, timeout=ANSWER_SECONDS)
         self._data = b""
         self._number = 0
         try:
             key = base64.b64encode(os.urandom(16)).decode()
             self._socket.sendall((
-                f"GET {path} HTTP/1.1\r\nHost: {DEBUGGER[0]}:{DEBUGGER[1]}\r\nUpgrade: websocket\r\n"
+                f"GET {path} HTTP/1.1\r\nHost: {_host(address)}\r\nUpgrade: websocket\r\n"
                 f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
             ).encode())
             while b"\r\n\r\n" not in self._data:
@@ -221,20 +229,28 @@ class Connection:
 
 
 def connect() -> Optional[Connection]:
-    """The connection to the Steam that runs, or None when it is off or something else answers there."""
+    """The connection to the Steam that runs, or None when it is off or only other programs answer there."""
+    for address in DEBUGGERS:
+        connection = _connect(address)
+        if connection is not None:
+            return connection
+    return None
+
+
+def _connect(address: Tuple[str, int]) -> Optional[Connection]:
     connection: Optional[Connection] = None
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(f"http://{DEBUGGER[0]}:{DEBUGGER[1]}/json", timeout=3) as answer:
+        with opener.open(f"http://{_host(address)}/json", timeout=3) as answer:
             pages = json.loads(answer.read(MAX_ANSWER))
         page = next((p for p in pages if isinstance(p, dict) and p.get("title") == STEAM_PAGE), None)
         if page is None:
             return None
-        connection = Connection(urlparse(str(page["webSocketDebuggerUrl"])).path)
+        connection = Connection(address, urlparse(str(page["webSocketDebuggerUrl"])).path)
         if connection.run("return typeof SteamClient !== 'undefined' && !!SteamClient.Apps?.SetShortcutName"):
             return connection
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        logger.info("Steam's debugging connection is not there: %s", exc)
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
+        logger.info("Steam's debugging connection is not at %s: %s", _host(address), exc)
     if connection is not None:
         connection.close()
     return None

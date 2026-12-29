@@ -63,20 +63,27 @@ def test_without_the_note_nothing_is_turned_on(root, monkeypatch):
     assert not switch(root).exists()
 
 
-@pytest.mark.parametrize("on, runs, steam_answers, port_open, state", [
-    (False, False, False, False, steam_connection.OFF),
-    (True, False, False, False, steam_connection.READY),
-    (False, True, False, False, steam_connection.OFF),
-    (True, True, False, False, steam_connection.RESTART),
-    (True, True, False, True, steam_connection.TAKEN),
-    (True, True, True, True, steam_connection.ON),
-    (False, True, True, True, steam_connection.ENDING),
+@pytest.mark.parametrize("on, runs, steam_answers, ports, state", [
+    (False, False, False, "free", steam_connection.OFF),
+    (True, False, False, "free", steam_connection.READY),
+    (False, True, False, "free", steam_connection.OFF),
+    (True, True, False, "free", steam_connection.RESTART),
+    (True, True, False, "second free", steam_connection.RESTART),
+    (True, True, False, "no second", steam_connection.TAKEN),
+    (True, True, False, "taken", steam_connection.TAKEN),
+    (True, True, True, "taken", steam_connection.ON),
+    (False, True, True, "taken", steam_connection.ENDING),
 ])
-def test_how_it_is_now(root, monkeypatch, on, runs, steam_answers, port_open, state):
+def test_how_it_is_now(root, monkeypatch, on, runs, steam_answers, ports, state):
     if on:
         steam_connection.turn_on(root)
     monkeypatch.setattr(steam_live, "connect", lambda: MagicMock() if steam_answers else None)
-    monkeypatch.setattr(socket, "create_connection", MagicMock(side_effect=None if port_open else ConnectionRefusedError))
+    monkeypatch.setattr(socket, "create_connection", MagicMock(side_effect={
+        "free": ConnectionRefusedError,
+        "taken": None,
+        "second free": [MagicMock(), ConnectionRefusedError],
+        "no second": [MagicMock(), OSError("Cannot assign requested address")],
+    }[ports]))
     assert steam_connection.state(root, runs) == state
 
 

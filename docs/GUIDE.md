@@ -240,7 +240,7 @@ The first time you add, rename or remove a game, or change its Proton version or
 - **On:** new titles, removed games, the covers of games you add, another Proton version and the "Japanese language and time" switch are in Steam right away. Steam has to be restarted once before this works, and once more after you turn it off.
 - **Off:** you have to restart Steam to apply such changes, on SteamOS from Desktop Mode, as described above.
 
-What it does: Steam has a debugging connection, which it opens when the empty file `.cef-enable-remote-debugging` is in its folder. Furokuya makes that file, as the installer of Decky does. Steam listens only on the device itself (`127.0.0.1`, port 8080), so other devices on your network cannot use it. Decky has a setting of its own that opens it to the network; Furokuya does not touch that.
+What it does: Steam has a debugging connection, which it opens when the empty file `.cef-enable-remote-debugging` is in its folder. Furokuya makes that file, as the installer of Decky does. Steam listens only on the device itself (port 8080 at `127.0.0.1`, or at `::1` when another program has that one), so other devices on your network cannot use it. Decky has a setting of its own that opens it to the network; Furokuya does not touch that.
 
 What the risk is: the connection has no password. While it is on, any program on the device can use Steam as you, as long as you are signed in. It could read what Steam shows, change settings, or set a launch option that runs a command. It could probably also buy something with your Steam Wallet or a saved payment method. We have not tried that, but do not count on Steam asking you first.
 
@@ -249,7 +249,7 @@ What the risk is: the connection has no password. While it is on, any program on
 
 - When Decky or something else has turned it on, Furokuya uses it without asking, and never turns it off.
 - The uninstaller removes the file only when Furokuya made it and Decky is not installed.
-- Another program that uses port 8080, such as Syncthing, can keep Steam from opening the connection. Settings then says that Steam does not answer, and changes wait until Steam is closed.
+- Another program may use port 8080 at one of the two addresses. When programs hold it at both, Steam cannot open the connection. Settings then says that Steam does not answer, and changes wait until Steam is closed.
 
 ## The window and the Steam Deck
 
