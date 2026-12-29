@@ -7,7 +7,7 @@ name = "furokuya"
 version = "0.4.1"
 description = "A lightweight, automated visual novel patch manager for Linux and Steam Deck."
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "GPL-3.0-only" }
 requires-python = ">=3.10"
 authors = [
     { name = "Furokuya Contributors" }
@@ -19,7 +19,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Operating System :: POSIX :: Linux",
 ]
 dependencies = [

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Furokuya is now under the GNU General Public License, version 3, instead of the MIT License. You can still use, change and share it for free, but a version that someone passes on must stay under the same license, with its source code. Versions up to and including 0.4.1 stay under the MIT License.
+
 ## 0.4.1 (2026-12-28)
 
 - Settings, the pages for adding a game, the folder picker and the artwork page show the lake at night behind them instead of plain purple. It is dimmed, so the text stays easy to read.

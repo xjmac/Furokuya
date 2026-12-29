@@ -66,4 +66,4 @@ It needs no root access. Later, Furokuya tells you when there is a new release a
 
 [User guide](docs/GUIDE.md) &nbsp; [Writing a patch.json](docs/PATCH_JSON.md) &nbsp; [Command line](docs/COMMANDS.md) &nbsp; [Development](docs/DEVELOPMENT.md) &nbsp; [Contributing](CONTRIBUTING.md) &nbsp; [Changelog](CHANGELOG.md)
 
-[MIT License](LICENSE), and [the licenses of the fonts and LunaTranslator](docs/GUIDE.md#licenses)
+[GNU General Public License, version 3](LICENSE), and [the licenses of the fonts and other parts](docs/GUIDE.md#licenses)

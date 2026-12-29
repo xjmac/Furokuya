@@ -128,7 +128,7 @@ Furokuya/
 ├── uv.lock                   # Pinned runtime and dev dependencies
 ├── requirements.txt          # Runtime dependencies as ranges, for pip users
 ├── furokuya.py         # Main entry point script
-├── LICENSE                   # MIT License
+├── LICENSE                   # GNU General Public License, version 3
 └── README.md                 # The short start page
 ```
 

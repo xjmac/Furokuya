@@ -278,7 +278,14 @@ Left in place on purpose, and listed at the end:
 
 ## Licenses
 
-This project is licensed under the [MIT License](../LICENSE) — see the LICENSE file for details.
+Furokuya is free software, copyright (C) 2026 xjmac, under the
+[GNU General Public License, version 3](../LICENSE) (GPL-3.0-only). You may use, change and share it.
+If you pass on a copy, changed or not, it stays under the same license, and whoever gets it must be
+able to get its source code too. It comes without any warranty. The license has the exact terms.
+
+Versions up to and including 0.4.1 were released under the MIT License and stay under it.
+
+These parts have licenses of their own:
 
 The window's font, Zen Kaku Gothic New, is under the
 [SIL Open Font License 1.1](../furokuya/gui/fonts/OFL.txt). Furokuya copies it to `~/.fonts`,
@@ -286,7 +293,17 @@ and the uninstaller removes it from there. What Furoko says on the covers is dra
 Mochiy Pop One and Zen Maru Gothic, under the
 [same license](../furokuya/gui/pictures/furoko/OFL.txt).
 
+The bundled `innoextract` is a separate program under
+[its own license](../tools/innoextract/LICENSE), as are
+[the libraries in it](../tools/innoextract/license).
+
+The offline list of visual novels, `vndb_steam_database.json`, is not under the GPL. It holds data from
+[VNDB](https://vndb.org), made available under the
+[Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1.0/). Any rights in its individual
+contents are under the [Database Contents License 1.0](https://opendatacommons.org/licenses/dbcl/1.0/).
+[VNDB's own page](https://vndb.org/d17#4) says so.
+
 Optional LunaTranslator support downloads the official binaries from
 [HIllya51/LunaTranslator](https://github.com/HIllya51/LunaTranslator), which is GPLv3.
 Furokuya does not vendor that project. The copy under `~/.local/share/furokuya/lunatranslator/`
-is separate from this MIT-licensed tree.
+is separate from Furokuya and keeps its own license.
