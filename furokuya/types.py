@@ -132,6 +132,7 @@ class VNInfo(TypedDict, total=False):
     vndb_url: str
     original_language: Optional[str]  # VNDB's code for it, such as "ja" or "zh-Hans"
     other_titles: List[str]  # aliases, and the titles in other languages
+    engine: Optional[str]  # of the Steam release
     rating: Optional[float]  # 1 to 10
     votecount: int
     is_natively_18: bool
@@ -145,6 +146,7 @@ class VNInfo(TypedDict, total=False):
     released: str
     length_str: str
     description: str  # plain text, without spoilers
+    usual_engine: str  # the one all its Windows releases share. "": VNDB names none, or several
     details_at: float
 
 

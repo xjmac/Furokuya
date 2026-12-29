@@ -183,7 +183,7 @@ def test_an_older_record_takes_the_language_from_the_bundled_list(tmp_path):
     assert scanner.original_language({}) is None
 
 
-@pytest.mark.parametrize("missing", ["original_language", "other_titles"])
+@pytest.mark.parametrize("missing", ["original_language", "other_titles", "engine"])
 def test_a_list_of_an_older_version_is_asked_for_again_at_once(tmp_path, missing):
     scanner = scanner_with(tmp_path, {})
     row = {"steam_appid": JA, "vn_id": "v900001", "vn_title": "Sample VN", "olang": "ja"}
@@ -193,6 +193,17 @@ def test_a_list_of_an_older_version_is_asked_for_again_at_once(tmp_path, missing
     del scanner.cache[JA][missing]  # as an older Furokuya stored it
     assert scanner.sync_vndb_snapshot() and missing in scanner.cache[JA]
     assert not scanner.sync_vndb_snapshot()
+
+
+def test_the_engine_is_that_of_the_newest_steam_release(tmp_path):
+    scanner = scanner_with(tmp_path, {})
+    row = {"vn_id": "v900001", "vn_title": "Sample VN"}
+    rows = [
+        {**row, "steam_released": 20200101, "engine": "Unity"}, {**row, "steam_released": 20150101, "engine": "KiriKiri"},
+        {**row, "steam_released": 20210101, "engine": None}, {**row, "steam_released": 20220101, "engine": "X", "steam_patch": True},
+        {**row, "vn_id": "v900002", "steam_released": 20230101, "engine": "Y"},
+    ]
+    assert scanner._record(JA, rows, 1.0)["engine"] == "Unity"
 
 
 def test_a_non_steam_game_with_its_english_title_is_japanese(app, tmp_path):

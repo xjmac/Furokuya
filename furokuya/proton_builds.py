@@ -11,6 +11,8 @@ another one changes the prefix. In this order:
    after the prefix: Steam does not use it for games Valve chose a tool for, and
    that choice is not in the file,
 4. the newest build.
+
+``used_by`` is for the page of a game: it only says what the settings and the prefix tell.
 """
 
 import logging
@@ -181,6 +183,40 @@ def _made_the_prefix(builds: List[ProtonBuild], compatdata: Path) -> Optional[Pr
     if not same:
         logger.info("No installed Proton makes prefixes of version %s", version)
     return newest(same)
+
+
+class ProtonUse(NamedTuple):
+    name: str  # as Steam shows it
+    chosen: bool  # set for this game in Steam. False: the one the game ran with last
+
+
+def shown_name(tool: str) -> str:
+    """A tool as Steam's menu has it, from its folder or from Steam's settings: ``proton_9`` is ``Proton 9.0``."""
+    if match := re.fullmatch(r"proton_(\d+)(?:_beta)?", tool.lower()):
+        digits = match.group(1)
+        major = 2 if digits[0] == "1" else 1  # proton_10 and proton_513: there never was a Proton 1
+        return f"Proton {digits[:major]}.{digits[major:] or 0}"
+    if tool.lower() in ("proton_experimental", "proton_hotfix"):
+        return f"Proton {tool[7:].capitalize()}"
+    name = re.sub(r"^Proton - ", "Proton ", re.sub(r" \(Beta\)$", "", tool))
+    return re.sub(r"^GE-Proton(?=\d)", "GE-Proton ", name)
+
+
+def used_by(steam_root: Path, app_id: str, compatdata: Path) -> Optional[ProtonUse]:
+    """The Proton of a game, or None when it has none, or never ran. Steam's default is not a guess for those:
+    the game may be made for Linux.
+    """
+    tool = configured_tool(steam_root, app_id)
+    if tool:
+        # A game can also be set to run without Proton.
+        return None if tool.lower().startswith("steamlinuxruntime") else ProtonUse(shown_name(tool), True)
+    # Proton notes folders of its own there, such as ".../Proton 9.0/files/share/fonts/".
+    if match := re.search(r"/([^/\n]+)/(?:files|dist)/", _text(compatdata / "config_info")):
+        return ProtonUse(shown_name(match.group(1)), False)
+    version = _text(compatdata / "version").strip()
+    if match := re.match(r"(\d+\.\d+)-", version):
+        return ProtonUse(f"Proton {match.group(1)}", False)
+    return ProtonUse(shown_name(version), False) if version else None
 
 
 def choose(

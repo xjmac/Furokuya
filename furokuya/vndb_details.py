@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, Iterable, Mapping
 
 # The fields of a record that come from here. ``details_at`` is there when VNDB was asked, the
 # others only when it knew them.
-DETAIL_KEYS = ("developer", "released", "length_str", "description", "details_at")
+DETAIL_KEYS = ("developer", "released", "length_str", "description", "usual_engine", "details_at")
 QUERY_FIELDS = "developers.name, released, length, length_minutes, description"
+
+# The engine belongs to the releases of a novel, not to the novel.
+RELEASE_FIELDS = "engine"
 
 # VNDB's own classes, for a novel nobody reported a play time for.
 _LENGTHS = {
@@ -78,3 +81,10 @@ def read_details(novel: Mapping[str, Any]) -> Dict[str, Any]:
         "description": plain_text(description) if isinstance(description, str) else "",
     }
     return {key: value for key, value in details.items() if value}
+
+
+def usual_engine(releases: Iterable[Any]) -> str:
+    """The engine of all releases that name one, or "" when they name several or none."""
+    named = {release.get("engine") for release in releases if isinstance(release, dict)}
+    engines = {name.strip() for name in named if isinstance(name, str)} - {""}
+    return engines.pop() if len(engines) == 1 else ""

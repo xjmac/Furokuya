@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The page of a game shows which engine it is made with, such as KiriKiri or Unity, and which Proton it runs with: the one you set in Steam, or else the one it ran with last. Furokuya only reads both. The engine comes from VNDB or from the game's files, so it is there without internet too. What is not known is left out.
 - Furokuya is now under the GNU General Public License, version 3, instead of the MIT License. You can still use, change and share it for free, but a version that someone passes on must stay under the same license, with its source code. Versions up to and including 0.4.1 stay under the MIT License.
 
 ## 0.4.1 (2026-12-28)

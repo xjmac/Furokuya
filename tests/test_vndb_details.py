@@ -15,7 +15,7 @@ from furokuya.controller_manager import ACTION_DOWN
 from furokuya.gui import dialogs
 from furokuya.gui.views import game_detail_view
 from furokuya.ipc_service import FurokuyaService
-from furokuya.vndb_details import plain_text, read_details
+from furokuya.vndb_details import plain_text, read_details, usual_engine
 from furokuya.vndb_scanner import VNDBScanner
 
 DAY = 86400
@@ -66,7 +66,7 @@ def make(tmp_path):
 
 
 def without_time(details):
-    return {key: value for key, value in details.items() if key != "details_at"}
+    return {key: value for key, value in details.items() if key not in ("details_at", "usual_engine")}
 
 
 # ------------------------------------------------------------ VNDB's markup
@@ -110,7 +110,9 @@ def test_only_what_vndb_knows_is_there(novel, expected):
 def test_the_answer_is_stored_in_the_records_of_that_novel(make):
     scanner = make({APP_ID: record(), "900002": record("v2")}, {"900003": record()})
     assert without_time(scanner.load_details("v1")) == DETAILS
-    asked = scanner._session.post.call_args
+    asked, about_releases = scanner._session.post.call_args_list
+    assert about_releases.args == ("https://api.vndb.org/kana/release",)
+    assert about_releases.kwargs["json"]["filters"][1] == ["vn", "=", ["id", "=", "v1"]]
     assert asked.args == ("https://api.vndb.org/kana/vn",) and asked.kwargs["json"]["filters"] == ["id", "=", "v1"]
     assert asked.kwargs["timeout"] and "Sample" not in json.dumps(asked.kwargs["json"])
 
@@ -125,7 +127,7 @@ def test_the_answer_is_stored_in_the_records_of_that_novel(make):
 
 @pytest.mark.parametrize("age, asks", [(6 * DAY, False), (8 * DAY, True), (-DAY, True)])
 def test_old_details_are_asked_for_again(make, age, asks):
-    scanner = make({APP_ID: record(developer="Old", length_str="Old", details_at=time.time() - age)})
+    scanner = make({APP_ID: record(developer="Old", length_str="Old", usual_engine="", details_at=time.time() - age)})
     answers(scanner, {**NOVEL, "length": None, "length_minutes": None})
     assert scanner.details_outdated("v1") is asks
     details = scanner.load_details("v1")
@@ -139,6 +141,27 @@ def test_a_novel_without_an_answer_is_not_asked_about_every_time(make):
     post = answers(scanner, None)
     assert without_time(scanner.load_details("v1")) == {} and without_time(scanner.load_details("v1")) == {}
     assert post.call_count == 1
+
+
+@pytest.mark.parametrize("engines, usual", [
+    (["KiriKiri", None, "KiriKiri"], "KiriKiri"), (["KiriKiri", "Unity"], ""), ([None], ""), ([5, " "], ""), ([], ""),
+])
+def test_the_engine_all_releases_share(engines, usual):
+    assert usual_engine([{"engine": engine} for engine in engines]) == usual
+
+
+@pytest.mark.parametrize("before, kept", [({}, None), ({"usual_engine": "KiriKiri"}, "KiriKiri")])
+def test_without_an_answer_about_the_releases_the_page_asks_again(make, before, kept):
+    scanner = make({APP_ID: record(developer="Old", details_at=time.time() - 9 * DAY, **before)})
+    good = MagicMock(status_code=200, **{"json.return_value": {"results": [NOVEL]}})
+    scanner._session.post.side_effect = [good, requests.exceptions.ConnectionError("unreachable")]
+    assert scanner.load_details("v1")["developer"] == DETAILS["developer"]
+    assert scanner.stored_details("v1").get("usual_engine") == kept
+    assert scanner.details_outdated("v1") is (kept is None)
+
+
+def test_details_of_an_older_version_are_asked_for_again(make):
+    assert make({APP_ID: record(developer="Old", details_at=time.time())}).details_outdated("v1")
 
 
 @pytest.mark.parametrize("vn_id", ["", "1", "v1 or 1", "r5", "v"])
@@ -288,7 +311,7 @@ def test_the_page_opens_at_once_and_fills_in(app, tmp_path):
     assert "It burns." not in " ".join(shown)
     # Opened again it has them from the start.
     page = open_page(app, tmp_path)
-    assert DETAILS["description"] in texts(page) and app.asked.call_count == 1
+    assert DETAILS["description"] in texts(page) and app.asked.call_count == 2  # the novel, and its releases
 
 
 def test_another_page_is_left_alone(app, tmp_path):
@@ -308,7 +331,7 @@ def test_a_page_built_again_does_not_ask_twice(app, tmp_path):
     page = app._game_page
     app.go_on.set()
     pump(app, page.details_asked.is_set)
-    assert DETAILS["description"] in texts(page) and app.asked.call_count == 1
+    assert DETAILS["description"] in texts(page) and app.asked.call_count == 2  # the novel, and its releases
 
 
 def test_offline_shows_what_is_stored(app, tmp_path):

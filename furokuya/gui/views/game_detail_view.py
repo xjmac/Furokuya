@@ -5,13 +5,17 @@ import threading
 import time
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Container, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Container, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple, cast
 import customtkinter as ctk
 from PIL import Image
 
 from ...disk_space import format_bytes
+from ...exceptions import ProtonExecutionError
+from ...game_engine import engine_in
 from ...left_copies import LeftCopies, find_left_copies, in_one_line
-from ...types import LibraryGame, LibraryStatusInfo, PatchData, PatchQuestion
+from ...patch_execution import PatchExecutionEngine
+from ...proton_builds import ProtonUse, used_by
+from ...types import GameData, LibraryGame, LibraryStatusInfo, PatchData, PatchQuestion
 from ...steam_play import steam_game_id
 from ...vndb_scanner import VNDBScanner
 
@@ -31,7 +35,7 @@ from ..page_questions import CoverChoice, StripQuestion
 from ..patch_run import PatchRun
 from ..parts import Hint
 from ..scroll_focus import FittedScrollFrame, is_in_view, scroll_into_view
-from ..status import facts, status_lines, status_word, strip_colors, strip_text, vndb_url
+from ..status import facts, how_it_runs, proton_text, status_lines, status_word, strip_colors, strip_text, vndb_url
 from ..theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_2,
@@ -185,6 +189,8 @@ class GamePage(ctk.CTkFrame):
             # The look at the game afterwards has the last word on whether it is patched.
             if result.worked is False or status_word(status_info) == "Patched":
                 self.result = result
+        self._files_engine = ""  # both are read off the Tk thread
+        self._proton: Optional[ProtonUse] = None
         self._left_copies: List[LeftCopies] = []
         self._shown = STORY
         self._synopsis_expanded = False
@@ -197,6 +203,7 @@ class GamePage(ctk.CTkFrame):
         self._build()
         self.bind("<Configure>", self._resized, add="+")
         self._ask_vndb()
+        self._look_how_it_runs()
 
     def destroy(self):
         self._destroyed = True
@@ -741,6 +748,45 @@ class GamePage(ctk.CTkFrame):
         if vn_id and isinstance(scanner, VNDBScanner) and scanner.details_outdated(vn_id):
             self.details_asked = self._run_off_tk(lambda: scanner.load_details(vn_id), self._show_vn_details, "details")
 
+    def _look_how_it_runs(self) -> None:
+        """Read the Proton version and the files of the game, on a worker. Nothing is changed."""
+        if self.status_info.get("is_installed", True):
+            self.running_looked_up = self._run_off_tk(self._read_how_it_runs, self._show_how_it_runs, "engine and Proton")
+
+    def _read_how_it_runs(self) -> Tuple[str, Optional[ProtonUse]]:
+        """The engine the files show, and the Proton of the game."""
+        engine = "" if self._steam_engine() else engine_in(self.game_data.get("path"))
+        scanner = getattr(self.parent, "steam_scanner", None)
+        steam_root = scanner.get_steam_root() if scanner is not None else None
+        try:
+            library, prefix_id = PatchExecutionEngine._proton_location(cast(GameData, self.game_data), self.app_id, steam_root)
+        except ProtonExecutionError:  # it is not known where Steam keeps the prefix
+            return engine, None
+        if steam_root is None:
+            return engine, None
+        return engine, used_by(steam_root, prefix_id, library / "steamapps" / "compatdata" / prefix_id)
+
+    def _show_how_it_runs(self, found: Tuple[str, Optional[ProtonUse]]) -> None:
+        if self._confirm is not None:
+            self._after_answer.append(lambda: self._show_how_it_runs(found))
+            return
+        before = self._places()
+        shown = self._engine()
+        self._files_engine, self._proton = found
+        if self._proton is not None or self._engine() != shown:
+            self._show_story()
+            self._hold_clicks_if_moved(before)
+
+    def _steam_engine(self) -> str:
+        """The engine VNDB names for the Steam release, when this is that release."""
+        if self.game_data.get("is_non_steam"):
+            return ""
+        return (self.status_info.get("vn_info") or {}).get("engine") or ""
+
+    def _engine(self) -> str:
+        """The files are those of this copy. What VNDB says about other releases comes after them."""
+        return self._steam_engine() or self._files_engine or self._novel().get("usual_engine") or ""
+
     def _show_vn_details(self, details: Optional[Dict[str, Any]]) -> None:
         """The answer of VNDB, for the page that asked. Neither the focus nor an open question changes."""
         if not details:
@@ -815,6 +861,10 @@ class GamePage(ctk.CTkFrame):
         if facts:
             label = self._tell(facts, big(16, 15), COLOR_TEXT_SECONDARY, gap - 2)
             used += self._height_of(label) + gap
+        runs = how_it_runs(self._engine(), self._proton)
+        if runs:
+            label = self._tell(runs, big(16, 15), COLOR_TEXT_SECONDARY, 2 if facts else gap - 2)
+            used += self._height_of(label) + (4 if facts else gap)
         text = (self._novel().get("description") or "").strip()
         if not text:
             return
@@ -869,6 +919,8 @@ class GamePage(ctk.CTkFrame):
             ("Developer", novel.get("developer")),
             ("Release", novel.get("released")),
             ("Length", novel.get("length_str")),
+            ("Engine", self._engine()),
+            ("Proton", proton_text(self._proton) if self._proton else ""),
             ("App ID", "Non-Steam" if self.game_data.get("is_non_steam") else self.app_id),
             ("Install path", str(self.game_data.get("path") or "Not installed")),
         ]

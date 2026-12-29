@@ -72,10 +72,11 @@ Furokuya/
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
 │   ├── novel_search.py       # Searching VNDB, and the novel chosen for a non-Steam game
 │   ├── titles.py             # The names of a visual novel, and which one a game gets
-│   ├── vndb_details.py       # Developer, release, length and synopsis for the game page
+│   ├── vndb_details.py       # Developer, release, length, engine and synopsis for the game page
 │   ├── patch_repository.py   # Local and SMB patch discovery
 │   ├── places.py             # Where the file picker looks, and the folders it suggests
 │   ├── game_files.py         # Which file in a folder starts the game
+│   ├── game_engine.py        # The engine of a game, going by its files
 │   ├── game_search.py        # Finds games in the folders of the user
 │   ├── patch_titles.py       # Which game the name of a patch means
 │   ├── patch_manifest.py     # Reads and checks patch.json

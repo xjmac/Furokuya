@@ -232,6 +232,7 @@ Left in place on purpose, and listed at the end:
 - Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.
 - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step. X does the same as that button. A press on the cover opens the game's page, where you also find "Re-apply" for a patched game.
 - "Play" on a game's page, or in the library when there is nothing to patch, starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
+- Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is the version chosen for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. Furokuya changes neither the engine nor the Proton here, and leaves out what it does not know.
 - The bottom bar shows the keys, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense, whichever was used last. In Game Mode it always shows those of the pad.
 - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
@@ -249,7 +250,7 @@ Left in place on purpose, and listed at the end:
 - The Luna launch is blocked while Furokuya waits for Steam. With a link overlay open, the Luna project link and Get key are not reachable from the pad; B or A closes the overlay first.
 - The Game Mode link QR uses a fixed mask (valid, no penalty scoring) and holds links up to about 270 bytes. The overlay still shows the address if a link is too long.
 - The artwork browser gives Steam one picture at a time. Of several picks for the same slot the last one counts. Picks that wait are still applied after the browser is closed, but not after Furokuya is closed.
-- The game page shows developer, release date, length and synopsis from VNDB. Furokuya asks for them when you open the page, or when you add a game whose title VNDB knows, sends only the VNDB id, and keeps the answer for 7 days. Spoilers in the synopsis are left out, and so is a line VNDB knows nothing about.
+- The game page shows developer, release date, length and synopsis from VNDB. Furokuya asks for them when you open the page, or when you add a game whose title VNDB knows, sends only the VNDB id, and keeps the answer for 7 days (without internet, longer). It also asks which engine the releases of the novel use. Spoilers in the synopsis are left out, and so is a line VNDB knows nothing about.
 - On a desktop where no browser can be opened, a link is shown in a dialog so that you can copy it.
 - When the settings of a network share are incomplete, Settings says below the folder what is missing.
 - A picture may have up to 50 million pixels, and a download 25 MiB and one minute. Larger ones are refused.

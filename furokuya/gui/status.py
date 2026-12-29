@@ -2,6 +2,7 @@
 
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from ..proton_builds import ProtonUse
 from ..types import LibraryStatusInfo, VNInfo
 from .theme import STRIP_MISSING, STRIP_OTHER, STRIP_PATCHED, STRIP_READY
 
@@ -94,6 +95,17 @@ def facts(novel: Mapping[str, Any], status_info: LibraryStatusInfo, on_vndb: boo
     read = ", ".join(part for part in (f"{length} length" if length else "", liked) if part)
     rest = "" if status_info.get("is_installed", True) else "Not installed"
     return " ".join(f"{part[0].upper()}{part[1:]}." for part in (made, read, rest) if part)
+
+
+def proton_text(proton: ProtonUse) -> str:
+    return f"{proton.name}, set by you" if proton.chosen else proton.name
+
+
+def how_it_runs(engine: str, proton: Optional[ProtonUse]) -> str:
+    """The engine of a game and its Proton, without what is not known."""
+    made = f"{engine}{'' if engine.lower().endswith('engine') else ' engine'}." if engine else ""
+    runs = f"{'Runs' if proton.chosen else 'Last ran'} with {proton_text(proton)}." if proton else ""
+    return " ".join(filter(None, (made, runs)))
 
 
 def vndb_url(status_info: LibraryStatusInfo) -> Optional[str]:

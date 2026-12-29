@@ -13,7 +13,7 @@ from .file_lock import file_lock
 from .safe_write import atomic_write_text
 from .types import PatchRelease, VNInfo
 from .utils import ensure_private_cache_dir, extract_part_numbers, find_database_file as _find_db
-from .vndb_details import DETAIL_KEYS, QUERY_FIELDS, read_details
+from .vndb_details import DETAIL_KEYS, QUERY_FIELDS, RELEASE_FIELDS, read_details, usual_engine
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ WITH steam_releases AS (
         rel.minage AS steam_minage,
         rel.uncensored AS steam_uncensored,
         rel.patch AS steam_patch,
+        eng.name AS engine,
         COALESCE(rel.released, 20100101) AS steam_released,
         v.id AS vn_id,
         v.title AS vn_title,
@@ -40,6 +41,7 @@ WITH steam_releases AS (
     JOIN releases rel ON rel.id = re.id
     JOIN releases_vn rv ON rv.id = rel.id
     JOIN vn v ON v.id = rv.vid
+    LEFT JOIN engines eng ON eng.id = rel.engine
     WHERE e.site = 'steam'
 ),
 patch_releases AS (
@@ -64,6 +66,7 @@ SELECT
     sr.steam_minage,
     sr.steam_uncensored,
     sr.steam_patch,
+    sr.engine,
     sr.steam_released,
     sr.vn_id,
     sr.vn_title,
@@ -98,6 +101,7 @@ _ROW_TYPES: dict[str, tuple[type, ...]] = {
     "steam_uncensored": (bool,),
     "steam_patch": (bool,),
     "steam_released": (int,),
+    "engine": (str,),
     "c_rating": (int, float),
     "c_votecount": (int,),
     "patch_release_id": (str,),
@@ -113,6 +117,7 @@ _RECORD_TYPES: dict[str, tuple[type, ...]] = {
     "vndb_url": (str,),
     "original_language": (str,),
     "other_titles": (list,),
+    "engine": (str,),
     "rating": (int, float),
     "votecount": (int,),
     "patch_releases": (list,),
@@ -120,6 +125,7 @@ _RECORD_TYPES: dict[str, tuple[type, ...]] = {
     "released": (str,),
     "length_str": (str,),
     "description": (str,),
+    "usual_engine": (str,),
     "details_at": (int, float),
 }
 
@@ -429,8 +435,10 @@ class VNDBScanner:
 
     def details_outdated(self, vn_id: str) -> bool:
         """True when VNDB should be asked about this novel."""
-        age = self._age(self.stored_details(vn_id).get("details_at"))
-        return age is None or age > self.CACHE_TTL_SECONDS
+        stored = self.stored_details(vn_id)
+        age = self._age(stored.get("details_at"))
+        # An older Furokuya did not ask for the engine, or VNDB did not answer that question.
+        return age is None or "usual_engine" not in stored or age > self.CACHE_TTL_SECONDS
 
     def load_details(self, vn_id: str) -> Optional[dict[str, Any]]:
         """Ask VNDB about one novel, unless the answer is stored, and store it. None when there is no answer.
@@ -450,6 +458,14 @@ class VNDBScanner:
                 return None
             novel = found[0] if found and isinstance(found[0], dict) else {}
             details = {**read_details(novel), "details_at": time.time()}
+            releases = self._post_query_all({
+                "filters": ["and", ["vn", "=", ["id", "=", vn_id]], ["platform", "=", "win"], ["patch", "!=", True]],
+                "fields": RELEASE_FIELDS, "results": 100,
+            }) if novel else {"results": [], "complete": True}
+            if releases and releases.get("complete"):
+                details["usual_engine"] = usual_engine(cast(list, releases["results"]))
+            elif known := self.stored_details(vn_id).get("usual_engine"):
+                details["usual_engine"] = known
             self._store_details(vn_id, details)
             return details
 
@@ -597,7 +613,7 @@ class VNDBScanner:
             self._asked.update(dict.fromkeys(batch, time.monotonic()))
             data = self._post_query_all({
                 "filters": ["or"] + [["extlink", "=", ["steam", int(a)]] for a in batch],
-                "fields": "id, title, minage, uncensored, patch, released, extlinks.id, extlinks.name, "
+                "fields": "id, title, minage, uncensored, patch, released, engine, extlinks.id, extlinks.name, "
                           "vns.id, vns.title, vns.olang, vns.aliases, vns.titles.title, vns.titles.latin, vns.rating, "
                           "vns.votecount",
                 "results": 50
@@ -654,6 +670,7 @@ class VNDBScanner:
                         "steam_minage": release.get("minage"),
                         "steam_uncensored": release.get("uncensored"),
                         "steam_patch": release.get("patch"),
+                        "engine": release.get("engine"),
                         "steam_released": _date_number(release.get("released")),
                         "vn_id": novel.get("id"),
                         "vn_title": novel.get("title"),
@@ -772,6 +789,7 @@ class VNDBScanner:
             "votecount": novel.get("c_votecount") or 0,
             "original_language": novel.get("olang"),
             "other_titles": self._other_titles(novel),
+            "engine": self._engine_of([row for row in rows if row["vn_id"] == novel["vn_id"]]),
             "is_vn": True,
             "is_natively_18": any(map(self._natively_18, rows)),
             "is_addon": all(row.get("steam_patch") is True for row in rows),
@@ -780,6 +798,12 @@ class VNDBScanner:
             "cached_at": now,
         }
         return self._with_details(record, known)
+
+    @staticmethod
+    def _engine_of(rows: list[dict]) -> Optional[str]:
+        """The engine of the newest release that names one. ``rows`` begin with the oldest."""
+        rows = [row for row in rows if row.get("steam_patch") is not True] or rows
+        return next((row["engine"] for row in reversed(rows) if row.get("engine")), None)
 
     @staticmethod
     def _other_titles(row: dict) -> list[str]:
@@ -812,11 +836,11 @@ class VNDBScanner:
             return self._sync_vndb_snapshot(timeout_sec, force)
 
     def _synced_by_older_version(self) -> bool:
-        """Whether the last list is from a Furokuya that did not ask for the languages or the other titles yet."""
+        """Whether the last list is from a Furokuya that did not ask for all that this one needs yet."""
         synced = self.cache.get("_last_snapshot_sync")
         return any(
             isinstance(entry, dict) and entry.get("cached_at") == synced and entry.get("is_vn")
-            and not {"original_language", "other_titles"} <= entry.keys()
+            and not {"original_language", "other_titles", "engine"} <= entry.keys()
             for entry in list(self.cache.values())
         )
 

@@ -55,6 +55,7 @@ It needs no root access. Later, Furokuya tells you when there is a new release a
 
 - Unpack zip, rar, 7z and tar patches, and run Windows installers with the game's own Proton
 - Start your games with **Play**, patched or not
+- See which engine a game is made with, and which Proton it runs with
 - Work with a controller, in Game Mode and on the desktop
 - Change how any of your visual novels looks in Steam, with pictures from SteamGridDB
 - Find visual novels that are not from Steam in your own folders, and add them to your Steam library
