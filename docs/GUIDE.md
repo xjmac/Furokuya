@@ -66,6 +66,8 @@ Close Furokuya's window and exit Steam first (from Game Mode, switch to Desktop 
 
 It stops the daemon (and starts it again if it has to give up before deleting anything), removes Furokuya's own shortcut from every Steam profile, clears LunaTranslator launch options, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
 
+It also turns off [the connection to the running Steam](#changing-steam-while-it-runs) if Furokuya turned it on.
+
 Left in place on purpose, and listed at the end:
 
 - `~/.local/share/furokuya/bin/luna-launch`, if LunaTranslator was ever set up: a small stub, so a Steam launch option that still names it keeps starting the game.
@@ -209,10 +211,10 @@ Left in place on purpose, and listed at the end:
 
 ## Changes to Steam
 
-- A game that Steam does not have yet can be added while Steam runs, in Game Mode too: Furokuya hands Steam the game's file through Steam's own "Add to Steam" link, and Steam makes the shortcut. That link takes no title. When Steam's debugging connection is on, as it is with Decky, Furokuya uses it to set the title and the pictures at once. Furokuya never switches it on. Without it, Steam calls the game after its file ("Game.exe") until Steam has been closed once, and shows the pictures after its next start; the library shows your title right away.
-- Steam still has to be closed for everything else, such as another title for a game that is already in Steam, replacing a shortcut or removing one. The same goes for the Flatpak version of Steam, and for a game that Steam did not take.
-- A game can be removed while Steam runs when Steam's debugging connection is on: Furokuya has Steam remove the shortcut, and deletes its art once it is gone from Steam's file. Without the connection, or when another shortcut has the same id, the removal waits until Steam is closed, as before.
-- A change queued while Steam runs (Game Mode) is applied once Steam is closed: by the daemon, which looks every 30 seconds, or by the window when it starts. An open window notices within half a minute what the daemon applied. It waits for the Steam account that was in use when you made it, except for switching LunaTranslator off or removing it, which covers every account.
+- A game that Steam does not have yet can be added while Steam runs, in Game Mode too: Furokuya hands Steam the game's file through Steam's own "Add to Steam" link, and Steam makes the shortcut. That link takes no title. With [the connection to the running Steam](#changing-steam-while-it-runs), Furokuya sets the title and the pictures at once. Without it, Steam calls the game after its file ("Game.exe") until Steam has been closed once, and shows the pictures after its next start; the library shows your title right away.
+- With that connection, another title for a game and removing one work at once too. Steam still has to be closed for everything else, such as replacing a shortcut or a launch option, for adding a game to the Flatpak version of Steam, and for a game that Steam did not take.
+- When a game is removed while Steam runs, Furokuya has Steam remove the shortcut, and deletes its art once it is gone from Steam's file. Without the connection, or when another shortcut has the same id, the removal waits until Steam is closed, as before.
+- A change queued while Steam runs (Game Mode) is applied once Steam is closed: by the daemon or an open window, which both look every two seconds. So restart Steam to apply it: close it, wait a few seconds, and start it again. On SteamOS do that from Desktop Mode, because Game Mode starts Steam again at once. Furokuya does not have to be open for it, unless its daemon does not run. An open window notices within half a minute what the daemon applied. It waits for the Steam account that was in use when you made it, except for switching LunaTranslator off or removing it, which covers every account.
 - It stays queued until it worked. If it fails for good, it is dropped and the window says why the next time it is open; do the action again from Furokuya.
 - Furokuya checks that Steam is closed and that the file has not changed right before it replaces a Steam file. If Steam starts in the instant after that check, a change can still be lost.
 - A Steam file that Furokuya could not write back without losing something (text that is not UTF-8, the same entry twice) is left alone, and the message says so.
@@ -230,6 +232,24 @@ Left in place on purpose, and listed at the end:
 - The LunaTranslator button waits up to 20 minutes for the game to start (90 seconds when Steam does not run). After that the game runs without LunaTranslator and the window says so.
 - A LunaTranslator download larger than 2 GiB is stopped.
 - Furokuya recognises a running LunaTranslator by its command line, with the Linux path or the Windows path Wine shows (`Z:\…`), and by the program files it has open. That has not been tried against a real process.
+
+### Changing Steam while it runs
+
+The first time you add, rename or remove a game while Steam runs, Furokuya asks whether it may change Steam directly. You can also turn that on or off in Settings > Steam.
+
+- **On:** new titles, removed games and the covers of games you add are in Steam right away. Steam has to be restarted once before this works, and once more after you turn it off.
+- **Off:** you have to restart Steam to apply such changes, on SteamOS from Desktop Mode, as described above.
+
+What it does: Steam has a debugging connection, which it opens when the empty file `.cef-enable-remote-debugging` is in its folder. Furokuya makes that file, as the installer of Decky does. Steam listens only on the device itself (`127.0.0.1`, port 8080), so other devices on your network cannot use it. Decky has a setting of its own that opens it to the network; Furokuya does not touch that.
+
+What the risk is: the connection has no password. While it is on, any program on the device can use Steam as you, as long as you are signed in. It could read what Steam shows, change settings, or set a launch option that runs a command. It could probably also buy something with your Steam Wallet or a saved payment method. We have not tried that, but do not count on Steam asking you first.
+
+- A harmful program has to be on your device already, and most programs that run as you can change Steam's files without this too. The connection matters most for programs that otherwise cannot reach Steam: sandboxed apps, such as Flatpaks with network access, and other users of the same computer.
+- Turn it on only if you trust what you have installed. If you are not sure, leave it off: everything still works, but Steam has to be restarted for changes.
+
+- When Decky or something else has turned it on, Furokuya uses it without asking, and never turns it off.
+- The uninstaller removes the file only when Furokuya made it and Decky is not installed.
+- Another program that uses port 8080, such as Syncthing, can keep Steam from opening the connection. Settings then says that Steam does not answer, and changes wait until Steam is closed.
 
 ## The window and the Steam Deck
 

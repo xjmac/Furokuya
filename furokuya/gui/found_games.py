@@ -16,7 +16,7 @@ from .. import game_search, novel_search, steam_guard, titles
 from ..cover_art_manager import DOWNLOAD_POOL_SIZE
 from ..exceptions import SteamLiveError
 from ..pictures import open_picture
-from . import closing, jobs
+from . import closing, connection_question, jobs
 from .add_page import BUSY, AddPage, add_game
 from .column_page import ITEMS, STRIP, Item, OverlayPage, Work
 from .outcomes import tell
@@ -416,10 +416,16 @@ class FoundGamesPage(OverlayPage):
             self.say(BUSY)
             return
         batch = _Batch(self, chosen)
-        if steam_can_add(self.app, batch.changes[0]):
-            batch.start(live=True)
-        else:
-            batch.gate()
+
+        def go() -> None:
+            if not self.alive():
+                return
+            if steam_can_add(self.app, batch.changes[0]):
+                batch.start(live=True)
+            else:
+                batch.gate()
+
+        connection_question.before_change(self.app, go, host=self.scrim)
 
     def progress(self, at: int, count: int) -> None:
         if self.alive():

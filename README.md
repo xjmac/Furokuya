@@ -60,6 +60,7 @@ It needs no root access. Later, Furokuya tells you when there is a new release a
 - Work with a controller, in Game Mode and on the desktop
 - Change how any of your visual novels looks in Steam, with pictures from SteamGridDB
 - Find visual novels that are not from Steam in your own folders, and add them to your Steam library
+- Add, rename and remove those games while Steam runs, if you [allow it](docs/GUIDE.md#changing-steam-while-it-runs)
 - Download [LunaTranslator](https://github.com/HIllya51/LunaTranslator) if you want it, and start it together with a game
 
 ## The small print

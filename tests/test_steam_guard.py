@@ -493,6 +493,7 @@ def test_desktop_cancel_keeps_luna_installed(fake_proc, desktop_mode, luna_share
     assert steam_guard.load_pending() == []
 
 
+@pytest.mark.usefixtures("steam_question_answered")
 def test_game_mode_remove_shortcut_is_queued(fake_proc, game_mode, luna_share, tmp_path, monkeypatch):
     from furokuya.gui.app_window import FurokuyaApp
 

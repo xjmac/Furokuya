@@ -342,3 +342,11 @@ def mock_patch_repo(tmp_path):
         "patch2_manifest": patch2_manifest,
         "patch3_manifest": patch3_manifest
     }
+
+
+@pytest.fixture
+def steam_question_answered(monkeypatch):
+    """The user was asked before whether Furokuya may change Steam while it runs (connection_question.py)."""
+    from furokuya.gui import connection_question
+
+    monkeypatch.setattr(connection_question, "before_change", lambda _app, go, **_kw: go())

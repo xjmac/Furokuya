@@ -608,10 +608,10 @@ back when it exits, so Furokuya never writes those files while Steam runs:
 - **Game Mode:** Steam always runs. The change goes into a pending queue
   (`$FUROKUYA_SHARE_DIR/steam-pending.json`, default `~/.local/share/furokuya`). The
   plugin applies it through `SteamClient` when it is connected and said it can.
-  Anything else stays *pending until Steam is closed*. The daemon looks every 30
+  Anything else stays *pending until Steam is closed*. The daemon looks every 2
   seconds whether it can be applied, for the first time a minute after
   `furokuya --daemon` started, so a Steam that starts at login is seen. The window
-  applies it when it starts, and before any newer change it writes itself.
+  applies it when it starts, while it is open as soon as Steam is closed, and before any newer change it writes itself.
 
 Every Furokuya process takes one lock before it reads either file and keeps it until
 the new file is in place. Right before the rename it checks again that Steam is

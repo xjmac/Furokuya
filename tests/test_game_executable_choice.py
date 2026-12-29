@@ -104,6 +104,7 @@ def test_no_choice_adds_nothing(steam, window):
     assert "none was chosen" in window.modal.problem
 
 
+@pytest.mark.usefixtures("steam_question_answered")
 def test_the_choice_survives_the_queue(steam, window, monkeypatch):
     _files(steam.game, "Start.exe", "tool.exe")
     picker = _picker(window)

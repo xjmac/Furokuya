@@ -58,6 +58,7 @@ _DEFAULTS: Dict[str, Any] = {
     "libraries": "together",
     "library_sort": "A-Z",  # the order of the library used last, one of SORT_ORDER (gui/constants.py)
     "check_for_updates": True,  # ask GitHub for a newer release at every start
+    "steam_connection_asked": False,  # whether the user was asked about changing Steam while it runs
     "update_seen": "",  # the newest version whose page was opened, so the notice about it is not shown again
     "vndb_warning_seen": 0,  # the start of the failures (failing_since) whose notice was followed to Settings
 }

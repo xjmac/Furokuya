@@ -8,7 +8,7 @@
   button, and writes once Steam has exited.
 - Game Mode (Steam always runs): the change is queued. The Decky plugin applies
   it through SteamClient when it is connected and can; otherwise it stays
-  pending until Steam is closed and is applied the next time Furokuya runs then.
+  pending until Steam is closed. The daemon and an open window then apply it within seconds.
 
 While the dialog asks or waits, every other Steam change and game action is
 refused with a footer note (one Steam shutdown at a time).

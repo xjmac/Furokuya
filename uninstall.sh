@@ -449,6 +449,9 @@ remove_furokuya_service() {
 # --- end furokuya_user_service_remove ---
 remove_furokuya_service
 
+# 1f. Switch Steam's debugging connection off again, if Furokuya switched it on
+remove_steam_connection
+
 # 2. Remove application files
 remove_app_files
 
@@ -557,6 +560,24 @@ remove_path() {
         problem "Could not delete ${path}${errors:+ (${errors//$'\n'/; })}"
         return 1
     fi
+}
+
+# Delete the file that makes Steam open its debugging connection, but only the one
+# Furokuya made: it noted the time and the path (furokuya/steam_connection.py).
+# Another time means that Decky or somebody else made or touched it since.
+remove_steam_connection() {
+    local note="${CONFIG_DIR}/steam-connection" made file
+    [ -f "${note}" ] || return 0
+    IFS=$'\t' read -r made file < "${note}"
+    if [ "${file##*/}" = ".cef-enable-remote-debugging" ] && [ -f "${file}" ]; then
+        if [ "$(stat -c %.9Y "${file}")" != "${made}" ] || [ -e "${HOME}/homebrew/services/PluginLoader" ]; then
+            KEPT+=("${file}, because Decky or another program uses it to change Steam while it runs")
+        else
+            echo "Switching off the connection that let Furokuya change Steam while it runs..."
+            remove_path "${file}" || return 0
+        fi
+    fi
+    remove_path "${note}" || true
 }
 
 # Delete everything in a folder except the given names. Never goes through a

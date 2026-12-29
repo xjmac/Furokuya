@@ -29,6 +29,8 @@ from furokuya.ipc_service import FurokuyaService
 from furokuya.non_steam_manager import NonSteamManager
 from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 
+pytestmark = pytest.mark.usefixtures("steam_question_answered")
+
 APP_ID = 2988863485
 STEAM = """#!{python}
 import sys

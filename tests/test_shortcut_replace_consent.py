@@ -152,6 +152,7 @@ def test_a_shortcut_that_appeared_after_the_question_is_not_replaced(steam, moda
     assert CHANGED in modal.modal.problem
 
 
+@pytest.mark.usefixtures("steam_question_answered")
 def test_game_mode_queues_the_one_that_was_shown(steam, modal, monkeypatch):
     _write(steam, SHOWN)
     asked = _ask(modal)

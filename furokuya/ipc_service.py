@@ -235,8 +235,10 @@ DEFAULT_STOP_GRACE_SECONDS = 30.0
 RESULT_LINGER_SECONDS = 3.0
 # Signals closer together than this are one request to stop.
 SECOND_SIGNAL_AFTER_S = 1.0
-# How often the daemon looks whether waiting Steam changes can be applied now.
-STEAM_CHECK_SECONDS = 30.0
+# How often the daemon looks whether waiting Steam changes can be applied now. Often,
+# so that closing Steam and starting it again is enough. It reads one small file
+# while nothing waits.
+STEAM_CHECK_SECONDS = 2.0
 # The daemon starts with the session, just like Steam: its first look comes
 # when a Steam that starts at login is up and can be seen.
 FIRST_STEAM_CHECK_SECONDS = 60.0

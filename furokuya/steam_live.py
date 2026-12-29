@@ -3,8 +3,8 @@
 - Steam's "Add to Steam" link (``steam://addnonsteamgame/``) takes the path of a program and
   nothing else. Steam names the shortcut after the file and writes it down within a second.
 - Steam's debugging connection can give the shortcut its title and its pictures at once. It is
-  there only when something switched it on, such as Decky. Furokuya uses it then and never
-  switches it on, because any program of the user can control Steam through it.
+  there only when something switched it on: Decky, or Furokuya when the user agreed
+  (``steam_connection.py``), because any program on the device can control Steam through it.
 - Removing a shortcut works only over that connection. Steam has no link for it.
 
 Tried on a Steam Deck with SteamOS 3.9.10 in Game Mode. ``SteamClient.Apps.AddShortcut`` is not

@@ -4,6 +4,10 @@ When the window gets the focus, and every half minute, a worker thread looks at
 two small things: whether Steam changes that waited are gone from the queue, and
 the change times of the files a patch or restore leaves in a game folder. Only
 when one of them differs is the library, or the status of those games, read again.
+
+While Steam changes wait, a thread also looks every other second whether Steam is
+closed, and the window then applies them itself. The daemon does the same; whoever
+comes first does it, and the other finds nothing left.
 """
 
 import logging
@@ -15,12 +19,13 @@ from typing import Any, List, Optional, Tuple
 from .. import steam_guard
 from ..backup_manager import BackupManager
 from . import jobs
-from .steam_gate import show_steam_failures, steam_wait_active
+from .steam_gate import _steam_root, show_steam_failures, steam_wait_active
 from .theme import COLOR_SUCCESS
 
 logger = logging.getLogger(__name__)
 
 INTERVAL_MS = 30_000
+WAITING_MS = 2_000
 _MIN_SECONDS_BETWEEN = 5.0
 
 APPLIED_MESSAGE = "Steam changes that waited were applied in the background."
@@ -63,6 +68,37 @@ def start(app: Any) -> None:
         app.after(INTERVAL_MS, _tick)
 
     app.after(INTERVAL_MS, _tick)
+
+    def _look_at_steam() -> None:
+        apply_when_closed(app)
+        app.after(WAITING_MS, _look_at_steam)
+
+    app.after(WAITING_MS, _look_at_steam)
+
+
+def apply_when_closed(app: Any) -> None:
+    """Main thread: apply the waiting Steam changes, once each time Steam is closed."""
+    if _busy(app) or jobs.closing(app) or getattr(app, "_looking_at_steam", False) or not os.path.lexists(steam_guard.pending_file()):
+        return
+    app._looking_at_steam = True
+
+    def _look() -> None:
+        ready = False
+        try:
+            ready = bool(steam_guard.load_pending()) and steam_guard.changes_ready(_steam_root(app))
+        except OSError as exc:
+            logger.debug("Could not read the waiting Steam changes: %s", exc)
+        app.run_on_main_thread(_looked, ready)
+
+    def _looked(ready: bool) -> None:
+        app._looking_at_steam = False
+        if not ready:
+            app._tried_when_closed = False
+        elif not getattr(app, "_tried_when_closed", False) and not _busy(app):
+            app._tried_when_closed = True  # one that goes wrong is not tried, and told, every other second
+            app._apply_pending_steam_changes()
+
+    threading.Thread(target=_look, name="FurokuyaWaitingChanges", daemon=True).start()
 
 
 def _busy(app: Any) -> bool:

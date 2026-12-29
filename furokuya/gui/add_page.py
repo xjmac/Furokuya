@@ -19,7 +19,7 @@ from ..novel_search import Novel, usable
 from ..pictures import open_picture
 from ..shortcuts_vdf import ShortcutRef
 from ..vndb_scanner import VNDBScanner
-from . import closing, dialogs, jobs
+from . import closing, connection_question, dialogs, jobs
 from .column_page import ITEMS, STRIP, Item, OverlayPage, Work
 from .file_picker import new_game, pick_path, starting_file
 from .icons import icon
@@ -594,10 +594,15 @@ class AddPage(OverlayPage):
                 app, change, start, action="Adding this shortcut", on_queued=queued, on_cancel=self._not_added, host=self.scrim
             )
 
-        if replaces is None and steam_can_add(app, change):
-            start(work_live)
-        else:
-            gate()
+        def go() -> None:
+            if not self.alive():
+                return
+            if replaces is None and steam_can_add(app, change):
+                start(work_live)
+            else:
+                gate()
+
+        connection_question.before_change(app, go, host=self.scrim)
 
     def _not_added(self) -> None:
         if self.alive():

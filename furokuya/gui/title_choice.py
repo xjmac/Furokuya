@@ -9,7 +9,7 @@ from ..exceptions import SteamLiveError
 from ..novel_search import usable
 from ..titles import plain_names
 from ..types import LibraryGame
-from . import closing, dialogs, jobs
+from . import closing, connection_question, dialogs, jobs
 from .action_state import game_action_blocked
 from .steam_adding import new_shortcut
 from .steam_gate import finish_steam_change, gate_steam_write, steam_can_change, write_in_order
@@ -92,7 +92,10 @@ def _chosen(app: Any, app_id: str, game_data: LibraryGame, title: str) -> None:
             app.refresh_data()
         finish_steam_change(app)
 
-    if steam_can_change(manager.steam_root, update):
-        start(live)
-    else:
-        gate_steam_write(app, update, start, action="Changing the title")
+    def go() -> None:
+        if steam_can_change(manager.steam_root, update):
+            start(live)
+        else:
+            gate_steam_write(app, update, start, action="Changing the title")
+
+    connection_question.before_change(app, go)

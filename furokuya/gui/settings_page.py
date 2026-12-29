@@ -6,13 +6,14 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import customtkinter as ctk
 
-from .. import backup_choice, origin, places, titles
+from .. import backup_choice, origin, places, steam_connection, titles
 from ..patch_repository import share_settings
 from ..scan_status import COMPLETE, PARTIAL, ScanStatus
 from ..steamgriddb_client import api_key_problem
 from ..types import BACKUP_FULL, BACKUP_LIGHT, BACKUP_NONE
 from ..utils import user_folder
 from ..version import get_version
+from . import connection_question
 from .column_page import ITEMS, ColumnPage, Item
 from .look import text_width
 from .links import open_link
@@ -26,12 +27,12 @@ from .touch import open_keyboard_on_tap
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 LUNA_PROJECT_URL = "https://github.com/HIllya51/LunaTranslator"
 
-PATCHES, GAMES, LIBRARY, BACKUPS, ARTWORK, LUNA, UPDATES, ADVANCED = (
-    "patches", "games", "library", "backups", "artwork", "luna", "updates", "advanced"
+PATCHES, GAMES, LIBRARY, BACKUPS, ARTWORK, STEAM, LUNA, UPDATES, ADVANCED = (
+    "patches", "games", "library", "backups", "artwork", "steam", "luna", "updates", "advanced"
 )
 _SECTIONS = (
     (PATCHES, "archive", "Patches"), (GAMES, "folder", "Game folders"), (LIBRARY, "grid", "Library"), (BACKUPS, "copy", "Backups"),
-    (ARTWORK, "picture", "Artwork"), (LUNA, "chat", "LunaTranslator"),
+    (ARTWORK, "picture", "Artwork"), (STEAM, "play", "Steam"), (LUNA, "chat", "LunaTranslator"),
     (UPDATES, "download", "Updates"), (ADVANCED, "sliders", "Advanced"),
 )
 _LINE = 660  # wider lines are hard to read
@@ -88,6 +89,8 @@ class SettingsPage(ColumnPage):
         self.section = section
         if section == UPDATES:
             self.app.updates.seen()
+        if section == STEAM:
+            self.app.steam_connection.check()
         if section == ADVANCED:
             self.app.vndb_list.seen()
         self._list_sections()
@@ -113,7 +116,7 @@ class SettingsPage(ColumnPage):
         self.list.grid(row=0, column=0, rowspan=2, sticky="nsew")
         {
             PATCHES: self._draw_patches, GAMES: self._draw_games, LIBRARY: self._draw_library, BACKUPS: self._draw_backups,
-            ARTWORK: self._draw_artwork, LUNA: self._draw_luna, UPDATES: self._draw_updates,
+            ARTWORK: self._draw_artwork, STEAM: self._draw_steam, LUNA: self._draw_luna, UPDATES: self._draw_updates,
             ADVANCED: self._draw_advanced,
         }[self.section]()
         self._stretch()
@@ -431,6 +434,39 @@ class SettingsPage(ColumnPage):
             self.lbl_problem.pack(anchor="w", padx=RING_SPACE, after=self._key_row)
         else:
             self.lbl_problem.pack_forget()
+
+    # -- Steam
+
+    def _draw_steam(self) -> None:
+        connection, sized = self.app.steam_connection, self.layout.sized
+        self._heading("Update Steam without restarting it")
+        if connection.root is None:
+            self._text("Furokuya couldn't find Steam on this device.", above=1)
+            return
+        self._text(
+            f"{connection_question.what_it_does()} Without it, you'll have to {connection_question.without_it()}",
+            above=1,
+        )
+        name = "Update Steam right away"
+        if connection.is_others:
+            self._card("play", name, connection.words())
+            self._text("Decky or another program uses this too, so you can't turn it off here.")
+        else:
+            toggle = ToggleRow(
+                self.list, name, connection.on, connection.chosen, below=connection.words(), width=self.width,
+                height=sized(76, 66), size=sized(18, 17), canvas=self.list._parent_canvas,
+            )
+            toggle.pack(anchor="w", pady=(sized(12, 6), 0))
+            self._add_row(Item(name, toggle.toggle, "Turn on or off", widget=toggle))
+        if connection.problem:
+            self._text(connection.problem, COLOR_ERROR)
+        if connection.state == steam_connection.TAKEN:
+            self._text(
+                "Steam may still be starting. If this doesn't go away, another program, such as Syncthing, is probably using "
+                "port 8080, which Steam needs for this. Until then, your changes wait until Steam is closed.",
+                COLOR_ERROR,
+            )
+        self._buttons(("Open the guide", functools.partial(open_link, self.app, connection_question.GUIDE)), main=False)
 
     # -- LunaTranslator
 

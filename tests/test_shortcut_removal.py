@@ -82,6 +82,7 @@ def test_a_removal_queued_by_an_older_version_still_finds_its_shortcut(steam):
     assert _left(steam) == [(78, B)]
 
 
+@pytest.mark.usefixtures("steam_question_answered")
 def test_the_window_names_the_executable_too(steam):
     _write(steam, (77, "Sample VN", A), (77, "Other VN", B))
     app = SimpleNamespace(

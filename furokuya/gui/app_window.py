@@ -60,7 +60,7 @@ from .constants import (
     FILTER_ORDER,
     SORT_ORDER,
 )
-from . import closing, dialogs, jobs, look, opening, outside_changes, patch_question, updates, vndb_list
+from . import closing, connection_question, dialogs, jobs, look, opening, outside_changes, patch_question, updates, vndb_list
 from .action_state import (
     BUSY_MESSAGE,
     LAUNCHING_MESSAGE,
@@ -210,6 +210,7 @@ class FurokuyaApp(
         self._scan_requested_manual = False
         self._settings_save_error: Optional[str] = None
         self.updates = updates.Updates(self)
+        self.steam_connection = connection_question.SteamConnection(self)
         self.vndb_list = vndb_list.VndbList(self)
         self.after_closing: Optional[Callable[[], None]] = None  # what the program does when the window is gone
         self._settings_page: Optional[SettingsPage] = None
@@ -2342,11 +2343,16 @@ class FurokuyaApp(
             jobs.over(self)
             _gate()
 
-        if steam_can_change(self.non_steam_manager.steam_root, change):
-            jobs.announce(self, f"Removing non-Steam game '{name}'...")
-            self._start_mutation(_live_worker)
-        else:
-            _gate()
+        def _go() -> None:
+            if game_action_blocked(self):
+                return
+            if steam_can_change(self.non_steam_manager.steam_root, change):
+                jobs.announce(self, f"Removing non-Steam game '{name}'...")
+                self._start_mutation(_live_worker)
+            else:
+                _gate()
+
+        connection_question.before_change(self, _go)
 
     def run_custom_artwork(self, app_id: str, game_data: LibraryGame):
         """Opens the artwork browser for this game."""
