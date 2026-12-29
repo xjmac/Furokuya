@@ -597,7 +597,7 @@ the one that ended first leaves first.
 
 ## Steam changes (Decky plugin)
 
-Steam keeps `localconfig.vdf` and `shortcuts.vdf` in memory and writes them
+Steam keeps `localconfig.vdf`, `shortcuts.vdf` and `config.vdf` in memory and writes them
 back when it exits, so Furokuya never writes those files while Steam runs:
 
 - **Desktop Mode:** the window refuses the write and offers
@@ -630,6 +630,7 @@ Each pending change has `id`, `kind`, `queued_at`, `plugin_failed`, the
 | `clear_luna` | `wrapper_path` | for every app whose options contain `wrapper_path`: compute with `enabled: false`, then `SetAppLaunchOptions` |
 | `add_shortcut` | `game_path`, `app_name`, `replace_same_name`, `replace_exe`, `replace_appid_32`, `novel` | `SteamClient.Apps.AddShortcut(...)` |
 | `remove_shortcut` | `app_name`, `appid_32` and/or `exe_path` (at least one) | `SteamClient.Apps.RemoveShortcut(...)` |
+| `proton_version` | `app_id` (of a shortcut: its own id), `tool` (Steam's name for it, `""`: Steam chooses), `app_name` | `SteamClient.Apps.SpecifyCompatTool(app_id, tool)` |
 
 `novel` is the visual novel the user chose on VNDB (`vn_id`, `vn_title`, `rating`, `votecount`,
 `original_language`, `other_titles`), or `null`. The file writer remembers it for the library; Steam itself has no place for it.

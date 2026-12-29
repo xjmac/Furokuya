@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The page of a game shows which engine it is made with, such as KiriKiri or Unity, and which Proton it runs with: the one you set in Steam, or else the one it ran with last. Furokuya only reads both. The engine comes from VNDB or from the game's files, so it is there without internet too. What is not known is left out.
+- "Proton version" on the page of a game changes which Proton Steam starts it with, the same setting as in Steam's own Properties. "Undo" brings back what was set before. The page says first whether a change counts at once or when Steam closes: at once while Steam is closed, and while it runs when its debugging connection is on, as it is with Decky. "Fix video" has moved to this page.
 - Furokuya is now under the GNU General Public License, version 3, instead of the MIT License. You can still use, change and share it for free, but a version that someone passes on must stay under the same license, with its source code. Versions up to and including 0.4.1 stay under the MIT License.
 - Furokuya recognises patches that come as an installer made with Inno Setup, often a `setup.exe`, without a `patch.json`. It unpacks them without running them. Installers too new for that run with Proton.
 - `innoextract`, which unpacks those installers, no longer comes with Furokuya. It is downloaded from its official release and checked the first time a patch needs it. An installed copy stays in use.

@@ -64,6 +64,7 @@ Furokuya/
 │   ├── license_export.py     # --export-licenses and scripts/convert_offline.py
 │   ├── luna.py               # Optional LunaTranslator download, wrapper, and launch
 │   ├── steam_play.py         # Asks Steam to start a game
+│   ├── steam_compat.py       # Changes the Proton version of a game in Steam, with undo
 │   ├── steam_launch_options.py  # Confirm-gated Steam LaunchOptions edits
 │   ├── launch_option_words.py   # Finds the wrapper in launch-option text
 │   ├── steam_scanner.py      # Steam library and game manifest detection

@@ -53,7 +53,8 @@ KIND_LUNA_OPTION = "luna_option"
 KIND_CLEAR_LUNA = "clear_luna"
 KIND_ADD_SHORTCUT = "add_shortcut"
 KIND_REMOVE_SHORTCUT = "remove_shortcut"
-CHANGE_KINDS: Tuple[str, ...] = (KIND_LUNA_OPTION, KIND_CLEAR_LUNA, KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT)
+KIND_PROTON = "proton_version"
+CHANGE_KINDS: Tuple[str, ...] = (KIND_LUNA_OPTION, KIND_CLEAR_LUNA, KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_PROTON)
 
 STEAM_RUNNING_MESSAGE = (
     "Steam is running. Steam rewrites its config files when it exits, so Furokuya "
@@ -560,6 +561,11 @@ def _validate_fields(change: Mapping[str, Any]) -> Change:
             "appid_32": appid_32,
             "exe_path": exe_path,
         }
+    if kind == KIND_PROTON:
+        app_id, tool = str(change.get("app_id") or ""), change.get("tool")
+        if not _is_number(app_id) or not isinstance(tool, str):
+            raise ValueError("proton_version needs a numeric app_id and a tool")
+        return {"kind": kind, "app_id": app_id, "tool": tool, "app_name": _required_text(change, "app_name")}
     raise ValueError(f"unknown Steam change kind: {kind!r}")
 
 
@@ -596,6 +602,8 @@ def _replaces(new: Change, old: Change) -> bool:
         return new["wrapper_path"] == old["wrapper_path"]
     if new["kind"] == KIND_ADD_SHORTCUT:
         return new["game_path"] == old["game_path"]
+    if new["kind"] == KIND_PROTON:
+        return new["app_id"] == old["app_id"]
     # remove_shortcut: the same stable key, never the name alone
     return (new["appid_32"], new["exe_path"]) == (old["appid_32"], old["exe_path"])
 
@@ -645,6 +653,8 @@ def drop_same_removals(change: Mapping[str, Any], share_dir: Optional[Path] = No
 
 def _must_stay_in_order(a: Change, b: Change) -> bool:
     """True when applying two changes the other way round could end differently."""
+    if KIND_PROTON in (a["kind"], b["kind"]):
+        return a["kind"] == b["kind"] and a["app_id"] == b["app_id"]
     if not _account_overlaps(a, b):
         return False
     luna = [item for item in (a, b) if item["kind"] in (KIND_LUNA_OPTION, KIND_CLEAR_LUNA)]
@@ -733,6 +743,17 @@ def _drop_where(unwanted: Callable[[Change], bool], share_dir: Optional[Path]) -
 def drop_pending_luna_enables(share_dir: Optional[Path] = None) -> int:
     """Forget queued changes that would add the LunaTranslator option (it is being removed)."""
     return _drop_where(lambda item: item.get("kind") == KIND_LUNA_OPTION and bool(item.get("enabled")), share_dir)
+
+
+def drop_pending_proton(app_id: str, share_dir: Optional[Path] = None) -> int:
+    """Forget what waits for the Proton version of this game: it was changed another way."""
+    return _drop_where(lambda item: item["kind"] == KIND_PROTON and item["app_id"] == app_id, share_dir)
+
+
+def pending_proton(app_id: str, share_dir: Optional[Path] = None) -> Optional[str]:
+    """The tool this game gets once Steam is closed ("": Steam's choice), or None when nothing waits."""
+    waiting = [item["tool"] for item in load_pending(share_dir) if item["kind"] == KIND_PROTON and item["app_id"] == app_id]
+    return waiting[-1] if waiting else None
 
 
 def withdraw_change(change_id: str, share_dir: Optional[Path] = None) -> bool:
@@ -846,11 +867,21 @@ def default_handlers(
         )
         return bool(ok), str(message)
 
+    def _proton(change: Change) -> Tuple[bool, str]:
+        from . import steam_compat
+
+        root = steam_root if steam_root is not None else steam_paths.resolve_steam_root()
+        if root is None:
+            return False, "Steam was not found."
+        steam_compat.write(root, change["app_id"], change["tool"])
+        return True, "The Proton version was changed."
+
     return {
         KIND_LUNA_OPTION: _luna_option,
         KIND_CLEAR_LUNA: _clear,
         KIND_ADD_SHORTCUT: _add,
         KIND_REMOVE_SHORTCUT: _remove,
+        KIND_PROTON: _proton,
     }
 
 
@@ -865,6 +896,10 @@ def describe_change(change: Mapping[str, Any]) -> str:
         return f"Add the non-Steam shortcut '{change.get('app_name')}'"
     if kind == KIND_REMOVE_SHORTCUT:
         return f"Remove the non-Steam shortcut '{change.get('app_name')}'"
+    if kind == KIND_PROTON:
+        from .proton_builds import shown_name
+
+        return f"Set the Proton version of '{change.get('app_name')}' to {shown_name(str(change.get('tool'))) or 'the choice of Steam'}"
     return str(kind)
 
 

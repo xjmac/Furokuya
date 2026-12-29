@@ -221,16 +221,14 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
         app_id="900020",
     )
 
-    # Re-open modal to test Codec Fix button
+    # Re-open modal to test Fix video, which the page of the Proton versions offers
     modal2 = show_game_detail_modal(
         parent=root,
         app_id="900020",
         game_data=game_data,
         status_info=status_info,
     )
-    codec_btn = next((b for b in modal2._action_buttons if "Fix video" in b.cget("text")), None)
-    assert codec_btn is not None
-    codec_btn._command()
+    modal2._fix_video()
     # The press only opens the confirm; nothing runs until it is accepted.
     assert modal2.confirming is True
     root.run_fix_video.assert_not_called()

@@ -337,12 +337,12 @@ def test_remove_is_asked_in_the_strip(app, tmp_path, monkeypatch, game_mode, sec
 @pytest.mark.parametrize("way", [[ACTION_SELECT], [ACTION_BACK], [ACTION_RIGHT, ACTION_LEFT, ACTION_SELECT], [ACTION_RIGHT, ACTION_BACK]])
 def test_the_page_is_as_it_was_after_keep_it(app, tmp_path, way):
     page = open_shortcut(app, tmp_path)
-    fix_video = next(button for button in page._side_buttons if button._action_name == "Fix video")
-    faded = fix_video.cget("fg_color")
+    proton = next(button for button in page._side_buttons if button._action_name == "Proton version")
+    faded = proton.cget("fg_color")
     press(app, *way)
     app.run_remove_non_steam.assert_not_called()
     assert app._game_page is page and page._strip.word.cget("text") == "No patch known"
-    assert fix_video.cget("fg_color") != faded
+    assert proton.cget("fg_color") != faded
     names, index = page.focus_place()
     assert names[index] == "Remove from Steam" and app._focused_zone == "DETAIL"
 
@@ -378,7 +378,7 @@ def test_the_whole_page_works_with_the_gamepad(app, tmp_path):
     show_library(app, {APP_ID: game})
     app.repo.questions_for = lambda _app_id: [question]
     app.repo.choose_patch_game = MagicMock(return_value=True)
-    for name in ("run_patch", "run_rollback", "run_fix_video", "run_custom_artwork", "run_steam_restore"):
+    for name in ("run_patch", "run_rollback", "run_custom_artwork", "run_steam_restore"):
         setattr(app, name, MagicMock())
     press(app, ACTION_SELECT)
     page = app._game_page
@@ -402,7 +402,7 @@ def test_the_whole_page_works_with_the_gamepad(app, tmp_path):
         go_to("Open on VNDB")
         press(app, ACTION_SELECT)
         opened.assert_called_once()
-    for name, runner in (("Restore backup", app.run_rollback), ("Fix video", app.run_fix_video), ("Restore via Steam", app.run_steam_restore)):
+    for name, runner in (("Restore backup", app.run_rollback), ("Restore via Steam", app.run_steam_restore)):
         go_to(name)
         press(app, ACTION_SELECT, ACTION_SELECT)  # it asks, and the focus is on Cancel
         runner.assert_not_called()

@@ -236,7 +236,10 @@ Left in place on purpose, and listed at the end:
 - Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.
 - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step. X does the same as that button. A press on the cover opens the game's page, where you also find "Re-apply" for a patched game.
 - "Play" on a game's page, or in the library when there is nothing to patch, starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
-- Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is the version chosen for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. Furokuya changes neither the engine nor the Proton here, and leaves out what it does not know.
+- Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is the version chosen for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. What Furokuya does not know is left out.
+- "Proton version" on the same page lists the Proton versions that are installed, the newest first, and "Steam's choice". It changes Steam's own setting for the game, the one under Properties > Compatibility, and counts from the next start. "Undo" brings back what was set before Furokuya's first change. A version you chose in Steam after that is yours, so Furokuya does not undo it.
+- The page says first when a change counts. While Steam is closed it is made at once. While Steam runs, Furokuya asks Steam to make it when Steam's debugging connection is on, as it is with Decky. Else it offers to exit Steam on the desktop, and in Game Mode the change waits until Steam is closed. To give up a change that waits, choose the version that is set now.
+- Furokuya does not download Proton versions. ProtonPlus does, for example GE-Proton. A game made for Linux that gets a Proton version runs as its Windows version, which Steam then downloads.
 - The bottom bar shows the keys, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense, whichever was used last. In Game Mode it always shows those of the pad.
 - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
@@ -271,6 +274,7 @@ Left in place on purpose, and listed at the end:
 
 ## Fix video
 
+- "Fix video" is on the "Proton version" page of a game. Try another Proton version first: that can be undone.
 - Applies Proton video codec fixes for a game from the desktop window or from the daemon. The prefix in the Steam library that holds the game is used first; the message says so when only another library has one. The first run keeps a copy of the registry as `user.reg.furokuya_bak` in the prefix.
 
 ## LunaTranslator

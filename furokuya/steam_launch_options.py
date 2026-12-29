@@ -158,13 +158,18 @@ def _vdf_meaning(text: str) -> Optional[List[Tuple[str, str]]]:
     return pieces if end == len(text) else None
 
 
+def same_vdf(one: str, other: str) -> bool:
+    """True when two text VDF files say the same, whatever their spacing and comments."""
+    before = _vdf_meaning(one)
+    return before is not None and before == _vdf_meaning(other)
+
+
 def _localconfig_survives(raw: bytes) -> bool:
     """True when writing the unchanged file back keeps everything but its spacing and comments.
 
     The parser drops the second of two entries with one name, and conditions.
     """
-    before = _vdf_meaning(raw.decode("utf-8-sig"))
-    return before is not None and before == _vdf_meaning(_dump_localconfig(_parse_localconfig(raw)))
+    return same_vdf(raw.decode("utf-8-sig"), _dump_localconfig(_parse_localconfig(raw)))
 
 
 def _steam_app_entries(data: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any]]]:

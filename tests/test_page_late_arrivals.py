@@ -112,8 +112,8 @@ def test_a_click_on_a_button_that_just_moved_does_nothing(app, tmp_path, late, n
     copies_arrive(app, page, late)
     assert LINE in shown_texts(page._lines) and page._lines.winfo_ismapped()
     moved = {name for name, place in page._places().items() if before.get(name) != place}
-    assert "Fix video" in moved
-    tap(named(page, "Fix video"), page._scroll)
+    assert "Restore via Steam" in moved
+    tap(named(page, "Restore via Steam"), page._scroll)
     page._luna_row.switch.configure(state="normal")
     tap(page.switch_luna_steam, page._scroll)
     assert dialogs.open_dialogs(app) == [] and not page.switch_luna_steam.get()
@@ -123,19 +123,19 @@ def test_it_works_a_moment_later(app, tmp_path, late, monkeypatch):
     monkeypatch.setattr(game_detail_view, "NEW_APPLY_PAUSE_MS", 0)
     page = open_page(app, tmp_path, word="Ready")
     copies_arrive(app, page, late)
-    tap(named(page, "Fix video"), page._scroll)
-    assert only_dialog(app).title == "Fix video"
+    tap(named(page, "Restore via Steam"), page._scroll)
+    assert only_dialog(app).title == "Restore via Steam"
 
 
 def test_a_press_on_the_pad_goes_to_the_focused_button_also_after_it_moved(app, tmp_path, late, no_end):
     page = open_page(app, tmp_path, word="Ready")
-    page._focused_btn_idx = page._action_buttons.index(named(page, "Fix video"))
+    page._focused_btn_idx = page._action_buttons.index(named(page, "Restore via Steam"))
     names, index = page.focus_place()
     copies_arrive(app, page, late)
     now, focused = page.focus_place()
-    assert now[focused] == names[index] == "Fix video"
+    assert now[focused] == names[index] == "Restore via Steam"
     app._handle_controller_action(ACTION_SELECT)
-    assert only_dialog(app).title == "Fix video"
+    assert only_dialog(app).title == "Restore via Steam"
 
 
 @pytest.mark.parametrize("app", ["game-mode"], indirect=True)
@@ -235,8 +235,8 @@ def test_a_click_meant_for_the_page_before_does_nothing_on_a_button_that_moved(a
     before = page._places()
     page = build_again(app, late, READY, question=True)
     now = page._places()
-    assert "Choose the game" in [button.cget("text") for button in page._action_buttons] and now["Fix video"] != before["Fix video"]
-    for name in ("Fix video", QUESTION["patch"]):
+    assert "Choose the game" in [button.cget("text") for button in page._action_buttons] and now["Restore via Steam"] != before["Restore via Steam"]
+    for name in ("Restore via Steam", QUESTION["patch"]):
         tap(named(page, name if name in now else f"question {name}"), page._scroll)
     assert dialogs.open_dialogs(app) == [] and not page.confirming
 

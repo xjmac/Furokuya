@@ -7,7 +7,7 @@ from tests._window import APP_ID, make_game, open_window, pump, texts
 from furokuya import game_engine
 from furokuya.game_engine import engine_in
 from furokuya.gui.status import how_it_runs
-from furokuya.proton_builds import ProtonUse, shown_name, used_by
+from furokuya.proton_builds import ProtonUse, configured_tool, shown_name, used_by
 
 
 def put(folder, *names, start=b""):
@@ -111,7 +111,7 @@ def test_the_one_set_for_the_game_goes_first(steam):
     root, prefix, configure = steam
     (prefix / "config_info").write_text(INFO)
     configure(_900001="proton_9", _0="proton_experimental")
-    assert used_by(root, APP_ID, prefix) == ProtonUse("Proton 9.0", True)
+    assert used_by(configured_tool(root, APP_ID), prefix) == ProtonUse("Proton 9.0", True)
 
 
 @pytest.mark.parametrize("info, version, name", [
@@ -125,20 +125,20 @@ def test_else_the_one_the_game_ran_with_last(steam, info, version, name):
     configure(_0="proton_experimental")
     (prefix / "config_info").write_text(info)
     (prefix / "version").write_text(version)
-    assert used_by(root, APP_ID, prefix) == ProtonUse(name, False)
+    assert used_by(configured_tool(root, APP_ID), prefix) == ProtonUse(name, False)
 
 
 def test_a_game_that_never_ran_has_none(steam):
     root, prefix, configure = steam
     configure(_0="proton_experimental")  # the game may be one for Linux
-    assert used_by(root, APP_ID, prefix) is None
+    assert used_by(configured_tool(root, APP_ID), prefix) is None
 
 
 def test_a_game_set_to_run_without_proton_has_none(steam):
     root, prefix, configure = steam
     (prefix / "config_info").write_text(INFO)
     configure(_900001="steamlinuxruntime_sniper")
-    assert used_by(root, APP_ID, prefix) is None
+    assert used_by(configured_tool(root, APP_ID), prefix) is None
 
 
 @pytest.mark.parametrize("engine, proton, text", [
@@ -207,7 +207,7 @@ def test_nothing_known_shows_nothing(app, tmp_path):
     game = make_game(tmp_path)
     page = app._open_game_page(APP_ID, game, game["status_info"])
     pump(app, page.running_looked_up.is_set)
-    assert not any("engine" in text or "Proton" in text for text in texts(page))
+    assert not any(word in text for text in texts(page) for word in ("engine", "Runs with", "Last ran"))
 
 
 def test_an_open_question_is_not_disturbed(app, tmp_path):
@@ -215,7 +215,7 @@ def test_an_open_question_is_not_disturbed(app, tmp_path):
     page = app._open_game_page(APP_ID, game, game["status_info"])
     pump(app, page.running_looked_up.is_set)
     page._ask_restore()
-    page._show_how_it_runs(("KiriKiri", None))
+    page._show_how_it_runs(("KiriKiri", None, None))
     assert "KiriKiri engine." not in texts(page)
     page._confirm.close()
     page._confirm_closed()

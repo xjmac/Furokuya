@@ -5,24 +5,24 @@ import threading
 import time
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Container, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple, cast
+from typing import Any, Callable, Container, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 import customtkinter as ctk
 from PIL import Image
 
 from ...disk_space import format_bytes
-from ...exceptions import ProtonExecutionError
 from ...game_engine import engine_in
 from ...left_copies import LeftCopies, find_left_copies, in_one_line
-from ...patch_execution import PatchExecutionEngine
-from ...proton_builds import ProtonUse, used_by
-from ...types import GameData, LibraryGame, LibraryStatusInfo, PatchData, PatchQuestion
+from ... import steam_compat
+from ...proton_builds import ProtonUse, shown_name, used_by
+from ...steam_guard import pending_proton
+from ...types import LibraryGame, LibraryStatusInfo, PatchData, PatchQuestion
 from ...steam_play import steam_game_id
 from ...vndb_scanner import VNDBScanner
 
 from ...novel_parts import Novel, includes
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
-from .. import dialogs, furoko, hidden_games, novel_choice, patch_question, title_choice
+from .. import dialogs, furoko, hidden_games, novel_choice, patch_question, proton_choice, title_choice
 from ..button_names import KEYS
 from ..constants import APPLY, GET_PATCH, HIDE, PLAY, SHOW_AGAIN
 from ..focus import MOVES, in_rows, step
@@ -191,6 +191,7 @@ class GamePage(ctk.CTkFrame):
                 self.result = result
         self._files_engine = ""  # both are read off the Tk thread
         self._proton: Optional[ProtonUse] = None
+        self._next_proton: Optional[str] = None
         self._left_copies: List[LeftCopies] = []
         self._shown = STORY
         self._synopsis_expanded = False
@@ -753,27 +754,27 @@ class GamePage(ctk.CTkFrame):
         if self.status_info.get("is_installed", True):
             self.running_looked_up = self._run_off_tk(self._read_how_it_runs, self._show_how_it_runs, "engine and Proton")
 
-    def _read_how_it_runs(self) -> Tuple[str, Optional[ProtonUse]]:
-        """The engine the files show, and the Proton of the game."""
+    def _read_how_it_runs(self) -> Tuple[str, Optional[ProtonUse], Optional[str]]:
+        """The engine the files show, the Proton of the game, and the one it gets once Steam is closed."""
         engine = "" if self._steam_engine() else engine_in(self.game_data.get("path"))
-        scanner = getattr(self.parent, "steam_scanner", None)
-        steam_root = scanner.get_steam_root() if scanner is not None else None
+        place = proton_choice.place_of(self.parent, self.app_id, self.game_data)
+        if place is None:
+            return engine, None, None
         try:
-            library, prefix_id = PatchExecutionEngine._proton_location(cast(GameData, self.game_data), self.app_id, steam_root)
-        except ProtonExecutionError:  # it is not known where Steam keeps the prefix
-            return engine, None
-        if steam_root is None:
-            return engine, None
-        return engine, used_by(steam_root, prefix_id, library / "steamapps" / "compatdata" / prefix_id)
+            waiting = pending_proton(place.app_id)
+        except OSError:
+            waiting = None
+        tool = steam_compat.setting(place.steam_root, place.app_id).tool
+        return engine, used_by(tool, place.compatdata), None if waiting is None else shown_name(waiting)
 
-    def _show_how_it_runs(self, found: Tuple[str, Optional[ProtonUse]]) -> None:
+    def _show_how_it_runs(self, found: Tuple[str, Optional[ProtonUse], Optional[str]]) -> None:
         if self._confirm is not None:
             self._after_answer.append(lambda: self._show_how_it_runs(found))
             return
         before = self._places()
         shown = self._engine()
-        self._files_engine, self._proton = found
-        if self._proton is not None or self._engine() != shown:
+        self._files_engine, self._proton, self._next_proton = found
+        if self._proton is not None or self._next_proton is not None or self._engine() != shown:
             self._show_story()
             self._hold_clicks_if_moved(before)
 
@@ -861,7 +862,7 @@ class GamePage(ctk.CTkFrame):
         if facts:
             label = self._tell(facts, big(16, 15), COLOR_TEXT_SECONDARY, gap - 2)
             used += self._height_of(label) + gap
-        runs = how_it_runs(self._engine(), self._proton)
+        runs = how_it_runs(self._engine(), self._proton, self._next_proton)
         if runs:
             label = self._tell(runs, big(16, 15), COLOR_TEXT_SECONDARY, 2 if facts else gap - 2)
             used += self._height_of(label) + (4 if facts else gap)
@@ -985,7 +986,10 @@ class GamePage(ctk.CTkFrame):
         non_steam = bool(self.game_data.get("is_non_steam"))
         if self.status_info.get("is_installed", True) and not non_steam:
             self._side_button("Restore via Steam", self._steam_restore)
-        self._side_button("Fix video", self._fix_video)
+        if self.status_info.get("is_installed", True):
+            self._side_button("Proton version", self._change_proton)  # "Fix video" is on its page
+        else:
+            self._side_button("Fix video", self._fix_video)
         self._side_button("Artwork", self._artwork)
         if vndb_url(self.status_info):
             self._side_button("Open on VNDB", self._open_vndb)
@@ -1207,6 +1211,9 @@ class GamePage(ctk.CTkFrame):
             f"This applies the patch to {name} again over the files that are already patched.",
             self._apply,
         )
+
+    def _change_proton(self) -> None:
+        proton_choice.change(self.parent, self.app_id, self.game_data, self._fix_video)
 
     def _fix_video(self):
         name = self.game_data.get("name", "this game")

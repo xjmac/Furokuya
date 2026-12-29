@@ -160,7 +160,7 @@ def test_without_any_setting_the_newest_is_taken(steam, content):
     (["Proton 5.13", "Proton 5.0", "Proton 4.11"], "Proton 5.13"),
 ])
 def test_the_order_of_versions(names, expected):
-    builds = [proton_builds.ProtonBuild(name, Path(name) / "proton", frozenset()) for name in names]
+    builds = [proton_builds.ProtonBuild(name, Path(name) / "proton", frozenset(), name) for name in names]
     for order in (builds, builds[::-1]):
         assert proton_builds.newest(order).name == expected
 

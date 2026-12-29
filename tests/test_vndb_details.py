@@ -426,10 +426,10 @@ def test_the_focus_on_the_full_synopsis_goes_to_the_new_button(app, tmp_path):
 def test_an_open_question_stays(app, tmp_path):
     app.go_on.clear()
     page = open_page(app, tmp_path)
-    button(page, "Fix video").invoke()
+    button(page, "Restore via Steam").invoke()
     app.go_on.set()
     pump(app, page.details_asked.is_set)
-    assert only_dialog(app).title == "Fix video" and page.confirming
+    assert only_dialog(app).title == "Restore via Steam" and page.confirming
     only_dialog(app).press("Cancel")
     assert dialogs.open_dialogs(app) == [] and DETAILS["description"] in texts(page)
 

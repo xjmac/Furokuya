@@ -1,4 +1,4 @@
-"""One way to change ``localconfig.vdf`` and ``shortcuts.vdf`` for every Furokuya writer.
+"""One way to change Steam's config files for every Furokuya writer.
 
 ``edit_steam_file`` reads the file, lets the caller change it, makes a backup
 and puts the new file in place, all under one lock. As the last thing before
