@@ -964,13 +964,23 @@ class GamesTabMixin(MixinHost):
             self.stage.set_shown(shown, list_width)
         self._paint_ground(self.stage.ground if shown else COLOR_CANVAS)
 
-    def _paint_ground(self, color: str) -> None:
-        """The colour around the covers comes from the picture on the stage."""
+    def _paint_ground(self, color: str, settled: bool = True) -> None:
+        """The colour around the covers comes from the picture on the stage.
+
+        While it still changes (not ``settled``), only the cards in view follow: there can be hundreds.
+        """
         if self.scrollable_games.cget("fg_color") != color:
             self.library_host.configure(fg_color=color)
             self.scrollable_games.configure(fg_color=color)
-        for entry in self._card_entries:
+        for entry in self._card_entries if settled else self._entries_in_view():
             self._paint_card_ground(entry, color)
+
+    def _entries_in_view(self) -> List[Dict[str, Any]]:
+        canvas = self.scrollable_games._parent_canvas
+        top = canvas.canvasy(0)
+        lower_end = top + canvas.winfo_height()
+        places = ((entry, entry["card"].winfo_y()) for entry in self._card_entries)
+        return [entry for entry, y in places if y < lower_end and y + entry["card"].winfo_height() > top]
 
     @staticmethod
     def _paint_card_ground(entry: Dict[str, Any], color: str) -> None:

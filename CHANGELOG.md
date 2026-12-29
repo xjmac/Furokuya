@@ -13,6 +13,7 @@
 - `innoextract`, which unpacks those installers, no longer comes with Furokuya. It is downloaded from its official release and checked the first time a patch needs it. An installed copy stays in use.
 - Settings has a new section, "Advanced". It says when Furokuya last fetched VNDB's list of visual novels, which it does by itself once a day, and "Update now" fetches it at once. When that has not worked for two weeks, a yellow line in the window says so.
 - The list of visual novels that comes with Furokuya, for a first start without internet, is up to date again. It has 1,237 more games than the one from August, all the aliases for the search, and the engines.
+- Moving over the library with the mouse or a controller no longer flickers. The picture of one game and the colour around the covers or the list fade to those of the next together. Before, they changed one after the other, and the plain background showed for a moment.
 
 ## 0.4.1 (2026-12-28)
 

@@ -1,5 +1,6 @@
 """The selected game is shown large above the covers."""
 
+import tkinter
 from unittest.mock import MagicMock
 
 import pytest
@@ -7,10 +8,10 @@ from PIL import Image, ImageStat
 
 from tests._window import make_game, open_window, pump, show_library, texts
 from furokuya.controller_manager import ACTION_QUICK_ACTION, ACTION_RIGHT, ACTION_SEARCH
-from furokuya.gui import furoko, games_tab
+from furokuya.gui import furoko, games_tab, stage
 from furokuya.gui.library_layout import RING_SPACE, layout_for, stage_height
 from furokuya.gui.look import stage_ground, stage_picture
-from furokuya.gui.theme import STRIP_NOTICE, STRIP_READY, ink_of
+from furokuya.gui.theme import COLOR_CANVAS, STRIP_NOTICE, STRIP_READY, ink_of
 
 WORDS = {"900001": "Ready", "900002": "Patched", "900003": "Missing", "900004": "Clean"}
 
@@ -301,3 +302,103 @@ def test_new_art_replaces_the_picture(deck, tmp_path):
     Image.new("RGB", (1920, 620), "#204080").save(path, format="JPEG")
     deck._refresh_banner("900001")
     pump(deck, lambda: deck.stage._painted != before)
+
+
+# ------------------------------------------------------------ from one game to the next
+
+
+def art(deck, app_id, color):
+    path = deck.cover_manager.get_cached_hero_path(app_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (1920, 620), color).save(path, format="JPEG")
+
+
+def spy(deck, monkeypatch):
+    """What the stage and the ground around the covers look like at every step."""
+    seen, show = [], deck.stage._show
+
+    def look(shown, settled=True):
+        show(shown, settled)
+        grounds = {deck.scrollable_games.cget("fg_color"), deck.library_host.cget("fg_color")}
+        grounds |= {one["card"].cget("fg_color") for one in deck._entries_in_view()}
+        seen.append((shown.picture.getpixel((shown.picture.width - 5, 150)), shown.ground, grounds))
+
+    monkeypatch.setattr(deck.stage, "_show", look)
+    return seen
+
+
+def at_rest(deck, app_id):
+    return deck.stage.scene.app_id == app_id and deck.stage._fade_job is None and deck.stage._job is None
+
+
+def test_the_picture_and_the_colour_around_the_covers_fade_together(deck, tmp_path, monkeypatch):
+    art(deck, "900001", "#C02020")
+    art(deck, "900002", "#2020C0")
+    library(deck, tmp_path)
+    pump(deck, lambda: at_rest(deck, "900001"))
+    monkeypatch.setattr(stage, "_FADE_S", 1.0)  # several steps on a slow machine too
+    red, seen = deck.stage.ground, spy(deck, monkeypatch)
+    select(deck, "900002")
+    pump(deck, lambda: at_rest(deck, "900002"))
+    assert len(seen) > 2
+    assert all(grounds == {ground} for _pixel, ground, grounds in seen)
+    blues = [pixel[2] for pixel, _ground, _grounds in seen]
+    assert blues == sorted(blues) and blues[0] < blues[-1]
+    assert seen[-1][1] not in (red, seen[0][1])
+    assert {one["ground"] for one in deck._card_entries} == {deck.stage.ground}
+
+
+def test_a_fade_goes_on_from_what_is_seen_when_another_game_is_selected(deck, tmp_path, monkeypatch):
+    for app_id, color in {"900001": "#C02020", "900002": "#2020C0", "900003": "#20C020"}.items():
+        art(deck, app_id, color)
+    library(deck, tmp_path)
+    pump(deck, lambda: at_rest(deck, "900001"))
+    monkeypatch.setattr(stage, "_FADE_S", 60.0)
+    select(deck, "900002")
+    seen = spy(deck, monkeypatch)
+    pump(deck, lambda: seen)
+    monkeypatch.setattr(stage, "_FADE_S", 0.2)
+    select(deck, "900003")
+    pump(deck, lambda: at_rest(deck, "900003"))
+    assert seen[-1][0][1] > max(seen[-1][0][0], seen[-1][0][2])  # green, and nothing of the first fade came after it
+
+
+def test_a_fade_ends_when_the_stage_goes_away(deck, tmp_path, monkeypatch):
+    art(deck, "900002", "#2020C0")
+    library(deck, tmp_path)
+    monkeypatch.setattr(stage, "_FADE_S", 60.0)
+    select(deck, "900002")
+    pump(deck, lambda: deck.stage._fade_job is not None)
+    deck.search_var.set("nothing like this")
+    pump(deck, lambda: not deck.stage.shown)
+    assert deck.stage._fade_job is None
+    deck.search_var.set("")
+    pump(deck, lambda: deck.stage.shown and deck.stage._look is not None and deck._active_render_job is None)
+
+
+def test_behind_a_button_that_becomes_wider_is_not_the_colour_of_an_empty_page(deck, tmp_path):
+    library(deck, tmp_path)
+    pump(deck, lambda: at_rest(deck, "900001"))
+    ground = deck.stage.ground
+    select(deck, "900003")
+    assert tkinter.Misc.cget(deck.stage.button, "background") == ground != COLOR_CANVAS
+
+
+def test_a_fade_moves_nothing(deck, tmp_path, monkeypatch):
+    """A widget that asks for another size on the way would lay the library out again at every step."""
+    library(deck, tmp_path)
+    pump(deck, lambda: at_rest(deck, "900001"))
+    fit = MagicMock(side_effect=deck.stage.fit)
+    monkeypatch.setattr(deck.stage, "fit", fit)
+    select(deck, "900002")
+    pump(deck, lambda: at_rest(deck, "900002"))
+    fit.assert_not_called()
+
+
+def test_the_hints_that_stay_are_not_made_anew(deck, tmp_path):
+    library(deck, tmp_path)
+    select(deck, "900001")
+    before = deck.lbl_prompt_hints.winfo_children()
+    select(deck, "900002")
+    assert "Play" in deck.lbl_prompt_hints.cget("text") and "Play" in texts(deck.lbl_prompt_hints)
+    assert deck.lbl_prompt_hints.winfo_children() == before

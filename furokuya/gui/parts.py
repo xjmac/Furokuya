@@ -1,7 +1,7 @@
 """Pieces that several screens of the window share."""
 
 import re
-from typing import Any, Callable, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import customtkinter as ctk
 
@@ -75,6 +75,7 @@ class ButtonHints(ctk.CTkFrame):
         self._held = held
         self._given: Tuple[Hint, ...] = ()
         self._hints: Tuple[Hint, ...] = ()
+        self._actions: List[Any] = []  # the labels beside the pills
 
     def show(self, hints: Sequence[Hint]) -> None:
         self._given = tuple(hints)
@@ -82,7 +83,14 @@ class ButtonHints(ctk.CTkFrame):
         shown = tuple((button_name(button, held), action) for button, action in hints)
         if shown == self._hints:
             return
+        same_buttons = [button for button, _action in shown] == [button for button, _action in self._hints]
         self._hints = shown
+        if same_buttons:  # made anew, all of them would be gone for a moment
+            for label, (_button, action) in zip(self._actions, shown):
+                if label.cget("text") != action:
+                    label.configure(text=action)
+            return
+        self._actions = []
         for child in self.winfo_children():
             child.destroy()
         for button, action in self._hints:
@@ -101,9 +109,9 @@ class ButtonHints(ctk.CTkFrame):
                     text_color=COLOR_ON_SELECTED,
                 )
             pill.pack(side="left", padx=(0, 6))
-            ctk.CTkLabel(self, text=action, font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_SECONDARY).pack(
-                side="left", padx=(0, 18)
-            )
+            label = ctk.CTkLabel(self, text=action, font=ctk.CTkFont(size=13), text_color=COLOR_TEXT_SECONDARY)
+            label.pack(side="left", padx=(0, 18))
+            self._actions.append(label)
 
     def rename(self) -> None:
         """The user holds something else now."""

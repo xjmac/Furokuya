@@ -1,5 +1,6 @@
 """The stage above the covers or beside the list: the selected game with its picture, its title, its status and a button."""
 
+import time
 import tkinter
 from collections import OrderedDict
 from typing import Any, Callable, List, NamedTuple, Optional, Tuple
@@ -14,6 +15,15 @@ from .theme import COLOR_CANVAS, COLOR_ON_PRIMARY, COLOR_SELECTED_HOVER, COLOR_T
 
 _KEPT = 12  # pictures, so that going back and forth is quick
 _SETTLE_MS = 80  # a held direction runs over many games: the stage waits until it stops
+_FADE_S = 0.2  # from the picture of one game to the next. A slow computer shows fewer steps, not a longer fade
+_FRAME_MS = 16
+
+
+class _Look(NamedTuple):
+    """The picture of a game as the stage shows it, and the colour it ends in."""
+
+    picture: Image.Image
+    ground: str
 
 
 class Scene(NamedTuple):
@@ -128,7 +138,7 @@ class Stage(ctk.CTkFrame):
         buttons: List[Any],  # the ones in them
         *,
         picture_of: Callable[[str, str, Tuple[int, int]], Tuple[Any, Callable[[], Image.Image]]],
-        on_ground: Callable[[str], None],
+        on_ground: Callable[[str, bool], None],
         press: Callable[[str], Any],
     ):
         super().__init__(parent, fg_color=COLOR_CANVAS, corner_radius=0)
@@ -149,7 +159,10 @@ class Stage(ctk.CTkFrame):
         self._size = (0, 0)  # of the whole picture, before scaling
         self._room = (0, 0)  # of the stage itself
         self._painted: Any = None
-        self._known: "OrderedDict[Any, Tuple[Any, str]]" = OrderedDict()
+        self._known: "OrderedDict[Any, _Look]" = OrderedDict()
+        self._look: Optional[_Look] = None  # what is seen now, also between two games
+        self._photo: Any = None
+        self._fade_job: Any = None
         self._job: Any = None
         self._wanted: Optional[Callable[[], Optional[Scene]]] = None
 
@@ -175,6 +188,7 @@ class Stage(ctk.CTkFrame):
             self.grid(row=0, column=0, rowspan=1, sticky="ew")
         elif self.shown:
             self.grid_remove()
+            self._stop_fade()
             self.backdrop.hide()
             self._painted = None  # another page may paint the backdrop meanwhile
         self.fit()
@@ -235,6 +249,8 @@ class Stage(ctk.CTkFrame):
             text=scene.button, font=button_font, width=button_width, height=button_height, fg_color=scene.ink,
             hover_color=mixed(scene.ink, COLOR_SELECTED_HOVER, 0.4), text_color=COLOR_ON_PRIMARY,
         )
+        # Seen for a moment where the button has just become wider. customtkinter leaves it as it was at the start.
+        tkinter.Misc.configure(self.button, background=self.ground)  # type: ignore[arg-type]
         across = min(across, self._size[0])
         height = self._room[1]
         top = max(height - lowest - status_height, 0)
@@ -280,15 +296,46 @@ class Stage(ctk.CTkFrame):
             art = picture()
             ground = stage_ground(art)
             shown = beside_picture(art, ground) if self._beside else stage_picture(art, ground)
-            found = ImageTk.PhotoImage(shown, master=self), ground
+            found = _Look(shown, ground)
         self._known[key] = found
         while len(self._known) > _KEPT:
             self._known.popitem(last=False)
+        before = self._look if self._painted is not None else None
         self._painted = key
-        self.backdrop.paint(*found)
-        if found[1] != self.ground:
-            self.ground = found[1]
-            self._on_ground(self.ground)
+        self._stop_fade()
+        if before is None or before.picture.size != found.picture.size:
+            self._show(found)
+        else:
+            self._fade_job = self.after(_FRAME_MS, self._fade, before, found, time.monotonic())
+
+    def _fade(self, before: _Look, after: _Look, start: float) -> None:
+        """One step from the look of one game to the next. Everything that has their colours changes together.
+
+        Tk paints its widgets one by one. At once, the old colour around the covers would be seen beside the new picture.
+        """
+        self._fade_job = None
+        share = (time.monotonic() - start) / _FADE_S
+        if share >= 1:
+            self._show(after)
+            return
+        share = share * share * (3 - 2 * share)
+        between = _Look(Image.blend(before.picture, after.picture, share), mixed(before.ground, after.ground, share))
+        self._show(between, settled=False)
+        self._fade_job = self.after(_FRAME_MS, self._fade, before, after, start)
+
+    def _stop_fade(self) -> None:
+        if self._fade_job is not None:
+            self.after_cancel(self._fade_job)
+            self._fade_job = None
+
+    def _show(self, look: _Look, settled: bool = True) -> None:
+        if self._look is None or self._look.picture.size != look.picture.size:
+            self._photo = ImageTk.PhotoImage(look.picture, master=self)
+        else:
+            self._photo.paste(look.picture)
+        self._look, self.ground = look, look.ground
+        self.backdrop.paint(self._photo, look.ground)
+        self._on_ground(look.ground, settled)
 
     def _pressed(self) -> None:
         if self.scene is not None:
