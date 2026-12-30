@@ -210,6 +210,8 @@ def test_an_open_window_applies_what_waits_once_steam_is_closed(app, monkeypatch
     app._apply_pending_steam_changes = MagicMock()
 
     def look():
+        # The window looks by itself every other second. While it does, another look is left out.
+        pump(app, lambda: not getattr(app, "_looking_at_steam", False))
         outside_changes.apply_when_closed(app)
         pump(app, lambda: not getattr(app, "_looking_at_steam", False))
 

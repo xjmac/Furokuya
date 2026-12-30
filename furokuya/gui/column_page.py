@@ -6,6 +6,7 @@ the same on all of them: through ``items`` on the right, the ``column``, and the
 
 import queue
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -41,6 +42,8 @@ _PAGE = 6  # rows that one press of L2 or R2 goes on
 _RESIZED_MS = 80
 _TYPING_MS = 500
 _POLL_MS = 30
+_TURN_S = 0.05  # how long results are taken before the window is drawn and hears the user again
+_BETWEEN_MS = 5
 
 
 @dataclass(eq=False)
@@ -144,7 +147,9 @@ class ColumnPage:
         return ctk.CTkButton(parent, text=text, command=press, **style)
 
     def _show_strip(self, colors: Tuple[str, str], word: str, lines: Sequence[str], *buttons: StripButton) -> None:
-        self.strip.show(colors, word, [line for line in lines if line], buttons)
+        shown = [line for line in lines if line]
+        if not self.strip.change(colors, word, shown, buttons):
+            self.strip.show(colors, word, shown, buttons)
         self.buttons = [
             Item(spec.name, spec.press, spec.text, widget=button) for spec, button in zip(buttons, self.strip.buttons)
         ]
@@ -392,16 +397,25 @@ class OverlayPage(ColumnPage, Overlay):
         threading.Thread(target=work, args=(mine,), name="FurokuyaPage", daemon=True).start()
 
         def look() -> None:
-            while self._work is mine:
+            begin, wait, more = time.monotonic(), _BETWEEN_MS, True
+            while more and self._work is mine and time.monotonic() - begin < _TURN_S:
                 try:
-                    result = mine.results.get_nowait()
+                    more = on_result(mine.results.get_nowait())
                 except queue.Empty:
-                    self._later("work", _POLL_MS, look)
-                    return
-                if not on_result(result) and self._work is mine:
-                    self._work = None
+                    wait = _POLL_MS
+                    break
+            if self._work is not mine:
+                return
+            self._results_taken()
+            if more:
+                self._later("work", wait, look)
+            else:
+                self._work = None
 
         self._later("work", _POLL_MS, look)
+
+    def _results_taken(self) -> None:
+        """After some results, for what need not be done for each of them."""
 
     def _stop_work(self) -> None:
         if self._work is not None:

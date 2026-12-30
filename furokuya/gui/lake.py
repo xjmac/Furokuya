@@ -155,9 +155,9 @@ class Lake:
             scrolls = widget
         if scrolls is widget and f"{name}.{_UNDER}" not in self._parts:
             under = tkinter.Canvas(widget, name=_UNDER, highlightthickness=0, borderwidth=0, background=COLOR_CANVAS)
-            under.place(x=0, y=0, relwidth=1, relheight=1)
             tkinter.Misc.lower(under)  # type: ignore[arg-type]
             self._add(under, widget, COLOR_CANVAS)
+            self._lay_under(widget)
             widget.moved = functools.partial(self._scrolled, widget)
         # The plain canvas is the one that scrolls.
         if isinstance(widget, (ctk.CTkFrame, FittedScrollFrame)) or type(widget) is tkinter.Canvas:
@@ -184,6 +184,21 @@ class Lake:
         elif isinstance(widget, (ctk.CTkButton, ctk.CTkEntry, ctk.CTkScrollbar)):
             self._add(widget._canvas, scrolls)
             self._follow(widget, functools.partial(self._show_other, widget))
+
+    def _lay_under(self, scrolls: Any) -> None:
+        """Keep the canvas below a list where the list is in sight.
+
+        Tk paints a canvas by way of a pixmap as large as itself. One as high as a long list is more than
+        the X server or the graphics driver can make, and the error for that ends the program.
+        """
+        name = f"{scrolls}.{_UNDER}"
+        part = self._parts.get(name)
+        if part is None:
+            return
+        view = scrolls._parent_canvas
+        y, height = view.winfo_rooty() - scrolls.winfo_rooty(), view.winfo_height()
+        part.canvas.place(x=0, y=y, relwidth=1, height=height)
+        self._places[name] = _Place(scrolls.winfo_rootx() - self._window.winfo_rootx(), y, height)
 
     def _cover_label(self, label: Any, over: Any, scrolls: Any) -> _Words:
         words = _Words(label, over)
@@ -309,12 +324,16 @@ class Lake:
             canvas, _item, scrolls = self._parts[name]
             if scrolls not in tops:
                 tops[scrolls] = scrolls.winfo_rooty()
+            if scrolls is not None and name == f"{scrolls}.{_UNDER}":
+                self._lay_under(scrolls)  # Tk may not have moved it yet
+                continue
             self._places[name] = _Place(canvas.winfo_rootx() - left, canvas.winfo_rooty() - tops[scrolls], canvas.winfo_height())
         for scrolls, at in tops.items():
             self._move(scrolls, at - top, names)
 
     def _scrolled(self, scrolls: Any) -> None:
         """Only the way to the top of the window is another, and this has to be fast."""
+        self._lay_under(scrolls)
         self._move(scrolls, scrolls.winfo_rooty() - self._window.winfo_rooty(), self._places)
 
     def _move(self, scrolls: Any, down: int, names: Iterable[str]) -> None:

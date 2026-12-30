@@ -51,6 +51,8 @@ class PageStrip(ctk.CTkFrame):
         self._layout = layout
         self._make_button = make_button
         self.buttons: List[Any] = []
+        self._specs: List[StripButton] = []  # of the buttons
+        self._colors: Tuple[str, str] = ("", "")
         self.word: Any = None
         self.lines: List[Any] = []
         self._right = 0
@@ -65,6 +67,7 @@ class PageStrip(ctk.CTkFrame):
         for child in self.winfo_children():
             child.destroy()
         self.buttons, self.bar, self._right = [], None, 0
+        self._specs, self._colors = list(buttons), colors
         ground, ink = colors
         big = self._layout.sized
         self.configure(fg_color=ground)
@@ -83,13 +86,42 @@ class PageStrip(ctk.CTkFrame):
             self._add_buttons(ground, ink, buttons)
         self.fit(self._layout)
 
+    def change(self, colors: Tuple[str, str], word: str, lines: Sequence[str], buttons: Sequence[StripButton]) -> bool:
+        """Other words on the same strip, which does not flicker as a new one does. False when it has other parts."""
+        def parts(specs: Sequence[StripButton]) -> List[Tuple[str, str]]:
+            return [(spec.name, spec.look) for spec in specs]
+
+        if (
+            self.word is None or self.bar is not None or colors != self._colors
+            or len(lines) != len(self.lines) or parts(buttons) != parts(self._specs)
+        ):
+            return False
+        for label, text in zip((self.word, *self.lines), (word, *lines)):
+            if label.cget("text") != text:
+                label.configure(text=text)
+        self._right = 0
+        for button, old, spec in zip(self.buttons, self._specs, buttons):
+            width = self._button_width(spec.text)
+            if spec.text != old.text:
+                button.configure(text=spec.text, width=width)
+            button.configure(command=spec.press)
+            self._right += width + 2 * _RING_ROOM
+        self._specs = list(buttons)
+        self.fit(self._layout)
+        return True
+
+    def _button_font(self) -> Any:
+        return ctk.CTkFont(size=self._layout.sized(19, 17), weight="bold")
+
+    def _button_width(self, text: str) -> int:
+        return text_width(self._button_font(), text) + 2 * self._layout.sized(30, 22)
+
     def _add_buttons(self, ground: str, ink: str, buttons: Sequence[StripButton]) -> None:
         big = self._layout.sized
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.grid(row=0, column=2, sticky="e")
         for spec in buttons:
-            font = ctk.CTkFont(size=big(19, 17), weight="bold")
-            width = text_width(font, spec.text) + 2 * big(30, 22)
+            font, width = self._button_font(), self._button_width(spec.text)
             ring = ctk.CTkFrame(row, fg_color=ground, corner_radius=8)
             ring.pack(side="left")
             look = outline_button(ground, ink) if spec.look == OUTLINE else _LOOKS[spec.look]

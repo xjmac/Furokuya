@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Looking for games in your folders no longer ends Furokuya with "BadAlloc" when it finds many. The background of a long list was painted in one piece as high as the whole list, which some graphics drivers cannot do. Now it is as high as the window, in every list with the lake behind it.
+- While it looks, the strip at the top counts the games without flickering, and the list is only added to. It is also much faster with many games.
+- "Save" and "Not a game" after "Change" in that list lead back to it at once. With many games, the window was almost empty for some seconds before.
 - Games that are not from Steam can be marked as needing no patch, for example the full version of a novel from another shop. Tick "This version doesn't require a patch" when you add the game, or press "Mark as patched" at the top of its page later. The game then counts as patched, and Furokuya no longer asks for a patch. "Mark as not patched" takes it back.
 - The box of a game without a tick can be seen again in the list of games that are not in Steam yet.
 - "Which game do you want to add?" starts with your own saved folders instead of suggestions. Open any folder and press "Save this folder" (Y, or F4), for example one that has a folder for each game. The same button takes it out again. Until you save one, Furokuya still shows folders that look like games there.

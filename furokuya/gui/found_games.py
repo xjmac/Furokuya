@@ -213,6 +213,7 @@ class FoundGamesPage(OverlayPage):
         self._cut = ""
         self._looking, self._adding = True, ""
         self.problem = ""
+        self._longer = self._changed = False  # since the page was last brought up to date
         self._covers: Dict[str, Image.Image] = {}  # by the id of the novel
         self._build()
         self._draw()
@@ -299,10 +300,8 @@ class FoundGamesPage(OverlayPage):
         return _SMALL_THUMB if self.layout.compact else _THUMB
 
     def _show_cover(self, each: Found) -> None:
-        picture = self._covers.get(str(each.match.get("vndb_id") or ""))
-        if picture is not None:
-            size = self._thumb()
-            each.row.show(fitted(picture, size, self.scrim), size)
+        picture, size = self._covers.get(str(each.match.get("vndb_id") or "")), self._thumb()
+        each.row.show(None if picture is None else fitted(picture, size, self.scrim), size)
 
     def _rows(self) -> List[Sequence[Any]]:
         return [self.items[at:at + 2] for at in range(0, len(self.items), 2)]
@@ -321,14 +320,13 @@ class FoundGamesPage(OverlayPage):
         if kind == "game":
             self.found.append(value)
             self._draw_game(value)
-            self._stretch()
-            self._show_again()
+            self._longer = self._changed = True
         elif kind == "failed":
             self.problem = "The search stopped early. The log says why."
         elif kind == "walked":
             self._looking = False
             self._gone, self._cut = value
-            self._show_again()
+            self._changed = True
         elif kind == "names":
             self._take_names(value)
         elif kind == "novel":
@@ -340,6 +338,22 @@ class FoundGamesPage(OverlayPage):
                     self._show_cover(each)
         return kind != "end"
 
+    def _results_taken(self) -> None:
+        """Once for all the games that came together: each time, the whole list is looked at."""
+        longer, changed = self._longer, self._changed
+        self._longer = self._changed = False
+        if longer:
+            self._stretch()
+        if changed and not self._adding:
+            self._show_again()
+
+    def _tell(self, each: Found) -> None:
+        """Other words on one game. The rest of the list stays as it is."""
+        each.row.say(each.title, each.about())
+        each.row.tick(each.ticked)
+        self._show_cover(each)
+        self._changed = True
+
     def _title_of(self, novel: novel_search.Novel) -> str:
         return novel.title(titles.chosen(self.app.config_manager.config))
 
@@ -350,7 +364,7 @@ class FoundGamesPage(OverlayPage):
             title = wanted.get(str(each.match.get("vndb_id") or ""))
             if title and not (each.named or each.touched or self._adding):
                 each.title = title
-        self._draw_again()
+                self._tell(each)
 
     def _take_novel(self, each: Found, novel: novel_search.Novel) -> None:
         """VNDB knows the name of a game that Furokuya did not."""
@@ -360,14 +374,19 @@ class FoundGamesPage(OverlayPage):
         each.ticked = each.file is not None
         if not each.named:
             each.title = self._title_of(novel)
-        self._draw_again()
+        self._tell(each)
 
-    def _draw_again(self) -> None:
-        """Other games, or other words on them. The focus stays where it is."""
-        zone, index = self.zone, self.focus_index
-        self._draw()
-        self._show_state()
-        self._focus(zone, index)
+    def _take_away(self, games: Sequence[Found]) -> None:
+        """These are not on the page any more. The others keep their rows: making all of them again takes seconds."""
+        gone = [each for each in self.found if each in games]
+        self.found = [each for each in self.found if each not in gone]
+        if not gone or not self.alive():
+            return
+        lines = [each.row.master for each in gone]
+        self.items = [item for item in self.items if item.widget.master not in lines]
+        for line in lines:
+            line.destroy()
+        self._stretch()
 
     # -- what the user does with a game
 
@@ -388,12 +407,12 @@ class FoundGamesPage(OverlayPage):
         def saved() -> None:
             each.ticked, each.problem = True, ""
             self.problem = ""
-            self._draw_again()
+            self._tell(each)
+            self._show_again()
 
         def no_game() -> None:
-            if each in self.found:
-                self.found.remove(each)
-            self._draw_again()
+            self._take_away([each])
+            self._show_again()
 
         each.touched = True
         ChangePage(self.app, each, saved, no_game, host=self.scrim)
@@ -450,7 +469,7 @@ class FoundGamesPage(OverlayPage):
         if waiting:
             said.append(f"{count_of(len(waiting))} will be added when Steam is closed.")
         message = " ".join(said)
-        self.found = [each for each in self.found if each not in added and each not in waiting]
+        self._take_away([*added, *waiting])
         for each, problem in failed.items():
             each.problem = problem
         why = stopped
@@ -468,7 +487,8 @@ class FoundGamesPage(OverlayPage):
             closing.keep_open(app)
             text = f"{message} {why}".strip()
             if self.alive():
-                self._draw()
+                for each in failed:
+                    self._tell(each)
             tell(app, functools.partial(self.say, text) if self.alive() else None, "Add to Steam", text, worked=False)
         if added:
             app.refresh_data()

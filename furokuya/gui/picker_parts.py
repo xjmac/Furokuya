@@ -109,15 +109,20 @@ class Row(Ringed):
         end = ctk.CTkFont(size=max(size - 2, 14), weight="bold", underline=True) if does else small
         place = max(big, sign)
         room = width - 20 - place - 16 - 20 - (text_width(end, does or note) + 16 if does or note else 0) - (_BOX + 20 if ticked is not None else 0)
-        self._sign = ctk.CTkLabel(self.surface, text="", image=icon(symbol, big, ink), width=place)
+        self._icon = icon(symbol, big, ink)
+        self._sign = ctk.CTkLabel(self.surface, text="", image=self._icon, width=place)
         self._sign.grid(row=0, column=0, padx=(20, 16))
         words = ctk.CTkFrame(self.surface, fg_color="transparent")
         words.grid(row=0, column=1, sticky="w")
         if above:
             ctk.CTkLabel(words, text=above, font=small, text_color=soft, height=18).pack(anchor="w")
-        ctk.CTkLabel(words, text=shortened(font, name, room), font=font, text_color=ink, height=size + 8).pack(anchor="w")
+        self._room = room
+        self._title = ctk.CTkLabel(words, text=shortened(font, name, room), font=font, text_color=ink, height=size + 8)
+        self._title.pack(anchor="w")
+        self._line: Any = None
         if below:
-            ctk.CTkLabel(words, text=shortened(small, below, room), font=small, text_color=soft, height=20).pack(anchor="w")
+            self._line = ctk.CTkLabel(words, text=shortened(small, below, room), font=small, text_color=soft, height=20)
+            self._line.pack(anchor="w")
         if does or note:
             ctk.CTkLabel(self.surface, text=does or note, font=end, text_color=ink if does else soft).grid(row=0, column=2, padx=(16, 20))
         if ticked is not None:
@@ -130,6 +135,14 @@ class Row(Ringed):
             self.surface.bind("<Enter>", lambda _event: self.surface.configure(fg_color=hovered), add="+")
             self.surface.bind("<Leave>", lambda _event: self.surface.configure(fg_color=surface), add="+")
 
+    def say(self, name: str, below: str) -> None:
+        """Other words, for a row that has a line below the name."""
+        self.name = name
+        for label, text in ((self._title, name), (self._line, below)):
+            text = shortened(label.cget("font"), text, self._room)
+            if label.cget("text") != text:
+                label.configure(text=text)
+
     def tick(self, on: bool) -> None:
         self._box.configure(fg_color=COLOR_SELECTED if on else COLOR_CANVAS)
         if on:
@@ -137,9 +150,11 @@ class Row(Ringed):
         else:
             self._tick.place_forget()
 
-    def show(self, picture: Image.Image, size: Tuple[int, int]) -> None:
-        """A picture in place of the icon. It is at most as wide as the room for it."""
-        self._sign.configure(image=ctk.CTkImage(light_image=picture, dark_image=picture, size=size))
+    def show(self, picture: Optional[Image.Image], size: Tuple[int, int]) -> None:
+        """A picture in place of the icon, or the icon again. It is at most as wide as the room for it."""
+        shown = self._icon if picture is None else ctk.CTkImage(light_image=picture, dark_image=picture, size=size)
+        if self._sign.cget("image") is not shown:
+            self._sign.configure(image=shown)
 
 
 class PageButton(Ringed):

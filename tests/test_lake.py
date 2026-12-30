@@ -172,3 +172,19 @@ def test_the_window_of_the_update_shows_the_picture_or_its_own_words(app, tmp_pa
     monkeypatch.setattr(tkinter.Misc, "mainloop", lambda *_args: None)  # it waits for every window, also for the one of ``app``
     update_window.show_until(lambda: True, "9.9.9", "300x200+0+0", str(file), [10, 180, 100])
     assert ["image" in look for look in labels] == ([False, False] if broken else [True])
+
+
+def test_no_canvas_is_as_high_as_a_long_list(app, tmp_path):
+    """Tk makes a pixmap of the size of a canvas to paint it, and the X server ends the program when that is too large."""
+    page = add_page(app, tmp_path / "game.exe")
+    for _ in range(60):
+        ctk.CTkFrame(page.list, height=600, width=200).pack(anchor="w", pady=2)
+    page._stretch()
+    settled(app, page)
+    view, under = page.list._parent_canvas, page.list.children["lake"]
+    assert page.list.winfo_height() > 32767
+    for to in (0.0, 0.5, 1.0):
+        view.yview_moveto(to)
+        settled(app, page)
+        assert (under.winfo_rooty(), under.winfo_height()) == (view.winfo_rooty(), view.winfo_height())
+        assert all(one.canvas.winfo_height() <= app.winfo_height() for one in page.lake._parts.values())

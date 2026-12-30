@@ -16,6 +16,7 @@ from furokuya.gui.add_page import AddPage
 from furokuya.gui.column_page import ITEMS
 from furokuya.gui.file_picker import PathPicker
 from furokuya.gui.found_games import ChangePage, FoundGamesPage
+from furokuya.gui.page_parts import PageStrip
 
 
 @pytest.fixture
@@ -247,3 +248,54 @@ def test_the_question_for_many_novels():
 def test_only_one_novel_with_this_very_name_counts(name, count, found):
     novels = [SimpleNamespace(record={"vn_title": "One", "other_titles": []}, original_title="") for _ in range(count)]
     assert (novel_search.named(novels, name) is not None) is found
+
+
+def test_the_search_changes_the_strip_and_the_list_in_place(app, tmp_path, monkeypatch):
+    """A strip made anew for each game flickers, and so does a list made anew for each novel."""
+    novel = {"vn_id": "v7", "vn_title": "Mystery 1", "other_titles": []}
+    app.vndb_scanner.search_novels = lambda name: [novel_search.Novel(novel, "", "", "", {})] if name == "Mystery 1" else []
+    strips, lists = [], []
+    show, draw = PageStrip.show, FoundGamesPage._draw
+    monkeypatch.setattr(PageStrip, "show", lambda strip, *a: (strips.append(a[1]), show(strip, *a))[1])
+    monkeypatch.setattr(FoundGamesPage, "_draw", lambda page: (lists.append(page), draw(page))[1])
+    page = look(app, make(tmp_path, *[f"Mystery {number}/m.exe" for number in range(12)]))
+    assert len(lists) == 1
+    # The picker or the page itself, the first game with its line of help, and the button that adds.
+    assert len([word for word in strips if "ames" in word]) <= 3
+    assert "12 games are not in Steam yet" in strip(page) and "Add 1 game" in strip(page)
+    found = next(each for each in page.found if each.title == "Mystery 1")
+    assert found.ticked and "Starts with m.exe" in texts(found.row)
+
+
+def test_a_button_on_the_strip_gets_its_new_words_and_work(app, tmp_path):
+    page = look(app, make(tmp_path, "Known A/a.exe", "Known BB/b.exe"))
+    button = page.strip.buttons[-1]
+    page.tick(page.found[0])
+    assert page.strip.buttons[-1] is button and button.cget("text") == "Add 1 game"
+    page.tick(page.found[1])
+    assert [one.cget("text") for one in page.strip.buttons] == ["Cancel", "Another game"]
+
+
+def test_saving_or_leaving_out_one_game_keeps_the_rows_of_the_others(app, tmp_path):
+    """Making all rows again leaves the window almost empty for seconds when there are many."""
+    page = look(app, make(tmp_path, "Known A/a.exe", "Mystery/m.exe", "Other/o.exe"))
+    first, mystery, other = page.found
+    kept, rows = page.list, [each.row for each in page.found]
+    page._covers["v7"] = Image.new("RGB", (52, 78))
+    mystery.match = {"title": "Mystery", "vndb_id": "v7"}
+    page._show_cover(mystery)
+    assert mystery.row._sign.cget("image") is not mystery.row._icon
+    page._focus(ITEMS, 2)
+    page.change(mystery)
+    change = next(each for each in dialogs.open_overlays(app) if isinstance(each, ChangePage))
+    change.match = {"title": "Novel", "vndb_id": None}
+    change.title_now = lambda: "Another title"
+    change.add()
+    assert page.list is kept and [each.row for each in page.found] == rows
+    assert mystery.ticked and "Another title" in texts(mystery.row) and "Add 2 games" in strip(page)
+    assert mystery.row._sign.cget("image") is mystery.row._icon  # the cover of the novel it had before is gone
+    assert (page.zone, page.focus_index) == (ITEMS, 2)
+    page.change(mystery)
+    next(each for each in dialogs.open_overlays(app) if isinstance(each, ChangePage)).no_game()
+    assert page.list is kept and page.found == [first, other] and [item.widget for item in page.items[::2]] == [rows[0], rows[2]]
+    assert "2 games are not in Steam yet" in strip(page) and page.focused().widget is rows[2]
