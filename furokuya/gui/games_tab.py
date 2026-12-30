@@ -129,7 +129,7 @@ class GamesTabMixin(MixinHost):
             press=self._press_stage,
         )
         self.empty_page = EmptyPage(self.library_host, self, self.stage.backdrop, self._press_empty)
-        self.library_host.bind("<Configure>", lambda _event: (self.stage.fit(), self.empty_page.fit()), add="+")
+        self.library_host.bind("<Configure>", self._library_resized, add="+")
         self._point_job: Optional[str] = None
         self._pointed_at = ""
         self._library_layout = layout_for(0)
@@ -487,6 +487,12 @@ class GamesTabMixin(MixinHost):
                     pass
         for child in widget.winfo_children():
             self._attach_mouse_wheel(child)
+
+    def _library_resized(self, _event: Any = None) -> None:
+        """Under Settings nobody sees it. It gets its size when they close (``_sync_layout``)."""
+        if self._settings_page is None:
+            self.stage.follow_window()
+            self.empty_page.fit()
 
     def _on_games_area_resized(self, event):
         """Fits the covers to the library when its width changes."""

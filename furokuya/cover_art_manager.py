@@ -114,6 +114,7 @@ class CoverArtManager:
         # App ids whose Steam library cache search found no hero this session.
         self._hero_steam_misses: set[str] = set()
         self._banner: Optional[tuple[Any, Image.Image]] = None
+        self._banner_source: Optional[tuple[Any, Image.Image]] = None  # as in its file, for the next size
         # (app id, asset type) -> why the last picture chosen for it did not reach Steam.
         self._asset_problems: dict[tuple[str, str], str] = {}
         self._session = session or pictures.http_session()
@@ -1025,7 +1026,7 @@ class CoverArtManager:
             try:
                 key = (path, size, path.stat().st_mtime_ns)
                 if self._banner is None or self._banner[0] != key:
-                    self._banner = (key, self._across(path, size))
+                    self._banner = (key, self._across(self._whole(path, key[2]), size))
                 return self._banner[1]
             except FileNotFoundError:
                 continue
@@ -1045,18 +1046,25 @@ class CoverArtManager:
                 found.append(0)
         return tuple(found)
 
+    def _whole(self, path: Path, changed: int) -> "Image.Image":
+        """The picture in this file. The last one is kept: while the window is resized it is needed for every size."""
+        key = (path, changed)
+        if self._banner_source is None or self._banner_source[0] != key:
+            with open_picture(path.read_bytes()) as picture:
+                self._banner_source = (key, picture.convert("RGB"))
+        return self._banner_source[1]
+
     @staticmethod
-    def _across(path: Path, size: tuple[int, int]) -> "Image.Image":
+    def _across(picture: "Image.Image", size: tuple[int, int]) -> "Image.Image":
         from .gui.look import fullest_part, in_front_of_itself, soft_below
 
-        with open_picture(path.read_bytes()) as picture:
-            upright, shape = picture.width < picture.height, size[0] / size[1]
-            if shape < 1.3 and upright:  # beside the list it fills its place
-                return soft_below(ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.3)))
-            if upright or picture.width < size[0] * 0.55:
-                return in_front_of_itself(picture.convert("RGB"), size)
-            if shape < 2:
-                centering = (fullest_part(picture, size), 0.4)
-                return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=centering)
-            # The upper part of a wide picture shows more than its middle.
-            return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.4))
+        upright, shape = picture.width < picture.height, size[0] / size[1]
+        if shape < 1.3 and upright:  # beside the list it fills its place
+            return soft_below(ImageOps.fit(picture, size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.3)))
+        if upright or picture.width < size[0] * 0.55:
+            return in_front_of_itself(picture, size)
+        if shape < 2:
+            centering = (fullest_part(picture, size), 0.4)
+            return ImageOps.fit(picture, size, method=Image.Resampling.BICUBIC, centering=centering)
+        # The upper part of a wide picture shows more than its middle.
+        return ImageOps.fit(picture, size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.4))

@@ -9,6 +9,7 @@ import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from .clear_button import ClearButton
+from .kept_fonts import line_height
 from .library_layout import STAGE_STATUS, is_compact, stage_height
 from .look import beside_picture, first_lines, stage_ground, stage_picture, text_width, wrapped
 from .theme import COLOR_CANVAS, COLOR_ON_PRIMARY, COLOR_SELECTED_HOVER, COLOR_TEXT_PRIMARY, MIN_TOUCH_TARGET, mixed
@@ -17,6 +18,7 @@ _KEPT = 12  # pictures, so that going back and forth is quick
 _SETTLE_MS = 80  # a held direction runs over many games: the stage waits until it stops
 _FADE_S = 0.2  # from the picture of one game to the next. A slow computer shows fewer steps, not a longer fade
 _FRAME_MS = 16
+_FOLLOW_MS = 60  # between two pictures while the window is being resized: each one is drawn anew
 
 
 class _Look(NamedTuple):
@@ -164,6 +166,8 @@ class Stage(ctk.CTkFrame):
         self._photo: Any = None
         self._fade_job: Any = None
         self._job: Any = None
+        self._follow_job: Any = None
+        self._fitted = 0.0  # when the size of the window was last followed
         self._wanted: Optional[Callable[[], Optional[Scene]]] = None
 
     # ------------------------------------------------------------ its place
@@ -192,6 +196,28 @@ class Stage(ctk.CTkFrame):
             self.backdrop.hide()
             self._painted = None  # another page may paint the backdrop meanwhile
         self.fit()
+
+    def follow_window(self) -> None:
+        """``fit``, but not for each of the many sizes a window goes through while its edge is dragged."""
+        if self._follow_job is not None:
+            return
+        passed = (time.monotonic() - self._fitted) * 1000
+        if passed >= _FOLLOW_MS:
+            self.fit()
+            self._fitted = time.monotonic()
+        else:
+            self._follow_job = self.after(max(round(_FOLLOW_MS - passed), 1), self._follow_again)
+
+    def _follow_again(self) -> None:
+        self._follow_job = None
+        self.fit()
+        self._fitted = time.monotonic()
+
+    def destroy(self) -> None:
+        if self._follow_job is not None:
+            self.after_cancel(self._follow_job)
+            self._follow_job = None
+        super().destroy()
 
     def fit(self) -> None:
         """The window has another size, or something above the stage came or went. Its lower end stays where it is."""
@@ -270,9 +296,9 @@ class Stage(ctk.CTkFrame):
         small = ctk.CTkFont(size=15 if compact else 17, weight="bold")
         under = top - gap
         made, above_facts = scene.facts, 28 if compact else 34
-        if made and under - above_facts < len(lines) * large.metrics("linespace"):
+        if made and under - above_facts < len(lines) * line_height(large):
             made = ""  # with two rows and the search above there is only room for the title
-        if not made and under < len(lines) * large.metrics("linespace"):
+        if not made and under < len(lines) * line_height(large):
             large = ctk.CTkFont(size=22, weight="bold")
             lines = [first_lines(large, scene.title, room, 1)]
         self._put(self._facts, made, small, margin, under)

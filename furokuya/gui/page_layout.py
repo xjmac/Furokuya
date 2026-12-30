@@ -1,11 +1,12 @@
 """How big the parts of a game's page are, for the room it has."""
 
 from dataclasses import dataclass
-from typing import Tuple
+from typing import Optional, Tuple
 
 from .library_layout import is_compact
 
 MAX_STORY = 680  # wider lines are hard to read
+MIN_STORY = 120  # only passed through on the way to another size
 MAX_ACTIONS = 720
 BANNER_MIN = 76  # the button on the picture needs that much
 
@@ -49,8 +50,10 @@ class PageLayout:
         return max(BANNER_MIN, min(self.height - self.strip - below - needed, most))
 
 
-def page_layout(width: float, height: float) -> PageLayout:
-    compact = is_compact(width)
+def page_layout(width: float, height: float, compact: Optional[bool] = None) -> PageLayout:
+    """``compact`` keeps the sizes of the texts while the window goes through other widths."""
+    if compact is None:
+        compact = is_compact(width)
     margin, between = (24, 28) if compact else (48, 64)
     room = int(width) - 2 * margin - between
     actions = min(520, round(room * 0.563)) if compact else min(max(520, room // 2), MAX_ACTIONS)
@@ -62,7 +65,7 @@ def page_layout(width: float, height: float) -> PageLayout:
         strip=76 if compact else 84,
         line=52 if compact else 56,
         gap=22 if compact else 32,
-        story=min(room - actions, MAX_STORY),
+        story=max(min(room - actions, MAX_STORY), MIN_STORY),
         actions=actions,
         columns=2 if actions >= 500 else 1,
         cover=(164, 246) if compact else (200, 300),

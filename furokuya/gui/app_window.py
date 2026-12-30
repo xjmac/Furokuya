@@ -7,6 +7,7 @@ import logging
 import queue
 import sys
 import threading
+import tkinter
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, TYPE_CHECKING, Tuple, cast
@@ -88,7 +89,7 @@ from .theme import (
     MIN_TOUCH_TARGET,
 )
 from .patch_run import PatchRun
-from .views.game_detail_view import GamePage
+from .views.game_detail_view import GamePage, PageView
 from .views.poster_card import cover_marks
 from .game_card import GameCardMixin
 from .games_tab import GamesTabMixin
@@ -605,6 +606,8 @@ class FurokuyaApp(
             self.settings_host.grid(row=0, column=0, rowspan=3, sticky="nsew")
             self.settings_host.lift()
         else:
+            if self.settings_host.grid_info():
+                self.after(1, self._library_resized)  # the window may have another size since they were opened
             self.settings_host.grid_forget()
         # An open dialog stays above the Settings page lifted just now.
         dialogs.raise_open(self)
@@ -635,25 +638,37 @@ class FurokuyaApp(
         self._apply_focus_visuals()
         return self._game_page
 
-    def _mount_game_page(self):
+    def _mount_game_page(self, view: Optional[PageView] = None):
+        """Show the page of the selected game. With the ``view`` of the page there is now, in its place:
+        that one stays in front until the new one is whole.
+        """
         app_id = self._selected_app_id
         game_data = self._selected_game
         status_info = self._selected_status
         if app_id is None or game_data is None or status_info is None:
             return
-        if self._game_page is not None:
-            self._game_page.destroy()
-            self._game_page = None
-        page = GamePage(
-            self.detail_host,
-            app_id,
-            game_data,
-            status_info,
-            on_back=self._close_game_page,
-            host=self,
-        )
-        page.pack(fill="both", expand=True)
-        self._game_page = page
+        old, self._game_page = self._game_page, None
+        if old is not None and view is None:
+            old.destroy()
+            old = None
+        try:
+            page = GamePage(
+                self.detail_host,
+                app_id,
+                game_data,
+                status_info,
+                on_back=self._close_game_page,
+                host=self,
+            )
+            page.place(x=0, y=0, relwidth=1, relheight=1)
+            self._game_page = page
+            if view is not None:
+                tkinter.Misc.lower(page, old)  # type: ignore[arg-type]
+                page.take_over(view)
+                page.update_idletasks()
+        finally:
+            if old is not None:
+                old.destroy()
 
     def _remount_game_page(self):
         """Build the open page again. While it asks something, that waits for the answer."""
@@ -661,10 +676,7 @@ class FurokuyaApp(
         if page is not None and page.confirming:
             page.refresh_due = True
         elif self._selected_app_id and self._selected_game is not None:
-            view = page.view() if page is not None else None
-            self._mount_game_page()
-            if self._game_page is not None and view is not None:
-                self._game_page.take_over(view)
+            self._mount_game_page(page.view() if page is not None else None)
 
     def _game_page_answered(self, page: GamePage) -> None:
         """The question of ``page`` was answered: now do what had to wait for it."""

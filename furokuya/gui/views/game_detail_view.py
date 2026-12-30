@@ -30,6 +30,7 @@ from ..constants import APPLY, GET_PATCH, HIDE, MARK, MARK_NOT_PATCHED, MARK_PAT
 from ..fix_panel import FixPanel, Panel
 from ..focus import MOVES, in_rows, step
 from ..icons import icon
+from ..kept_fonts import line_height
 from ..links import open_link
 from ..look import BADGES, dimmed, first_lines, text_width, wrapped
 from ..page_layout import page_layout
@@ -85,6 +86,7 @@ LUNA_UNREADABLE = "Steam's options can't be read"
 # How often the page looks for a finished background check (Tk thread).
 _WORKER_POLL_MS = 30
 _PICTURE_DELAY_MS = 60  # the picture follows the window once its size stays
+_OTHER_TEXTS_MS = 200  # and so long it has to stay before the page is built again with texts of another size
 _HINT_BAR = 44  # below the page
 _PART_WIDTH, _PART_GAP = 170, 8  # the least width of a button for a part of the novel
 _STORY_END = 12  # the least room below the story
@@ -213,7 +215,10 @@ class GamePage(ctk.CTkFrame):
         self._btn_synopsis_more: Any = None
         self._btn_copies: Any = None
         self._btn_details: Any = None
+        self._story_labels: Dict[str, Any] = {}  # those of the story by what they say, to be filled again
+        self._story_end: Any = None  # the last one of them so far
         self._picture_job: Any = None
+        self._other_texts_job: Any = None
         self.layout = self._measure()
         self._build()
         self.bind("<Configure>", self._resized, add="+")
@@ -228,6 +233,7 @@ class GamePage(ctk.CTkFrame):
             self._confirm_closed()
         if self._picture_job is not None:
             self.after_cancel(self._picture_job)
+        self._forget_other_texts()
         super().destroy()
 
     def _run_off_tk(self, work: Callable[[], Any], on_done: Callable[[Any], None], name: str) -> threading.Event:
@@ -287,7 +293,7 @@ class GamePage(ctk.CTkFrame):
 
     # ------------------------------------------------------------ the parts and their places
 
-    def _measure(self) -> Any:
+    def _measure(self, compact: Optional[bool] = None) -> Any:
         """The sizes for the room there is. Before the page is on the screen that is the window without its last row."""
         scale = self._get_widget_scaling()
         width, height = self.winfo_width() / scale, self.winfo_height() / scale
@@ -296,7 +302,7 @@ class GamePage(ctk.CTkFrame):
             width, height = window.winfo_width() / scale, window.winfo_height() / scale - _HINT_BAR
         if width < 300 or height < 200:  # the window is not on the screen either
             width, height = 1280, 756
-        return page_layout(width, height)
+        return page_layout(width, height, compact)
 
     def _build(self) -> None:
         self.grid_columnconfigure(0, weight=1)
@@ -488,18 +494,32 @@ class GamePage(ctk.CTkFrame):
         if event.width <= 1 or event.height <= 1:
             return
         layout = self._measure()
+        if layout.compact == self.layout.compact:
+            self._forget_other_texts()
+        elif self._confirm is None and hasattr(self.parent, "_remount_game_page"):
+            # Other text sizes everywhere, once the size stays. Until then the page follows with those it has.
+            # Not with after_idle: customtkinter runs the idle calls while it draws, and Tk crashes when the
+            # widget it is laying out is destroyed then. And not with this page's own after: when a call has
+            # run, tkinter deletes its command by name, and the new page may have got that name once the old
+            # one was gone.
+            self._forget_other_texts()
+            self._other_texts_job = self.parent.after(_OTHER_TEXTS_MS, self._build_again)
+            layout = self._measure(self.layout.compact)
         if layout == self.layout:
-            return
-        if layout.compact != self.layout.compact and self._confirm is None and hasattr(self.parent, "_remount_game_page"):
-            # Other text sizes everywhere. Not with after_idle: customtkinter runs the idle calls while
-            # it draws, and Tk crashes when the widget it is laying out is destroyed then. And not with this
-            # page's own after: when a call has run, tkinter deletes its command by name, and the new page
-            # may have got that name once the old one was gone.
-            self.parent.after(0, lambda: self._destroyed or self.parent._remount_game_page())
             return
         self.layout = layout
         if self._picture_job is None:
             self._picture_job = self.after(_PICTURE_DELAY_MS, self._follow_window)
+
+    def _build_again(self) -> None:
+        self._other_texts_job = None
+        if not self._destroyed:
+            self.parent._remount_game_page()
+
+    def _forget_other_texts(self) -> None:
+        if self._other_texts_job is not None:
+            self.parent.after_cancel(self._other_texts_job)
+            self._other_texts_job = None
 
     def _follow_window(self) -> None:
         self._picture_job = None
@@ -908,13 +928,20 @@ class GamePage(ctk.CTkFrame):
         self._paint_button_focus()
 
     def _show_story(self) -> None:
+        """Fill the left side. What is there already gets its new text and width in place, so nothing goes for a moment."""
+        before, self._story_labels = self._story_labels, {}
+        more, self._btn_synopsis_more = self._btn_synopsis_more, None
+        kept = {*before.values(), more} if self._shown == STORY else set()
         for child in self._story.winfo_children():
-            child.destroy()
-        self._lbl_synopsis = self._btn_synopsis_more = None
+            if child not in kept:
+                child.destroy()
+        self._lbl_synopsis = self._story_end = None
         if self._shown == COPIES:
             self._fill_copies()
         else:
-            self._fill_story()
+            self._fill_story(before if kept else {}, more if kept else None)
+        for child in kept - {*self._story_labels.values(), self._btn_synopsis_more, None}:
+            child.destroy()
         self._collect_buttons()
         self.after(0, self._story_fits)
 
@@ -934,18 +961,42 @@ class GamePage(ctk.CTkFrame):
         )
 
     def _tell(self, text: str, size: int, color: str = COLOR_TEXT_PRIMARY, above: int = 0, bold: bool = False) -> Any:
-        """The next paragraph of the story."""
+        """The next paragraph of what stands on the left."""
         label = self._text(self._story, text, size, color, bold=bold)
         label.pack(anchor="w", padx=(_INSET, 0), pady=(above, 0))
         return label
 
-    def _fill_story(self) -> None:
+    def _tell_story(self, before: Dict[str, Any], name: str, text: str, size: int, above: int = 0, **look: Any) -> Any:
+        """The next paragraph of the story: the label of this name in ``before``, or a new one."""
+        label = before.get(name)
+        if label is None:
+            label = self._tell(text, size, above=above, **look)
+        else:
+            if label.cget("font").cget("size") != size:
+                label.configure(font=ctk.CTkFont(size=size, weight=label.cget("font").cget("weight")))
+            new = {"text": text, "wraplength": self.layout.story}
+            new = {key: value for key, value in new.items() if label.cget(key) != value}
+            if new:
+                label.configure(**new)
+        self._story_labels[name] = label
+        self._pack_next(label, padx=(_INSET, 0), pady=(above, 0))
+        return label
+
+    def _pack_next(self, widget: Any, **place: Any) -> None:
+        if self._story_end is not None:
+            place["after"] = self._story_end
+        widget.pack(anchor="w", **place)
+        self._story_end = widget
+
+    def _fill_story(self, before: Dict[str, Any], more: Any) -> None:
+        """``before`` and ``more`` are the labels and the button that are there already."""
+        tell = partial(self._tell_story, before)
         big, width = self.layout.sized, self.layout.story
         title = self.game_data.get("name", "Visual novel")
         size = big(40, 30)
         if len(wrapped(ctk.CTkFont(size=size, weight="bold"), title, width)) > 2:
             size = big(28, 22)
-        self.lbl_title = self._tell(title, size, bold=True)
+        self.lbl_title = tell("title", title, size, bold=True)
         if self._shown == DETAILS:
             self._fill_details()
             return
@@ -953,36 +1004,40 @@ class GamePage(ctk.CTkFrame):
         used = self._height_of(self.lbl_title)
         facts = " ".join(filter(None, (self._facts(), includes(self.game_data.get("addons")))))
         if facts:
-            label = self._tell(facts, big(16, 15), COLOR_TEXT_SECONDARY, gap - 2)
+            label = tell("facts", facts, big(16, 15), gap - 2, color=COLOR_TEXT_SECONDARY)
             used += self._height_of(label) + gap
         runs = how_it_runs(self._engine(), self._running.proton, self._running.waiting, self._running.ours)
         if runs:
-            label = self._tell(runs, big(16, 15), COLOR_TEXT_SECONDARY, 2 if facts else gap - 2)
+            label = tell("runs", runs, big(16, 15), 2 if facts else gap - 2, color=COLOR_TEXT_SECONDARY)
             used += self._height_of(label) + (4 if facts else gap)
         text = (self._novel().get("description") or "").strip()
         if not text:
             return
         font: Any = ctk.CTkFont(size=big(17, 16))
         room = self._story_room - used - 2 * gap - MIN_TOUCH_TARGET - _STORY_END - 4
-        lines = max(2, int(room // font.metrics("linespace")))
+        lines = max(2, int(room // line_height(font)))
         all_lines = wrapped(font, text, width)
         # With a button less there is room for two lines more.
         short = text if len(all_lines) <= lines + 1 else first_lines(font, text, width, lines)
-        self._lbl_synopsis = self._tell(text if self._synopsis_expanded else short, big(17, 16), above=gap)
+        self._lbl_synopsis = tell("synopsis", text if self._synopsis_expanded else short, big(17, 16), gap)
         if short != text:
-            look = ctk.CTkFont(size=16, weight="bold", underline=True)
-            self._btn_synopsis_more = self._new_button(
-                self._story, "synopsis", LESS if self._synopsis_expanded else MORE, self._toggle_synopsis,
-                width=text_width(look, MORE) + 2 * _INSET,
-                height=MIN_TOUCH_TARGET, font=look, fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2,
-                text_color=COLOR_TEXT_PRIMARY,
-            )
-            self._btn_synopsis_more.pack(anchor="w", pady=(gap, 0))
+            says = LESS if self._synopsis_expanded else MORE
+            if more is None:
+                look = ctk.CTkFont(size=16, weight="bold", underline=True)
+                more = self._new_button(
+                    self._story, "synopsis", says, self._toggle_synopsis, width=text_width(look, MORE) + 2 * _INSET,
+                    height=MIN_TOUCH_TARGET, font=look, fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2,
+                    text_color=COLOR_TEXT_PRIMARY,
+                )
+            elif more.cget("text") != says:
+                more.configure(text=says)
+            self._btn_synopsis_more = more
+            self._pack_next(more, pady=(gap, 0))
 
     @staticmethod
     def _height_of(label: Any) -> int:
         font = label.cget("font")
-        return len(wrapped(font, label.cget("text"), label.cget("wraplength"))) * font.metrics("linespace")
+        return len(wrapped(font, label.cget("text"), label.cget("wraplength"))) * line_height(font)
 
     def _facts(self) -> str:
         """Who made it and when, how long it is, and what VNDB's readers think."""
@@ -1435,7 +1490,7 @@ class GamePage(ctk.CTkFrame):
                 text=extra,
                 # Room for the longest text from the start, so the buttons do not move when it comes.
                 width=440,
-                height=EXTRA_LINES * font.metrics("linespace"),
+                height=EXTRA_LINES * line_height(font),
                 wraplength=440,
                 justify="left",
                 anchor="nw",

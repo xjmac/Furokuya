@@ -14,6 +14,7 @@ from .clear_button import ClearButton
 from .constants import FILTER_LABELS
 from .focus import Control
 from .furoko import PICTURES
+from .kept_fonts import line_height
 from .library_layout import is_compact
 from .look import bar_shade, text_width, wrapped
 from .stage import Backdrop
@@ -231,7 +232,7 @@ class EmptyPage(ctk.CTkFrame):
         scale = self._get_widget_scaling()
         look = (font.cget("family"), -round(font.cget("size") * scale), font.cget("weight"))
         self._area.itemconfigure(item, text="\n".join(lines), font=look)
-        top = y - len(lines) * max(font.cget("size") * step, font.metrics("linespace"))
+        top = y - len(lines) * max(font.cget("size") * step, line_height(font))
         self._area.coords(item, round(x * scale), round(top * scale))
         return top
 

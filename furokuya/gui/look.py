@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Tuple
 import customtkinter as ctk
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+from . import kept_fonts
 from .icons import disc
 from .theme import (
     COLOR_HINT_BAR,
@@ -107,6 +108,7 @@ def use_font(window: Any) -> None:
         _draw_fonts_at_their_size(window)
     else:
         logger.warning("The font %s was not found; the window uses the standard one", FONT_FAMILY)
+    kept_fonts.keep_all()
 
 
 def _draw_fonts_at_their_size(window: Any) -> None:
@@ -136,7 +138,7 @@ def _install_font_files() -> None:
 
 def text_width(font: Any, text: str) -> int:
     """How wide this text is in a CTkFont, before scaling."""
-    return font.measure(text)
+    return kept_fonts.text_width(font, text)
 
 
 def wrapped(font: Any, text: str, width: int) -> List[str]:
