@@ -72,18 +72,23 @@ class Suggestion(NamedTuple):
 # ------------------------------------------------------------ the places
 
 
-def _cards() -> List[str]:
-    """Where memory cards are mounted."""
+def _mounted() -> Dict[str, str]:
+    """What is mounted, by where: the device or the share."""
     try:
         lines = _MOUNTS.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return []
+        return {}
     fields = [line.split() for line in lines]
-    return [
-        re.sub(r"\\(\d{3})", lambda code: chr(int(code.group(1), 8)), parts[1])  # \040 is a space
+    return {
+        re.sub(r"\\(\d{3})", lambda code: chr(int(code.group(1), 8)), parts[1]): parts[0]  # \040 is a space
         for parts in fields
-        if len(parts) > 1 and parts[0].startswith("/dev/mmcblk")
-    ]
+        if len(parts) > 1
+    }
+
+
+def _cards() -> List[str]:
+    """Where memory cards are mounted."""
+    return [path for path, source in _mounted().items() if source.startswith("/dev/mmcblk")]
 
 
 def _folders_in(path: Path) -> List[Path]:
@@ -100,9 +105,21 @@ def drives(user: str = "") -> List[Path]:
     for child in _folders_in(_MEDIA):
         # /run/media/<label>, or /run/media/<user>/<label> on a desktop and newer versions of SteamOS
         found.extend(_folders_in(child) if child.name == user else [child])
+    mounted = _mounted()
+
+    def source(path: Path) -> str:
+        # os.path.ismount takes every BTRFS subvolume for a drive, so it is only asked without the list.
+        if mounted:
+            return mounted.get(os.path.realpath(path), "")
+        return str(path) if os.path.ismount(path) else ""
+
     for parent in _OTHER_MOUNTS:
         for child in _folders_in(parent):
-            found.extend(mounted for mounted in (child, *_folders_in(child)) if os.path.ismount(mounted))
+            drive = source(child)
+            if drive:
+                found.append(child)
+            # A part of the same drive, mounted inside it, is in reach through the drive.
+            found.extend(inner for inner in _folders_in(child) if source(inner) not in ("", drive))
     return found
 
 
@@ -118,6 +135,14 @@ def steam_folders(steam_root: Optional[Path]) -> List[Path]:
     return result
 
 
+def _in_reach(folder: Path, roots: Sequence[Path]) -> bool:
+    """Whether the picker shows every folder on the way there from one of these."""
+    return any(
+        root in folder.parents and not any(part.startswith(".") for part in folder.relative_to(root).parts)
+        for root in roots
+    )
+
+
 def device_places(steam_root: Optional[Path] = None, *, pictures: bool = False) -> List[Place]:
     """Home, the downloads and the drives. The Steam games too, or first of all the pictures."""
     home = Path.home()
@@ -127,7 +152,11 @@ def device_places(steam_root: Optional[Path] = None, *, pictures: bool = False) 
     cards = _cards()
     wanted.extend(("card", "SD card" if str(drive) in cards else drive.name, drive) for drive in drives())
     if steam_root is not None and not pictures:
-        wanted.extend(("play", "Steam games", folder) for folder in steam_folders(steam_root))
+        # Only those the user cannot get to from the other places, because a hidden folder is on the way.
+        above = [path for _symbol, _name, path in wanted]
+        wanted.extend(
+            ("play", "Steam games", folder) for folder in steam_folders(steam_root) if not _in_reach(folder, above)
+        )
     result: List[Place] = []
     seen = set()
     for symbol, name, path in wanted:

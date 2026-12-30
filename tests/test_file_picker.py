@@ -21,6 +21,7 @@ from furokuya.controller_manager import (
     ACTION_RIGHT,
     ACTION_SCROLL_DOWN,
     ACTION_SCROLL_UP,
+    ACTION_SEARCH,
     ACTION_SELECT,
     ACTION_UP,
 )
@@ -144,6 +145,64 @@ def test_the_search_stops_when_the_picker_closes(app):
     press(app, ACTION_BACK)
     pump(app, lambda: seen)
     assert seen == [True] and not picker.alive()
+
+
+# ------------------------------------------------------------ saved folders
+
+
+def saved(app):
+    return app.config_manager.saved_folders()
+
+
+def test_a_folder_is_saved_and_takes_the_place_of_the_suggestions(app, home):
+    games = make(home / "Games")
+    game = make(games / "Sample VN", "SampleVN.exe")
+    answers = []
+    picker = opened(app, new_game([], PROGRAMS), answers)
+    assert names(picker) == ["Sample VN"] and "Y  " not in hints(picker)
+    press(app, ACTION_NEXT_TAB)
+    assert "Y  " not in hints(picker) and picker._saver is None  # Home is on the left already
+    picker.open_folder(games)
+    assert "Y  Save this folder" in hints(picker) and picker._saver.cget("text") == "Save this folder"
+    press(app, ACTION_SEARCH)
+    assert saved(app) == [str(games)]
+    assert "Y  Remove from saved folders" in hints(picker) and picker._saver.cget("text") == "Remove from saved folders"
+    press(app, ACTION_PREV_TAB, ACTION_PREV_TAB)
+    picker.cancel()
+    picker = opened(app, new_game([], PROGRAMS), answers)
+    assert names(picker) == ["Games"] and picker._work is None
+    press(app, ACTION_SELECT)
+    assert focused(picker) == "Sample VN"
+    press(app, ACTION_BACK)
+    assert names(picker) == ["Games"] and focused(picker) == "Games"
+    press(app, ACTION_SELECT, ACTION_SELECT, ACTION_QUICK_ACTION)
+    assert answers[-1] == game
+
+
+def test_saved_folders_are_removed_from_the_list_or_when_open(app, home):
+    folders = [make(home / name) for name in ("One", "Two", "Three")]
+    make(home / "Games" / "Sample VN", "SampleVN.exe")
+    app.config_manager.update_and_save({"saved_folders": [str(folder) for folder in folders]})
+    folders[1].rmdir()
+    picker = opened(app, new_game([], PROGRAMS))
+    assert names(picker) == ["One", "Two", "Three"] and "Not found" in texts(picker.list)
+    press(app, ACTION_DOWN, ACTION_SEARCH)
+    assert saved(app) == [str(folders[0]), str(folders[2])] and focused(picker) == "Three"
+    press(app, ACTION_LEFT, ACTION_SEARCH)  # no folder has the focus
+    assert len(saved(app)) == 2
+    press(app, ACTION_RIGHT, ACTION_SEARCH, ACTION_SELECT)
+    assert picker.folder == folders[2]
+    picker._saver.invoke()
+    assert saved(app) == []
+    press(app, ACTION_BACK)
+    pump(app, lambda: picker._work is None)
+    assert names(picker) == ["Sample VN"]
+
+
+def test_the_folder_with_patches_has_suggestions_and_nothing_to_save(app, home):
+    app.config_manager.update_and_save({"saved_folders": [str(home / "Documents")]})
+    picker = opened(app, initial=home / "Documents")
+    assert picker.places[0].name == "Suggestions" and picker._saver is None and "Y  " not in hints(picker)
 
 
 # ------------------------------------------------------------ folders
@@ -334,7 +393,7 @@ def test_the_steam_games_are_a_place(app, home, tmp_path):
     assert opened(app, new_game([], PROGRAMS)).places[-1].root == common
     dialogs.open_dialogs(app)[0].cancel()
     app.steam_scanner.get_steam_root = MagicMock(side_effect=OSError("no"))
-    assert [place.name for place in opened(app, new_game([], PROGRAMS)).places] == ["Suggestions", "Home", "Downloads"]
+    assert [place.name for place in opened(app, new_game([], PROGRAMS)).places] == ["Saved folders", "Home", "Downloads"]
 
 
 def test_only_a_file_can_start_a_game(app, home):

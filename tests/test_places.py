@@ -58,7 +58,12 @@ def test_the_places_are_home_downloads_drives_and_steam_games(device, tmp_path):
     (steam / "steamapps" / "libraryfolders.vdf").write_text(vdf.dumps({"libraryfolders": listed}), encoding="utf-8")
     drives = [("SD card", card), ("Old disk", disk)]
     assert shown(places.device_places()) == [("Home", home), ("Downloads", home / "Downloads"), *drives]
-    assert shown(places.device_places(steam))[4:] == [("Steam games", games[0]), ("Steam games, SD card", games[1])]
+    # Those on the card are in reach through the card.
+    assert shown(places.device_places(steam))[4:] == [("Steam games", games[0])]
+    hidden = make(card / ".steam" / "steamapps" / "common")
+    listed["1"]["path"] = str(card / ".steam")
+    (steam / "steamapps" / "libraryfolders.vdf").write_text(vdf.dumps({"libraryfolders": listed}), encoding="utf-8")
+    assert shown(places.device_places(steam))[4:] == [("Steam games", games[0]), ("Steam games, SD card", hidden)]
     assert shown(places.device_places(steam, pictures=True))[0] == ("Pictures", home / "Pictures")
 
 
@@ -78,6 +83,23 @@ def test_only_mounted_folders_of_mnt_are_drives(device, tmp_path, monkeypatch):
     monkeypatch.setattr(places, "_OTHER_MOUNTS", (mounts,))
     with patch("os.path.ismount", side_effect=lambda path: path == disk):
         assert places.drives() == [disk]
+
+
+def test_subvolumes_of_btrfs_are_no_drives(device, tmp_path, monkeypatch):
+    mounts = tmp_path / "mnt"
+    disk, share, inner = make(mounts / "disk"), make(mounts / "My share"), make(mounts / "group" / "other")
+    for name in ("@", "@home", "@snapshots"):
+        make(disk / name)
+    nested = make(disk / "second")
+    lines = [
+        ("/dev/sda2", disk), ("/dev/sda2", disk / "@home"), ("/dev/sdb1", nested), ("/dev/sdc1", inner),
+        ("//nas.example/share", str(share).replace(" ", "\\040")),
+    ]
+    (tmp_path / "mounts").write_text("".join(f"{source} {path} x rw 0 0\n" for source, path in lines), encoding="utf-8")
+    monkeypatch.setattr(places, "_OTHER_MOUNTS", (mounts,))
+    # os.path.ismount says yes to every subvolume, because each has a device number of its own.
+    with patch("os.path.ismount", return_value=True):
+        assert places.drives() == [disk, nested, inner, share]
 
 
 # ------------------------------------------------------------ listing

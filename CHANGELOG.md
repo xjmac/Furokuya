@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- "Which game do you want to add?" starts with your own saved folders instead of suggestions. Open any folder and press "Save this folder" (Y, or F4), for example one that has a folder for each game. The same button takes it out again. Until you save one, Furokuya still shows folders that look like games there.
+- The list of places beside it is shorter. The subvolumes of a BTRFS drive are no longer listed as drives of their own, and the games of a Steam library only when no other place leads to them.
 - "Microsoft's video files" is the last thing "Doesn't run right?" tries for videos, and a row in "Advanced settings". Protontricks downloads and installs Windows Media Player 9 for that one game. Furokuya copies the game's Proton folder first, so it can be undone, and what you saved in the meantime comes along. The folder from before the undo is kept until you delete it. They cannot be installed while the game runs with GE-Proton 11, because they can stop it there.
 - "Fix video" is gone from the window. It told a game to use Microsoft's video files without installing them. The background service still has it for other programs.
 - The page of a game shows which engine it is made with, such as KiriKiri or Unity, and which Proton it runs with: the one you set in Steam, or else the one it ran with last. Furokuya only reads both. The engine comes from VNDB or from the game's files, so it is there without internet too. What is not known is left out.

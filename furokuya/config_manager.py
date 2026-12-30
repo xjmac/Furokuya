@@ -28,9 +28,13 @@ ADDED_SHORTCUTS_KEY = "added_shortcuts"
 # The games the user took out of the library: the app id and the title.
 HIDDEN_GAMES_KEY = "hidden_games"
 
-# The visual novels the user chose for non-Steam games, by the app id of the shortcut (novel_search.py).
 GAME_FOLDERS_KEY = "game_folders"
 GAME_ANSWERS_KEY = "game_answers"
+
+# The folders the user saved in the file picker, to find them again when adding a game.
+SAVED_FOLDERS_KEY = "saved_folders"
+
+# The visual novels the user chose for non-Steam games, by the app id of the shortcut (novel_search.py).
 CHOSEN_NOVELS_KEY = "chosen_novels"
 
 # A save that races a writer on another thread is retried this many times.
@@ -546,11 +550,18 @@ class ConfigManager:
                 chosen[str(app_id)] = novel
             return self.update_and_save({CHOSEN_NOVELS_KEY: chosen})
 
+    def _folders(self, key: str) -> List[str]:
+        with self._lock:
+            folders = self.config.get(key)
+            return [folder for folder in folders if isinstance(folder, str) and folder] if isinstance(folders, list) else []
+
     def game_folders(self) -> List[str]:
         """Where the user keeps games that are not from Steam."""
-        with self._lock:
-            folders = self.config.get(GAME_FOLDERS_KEY)
-            return [folder for folder in folders if isinstance(folder, str) and folder] if isinstance(folders, list) else []
+        return self._folders(GAME_FOLDERS_KEY)
+
+    def saved_folders(self) -> List[str]:
+        """What the file picker lists under "Saved folders"."""
+        return self._folders(SAVED_FOLDERS_KEY)
 
     def game_answers(self) -> Dict[str, Dict[str, Any]]:
         """What the user said about folders with games, by folder: ``title``, ``file``, ``novel``, or ``no_game``."""

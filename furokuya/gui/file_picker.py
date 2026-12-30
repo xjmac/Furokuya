@@ -15,7 +15,8 @@ import customtkinter as ctk
 
 from .. import places
 from ..archive_types import ARCHIVE_SUFFIXES
-from ..controller_manager import ACTION_QUICK_ACTION
+from ..config_manager import SAVED_FOLDERS_KEY
+from ..controller_manager import ACTION_QUICK_ACTION, ACTION_SEARCH
 from ..exceptions import PatchSourceError
 from ..patch_repository import list_share_folder, share_settings
 from ..places import FOLDER, SHARE, SUGGESTIONS, Listing, Place, Suggestion
@@ -55,6 +56,7 @@ logger = logging.getLogger(__name__)
 
 ARCHIVES = tuple(f"*{suffix}" for suffix in ARCHIVE_SUFFIXES)
 MAX_PICTURES = 120
+_SAVE, _REMOVE = "Save this folder", "Remove from saved folders"
 _AT_ONCE, _BATCH = 24, 12  # rows made before the page shows, and in each step after it
 
 Suggest = Callable[[Sequence[Path], threading.Event], List[Suggestion]]
@@ -77,6 +79,7 @@ class Ask:
     suggested: str = ""  # above the folders Furokuya suggests
     looking: str = ""  # while it looks for them
     nothing: str = ""  # when it found none
+    saved: bool = False  # the folders the user saved take the place of the suggestions
 
 
 PATCHES = Ask(
@@ -112,6 +115,7 @@ def new_game(known: Sequence[Path], programs: Tuple[str, ...]) -> Ask:
         suggested="These folders look like games",
         looking="Looking for games…",
         nothing="Furokuya found no game that is not in Steam yet.",
+        saved=True,
     )
 
 
@@ -156,12 +160,14 @@ class PathPicker(OverlayPage):
         self.places = self._find_places()
         self.place: Optional[Place] = None
         self.folder: Optional[PurePath] = None  # that is open
-        self._came_from: Optional[PurePath] = None  # the suggestion that was opened
+        self._came_from: Optional[PurePath] = None  # the suggestion or saved folder that was opened
+        self._from_saved = False  # it was a saved folder
         self._share = {key: (share or {}).get(key, "") for key in SHARE_KEYS}
         self._connected = False
         self._form: Optional[ShareForm] = None
         self._columns = [1, 1]  # of folders and of files
         self._folder_rows = 0  # items before the pictures
+        self._saver: Any = None  # the button that saves the open folder
         self._rest: List[Callable[[], Optional[Item]]] = []  # rows that are still to be made
         self._drawing: Callable[[], None] = lambda: None  # shows again what is open
         self._build()
@@ -185,7 +191,7 @@ class PathPicker(OverlayPage):
             steam_root = None
         found = places.device_places(steam_root, pictures=bool(self.ask.picture[0]))
         if self.ask.suggest is not None:
-            found.insert(0, Place(SUGGESTIONS, "star", "Suggestions"))
+            found.insert(0, Place(SUGGESTIONS, "star", "Saved folders" if self.ask.saved else "Suggestions"))
         if self.ask.share:
             found.append(Place(SHARE, "share", "Network share"))
         return found
@@ -227,7 +233,7 @@ class PathPicker(OverlayPage):
         self.place, self.folder, self._came_from = place, None, None
         self._list_places()
         if place.kind == SUGGESTIONS:
-            self._look_for_suggestions()
+            self._show_first_place()
         elif place.kind == FOLDER:
             self.open_folder(place.root)
         elif login or share_error(self._share):
@@ -264,7 +270,7 @@ class PathPicker(OverlayPage):
         SteamOSHelper.hide_onscreen_keyboard()
         for child in self._side.winfo_children():
             child.destroy()
-        self.items, self._rest, self._form = [], [], None
+        self.items, self._rest, self._form, self._saver = [], [], None, None
         self._columns, self._folder_rows = [1, 1], 0
         self.note.configure(text="")
         head = ctk.CTkFrame(self._side, fg_color="transparent", height=MIN_TOUCH_TARGET)
@@ -278,6 +284,8 @@ class PathPicker(OverlayPage):
             )
             back.pack(side="left", padx=(0, 6))
             room -= MIN_TOUCH_TARGET + 6
+        if self._can_save():
+            room -= self._add_saver(head) + 12
         if heading or self.folder is None:
             ctk.CTkLabel(head, text=heading, font=font, height=MIN_TOUCH_TARGET).pack(side="left")
         else:
@@ -313,6 +321,68 @@ class PathPicker(OverlayPage):
         self._show_lake()
         self.paint()
 
+    # -- saved folders
+
+    def _saved(self) -> List[str]:
+        return self.app.config_manager.saved_folders() if self.ask.saved else []
+
+    def _can_save(self) -> bool:
+        """Whether the open folder can be saved or removed. The places on the left need no second way to them."""
+        if not self.ask.saved or self.folder is None:
+            return False
+        return str(self.folder) in self._saved() or all(self.folder != place.root for place in self.places if place.kind == FOLDER)
+
+    def _add_saver(self, head: Any) -> int:
+        """The button beside the way. It says what a press does now. Returns how wide it is."""
+        text = _REMOVE if str(self.folder) in self._saved() else _SAVE
+        font = ctk.CTkFont(size=self.layout.sized(16, 15))
+        width = text_width(font, text) + 24 + 28
+        self._saver = ClearButton(
+            head, text=text, image=icon("star", 24), width=width, height=MIN_TOUCH_TARGET, font=font,
+            fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_1, command=self.save_or_remove,
+        )
+        self._saver.pack(side="right")
+        return width
+
+    def _target(self) -> Optional[PurePath]:
+        """The folder that Y saves or removes: the open one, or the focused one of the saved folders."""
+        if self.folder is not None:
+            return self.folder if self._can_save() else None
+        focused = self.focused() if self.zone == ITEMS else None
+        return focused.path if focused is not None and str(focused.path) in self._saved() else None
+
+    def save_or_remove(self) -> None:
+        target, saved = self._target(), self._saved()
+        if target is None:
+            return
+        name = str(target)
+        self.app._save_settings({SAVED_FOLDERS_KEY: [each for each in saved if each != name] if name in saved else [*saved, name]})
+        if self.folder is None:
+            index = self.focus_index
+            self._show_first_place()
+            if self.items:
+                self._focus(ITEMS, index)
+        elif self._can_save():
+            # A new one, because the other text needs another width, and with it another piece of the picture behind.
+            old = self._saver
+            self._add_saver(old.master)
+            old.destroy()
+            self._stretch()
+            self.sync_hints()
+        else:
+            self.open_folder(self.folder)
+
+    def _show_first_place(self, focus: Optional[PurePath] = None) -> None:
+        """The saved folders. As long as there are none, what Furokuya finds by itself."""
+        if self._saved():
+            self._show(functools.partial(self._draw_saved, focus), None)
+        else:
+            self._look_for_suggestions(focus)
+
+    def _draw_saved(self, focus: Optional[PurePath]) -> None:
+        found = [Suggestion(Path(name), "" if Path(name).is_dir() else "Not found") for name in self._saved()]
+        self._draw_suggestions(found, focus)
+
     # -- suggestions
 
     def _look_for_suggestions(self, focus: Optional[PurePath] = None) -> None:
@@ -342,7 +412,8 @@ class PathPicker(OverlayPage):
         self._start(work, show)
 
     def _draw_suggestions(self, found: List[Suggestion], focus: Optional[PurePath]) -> None:
-        self._clear(self.ask.suggested)
+        saved = bool(self._saved())
+        self._clear("Saved folders" if saved else self.ask.suggested)
         sized = self.layout.sized
         for folder, note in found:
             *way, name = places.way_to(folder, self.places)
@@ -353,15 +424,16 @@ class PathPicker(OverlayPage):
             )
             row.pack(anchor="w")
             self.items.append(Item(name, press, "Open", folder, row))
+        more = " To find a folder here next time, open it and save it." if self.ask.saved and not saved else ""
         ctk.CTkLabel(
-            self.list, text="Not here? Look in one of the places on the left.", text_color=COLOR_TEXT_SECONDARY,
-            font=ctk.CTkFont(size=sized(16, 15)),
+            self.list, text=f"Not here? Look in one of the places on the left.{more}", text_color=COLOR_TEXT_SECONDARY,
+            font=ctk.CTkFont(size=sized(16, 15)), wraplength=self.width - 2 * RING_SPACE, justify="left",
         ).pack(anchor="w", padx=RING_SPACE, pady=10)
         self._show_lake()
         self._focus_path(focus)
 
     def _open_suggestion(self, folder: Path, found: List[Suggestion]) -> None:
-        self._came_from, self._found = folder, found
+        self._came_from, self._found, self._from_saved = folder, found, bool(self._saved())
         self.open_folder(folder)
 
     # -- a folder
@@ -641,7 +713,10 @@ class PathPicker(OverlayPage):
             self.cancel()
         elif folder == self._came_from:
             self._came_from = None
-            self._show(functools.partial(self._draw_suggestions, self._found, folder), None)
+            if self._saved() or self._from_saved:  # the last saved folder may just have been removed
+                self._show_first_place(folder)
+            else:
+                self._show(functools.partial(self._draw_suggestions, self._found, folder), None)
         elif self.place is not None and folder == self.place.root:
             self._ask_for_share()
         else:
@@ -666,6 +741,8 @@ class PathPicker(OverlayPage):
     def on_action(self, action: str) -> None:
         if action == ACTION_QUICK_ACTION:
             self.use_folder()
+        elif action == ACTION_SEARCH:
+            self.save_or_remove()
         else:
             super().on_action(action)
 
@@ -687,6 +764,9 @@ class PathPicker(OverlayPage):
 
     def _hints(self) -> List[Hint]:
         use = [("X", "Use this folder")] if self.can_use() else []
+        target = self._target()
+        if target is not None:
+            use.append(("Y", _REMOVE if str(target) in self._saved() else _SAVE))
         return self._common_hints("Back" if self._can_go_up() else "Cancel", *use)
 
 
