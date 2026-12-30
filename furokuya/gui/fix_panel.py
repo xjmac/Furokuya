@@ -9,9 +9,10 @@ import customtkinter as ctk
 from . import furoko, jobs
 from .focus import in_rows
 from .page_layout import PageLayout
-from .page_parts import DARK, PageStrip, StripButton, step_dot
+from .page_parts import DARK, PageStrip, StepList, StripButton, step_dot
 from .page_questions import PageQuestion
 from .parts import Hint
+from .patch_run import Counted
 from .picker_parts import RING_SPACE, PageButton, Row
 from .scroll_focus import FittedScrollFrame, scroll_into_view
 from .theme import COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_NOTICE
@@ -55,6 +56,8 @@ class Panel(NamedTuple):
     head: str = ""
     texts: Tuple[str, ...] = ()
     steps: Tuple[Step, ...] = ()
+    run: Optional[Counted] = None  # goes on while this is shown, in place of the buttons and the steps
+    note: str = ""  # below its steps
     focus: str = ""  # the value that has it at first. Else the first card, or the main button
     back: str = "Back"  # what B does
 
@@ -71,6 +74,7 @@ class FixPanel(PageQuestion):
         self._waits_until = time.monotonic() + PAUSE_SECONDS
         self.locked = False
         self.frame: Any = None
+        self._steps: Any = None
         self.cards: List[Any] = []
         self.more: List[Any] = []
         self._layout, self._columns = layout, 1
@@ -85,10 +89,13 @@ class FixPanel(PageQuestion):
         """Make everything, for this much room."""
         panel = self.panel
         self._layout = layout
-        self.strip.show(
-            panel.colors, panel.word, [line for line in panel.lines if line],
-            [StripButton(one.value, one.text, functools.partial(self.choose, one.value), one.look) for one in panel.buttons],
-        )
+        if panel.run is not None:
+            self.strip.show_run(panel.colors, panel.run)
+        else:
+            self.strip.show(
+                panel.colors, panel.word, [line for line in panel.lines if line],
+                [StripButton(one.value, one.text, functools.partial(self.choose, one.value), one.look) for one in panel.buttons],
+            )
         if self.frame is not None:
             self.frame.destroy()
         self.frame = FittedScrollFrame(self._parent)
@@ -142,6 +149,11 @@ class FixPanel(PageQuestion):
             text(words, panel.head, big(32, 24), layout.story, bold=True).pack(anchor="w")
         for paragraph in panel.texts:
             text(words, paragraph, big(17, 16), layout.story).pack(anchor="w", pady=(big(12, 8), 0))
+        if panel.run is not None:
+            self._steps = StepList(self.frame, layout, panel.note)
+            self._steps.grid(row=0, column=1, sticky="nw", pady=(layout.gap, 8))
+            self._steps.tell(panel.run)
+            return
         steps = ctk.CTkFrame(self.frame, fg_color="transparent")
         steps.grid(row=0, column=1, sticky="nw", pady=(layout.gap + 4, 8))
         for number, step in enumerate(panel.steps, 1):
@@ -157,6 +169,12 @@ class FixPanel(PageQuestion):
             text(names, step.name, big(17, 16), room, COLOR_TEXT_PRIMARY if strong else COLOR_TEXT_SECONDARY, strong).pack(anchor="w")
             if step.below:
                 text(names, step.below, big(15, 14), room, COLOR_TEXT_SECONDARY).pack(anchor="w", pady=(2, 0))
+
+    def moved_on(self) -> None:
+        """What runs is at another step, or has more files done."""
+        if self.panel.run is not None and not self.closed:
+            self.strip.tell(self.panel.run)
+            self._steps.tell(self.panel.run)
 
     # -- answers
 

@@ -32,10 +32,10 @@ The Quick Access plugin that uses it lives in the standalone local project `deck
 ### Jobs and the daemon
 
 - Cancel works until a job begins to change its game. After that it runs to the end.
-- Time limits are fixed defaults in code: 4 hours for apply and restore, 15 minutes for a scan, 5 minutes for Fix video, 10 minutes for applying Steam changes. They are not settings.
+- Time limits are fixed defaults in code: 4 hours for apply and restore, 15 minutes for a scan, 5 minutes for `fix_codecs`, 10 minutes for applying Steam changes. They are not settings.
 - After a timeout no new job starts until the timed-out thread has finished.
 - The user unit's `TimeoutStopSec` is a fixed number kept in step with the job limits by a test. Raise it if a job limit is raised.
-- A joined IPC caller may receive a scan that began just before it arrived. The offline window is a fixed 120 s (a manual Scan bypasses it). Luna, non-Steam add/remove and Fix video still use the full scan afterwards. `restore_backup` and `restore_via_steam` refresh patches once per job.
+- A joined IPC caller may receive a scan that began just before it arrived. The offline window is a fixed 120 s (a manual Scan bypasses it). Luna, non-Steam add/remove and `fix_codecs` still use the full scan afterwards. `restore_backup` and `restore_via_steam` refresh patches once per job.
 - The Decky plugin is a separate project and still has to use the newer parts of the contract. [docs/IPC.md](IPC.md) lists them under "Job methods".
 
 ## Project structure
@@ -61,6 +61,7 @@ Furokuya/
 │   ├── install_folder.py     # Shared or confirmed folders of non-Steam games
 │   ├── non_steam_manager.py  # shortcuts.vdf registration
 │   ├── codec_fixer.py        # Proton video codec fixes
+│   ├── video_files.py        # Microsoft's video files through protontricks, with undo that keeps saves
 │   ├── license_export.py     # --export-licenses and scripts/convert_offline.py
 │   ├── luna.py               # Optional LunaTranslator download, wrapper, and launch
 │   ├── steam_play.py         # Asks Steam to start a game

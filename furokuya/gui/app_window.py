@@ -1736,43 +1736,6 @@ class FurokuyaApp(
 
         self._start_mutation(_steam_task)
 
-    def run_codec_fix(self, game_data: LibraryGame, app_id: Optional[str] = None):
-        """Convenience alias for run_fix_video."""
-        resolved_app_id = app_id or game_data.get("steam_app_id") or ""
-        self.run_fix_video(str(resolved_app_id), game_data)
-
-    def run_fix_video(self, app_id: str, game_data: LibraryGame):
-        """Applies video codec / Media Foundation / Quartz fixes to the game's Proton prefix."""
-        if game_action_blocked(self):
-            return
-        jobs.announce(self, f"Applying video fixes for {game_data.get('name', '')} (App #{app_id})...")
-
-        def _fix_task():
-            try:
-                result = self.service.fix_codecs(str(app_id))
-                if not result.get("success"):
-                    raise RuntimeError(result.get("error") or result.get("message") or "Video fix failed")
-                msg = result.get("message") or ""
-                self.run_on_main_thread(self._stop_progress)
-                self.run_on_main_thread(
-                    lambda m=msg: self.lbl_status.configure(text=f"✅ {m}", text_color=COLOR_SUCCESS)
-                )
-            except Exception as e:
-                err_msg = str(e)
-                logger.error(f"Error applying video fixes: {err_msg}", exc_info=True)
-
-                def _fail() -> None:
-                    closing.keep_open(self)
-                    self._stop_progress()
-                    self.lbl_status.configure(
-                        text=f"Failed to apply video fixes: {err_msg}", text_color=COLOR_ERROR
-                    )
-                    dialogs.notify(self, "Video fix failed", err_msg, level="error")
-
-                self.run_on_main_thread(_fail)
-
-        self._start_mutation(_fix_task)
-
     def run_play(self, app_id: str, game_data: LibraryGame) -> None:
         """Start the game through Steam, as Steam's own Play button does."""
         from ..steam_play import play

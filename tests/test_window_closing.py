@@ -24,10 +24,12 @@ from tests._window import (
     pump,
     show_library,
 )
-from furokuya import luna, steam_guard, steam_launch_options
+from furokuya import luna, steam_guard, steam_launch_options, video_files
 from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
 from furokuya.gui import closing, dialogs, jobs, steam_gate
+from furokuya.gui.proton_choice import Place
+from furokuya.gui.video_job import VideoJob
 from furokuya.ipc_service import GAME_RUNNING_ERROR_CODE
 
 DONE = {"success": True, "logs": [], "message": "Done."}
@@ -74,8 +76,8 @@ def start(app, tmp_path, monkeypatch, kind, result=None):
         app.service.restore_via_steam = held
         app.run_steam_restore(game)
     elif kind == "video fix":
-        app.service.fix_codecs = held
-        app.run_fix_video(APP_ID, game)
+        monkeypatch.setattr(video_files, "undo", held)
+        VideoJob(app, Place(tmp_path, APP_ID, tmp_path, tmp_path), "Sample VN", lambda _how: None).undo()
     elif kind in ("luna install", "luna update"):
         monkeypatch.setattr(luna, "install_luna", held)
         monkeypatch.setattr(luna, "update_luna", held)

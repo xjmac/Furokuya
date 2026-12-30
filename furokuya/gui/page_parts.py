@@ -7,7 +7,7 @@ import customtkinter as ctk
 from .icons import icon
 from .look import text_width
 from .page_layout import PageLayout
-from .patch_run import STEPS, PatchRun
+from .patch_run import Counted
 from .theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_1,
@@ -101,9 +101,9 @@ class PageStrip(ctk.CTkFrame):
             self.buttons.append(button)
             self._right += width + 2 * _RING_ROOM
 
-    def show_run(self, colors: Tuple[str, str], run: PatchRun) -> None:
-        """How far the patch is, with a bar where the buttons are otherwise."""
-        self.show(colors, "Patching", ("", ""))
+    def show_run(self, colors: Tuple[str, str], run: Counted) -> None:
+        """How far it is, with a bar where the buttons are otherwise."""
+        self.show(colors, run.word, ("", ""))
         big, ink = self._layout.sized, colors[1]
         meter = ctk.CTkFrame(self, fg_color="transparent")
         meter.grid(row=0, column=2, sticky="e")
@@ -122,7 +122,7 @@ class PageStrip(ctk.CTkFrame):
         self.tell(run)
         self.fit(self._layout)
 
-    def tell(self, run: PatchRun) -> None:
+    def tell(self, run: Counted) -> None:
         """Another number of files, or another step."""
         for label, text in zip((*self.lines, self._count, self._percent), (run.step_text, run.now, run.count, run.percent)):
             label.configure(text=text)
@@ -190,7 +190,7 @@ class NoteLine(ctk.CTkFrame):
 
 
 class StepList(ctk.CTkFrame):
-    """The steps of a patch: done, now, and next."""
+    """The steps of something that runs: done, now, and next."""
 
     def __init__(self, parent: Any, layout: PageLayout, note: str):
         super().__init__(parent, fg_color="transparent")
@@ -203,8 +203,8 @@ class StepList(ctk.CTkFrame):
             wraplength=layout.actions, justify="left", anchor="w",
         ).pack(anchor="w", pady=(layout.sized(18, 10), 0))
 
-    def tell(self, run: PatchRun) -> None:
-        now = len(STEPS) + 1 if run.ended else run.step
+    def tell(self, run: Counted) -> None:
+        now = run.steps[-1][0] + 1 if run.ended else run.step
         if now == self._step:
             return
         self._step = now

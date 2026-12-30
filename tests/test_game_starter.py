@@ -4,12 +4,11 @@ import json
 import re
 import subprocess
 import threading
-from unittest.mock import MagicMock
 
 import pytest
 import vdf
 
-from tests._window import APP_ID, footer, make_game, only_dialog, open_window, pump, texts
+from tests._window import APP_ID, footer, make_game, open_window, pump, texts
 from tests.test_proton_change import root  # noqa: F401
 from tests.test_steam_live import Debugger, steam as running_steam  # noqa: F401
 from furokuya import game_starter, steam_guard, steam_live
@@ -169,7 +168,7 @@ def test_what_the_user_set_is_shown_and_left_alone(app, tmp_path, steam):
     write_options(steam, "LANG=ja_JP.UTF-8 %command%")
     page = open_page(app, tmp_path, steam)
     assert advanced_page.BY_USER in texts(page.scrim)
-    assert [item.name for item in page.items] == [advanced_page.PROTON, NAMES[GRAPHICS], advanced_page.VIDEO]
+    assert [item.name for item in page.items] == [advanced_page.PROTON, NAMES[GRAPHICS]]
 
 
 def test_a_starter_the_user_took_out_counts_as_off(app, tmp_path, steam):
@@ -234,19 +233,10 @@ def test_the_flatpak_version_is_said_beforehand(app, tmp_path, steam, monkeypatc
     assert advanced_page.NOT_IN_FLATPAK in texts(page.scrim)
 
 
-def test_fix_video_is_there(app, tmp_path, steam):
-    app.run_fix_video = MagicMock()
-    page = open_page(app, tmp_path, steam)
-    page.items[-1].press()
-    assert only_dialog(app).title == "Fix video"
-    app._game_page._accept_confirm()
-    app.run_fix_video.assert_called_once()
-
-
 def test_a_game_that_is_not_installed_has_no_such_page(app, tmp_path):
     game = make_game(tmp_path, is_installed=False)
     names = [button._action_name for button in app._open_game_page(APP_ID, game, game["status_info"])._action_buttons]
-    assert "Fix video" in names and "Advanced settings" not in names
+    assert "Artwork" in names and not {"Fix video", "Doesn't run right?"} & set(names)
 
 
 # ------------------------------------------------------------ the Steam that runs

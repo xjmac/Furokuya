@@ -10,7 +10,7 @@ from tests.test_proton_change import add_build, mapping, root, user_sets  # noqa
 from furokuya import game_fixes, game_starter, steam_guard, steam_live
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT
 from furokuya.game_fixes import (
-    CRASH, GE_10, GE_11, NO, NO_GRAPHICS, PARTLY, PICTURE, PROBLEMS, SKIPPED, SLOW, START, TEXT, TRYING, VALVE, VIDEO, YES, Now, Try,
+    CRASH, FILES, GE_10, GE_11, NO, NO_GRAPHICS, PARTLY, PICTURE, PROBLEMS, SKIPPED, SLOW, START, TEXT, TRYING, VALVE, VIDEO, YES, Files, Now, Try,
 )
 from furokuya.game_starter import GRAPHICS, LANGUAGE, SETS, State
 from furokuya.gui import fix_flow, fix_panel, proton_choice, undo_fixes
@@ -21,8 +21,8 @@ from furokuya.steam_compat import Setting, Tool
 GE11, GE10, P9 = Tool("GE-Proton11-3", "GE-Proton 11-3"), Tool("GE-Proton10-34", "GE-Proton 10-34"), Tool("proton_9", "Proton 9.0")
 
 
-def now(engine="", tool="", on=(), own=(), tools=(GE11, GE10, P9), japanese=None, possible=True, ran=None):
-    return Now(engine, japanese, Setting(tool, None), ran, tools, State(frozenset(on), frozenset(own), None, "", False), possible)
+def now(engine="", tool="", on=(), own=(), tools=(GE11, GE10, P9), japanese=None, possible=True, ran=None, files=Files()):
+    return Now(engine, japanese, Setting(tool, None), ran, tools, State(frozenset(on), frozenset(own), None, "", False), possible, files)
 
 
 def fix(problem, tries=(), **how):
@@ -40,6 +40,7 @@ def fix(problem, tries=(), **how):
     (VIDEO, {"ran": ProtonUse("GE-Proton 11-3", False)}, (GE_10, "GE-Proton10-34")),
     (VIDEO, {"tools": (P9,)}, (GE_11, "missing")),
     (VIDEO, {"tools": (P9, Tool("Proton-GE Latest", "Proton-GE Latest", "GE-Proton11-9"))}, (GE_11, "Proton-GE Latest")),
+    (VIDEO, {"tools": (P9,), "files": Files(True, True, True)}, None),  # Microsoft's files are there already
     (TEXT, {}, (LANGUAGE, "")),
     (TEXT, {"own": (LANGUAGE,)}, None),
     (START, {}, (LANGUAGE, "")),
@@ -64,6 +65,17 @@ def test_unreadable_launch_options_leave_the_proton_version():
 def test_what_did_not_help_is_not_tried_again_for_the_same_problem():
     tries = [Try(VIDEO, GE_11, NO), Try(VIDEO, GE_10, SKIPPED)]
     assert fix(VIDEO, tries) is None and fix(PICTURE, [*tries, Try(PICTURE, GRAPHICS, NO)]) == (GE_11, "GE-Proton11-3")
+
+
+def test_microsofts_files_are_the_last_resort_for_videos():
+    tries, files = [Try(VIDEO, GE_11, NO), Try(VIDEO, GE_10, NO)], Files(False, True, True)
+    assert fix(VIDEO, tries, files=files) == (FILES, "")
+    assert fix(VIDEO, tries, files=files._replace(protontricks=False)) == (FILES, "missing")
+    assert fix(VIDEO, tries, files=files._replace(possible=False)) is None
+    assert fix(VIDEO, tries, files=files, tool="GE-Proton11-3") is None and fix(CRASH, tries, files=files) == (GRAPHICS, "")
+    # The two would be in each other's way.
+    helped = [Try(CRASH, GRAPHICS, NO), Try(CRASH, LANGUAGE, NO)]
+    assert fix(CRASH, helped, files=Files(True, True, True)) is None
 
 
 def test_a_fix_that_helped_is_never_taken_back_by_the_next():
@@ -178,7 +190,7 @@ def test_one_that_does_not_help_is_undone_and_the_next_one_comes(app, tmp_path, 
     assert mapping(steam)[APP_ID] == "proton_9" and "GE-Proton 11-3 didn't help, so Proton 9.0 is back." in shown(app)
     assert "Didn't help, undone" in shown(app)
     answer(app, "skip", "No fix left")
-    assert mapping(steam)[APP_ID] == "proton_9" and "Skipped" in shown(app)
+    assert mapping(steam)[APP_ID] == "proton_9" and "GE-Proton 11-3, GE-Proton 10-34" in shown(app)
     answer(app, "again", "Try GE-Proton 11")
 
 

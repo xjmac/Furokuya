@@ -867,8 +867,8 @@ def test_run_steam_restore_failure(app_instance, mock_steam_structure):
         assert "See ~/.local/share/furokuya/furokuya.log." in status
 
 
-def test_run_steam_restore_single_argument_and_codec_fix(app_instance, mock_steam_structure):
-    """Tests run_steam_restore with 1 argument, fallback resolution, and run_codec_fix alias."""
+def test_run_steam_restore_single_argument(app_instance, mock_steam_structure):
+    """Tests run_steam_restore with 1 argument and fallback resolution."""
     game_data = {
         "name": "Synthetic VN Alpha",
         "path": mock_steam_structure["game1"]["path"],
@@ -903,11 +903,6 @@ def test_run_steam_restore_single_argument_and_codec_fix(app_instance, mock_stea
         # The resolved id reaches the engine in a copy; the caller's dict is untouched.
         assert mock_steam_restore.call_args.args[0]["steam_app_id"] == "900001"
         assert "steam_app_id" not in game_data_no_id
-
-    # Test run_codec_fix convenience alias delegates to run_fix_video
-    with patch.object(app_instance, "run_fix_video") as mock_fix_video:
-        app_instance.run_codec_fix(game_data)
-        mock_fix_video.assert_called_once_with("900001", game_data)
 
 
 def test_ui_button_presence_all_vn_states(app_instance, mock_steam_structure, mock_patch_repo):

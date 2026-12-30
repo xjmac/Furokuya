@@ -27,13 +27,13 @@ from .steam_compat import Setting, Tool
 logger = logging.getLogger(__name__)
 
 VIDEO, TEXT, START, PICTURE, CRASH, SLOW = PROBLEMS = ("video", "text", "start", "picture", "crash", "slow")
-# LANGUAGE and GRAPHICS are fixes too. The last one here turns GRAPHICS off again.
-GE_11, GE_10, VALVE, NO_GRAPHICS = "ge-proton-11", "ge-proton-10", "valve-proton", "no-graphics"
+# LANGUAGE and GRAPHICS are fixes too. NO_GRAPHICS turns that off again, and FILES are Microsoft's own for videos.
+GE_11, GE_10, VALVE, NO_GRAPHICS, FILES = "ge-proton-11", "ge-proton-10", "valve-proton", "no-graphics", "video-files"
 _VERSIONS = {GE_11: r"GE-Proton ?11\b", GE_10: r"GE-Proton ?10\b", VALVE: r"proton[_ ]\d|Proton \d"}
 TRYING, YES, PARTLY, NO, SKIPPED = "", "yes", "partly", "no", "skipped"
 
 _USUAL: Dict[str, Tuple[str, ...]] = {
-    VIDEO: (GE_11, GE_10),
+    VIDEO: (GE_11, GE_10, FILES),
     TEXT: (LANGUAGE,),
     START: (LANGUAGE, GRAPHICS, GE_11),
     PICTURE: (GRAPHICS, GE_11),
@@ -41,7 +41,7 @@ _USUAL: Dict[str, Tuple[str, ...]] = {
     SLOW: (NO_GRAPHICS, GE_11, VALVE),
 }
 _BY_ENGINE: Dict[Tuple[str, str], Tuple[str, ...]] = {
-    ("CatSystem2", VIDEO): (GE_10, GE_11),
+    ("CatSystem2", VIDEO): (GE_10, GE_11, FILES),
     ("FVP", CRASH): (LANGUAGE, GRAPHICS, GE_11),
 }
 
@@ -58,6 +58,14 @@ class Try(NamedTuple):
     shown: str = ""  # the name of the fix, as the user saw it
 
 
+class Files(NamedTuple):
+    """Microsoft's video files."""
+
+    there: bool = False
+    possible: bool = False  # the game ran before, and is not a 64-bit program
+    protontricks: bool = False
+
+
 class Now(NamedTuple):
     """How the game is set now."""
 
@@ -68,12 +76,13 @@ class Now(NamedTuple):
     tools: Sequence[Tool]
     state: Optional[State]  # None: the launch options could not be read
     possible: bool  # that Furokuya puts its starter in the launch options
+    files: Files = Files()
 
 
 class Next(NamedTuple):
     fix: str
     tool: Optional[Tool] = None
-    missing: bool = False  # the Proton version it needs is not installed
+    missing: bool = False  # the Proton version or the program it needs is not installed
 
 
 def is_proton(fix: str) -> bool:
@@ -94,14 +103,18 @@ def tool_for(fix: str, tools: Sequence[Tool]) -> Optional[Tool]:
 
 
 def _runs_with(fix: str, now: Now) -> bool:
-    tool = next((tool for tool in now.tools if tool.name.lower() == now.setting.tool.lower()), None)
-    names = [now.setting.tool, tool.made if tool else "", now.proton.name if now.proton is not None else ""]
-    return any(re.match(_VERSIONS[fix], name) for name in names)
+    """Also when the version has another name, such as "Proton-GE Latest", which ProtonPlus keeps up to date."""
+    tool, ran = now.setting.tool, now.proton.name if now.proton is not None else ""
+    # Without a setting for the game only the name of the folder is known, from what the game ran with.
+    installed = next((one for one in now.tools if (one.name.lower() == tool.lower() if tool else one.shown == ran)), None)
+    return any(re.match(_VERSIONS[fix], name) for name in (tool, ran, installed.made if installed else ""))
 
 
 def is_on(fix: str, now: Now) -> bool:
     if is_proton(fix):
         return _runs_with(fix, now)
+    if fix == FILES:
+        return now.files.there
     if now.state is None:
         return False
     if fix == NO_GRAPHICS:
@@ -109,7 +122,22 @@ def is_on(fix: str, now: Now) -> bool:
     return fix in now.state.on | now.state.own
 
 
+def files_clash(now: Now) -> bool:
+    """GE-Proton 11 has a video system of its own, and Microsoft's files take its place. In a test with a KiriKiri game
+    the videos worked without them, and stopped the game with them."""
+    return _runs_with(GE_11, now)
+
+
+def in_the_way(now: Now) -> bool:
+    """Whether that is why the files cannot be installed."""
+    return now.files.possible and not now.files.there and files_clash(now)
+
+
 def _can_do(fix: str, now: Now) -> bool:
+    if fix == FILES:
+        return now.files.possible and not in_the_way(now)
+    if fix == GE_11 and now.files.there:
+        return False
     return is_proton(fix) or now.state is not None and (now.possible or now.state.named)
 
 
@@ -117,7 +145,7 @@ def in_effect(one: Try, now: Now) -> bool:
     """Whether this fix still is as Furokuya set it. The user may have changed it since."""
     if is_proton(one.fix):
         return bool(one.tool) and one.tool.lower() == now.setting.tool.lower()
-    if one.fix == NO_GRAPHICS:
+    if one.fix in (NO_GRAPHICS, FILES):
         return is_on(one.fix, now)
     return now.state is not None and one.fix in now.state.on
 
@@ -145,7 +173,7 @@ def next_fix(problem: str, now: Now, tries: Sequence[Try]) -> Optional[Next]:
         if is_proton(fix) and any(map(is_proton, keep)):
             continue
         if not is_proton(fix):
-            return Next(fix)
+            return Next(fix, missing=fix == FILES and not now.files.protontricks)
         tool = tool_for(fix, now.tools)
         if tool is not None:
             return Next(fix, tool)

@@ -11,7 +11,8 @@ All the details of Furokuya. The [readme](../README.md) has the short version.
 - [Games that are not from Steam](#games-that-are-not-from-steam)
 - [Changes to Steam](#changes-to-steam)
 - [The window and the Steam Deck](#the-window-and-the-steam-deck)
-- [Fix video](#fix-video)
+- [When a game doesn't run right](#when-a-game-doesnt-run-right)
+- [Microsoft's video files](#microsofts-video-files)
 - [LunaTranslator](#lunatranslator)
 - [Licenses](#licenses)
 
@@ -177,7 +178,7 @@ Left in place on purpose, and listed at the end:
 - When a patch is still in the game but its backup is missing or from before a Steam update, a fresh backup (with the setting "Full backup") may include patched files. Furokuya warns, does not call that backup the original game, keeps the older backup in `.furokuya-moved-aside`, and does not offer "Restore backup" for it.
 - Restore via Steam takes out what the patch added and moves other files that are not part of the game aside. After a Steam update it leaves files alone that the backup does not know. When Furokuya has no record of a patch, it moves files only if there is a clear sign of one; otherwise it names files that may be left. A backup without the original files stays in place until Steam has started, and is then moved aside.
 - A game that Steam updates or checks right now is refused. When an update was cut off or paused, Furokuya asks first. An update that only waits stops nothing, and neither does a Steam manifest that cannot be read. After Restore via Steam, Furokuya waits until Steam has written that the game is ready, but no longer than two minutes, because Steam may not say that it is still checking.
-- Daemon/IPC `restore_via_steam` and `fix_codecs` do not confirm. The Decky plugin must ask the user first. Fix video does not trigger a rescan because it does not change the game's library status.
+- Daemon/IPC `restore_via_steam` and `fix_codecs` do not confirm. The Decky plugin must ask the user first. `fix_codecs` does not trigger a rescan because it does not change the game's library status.
 - Clearing launch options in an unparseable file is a no-op: nothing is written, so no backup is made.
 - After a Proton installer, or when it takes too long, Furokuya stops what is left of it. It stops the whole prefix only when no other program uses it. Without a `wineserver` next to Proton, only the installer and the programs it started are stopped, and this is logged.
 - An installer that finishes without changing a file in the game folder counts as applied, because it may have changed only the registry. Furokuya says so; check in the game whether the patch works.
@@ -257,7 +258,7 @@ What the risk is: the connection has no password. While it is on, any program on
 - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step. X does the same as that button. A press on the cover opens the game's page, where you also find "Re-apply" for a patched game.
 - "Play" on a game's page, or in the library when there is nothing to patch, starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
 - Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is a version you chose for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. What Furokuya does not know is left out.
-- "Doesn't run right?" on the same page looks for a fix, see [below](#when-a-game-doesnt-run-right). "Advanced settings" is behind that button, with the Proton version, the Japanese language, the older graphics mode, "Fix video", and the launch options Steam has for the game. Furokuya shows those as they are; to change your own part, open the game's Properties in Steam.
+- "Doesn't run right?" on the same page looks for a fix, see [below](#when-a-game-doesnt-run-right). "Advanced settings" is behind that button, with the Proton version, the Japanese language, the older graphics mode, Microsoft's video files, and the launch options Steam has for the game. Furokuya shows those as they are; to change your own part, open the game's Properties in Steam.
 - "Proton version" there lists the Proton versions that are installed, the newest first, and "Steam's choice". It changes Steam's own setting for the game, the one under Properties > Compatibility, and counts from the next start. "Undo" brings back what was set before Furokuya's first change. A version you chose in Steam after that is yours, so Furokuya does not undo it.
 - The page says first when a change counts. While Steam is closed it is made at once. While Steam runs, Furokuya asks Steam to make it when [the Steam debugger](#changing-steam-while-it-runs) is on. Else it offers to exit Steam on the desktop, and in Game Mode the change waits until Steam is closed. To give up a change that waits, choose the version that is set now.
 - Furokuya does not download Proton versions. ProtonPlus does, for example GE-Proton. A game made for Linux that gets a Proton version runs as its Windows version, which Steam then downloads.
@@ -311,7 +312,7 @@ You can leave the page while you play. It then has a line that asks whether the 
 
 | What you see | What Furokuya tries, in this order |
 |---|---|
-| Videos are black, silent or skipped | GE-Proton 11, then GE-Proton 10. The other way round for CatSystem2 games |
+| Videos are black, silent or skipped | GE-Proton 11, then GE-Proton 10, the other way round for CatSystem2 games. Last, [Microsoft's video files](#microsofts-video-files) |
 | Text is garbled or missing | Japanese language and time |
 | It doesn't start | Japanese language and time, unless VNDB says the novel was not written in Japanese; the older graphics mode; GE-Proton 11 |
 | The picture flickers or is broken | The older graphics mode, then GE-Proton 11 |
@@ -325,10 +326,22 @@ You can leave the page while you play. It then has a line that asks whether the 
 - "Undo all fixes" lists what each setting goes back to, and then takes back everything Furokuya changed about how the game starts. Your saves, the patch and what you set yourself stay.
 - What was tried is in `~/.local/share/furokuya/fixes.json`. Nothing of it is sent anywhere.
 
-## Fix video
+## Microsoft's video files
 
-- "Fix video" is under "Advanced settings" on the page of a game. Try "Doesn't run right?" first: those fixes can be undone.
-- Applies Proton video codec fixes for a game from the desktop window or from the daemon. The prefix in the Steam library that holds the game is used first; the message says so when only another library has one. The first run keeps a copy of the registry as `user.reg.furokuya_bak` in the prefix.
+Some games play their videos only with Microsoft's own files, whatever Proton version they run with. "Doesn't run right?" offers them last, and "Advanced settings" has them too.
+
+- [Protontricks](https://github.com/Matoking/protontricks) installs them: it runs `protontricks <app id> -q --force wmp9`, which downloads Windows Media Player 9 from the internet and installs it in the Proton folder of this game. Furokuya comes with none of these files. Protontricks has to be installed, on SteamOS from the Discover app. Its Flatpak version gets access to the Steam library of the game for that one run.
+- The game has to have been started once, and has to be closed. The files are for 32-bit games, so they are not offered when the program of the game is 64-bit.
+- They cannot be installed while the game runs with GE-Proton 11, also under another name such as "Proton-GE Latest". It has a video system of its own, and Microsoft's files can get in its way: a KiriKiri game whose opening video worked with it stopped there with an error once they were installed. If a video still does not play, choose another version first, such as Proton 9.0. While the files are installed, GE-Proton 11 is not suggested either.
+- Furokuya first copies the game's whole Proton folder, which can take a few hundred megabytes or more. It checks the space before. The copy is in `furokuya-video-files`, beside the folder itself in `steamapps/compatdata/<app id>`.
+- Afterwards Furokuya looks whether Microsoft's files are there, because the installer can report a failure although they are. If they are not, the folder goes back to how it was.
+- **Undo** brings the copy back. Everything on the game's drive C that was written since the files were installed comes along, apart from the folders `windows` and `temp`. Settings that a game keeps in the Windows registry go back to how they were before.
+- The folder from before the undo is kept, in case a save is missing. "Microsoft's video files" in "Advanced settings" then offers to bring it back or to delete it.
+- It takes back nothing the user installed with Protontricks or winetricks.
+
+## Video overrides
+
+- `fix_codecs` of the background service sets which video files Proton prefers. The window no longer offers this: going by Wine's code, it changes nothing without Microsoft's files. The prefix in the Steam library that holds the game is used first; the message says so when only another library has one. The first run keeps a copy of the registry as `user.reg.furokuya_bak` in the prefix.
 
 ## LunaTranslator
 

@@ -16,8 +16,33 @@ _APPLYING, _PUTTING_IN_PLACE = 2, 4
 _LONGEST_REASON = 90  # on the strip; the whole one is a press away
 
 
+class Counted:
+    """Something that goes on step by step, with files to count in some of the steps."""
+
+    word: str  # on the strip
+    step: int  # counts from 1
+    done: int
+    total: int  # 0 while nobody knows how much there is to do
+    ended: bool
+    steps: Tuple[Tuple[int, str], ...]
+    step_text: str
+    now: str
+    count: str
+
+    @property
+    def share(self) -> float:
+        """From 0 to 1, or -1 when it is not known."""
+        if self.ended:
+            return 1.0
+        return self.done / self.total if self.total else -1.0
+
+    @property
+    def percent(self) -> str:
+        return f"{int(self.share * 100)}%" if self.share >= 0 else ""
+
+
 @dataclass
-class PatchRun:
+class PatchRun(Counted):
     """``step`` counts from 1. ``total`` is 0 while nobody knows how much there is to do."""
 
     app_id: str
@@ -33,22 +58,13 @@ class PatchRun:
     problem: str = ""  # why it did not work
     more: str = ""  # and where there is more about it
 
+    word = "Patching"
+
     def hear(self, line: Progress) -> None:
         if line.step:
             self.step = line.step
         self.done, self.total = line.done, line.total
         self.files = max(self.files, line.total)
-
-    @property
-    def share(self) -> float:
-        """From 0 to 1, or -1 when it is not known."""
-        if self.ended:
-            return 1.0
-        return self.done / self.total if self.total else -1.0
-
-    @property
-    def percent(self) -> str:
-        return f"{int(self.share * 100)}%" if self.share >= 0 else ""
 
     @property
     def steps(self) -> Tuple[Tuple[int, str], ...]:

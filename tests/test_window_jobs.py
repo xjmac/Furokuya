@@ -150,8 +150,8 @@ def test_a_scan_that_ends_during_a_job_leaves_its_footer_and_bar_alone(app, tmp_
 def test_a_job_that_ends_during_a_scan_leaves_the_bar_running(app, tmp_path):
     game = make_game(tmp_path)
     go_on = _held_scan(app)
-    app.service.fix_codecs = MagicMock(return_value={"success": True, "message": "Done."})
-    app.run_fix_video(APP_ID, game)
+    app.non_steam_manager.remove_non_steam_game = MagicMock(return_value=(False, "No."))
+    app.run_remove_non_steam("5", game)
     pump(app, lambda: not jobs.busy(app))
     assert app.progress_bar.cget("mode") == "indeterminate"
     go_on.set()
@@ -255,13 +255,6 @@ def test_a_failed_action_says_why_and_reads_the_status_again(app, tmp_path, acti
         # "Showing 1 of 1" does not take the place of the reason.
         assert "Failed: Disk full" in footer(app)
     assert not game_action_blocked(app)
-
-
-def test_a_failed_video_fix_opens_a_dialog(app, tmp_path):
-    app.service.fix_codecs = MagicMock(return_value={"success": False, "error": "No prefix found"})
-    app.run_fix_video(APP_ID, make_game(tmp_path))
-    pump(app, lambda: dialogs.open_dialogs(app))
-    assert "No prefix found" in body(only_dialog(app))
 
 
 def test_the_message_after_removing_a_shortcut_survives_the_scan(app, tmp_path, monkeypatch):

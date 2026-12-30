@@ -676,6 +676,11 @@ class GamePage(ctk.CTkFrame):
         self._confirm = FixPanel(self.parent, self, self._strip, self.layout, panel, on_result, on_leave)
         self._show_panel_frame(self._confirm)
 
+    def panel_moved_on(self, run: Any) -> None:
+        """What runs while the panel is shown got further."""
+        if isinstance(self._confirm, FixPanel) and self._confirm.panel.run is run:
+            self._confirm.moved_on()
+
     def _show_panel_frame(self, panel: FixPanel) -> None:
         panel.frame.grid(row=3, column=0, sticky="nsew")
         self._place_parts()
@@ -1066,8 +1071,6 @@ class GamePage(ctk.CTkFrame):
             self._fixes_note = ctk.CTkLabel(
                 fix, text="", font=ctk.CTkFont(size=13), text_color=COLOR_PRIMARY, height=20, fg_color="transparent")
             self._fixes_note.bind("<Button-1>", lambda _event: self._clicked(fix), add="+")
-        else:
-            self._side_button("Fix video", self._fix_video)
         self._side_button("Artwork", self._artwork)
         if vndb_url(self.status_info):
             self._side_button("Open on VNDB", self._open_vndb)
@@ -1294,19 +1297,8 @@ class GamePage(ctk.CTkFrame):
         if not game_action_blocked(self.parent):
             fix_flow.FixFlow.start(self)
 
-    def _fix_video(self):
-        name = self.game_data.get("name", "this game")
-        self._open_confirm(
-            "Fix video",
-            f"This edits the Wine registry in the Proton prefix for {name} to set video codec overrides. "
-            "Furokuya keeps a one-time backup of user.reg first. Close the game before you continue.",
-            self._do_fix_video,
-        )
-
-    def _do_fix_video(self):
-        runner = getattr(self.parent, "run_fix_video", None)
-        if runner:
-            runner(self.app_id, self.game_data)
+    def video_files(self) -> None:
+        fix_flow.FixFlow.video_files(self)
 
     def _artwork(self):
         runner = getattr(self.parent, "run_custom_artwork", None)

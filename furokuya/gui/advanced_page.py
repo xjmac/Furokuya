@@ -6,7 +6,8 @@ from typing import Any, Callable, List, NamedTuple, Optional
 
 import customtkinter as ctk
 
-from .. import game_starter, steam_compat, steam_guard
+from .. import game_fixes, game_starter, steam_compat, steam_guard, video_files
+from ..game_fixes import Now
 from ..game_starter import GRAPHICS, LANGUAGE, State
 from ..proton_builds import ProtonUse, shown_name, used_by
 from ..steam_launch_options import unsupported_reason
@@ -22,11 +23,12 @@ from .scroll_focus import FittedScrollFrame
 from .status import STEAMS_CHOICE, proton_text
 from .start_settings import NAMES, SYMBOLS, Change
 from .theme import COLOR_ERROR, COLOR_HINT_BAR, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_PATCHED
+from .video_job import NAME as VIDEO_FILES
 
 logger = logging.getLogger(__name__)
 
 TITLE = "Advanced settings"
-PROTON, VIDEO = "Proton version", "Fix video"
+PROTON = "Proton version"
 WHAT_FOR = {
     LANGUAGE: "For garbled text, or a game that only runs on a Japanese computer",
     GRAPHICS: "For DirectX errors, flicker and crashes in menus. Can be slow",
@@ -43,6 +45,9 @@ class Found(NamedTuple):
     possible: bool
     when: str  # a change counts
     fixes: int  # how many of Furokuya's changes there are
+    files: video_files.Status
+    no_files: str  # why Microsoft's video files are of no use for this game, else ""
+    clash: bool = False  # they are not for the Proton version it runs with
 
 
 def show(app: Any, app_id: str, game_data: LibraryGame) -> None:
@@ -70,7 +75,12 @@ class AdvancedPage(OverlayPage):
 
     def look(self) -> None:
         """Read again how everything is set."""
-        place, non_steam = self.place, self.non_steam
+        place, non_steam, path = self.place, self.non_steam, self.game_data.get("path")
+
+        def no_files() -> str:
+            if not (place.compatdata / "pfx" / "user.reg").is_file():
+                return "Start the game once first, so that it has a Proton folder"
+            return "Only for 32-bit games, and this one is 64-bit" if video_files.is_64_bit(path) else ""
 
         def work(mine: Work) -> None:
             state: Optional[State] = None
@@ -78,10 +88,13 @@ class AdvancedPage(OverlayPage):
                 state = game_starter.state(place.steam_root, place.app_id, non_steam)
             except OSError as exc:
                 logger.warning("%s", exc)
+            setting = steam_compat.setting(place.steam_root, place.app_id)
+            proton = used_by(setting.tool, place.compatdata)
+            now = Now("", None, setting, proton, steam_compat.tools(place.steam_root, place.library), None, False)
             mine.results.put(Found(
-                used_by(steam_compat.setting(place.steam_root, place.app_id).tool, place.compatdata), steam_guard.pending_proton(place.app_id), state,
+                proton, steam_guard.pending_proton(place.app_id), state,
                 not unsupported_reason(place.steam_root), proton_choice.when_it_counts(place.steam_root),
-                undo_fixes.how_many(place),
+                undo_fixes.how_many(place), video_files.status(place.compatdata), no_files(), game_fixes.files_clash(now),
             ))
 
         self._start(work, self._take)
@@ -122,7 +135,7 @@ class AdvancedPage(OverlayPage):
             self._row("play", PROTON, runs, "Change", self._proton)
             for what in NAMES:
                 self._setting(what, found)
-            self._row("play", VIDEO, "Sets how Proton plays videos. Try another Proton version first", "Open", self._video)
+            self._files(found)
             self._options(found.state)
         self._stretch()
 
@@ -154,6 +167,20 @@ class AdvancedPage(OverlayPage):
             )
             toggle.pack(anchor="w")
             self.items.append(Item(name, toggle.toggle, "Turn off" if on else "Turn on", widget=toggle))
+
+    def _files(self, found: Found) -> None:
+        files = found.files
+        if files.ours:
+            below = "Undo them, or choose another Proton version: not together with GE-Proton 11" if found.clash else "Installed by Furokuya"
+            self._row("play", VIDEO_FILES, below, "Undo", self._video)
+        elif files.there:
+            self._row("play", VIDEO_FILES, "Not from Furokuya, so it leaves them alone", note="Installed")
+        elif files.kept is not None:
+            self._row("play", VIDEO_FILES, "Undone. The Proton folder with them is still kept", "Open", self._video)
+        elif found.no_files:
+            self._row("play", VIDEO_FILES, found.no_files)
+        else:
+            self._row("play", VIDEO_FILES, "The last resort for videos. Not together with GE-Proton 11", "Install", self._video)
 
     def _options(self, state: Optional[State]) -> None:
         sized = self.layout.sized
@@ -195,8 +222,8 @@ class AdvancedPage(OverlayPage):
         if not self.closed:
             self.close()
             page = self.app._game_page  # perhaps built again since this page was opened
-            if page is not None:
-                page._fix_video()
+            if page is not None and not game_action_blocked(self.app):
+                page.video_files()
 
     def _switched(self, what: str, on: bool) -> None:
         if game_action_blocked(self.app):

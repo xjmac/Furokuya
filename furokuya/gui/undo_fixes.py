@@ -6,10 +6,10 @@ from typing import Any, Callable, List, NamedTuple, Optional
 
 import customtkinter as ctk
 
-from .. import game_fixes, game_starter, steam_compat, steam_guard
+from .. import game_fixes, game_starter, steam_compat, steam_guard, video_files
 from ..proton_builds import shown_name
 from ..types import LibraryGame
-from . import jobs, proton_choice
+from . import jobs, proton_choice, video_job
 from .action_state import game_action_blocked
 from .column_page import STRIP, OverlayPage, Work
 from .page_parts import OUTLINE, StripButton
@@ -21,6 +21,7 @@ from .start_settings import NAMES, SYMBOLS, Change
 from .status import STEAMS_CHOICE
 from .steam_gate import CANCELLED, FAILED
 from .theme import COLOR_ERROR, COLOR_SUCCESS, COLOR_TEXT_SECONDARY, STRIP_PATCHED
+from .video_job import VideoJob
 
 logger = logging.getLogger(__name__)
 
@@ -37,19 +38,21 @@ class Changes(NamedTuple):
     proton_before: Optional[str]  # None: nothing to undo
     waiting: Optional[str]  # a Proton version that is set once Steam is closed
     settings: List[str]  # of game_starter.SETS
+    files: bool = False  # Microsoft's video files
 
 
 def read(place: Place) -> Changes:
     """Not for the Tk thread."""
     setting = steam_compat.setting(place.steam_root, place.app_id)
     on = game_starter.turned_on(place.app_id)
-    return Changes(setting.tool, setting.undo, steam_guard.pending_proton(place.app_id), [what for what in NAMES if what in on])
+    return Changes(setting.tool, setting.undo, steam_guard.pending_proton(place.app_id), [what for what in NAMES if what in on],
+                   video_files.status(place.compatdata).ours)
 
 
 def how_many(place: Place) -> int:
     """Not for the Tk thread."""
     found = read(place)
-    return (found.proton_before is not None or found.waiting is not None) + len(found.settings)
+    return (found.proton_before is not None or found.waiting is not None) + len(found.settings) + found.files
 
 
 def show(app: Any, app_id: str, game_data: LibraryGame) -> None:
@@ -96,7 +99,7 @@ class UndoPage(OverlayPage):
 
     def _anything(self) -> bool:
         found = self.found
-        return found is not None and (found.proton_before is not None or found.waiting is not None or bool(found.settings))
+        return found is not None and (found.proton_before is not None or found.waiting is not None or bool(found.settings) or found.files)
 
     def _words(self, text: str) -> None:
         ctk.CTkLabel(
@@ -126,6 +129,8 @@ class UndoPage(OverlayPage):
                 self._row("play", proton_choice.TITLE, now, shown_name(before) or STEAMS_CHOICE)
             for what in found.settings:
                 self._row(SYMBOLS[what], NAMES[what], "On", "Off")
+            if found.files:
+                self._row("play", video_job.NAME, "Installed", "Gone, newer saves kept")
         self._words(STAYS if self._anything() else NOTHING if found is not None else "Looking at the settings…")
         self._stretch()
 
@@ -148,6 +153,8 @@ class UndoPage(OverlayPage):
             ways.append(functools.partial(proton_choice.set_tool, app, place, self.name, found.proton_before))
         for what in found.settings:
             ways.append(lambda after, what=what: Change(app, place, self.name, self.non_steam, what, False, after).begin())
+        if found.files:
+            ways.append(lambda after: VideoJob(app, place, self.name, after).undo())
         self._next(ways)
 
     def _next(self, ways: List[Callable[[Callable[[str], None]], None]]) -> None:

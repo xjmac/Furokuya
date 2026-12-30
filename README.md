@@ -7,7 +7,7 @@
   <a href="#what-else-can-you-do"><img src="docs/pictures/choice-more.png" width="440" alt="What else can you do?"></a>
 </p>
 
-**Furokuya (付録屋) looks after your visual novels, and patching them is what it does best.** It finds the patches you have, matches each one to its game, applies it, and can put the original game back. It also runs Windows installers with the game's own Proton, and **Fix video** helps when videos do not play there.
+**Furokuya (付録屋) looks after your visual novels, and patching them is what it does best.** It finds the patches you have, matches each one to its game, applies it, and can put the original game back. It also runs Windows installers with the game's own Proton, and **Doesn't run right?** looks for a fix when a game crashes, shows garbled text or plays no videos there.
 
 Around that, it gathers the visual novels in your Steam library, and the ones you add yourself, in one place that works as well with a controller as with a mouse. It also changes their artwork and starts them.
 
@@ -58,6 +58,7 @@ It needs no root access. Later, Furokuya tells you when there is a new release a
 - Start your games with **Play**, patched or not
 - See which engine a game is made with and which Proton it runs with, and switch to another Proton
 - Look for a fix when a game doesn't run right: one change at a time, each with undo
+- Install Microsoft's video files for one game with [Protontricks](https://github.com/Matoking/protontricks), when no Proton version plays its videos
 - Start a game as on a Japanese computer, with the Japanese language and time
 - Work with a controller, in Game Mode and on the desktop
 - Change how any of your visual novels looks in Steam, with pictures from SteamGridDB

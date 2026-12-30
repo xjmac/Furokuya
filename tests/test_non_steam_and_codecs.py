@@ -384,11 +384,7 @@ def test_gui_header_navigation_and_modal_flow(tmp_path):
         app._handle_controller_action(ACTION_RIGHT)
         assert app._focused_header_idx == 1
 
-        # Test run_fix_video method dispatch
         mock_game = {"name": "Synthetic Mystery Novel", "is_installed": True, "is_non_steam": True}
-        with patch.object(CodecFixer, "apply_video_fixes", return_value=(True, "Fixed")):
-            app.run_fix_video("123456", mock_game)
-
         # Test run_custom_artwork method dispatch
         with patch("furokuya.gui.app_window.ArtworkPage") as page:
             app.run_custom_artwork("123456", mock_game)

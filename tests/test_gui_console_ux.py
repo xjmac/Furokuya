@@ -115,8 +115,6 @@ def test_game_detail_modal_lifecycle_and_controller(tmp_path):
     root.run_patch = lambda g, p: patch_called.append((g, p))
     root.run_rollback = MagicMock()
     root.run_steam_restore = MagicMock()
-    root.run_codec_fix = MagicMock()
-    root.run_fix_video = MagicMock()
     root.run_custom_artwork = MagicMock()
     root.run_remove_non_steam = MagicMock()
 
@@ -182,7 +180,6 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
     root.repo.available_patches = {"900020": {"steam_app_id": "900020", "actions": []}}
 
     root.run_steam_restore = MagicMock()
-    root.run_fix_video = MagicMock()
     root.push_modal_controller_handler = MagicMock()
     root.pop_modal_controller_handler = MagicMock()
 
@@ -220,20 +217,6 @@ def test_game_detail_modal_steam_restore_and_codec_fix(tmp_path):
         patch_data={"steam_app_id": "900020", "actions": []},
         app_id="900020",
     )
-
-    # Re-open modal to test Fix video, which "Advanced settings" offers
-    modal2 = show_game_detail_modal(
-        parent=root,
-        app_id="900020",
-        game_data=game_data,
-        status_info=status_info,
-    )
-    modal2._fix_video()
-    # The press only opens the confirm; nothing runs until it is accepted.
-    assert modal2.confirming is True
-    root.run_fix_video.assert_not_called()
-    modal2._accept_confirm()
-    root.run_fix_video.assert_called_once_with("900020", game_data)
 
     # Test when game has no patch manifest in repo (patch_data=None)
     root.repo.available_patches = {}
@@ -973,7 +956,7 @@ def test_ipc_server_stop_ignores_close_and_unlink_errors(tmp_path):
     assert not started.socket_path.exists()
 
 
-def test_fix_video_and_reapply_ask_before_running():
+def test_reapply_asks_before_running():
     from types import SimpleNamespace
 
     from furokuya.gui.views.game_detail_view import GamePage
@@ -981,7 +964,6 @@ def test_fix_video_and_reapply_ask_before_running():
     calls = []
     confirms = []
     parent = SimpleNamespace(
-        run_fix_video=lambda *a, **k: calls.append("fix_video"),
         run_patch=lambda *a, **k: calls.append("patch"),
         repo=SimpleNamespace(available_patches={}),
     )
@@ -991,18 +973,16 @@ def test_fix_video_and_reapply_ask_before_running():
     )
     page._patch_data = lambda: GamePage._patch_data(page)
     page._apply = lambda: GamePage._apply(page)
-    page._do_fix_video = lambda: GamePage._do_fix_video(page)
 
-    GamePage._fix_video(page)
     GamePage._reapply(page)
     assert calls == []
-    assert [title for title, _ in confirms] == ["Fix video", "Re-apply patch"]
+    assert [title for title, _ in confirms] == ["Re-apply patch"]
     for _title, yes in confirms:
         yes()
-    assert calls == ["fix_video", "patch"]
+    assert calls == ["patch"]
 
     # First Apply from the game page stays a single press.
     GamePage._apply(page)
     assert calls[-1] == "patch"
-    assert len(confirms) == 2
+    assert len(confirms) == 1
 
