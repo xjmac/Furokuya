@@ -551,7 +551,7 @@ class AddPage(OverlayPage):
                 titled, waits = add_while_it_runs(app.non_steam_manager, change)
             except SteamLiveError as exc:
                 logger.info("The running Steam did not add %s: %s", game_path, exc)
-                not_live()
+                not_live(str(exc))
                 return
             except Exception as exc:
                 logger.error("Could not add the game: %s", exc, exc_info=True)
@@ -561,16 +561,18 @@ class AddPage(OverlayPage):
             if not titled:
                 message += f" Steam calls it '{file_name}'"
                 message += " until Steam has been closed once." if waits else ". You can rename it there."
+            elif waits:
+                message += " Its icon is there once Steam has been closed."
             added(True, message)
 
-        def no_live() -> None:
+        def no_live(why: str) -> None:
             self._adding = False
             if self.alive():
                 self._show_state()
                 self._focus(STRIP)
-                gate()
+                gate(why)
             else:
-                self._added(False, "Steam did not take it. Add it again.")
+                self._added(False, f"{why} Add it again.")
 
         def start(work: Callable[[], None] = work) -> None:
             # Closed while Furokuya waited for Steam to exit: nothing is added.
@@ -589,9 +591,10 @@ class AddPage(OverlayPage):
             self.close()
             app.lbl_status.configure(text=queued_message(entry), text_color=COLOR_SUCCESS)
 
-        def gate() -> None:
+        def gate(why: str = "") -> None:
             gate_steam_write(
-                app, change, start, action="Adding this shortcut", on_queued=queued, on_cancel=self._not_added, host=self.scrim
+                app, change, start, action="Adding this shortcut", on_queued=queued, on_cancel=self._not_added, host=self.scrim,
+                why=why,
             )
 
         def go() -> None:
@@ -600,7 +603,7 @@ class AddPage(OverlayPage):
             if replaces is None and steam_can_add(app, change):
                 start(work_live)
             else:
-                gate()
+                gate("A shortcut can start another game only once Steam has been closed." if replaces is not None else "")
 
         connection_question.before_change(app, go, host=self.scrim)
 

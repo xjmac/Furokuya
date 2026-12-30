@@ -1,15 +1,18 @@
 import contextlib
 import re
 import logging
+import time
 from pathlib import Path
-from typing import Any, Iterable, NamedTuple, Optional
+from typing import Any, Iterable, Mapping, NamedTuple, Optional
+
+from PIL import Image
 
 try:
     import vdf
 except ImportError:
     vdf = None
 
-from . import game_files, novel_search, steam_guard, steam_live, steam_paths
+from . import game_files, novel_search, steam_connection, steam_guard, steam_live, steam_paths
 from .exceptions import SteamFileError, SteamLiveError, SteamRunningError
 from .config_manager import ConfigManager
 from .shortcuts_vdf import (
@@ -28,6 +31,7 @@ from .shortcuts_vdf import (
     merge_furokuya_entry,
     next_shortcut_index,
     normalize_exe,
+    own_key,
     quote_path,
     renumber_shortcuts,
     same_exe,
@@ -36,7 +40,8 @@ from .shortcuts_vdf import (
     signed_appid,
     stored_appid,
 )
-from .grid_art import remove_art
+from .exe_icon import ICON_SIZE, icon_png, png_of_icon
+from .grid_art import remove_art, slot_files
 from .safe_write import atomic_write_bytes
 from .steam_scanner import SteamScanner
 from .types import VNInfo
@@ -89,6 +94,7 @@ class NonSteamManager:
         self._without_and: dict[str, _Known] = {}
         self._title_list: list[_Known] = []
         self._indexed: Optional[tuple] = None  # the state of the list from VNDB these were made of
+        self._icons_tried: set[int] = set()  # see give_missing_icons
 
     def _ensure_title_index(self) -> None:
         """The titles of all known novels for a fast lookup, built again once the list from VNDB is another one.
@@ -444,7 +450,7 @@ class NonSteamManager:
             "StartDir": quote_path(start_dir),
         }
         defaults = {
-            "icon": str(grid_dir / f"{new_appid}_icon.jpg"),
+            "icon": str(self._icon_file(grid_dir, new_appid)),
             "ShortcutPath": "",
             "LaunchOptions": "",
             "IsHidden": 0,
@@ -486,9 +492,11 @@ class NonSteamManager:
                 target_idx = next_shortcut_index(shortcuts)
             appid_32 = (stored_appid(existing) if existing is not None else None) or new_appid
             changed: dict[str, Any] = {**owned, "appid": signed_appid(appid_32)}
-            if existing is not None and not same_exe(field(existing, "Exe"), str(exe_file)):
-                # A replaced entry shows the icon Furokuya puts in its own art slot.
-                changed["icon"] = str(grid_dir / f"{appid_32}_icon.jpg")
+            if existing is not None and (
+                not same_exe(field(existing, "Exe"), str(exe_file)) or self._icon_is_ours(existing, grid_dir, appid_32)
+            ):
+                # The icon Furokuya puts in its own art slot. One the user chose elsewhere stays.
+                changed["icon"] = str(self._icon_file(grid_dir, appid_32))
             shortcuts[target_idx] = merge_furokuya_entry(existing, changed, defaults)
             return True
 
@@ -517,12 +525,13 @@ class NonSteamManager:
                 ("landscape", f"{appid_32}.jpg"),
                 ("hero", f"{appid_32}_hero.jpg"),
                 ("logo", f"{appid_32}_logo.png"),
-                ("icon", f"{appid_32}_icon.jpg"),
+                ("icon", f"{appid_32}_icon.png"),
             ):
                 source = custom_artwork.get(key)
                 if source and Path(source).is_file():
                     atomic_write_bytes(grid_dir / name, Path(source).read_bytes(), follow_symlinks=False)
 
+        self._make_icon(grid_dir, appid_32, exe_file)
         # Auto-fetch VNDB/Steam cover artwork if no custom artwork provided
         if not custom_artwork and appid_32:
             self._fetch_art(appid_32, app_name, novel)
@@ -547,13 +556,40 @@ class NonSteamManager:
         except Exception as ex:
             logger.warning(f"Failed to auto-fetch cover art for non-Steam game '{app_name}': {ex}")
 
+    @staticmethod
+    def _icon_file(grid_dir: Path, appid_32: int) -> Path:
+        """The picture a shortcut's icon field names: the one in its slot, else the one Furokuya would put there."""
+        files = slot_files(grid_dir, str(appid_32), "icon")
+        return files[0] if files else grid_dir / f"{appid_32}_icon.png"
+
+    @staticmethod
+    def _icon_is_ours(entry: Mapping[str, Any], grid_dir: Path, appid_32: int) -> bool:
+        """Whether the shortcut has no icon, or the one from its art slot, perhaps in a format that is gone."""
+        icon = field(entry, "icon") or ""
+        return not icon or str(icon).startswith(str(grid_dir / f"{appid_32}_icon."))
+
+    def _make_icon(self, grid_dir: Path, appid_32: int, exe_file: Path) -> bool:
+        """Fill an empty icon slot with the icon of the game's own program. True when there is an icon now."""
+        icon = self._icon_file(grid_dir, appid_32)
+        if icon.is_file():
+            return True
+        data = icon_png(exe_file)
+        if data is None:
+            return False
+        try:
+            atomic_write_bytes(icon, data, follow_symlinks=False)
+        except OSError as exc:
+            logger.warning("Could not save the icon of %s: %s", exe_file, exc)
+            return False
+        return True
+
     def add_to_running_steam(
         self, game_path: Path, app_name: str, novel: Optional[dict[str, Any]] = None
-    ) -> tuple[int, bool]:
-        """Have the Steam that runs add a game that it does not have yet.
+    ) -> tuple[int, bool, bool]:
+        """Have the Steam that runs add a game, or change the shortcut it has for it already.
 
-        Returns the id of the shortcut, and whether it has its title: Steam's
-        own link cannot give it one, only its debugging connection can. Raises
+        Returns the id of the shortcut, and whether it has its title and its icon: Steam's
+        own link cannot give it these, only its debugging connection can. Raises
         SteamLiveError when the game has to be added with
         ``register_non_steam_game``. Not for the Tk thread.
         """
@@ -567,27 +603,194 @@ class NonSteamManager:
             data = load_shortcuts_vdf(shortcuts_file)
         except (ShortcutsVdfError, OSError) as exc:
             raise SteamLiveError(f"Steam's list of games could not be read. {exc}") from exc
-        if find_entry_by_exe(data[shortcuts_key(data)], str(exe_file)) is not None:
-            raise SteamLiveError("Steam has a shortcut for this game, and it has to be changed.")
+        shortcuts = data[shortcuts_key(data)]
+        there = find_entry_by_exe(shortcuts, str(exe_file), app_name)
+        if there is not None:
+            return self._change_in_running_steam(shortcuts, there, exe_file, app_name, novel, config_dir)
 
         appid_32 = steam_live.add(exe_file, shortcuts_file, self.steam_root)
         self._note_added(appid_32, app_name)
         novel = self._note_novel(appid_32, novel)
-        connection = steam_live.connect()
+        connection = self._connection()
         try:
-            titled = connection is not None and steam_live.rename(
-                connection, appid_32, app_name, exe_file, shortcuts_file
-            )
             grid_dir = config_dir / "grid"
             with contextlib.suppress(OSError):  # the game is in Steam already, with or without pictures
                 grid_dir.mkdir(parents=True, exist_ok=True)
+            # The icon first: only one that comes right after the game itself shows before Steam's next start.
+            made = self._make_icon(grid_dir, appid_32, exe_file)
+            iconed = connection is not None and self._first_icon(connection, appid_32, grid_dir, shortcuts_file, made)
+            titled = connection is not None and steam_live.rename(
+                connection, appid_32, app_name, exe_file, shortcuts_file
+            )
             self._fetch_art(appid_32, app_name, novel)
             if connection is not None:
                 steam_live.show_pictures(connection, appid_32, grid_dir)
+                icon = self._icon_file(grid_dir, appid_32)
+                if not made and icon.is_file():  # it came with the cover
+                    iconed = steam_live.set_icon(connection, appid_32, icon, shortcuts_file)
         finally:
             if connection is not None:
                 connection.close()
-        return appid_32, titled
+        return appid_32, titled, iconed
+
+    def _change_in_running_steam(
+        self, shortcuts: dict, index: str, exe_file: Path, app_name: str, novel: Optional[dict[str, Any]], config_dir: Path
+    ) -> tuple[int, bool, bool]:
+        """``add_to_running_steam`` for a game Steam has already. What needs no change is left alone.
+
+        Only another title needs the debugging connection. An icon that Steam cannot be given now can wait.
+        """
+        entry, shortcuts_file, grid_dir = shortcuts[index], config_dir / "shortcuts.vdf", config_dir / "grid"
+        appid_32, old_title = stored_appid(entry), str(field(entry, "AppName") or "")
+        if appid_32 is None or len(find_entries_by_appid(shortcuts, appid_32)) != 1:  # Steam is told only the id
+            raise SteamLiveError(f"Steam has this game already, as “{old_title}”, but without an id of its own.")
+        connection = self._connection()
+        try:
+            if old_title != app_name and connection is None:
+                raise SteamLiveError(
+                    f"Steam has this game already, as “{old_title}”. "
+                    "Its title cannot be changed while Steam runs, because the Steam debugger is off or does not answer."
+                )
+            if old_title != app_name and connection is not None:
+                if not steam_live.rename(connection, appid_32, app_name, exe_file, shortcuts_file):
+                    raise SteamLiveError(f"Steam has this game already, as “{old_title}”, and did not take the new title.")
+            self._note_added(appid_32, app_name)
+            novel = self._note_novel(appid_32, novel)
+            with contextlib.suppress(OSError):
+                grid_dir.mkdir(parents=True, exist_ok=True)
+            self._make_icon(grid_dir, appid_32, exe_file)
+            empty = [slot for slot in steam_live.ART_NUMBERS if not slot_files(grid_dir, str(appid_32), slot)]
+            self._fetch_art(appid_32, app_name, novel)
+            if connection is not None:
+                steam_live.show_pictures(connection, appid_32, grid_dir, empty)
+            icon = self._icon_file(grid_dir, appid_32)
+            iconed = (
+                not icon.is_file() or field(entry, "icon") == str(icon) or not self._icon_is_ours(entry, grid_dir, appid_32)
+                or (connection is not None and steam_live.set_icon(connection, appid_32, icon, shortcuts_file))
+            )
+        finally:
+            if connection is not None:
+                connection.close()
+        return appid_32, True, iconed
+
+    def _connection(self) -> Optional[steam_live.Connection]:
+        """Steam's debugging connection. When it is on and does not answer, as while Steam starts, it is tried once more."""
+        connection = steam_live.connect()
+        if connection is None and steam_connection.is_on(self.steam_root):
+            time.sleep(1.0)
+            connection = steam_live.connect()
+        return connection
+
+    def _first_icon(
+        self, connection: steam_live.Connection, appid_32: int, grid_dir: Path, shortcuts_file: Path, made: bool
+    ) -> bool:
+        """Give a new shortcut its icon, or else a clear picture for the moment.
+
+        Steam shows an icon that replaces another one at once, but a first one that comes late only after its next start.
+        """
+        icon = self._icon_file(grid_dir, appid_32)
+        try:
+            if not made:
+                atomic_write_bytes(icon, png_of_icon(Image.new("RGBA", (ICON_SIZE, ICON_SIZE))), follow_symlinks=False)
+            return steam_live.set_icon(connection, appid_32, icon, shortcuts_file)
+        except OSError as exc:
+            logger.warning("Could not save an icon for %s: %s", appid_32, exc)
+            return False
+        finally:
+            if not made:
+                with contextlib.suppress(OSError):
+                    icon.unlink(missing_ok=True)
+
+    NO_CONNECTION = "The Steam debugger is off or does not answer."
+
+    ICON_NOW = "now"
+    ICON_AFTER_START = "after Steam's next start"
+    ICON_WAITS = "waits until Steam is closed"
+
+    def show_icon(self, appid_32: int, app_name: str) -> str:
+        """Point a shortcut at the icon that was just put in its slot. Not for the Tk thread.
+
+        Returns when Steam shows it: ICON_NOW, ICON_AFTER_START, or ICON_WAITS when Steam has to be closed first.
+        """
+        user_dir, reason = self._active_user_dir()
+        if user_dir is None:
+            raise SteamFileError(reason)
+        change = {"kind": steam_guard.KIND_ICON, "appid_32": appid_32, "app_name": app_name}
+        if not steam_guard.is_steam_running(steam_root=self.steam_root):
+            worked, message = self.write_icon(appid_32)
+            if not worked:
+                raise SteamFileError(message)
+            return self.ICON_AFTER_START
+        shortcuts_file, icon = user_dir / "config" / "shortcuts.vdf", self._icon_file(user_dir / "config" / "grid", appid_32)
+        shortcuts = load_shortcuts_vdf(shortcuts_file)
+        had = {
+            str(field(entry, "icon") or "") for entry in shortcuts[shortcuts_key(shortcuts)].values()
+            if isinstance(entry, dict) and stored_appid(entry) == appid_32
+        }
+        connection = self._connection() if had else None
+        if connection is not None:
+            try:
+                if steam_live.set_icon(connection, appid_32, icon, shortcuts_file):
+                    return self.ICON_AFTER_START if had == {""} else self.ICON_NOW
+            finally:
+                connection.close()
+        if had == {str(icon)}:
+            return self.ICON_AFTER_START
+        steam_guard.queue_change(change, steam_root=self.steam_root)
+        return self.ICON_WAITS
+
+    def write_icon(self, appid_32: int) -> tuple[bool, str]:
+        """While Steam is closed: point the shortcut at the icon in its slot. One that is gone needs none."""
+        user_dir, reason = self._active_user_dir()
+        if user_dir is None:
+            return False, reason
+        icon = str(self._icon_file(user_dir / "config" / "grid", appid_32))
+
+        def _change(data: dict[str, Any]) -> bool:
+            shortcuts = data[shortcuts_key(data)]
+            found = [shortcuts[index] for index in find_entries_by_appid(shortcuts, appid_32)]
+            changed = [entry for entry in found if field(entry, "icon") != icon]
+            for entry in changed:
+                entry[own_key(entry, "icon") or "icon"] = icon
+            return bool(changed)
+
+        try:
+            edit_shortcuts(user_dir / "config" / "shortcuts.vdf", _change, steam_root=self.steam_root)
+        except (SteamRunningError, SteamFileError, OSError) as exc:
+            return False, f"The icon could not be changed. {exc}"
+        return True, "The icon was changed."
+
+    def give_missing_icons(self) -> int:
+        """Give the games Furokuya added to a running Steam the icon they did not get then. Not for the Tk thread.
+
+        Earlier versions left it out. Steam shows it after its next start. Without the debugging
+        connection nothing is done. Each game is tried once while Furokuya is open.
+        """
+        user_dir, _reason = self._active_user_dir()
+        if user_dir is None or self.config_manager is None:
+            return 0
+        grid_dir, shortcuts_file = user_dir / "config" / "grid", user_dir / "config" / "shortcuts.vdf"
+        added = self.config_manager.added_shortcuts()
+        shortcuts = load_shortcuts_vdf(shortcuts_file)
+        without = {
+            app_id: Path(normalize_exe(field(entry, "Exe"))) for entry in shortcuts[shortcuts_key(shortcuts)].values()
+            if isinstance(entry, dict) and (app_id := stored_appid(entry)) and str(app_id) in added and not field(entry, "icon")
+        }
+        without = {app_id: exe for app_id, exe in without.items() if app_id not in self._icons_tried}
+        if not without or not steam_guard.is_steam_running(steam_root=self.steam_root):
+            return 0
+        connection = steam_live.connect()
+        if connection is None:
+            return 0
+        given = 0
+        try:
+            for app_id, exe in without.items():
+                self._icons_tried.add(app_id)
+                if self._make_icon(grid_dir, app_id, exe):
+                    given += steam_live.set_icon(connection, app_id, self._icon_file(grid_dir, app_id), shortcuts_file)
+        finally:
+            connection.close()
+        return given
 
     def _note_added(self, appid_32: int, title: Optional[str]) -> None:
         """The library lists a game Furokuya added also when no catalogue knows its title. None forgets it."""
@@ -740,14 +943,20 @@ class NonSteamManager:
             raise SteamLiveError(f"Steam's list of games could not be read. {exc}") from exc
         shortcuts = data[shortcuts_key(data)]
         found = self._entries_to_remove(shortcuts, appid_32, exe_path)
+        if not found:
+            # Removed in Steam itself, or a moment ago: there is nothing to close Steam for.
+            logger.info("Steam has no shortcut for %s any more", app_name)
+            if appid_32:
+                self._forget_removed({"appid": appid_32}, appids_in_use(shortcuts), config_dir / "grid")
+            return f"Steam did not have '{app_name}' any more."
         dropped = shortcuts[found[0]] if len(found) == 1 else {}
         stored = stored_appid(dropped)
         ids_left = appids_in_use(renumber_shortcuts(shortcuts, found))
         if stored is None or stored in ids_left:  # Steam is told only the id
-            raise SteamLiveError("The id does not say which shortcut is meant.")
-        connection = steam_live.connect()
+            raise SteamLiveError("Several shortcuts in Steam could be this game.")
+        connection = self._connection()
         if connection is None:
-            raise SteamLiveError("Steam's debugging connection is off.")
+            raise SteamLiveError(self.NO_CONNECTION)
         try:
             if not steam_live.remove(connection, stored, shortcuts_file):
                 raise SteamLiveError("Steam did not remove the game.")
@@ -769,9 +978,9 @@ class NonSteamManager:
         found = [entry for entry in data[shortcuts_key(data)].values() if stored_appid(entry) == appid_32]
         if len(found) != 1:  # Steam is told only the id
             raise SteamLiveError("The id does not say which shortcut is meant.")
-        connection = steam_live.connect()
+        connection = self._connection()
         if connection is None:
-            raise SteamLiveError("Steam's debugging connection is off.")
+            raise SteamLiveError(self.NO_CONNECTION)
         try:
             if not steam_live.rename(connection, appid_32, title, Path(normalize_exe(field(found[0], "Exe"))), shortcuts_file):
                 raise SteamLiveError("Steam did not rename the game.")

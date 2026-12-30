@@ -114,7 +114,7 @@ def _fake_app(steam_root: Path) -> SimpleNamespace:
         config_manager=MagicMock(config={}),
         _stop_progress=lambda: None,
         _refresh_luna_settings=lambda: None,
-        run_on_main_thread=lambda fn: fn(),
+        run_on_main_thread=lambda fn, *results: fn(*results),
         main_calls=calls,
     )
     fake._start_mutation = lambda task: task()

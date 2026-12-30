@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
 from PIL import Image, ImageOps
 from . import grid_art, pictures
+from .exe_icon import ICON_SIZE, png_of_icon
 from .pictures import NotAPicture, PictureTooLarge, open_picture, picture_size
 from .patch_titles import find_title, search_names
 from .safe_write import atomic_write_bytes
@@ -723,7 +724,7 @@ class CoverArtManager:
         ("wide", ".jpg", (920, 430)),
         ("capsule", "p.jpg", (600, 900)),
         ("hero", "_hero.jpg", (1920, 620)),
-        ("icon", "_icon.jpg", (32, 32)),
+        ("icon", "_icon.png", (ICON_SIZE, ICON_SIZE)),
     )
 
     @staticmethod
@@ -821,9 +822,8 @@ class CoverArtManager:
                     if self._slot_files(grid_dir, aid, slot) and not replace:
                         continue
                     fitted = ImageOps.fit(pil_img, size, method=Image.Resampling.BICUBIC)
-                    self._replace_slot(
-                        grid_dir, aid, slot, grid_dir / f"{aid}{ending}", self._encode(fitted, "JPEG"), replace
-                    )
+                    data = self._encode(fitted, "PNG" if ending.endswith(".png") else "JPEG")
+                    self._replace_slot(grid_dir, aid, slot, grid_dir / f"{aid}{ending}", data, replace)
 
             self.invalidate_memory_cache(aid)
             return grid_dir is not None or self._resolve_steam_root(steam_root) is None
@@ -851,7 +851,8 @@ class CoverArtManager:
                 except (OSError, ValueError) as exc:
                     logger.debug("No %s art for app %s from %s: %s", slot, aid, source.name, exc)
                     continue
-                self._replace_slot(grid_dir, aid, slot, grid_dir / f"{aid}{ending}", self._encode(fitted, "JPEG"), False)
+                data = self._encode(fitted, "PNG" if ending.endswith(".png") else "JPEG")
+                self._replace_slot(grid_dir, aid, slot, grid_dir / f"{aid}{ending}", data, False)
                 break
 
     def set_specific_grid_asset(
@@ -929,10 +930,13 @@ class CoverArtManager:
                 name_still, size = f"{app_id}_logo.png", None
                 name_anim = f"{app_id}_logo.png"
             else:  # icon
-                name_still, size = f"{app_id}_icon.jpg", (32, 32)
-                name_anim = f"{app_id}_icon.png"
+                name_still, size = f"{app_id}_icon.png", (ICON_SIZE, ICON_SIZE)
+                name_anim = name_still
 
-            if is_animated:
+            if asset_type == "icon":  # one that stands still, with what is clear around it
+                fitted = ImageOps.fit(pil_img.convert("RGBA"), (ICON_SIZE, ICON_SIZE), method=Image.Resampling.LANCZOS)
+                target, data = grid_dir / name_still, png_of_icon(fitted)
+            elif is_animated:
                 target, data = grid_dir / name_anim, image_bytes
             elif size is None:
                 target, data = grid_dir / name_still, self._encode(pil_img.convert("RGBA"), "PNG")

@@ -100,6 +100,7 @@ Furokuya/
 │   ├── safe_write.py         # Atomic file replacement and bounded backups
 │   ├── steam_guard.py        # No Steam file is written while Steam runs; the queue of waiting changes
 │   ├── steam_live.py         # Adds and removes games through the Steam that runs, which writes its files itself
+│   ├── exe_icon.py           # The icon inside a Windows program, for its shortcut
 │   ├── steam_connection.py   # Turns Steam's debugging connection on and off for steam_live.py
 │   ├── steam_files.py        # The one way to change localconfig.vdf and shortcuts.vdf
 │   ├── steam_paths.py        # Which Steam install and which account is used

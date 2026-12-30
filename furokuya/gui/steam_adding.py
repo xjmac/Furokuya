@@ -31,23 +31,36 @@ def steam_can_add(app: Any, change: Mapping[str, Any]) -> bool:
     if steam_wait_active(app):
         return False
     try:
-        return steam_live.available(app.non_steam_manager.steam_root) and not steam_guard.shortcut_waits(change)
+        if not steam_live.available(app.non_steam_manager.steam_root):
+            logger.info("No running Steam can be asked to add %s", change["app_name"])
+            return False
+        if steam_guard.shortcut_waits(change):
+            logger.info("The running Steam is not asked to add %s: an older change for it waits", change["app_name"])
+            return False
+        return True
     except (OSError, ValueError) as exc:
         logger.warning("Could not tell whether the running Steam can add a game: %s", exc)
         return False
 
 
 def add_while_it_runs(manager: Any, change: Mapping[str, Any]) -> Tuple[bool, bool]:
-    """On a worker thread. Whether the game has its title in Steam, and else whether that waits for Steam to be closed.
+    """On a worker thread. Whether the game has its title in Steam, and whether that or its icon waits for Steam to be closed.
 
     Raises SteamLiveError when Steam did not take the game.
     """
-    app_id, titled = manager.add_to_running_steam(Path(change["game_path"]), change["app_name"], change["novel"])
+    app_id, titled, iconed = manager.add_to_running_steam(Path(change["game_path"]), change["app_name"], change["novel"])
     if titled:
-        return True, False
+        try:
+            steam_guard.drop_replaced(change)
+        except (OSError, ValueError) as exc:
+            logger.warning("An older change for the shortcut %s still waits: %s", app_id, exc)
+        if iconed:
+            return True, False
+    icon = {"kind": steam_guard.KIND_ICON, "appid_32": app_id, "app_name": change["app_name"]}
     try:
-        steam_guard.queue_change(change, steam_root=manager.steam_root)
-        return False, True
+        # Adding it again while Steam is closed brings the title and the icon.
+        steam_guard.queue_change(icon if titled else change, steam_root=manager.steam_root)
+        return titled, True
     except (OSError, ValueError) as exc:
-        logger.warning("The title of the shortcut %s does not wait in the queue: %s", app_id, exc)
-        return False, False
+        logger.warning("The title or icon of the shortcut %s does not wait in the queue: %s", app_id, exc)
+        return titled, False

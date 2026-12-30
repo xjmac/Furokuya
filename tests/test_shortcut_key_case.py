@@ -74,7 +74,7 @@ def test_register_sees_and_replaces_a_same_name_shortcut(steam):
     assert ok, message
     entry = _read(steam)["0"]
     assert sorted(entry) == sorted(_entry(""))
-    assert entry["exe"] == f'"{steam.exe}"' and entry["Icon"].endswith(f"{appid}_icon.jpg")
+    assert entry["exe"] == f'"{steam.exe}"' and entry["Icon"].endswith(f"{appid}_icon.png")
 
 
 @pytest.mark.parametrize("key", ["exe", "stored id", "computed id"])

@@ -69,18 +69,25 @@ def steam_wait_active(app: Any) -> bool:
 def steam_can_change(steam_root: Optional[Path], change: Mapping[str, Any]) -> bool:
     """Whether to try the Steam that runs first. Not while an older change for this shortcut waits."""
     try:
-        return steam_guard.is_steam_running(steam_root=steam_root) and not steam_guard.shortcut_waits(change)
+        if not steam_guard.is_steam_running(steam_root=steam_root):
+            return False
+        if steam_guard.shortcut_waits(change):
+            logger.info("The running Steam is not asked: an older change for %s waits", change.get("app_name"))
+            return False
+        return True
     except (OSError, ValueError) as exc:
         logger.warning("Could not tell whether the running Steam can change a game: %s", exc)
         return False
 
 
-def ask_exit_steam(app: Any, action: str, on_answer: Callable[[bool], None], *, host: Any = None) -> Any:
-    """In-window dialog with an "Exit Steam and apply" button.
+def ask_exit_steam(
+    app: Any, action: str, on_answer: Callable[[bool], None], *, host: Any = None, why: str = ""
+) -> Any:
+    """In-window dialog with an "Exit Steam and apply" button. ``why`` is what kept the running Steam from doing it.
 
     ``on_answer(True)`` when the user picks it; Cancel or B answers False.
     """
-    body = (
+    body = (f"{why}\n\n" if why else "") + (
         f"{action} changes Steam's config files. Steam rewrites those files when it exits, "
         "so Furokuya does not change them while Steam is running.\n\n"
         f"{EXIT_STEAM_BUTTON}: Furokuya asks Steam to exit, waits for it to close, then applies the change.\n"
@@ -196,10 +203,12 @@ def gate_steam_write(
     on_cancel: Optional[Callable[[], None]] = None,
     host: Any = None,
     more: Sequence[Mapping[str, Any]] = (),
+    why: str = "",
 ) -> str:
     """Run ``apply`` on the main thread only while Steam is closed.
 
     ``more`` are changes that go the same way as ``change``, with one answer.
+    ``why`` says what kept the running Steam from making the change, for the question and the log.
 
     Returns WRITTEN_NOW, ASKING (the Exit Steam dialog is open; ``apply`` runs
     once Steam has exited, ``on_cancel`` if the user declines or stops
@@ -221,6 +230,7 @@ def gate_steam_write(
         apply()
         return WRITTEN_NOW
 
+    logger.info("%s needs Steam to be closed. %s", action, why or "The running Steam cannot make this change.")
     if steam_guard.is_game_mode():
         try:
             entry = [steam_guard.queue_change(each, steam_root=steam_root) for each in (change, *more)][0]
@@ -299,7 +309,7 @@ def gate_steam_write(
     app._steam_gate_busy = True
     app._steam_gate_action = action
     try:
-        _give_up_with(ask_exit_steam(app, action, _answered, host=host), lambda: _answered(False))
+        _give_up_with(ask_exit_steam(app, action, _answered, host=host, why=why), lambda: _answered(False))
     except Exception:
         _release()
         raise

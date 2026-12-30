@@ -294,7 +294,7 @@ def test_cover_art_vndb_kana_fetch_and_game_data_download(tmp_path, monkeypatch)
         assert cover.size == (60, 60)
     # Steam has no art of its own for a shortcut, so its empty slots are filled.
     assert sorted(path.name for path in grid.iterdir()) == [
-        "2348572834.jpg", "2348572834_hero.jpg", "2348572834_icon.jpg", "2348572834p.jpg"
+        "2348572834.jpg", "2348572834_hero.jpg", "2348572834_icon.png", "2348572834p.jpg"
     ]
 
 
@@ -324,7 +324,7 @@ def test_set_specific_grid_asset(tmp_path):
     assert (grid_dir / "123_logo.png").exists()
 
     assert mgr.set_specific_grid_asset("123", "icon", raw_png, steam_root=steam_root) is True
-    assert (grid_dir / "123_icon.jpg").exists()
+    assert (grid_dir / "123_icon.png").exists()
 
     # Test animated replacement (multi-frame) removes existing .jpg files
     frame1 = Image.new("RGBA", (100, 100), color="blue")
@@ -359,7 +359,7 @@ def test_set_custom_artwork_aspect_ratio_preservation(tmp_path):
     landscape_file = grid_dir / "777.jpg"
     portrait_file = grid_dir / "777p.jpg"
     hero_file = grid_dir / "777_hero.jpg"
-    icon_file = grid_dir / "777_icon.jpg"
+    icon_file = grid_dir / "777_icon.png"
 
     assert landscape_file.exists()
     assert portrait_file.exists()
@@ -373,7 +373,7 @@ def test_set_custom_artwork_aspect_ratio_preservation(tmp_path):
     with Image.open(hero_file) as im:
         assert im.size == (1920, 620)
     with Image.open(icon_file) as im:
-        assert im.size == (32, 32)
+        assert im.size == (64, 64)
 
 
 def test_check_steam_grid_portrait_precedence(tmp_path):

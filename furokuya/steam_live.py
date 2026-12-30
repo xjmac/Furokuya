@@ -2,10 +2,13 @@
 
 - Steam's "Add to Steam" link (``steam://addnonsteamgame/``) takes the path of a program and
   nothing else. Steam names the shortcut after the file and writes it down within a second.
-- Steam's debugging connection can give the shortcut its title and its pictures at once. It is
+- Steam's debugging connection can give the shortcut its title, icon and pictures at once. It is
   there only when something switched it on: Decky, or Furokuya when the user agreed
   (``steam_connection.py``), because any program on the device can control Steam through it.
 - Removing a shortcut works only over that connection. Steam has no link for it.
+- Steam shows a new icon at once when the shortcut has one already, or was added a moment ago.
+  One that had none shows its first icon after Steam's next start. The authors of romm-tender
+  measured that on a Steam Deck (docs/architecture/steam-non-steam-shortcuts.md there).
 
 Tried on a Steam Deck with SteamOS 3.9.10 in Game Mode. ``SteamClient.Apps.AddShortcut`` is not
 used: a game it added from a folder with spaces in its name did not start.
@@ -47,7 +50,7 @@ LISTED_SECONDS = 20.0
 CHANGED_SECONDS = 5.0
 ANSWER_SECONDS = 10.0
 MAX_ANSWER = 4 * 1024 * 1024
-# The numbers SetCustomArtworkForApp has for the slots. The icon goes another way.
+# The numbers SetCustomArtworkForApp has for the slots. The icon goes another way (``set_icon``).
 ART_NUMBERS = {"capsule": 0, "hero": 1, "logo": 2, "wide": 3}
 
 
@@ -266,6 +269,28 @@ def rename(connection: Connection, app_id: int, title: str, exe: Path, shortcuts
     return _wait_for_entry(shortcuts_file, exe, CHANGED_SECONDS, title) is not None
 
 
+def set_icon(connection: Connection, app_id: int, icon: Path, shortcuts_file: Path) -> bool:
+    """Point the shortcut at this picture, a PNG. Steam reads it again, also at the same path. True once Steam wrote it down."""
+    try:
+        connection.run(f"await SteamClient.Apps.SetShortcutIcon({int(app_id)}, {json.dumps(str(icon))}); return true;")
+    except (OSError, ValueError) as exc:
+        logger.warning("Steam did not take the icon of %s: %s", app_id, exc)
+        return False
+    end = time.monotonic() + CHANGED_SECONDS
+    while True:
+        with contextlib.suppress(ShortcutsVdfError, OSError):  # Steam may be writing it right now
+            data = load_shortcuts_vdf(shortcuts_file)
+            if any(
+                stored_appid(entry) == app_id and field(entry, "icon") == str(icon)
+                for entry in data[shortcuts_key(data)].values()
+            ):
+                return True
+        if time.monotonic() >= end:
+            logger.warning("Steam did not write down the icon of %s", app_id)
+            return False
+        time.sleep(0.25)
+
+
 def remove(connection: Connection, app_id: int, shortcuts_file: Path) -> bool:
     """Have Steam remove the shortcut with this id. True once it is gone from Steam's file."""
     try:
@@ -280,8 +305,21 @@ def remove(connection: Connection, app_id: int, shortcuts_file: Path) -> bool:
             if not any(stored_appid(entry) == app_id for entry in data[shortcuts_key(data)].values()):
                 return True
         if time.monotonic() >= end:
-            return False
+            return _is_gone(connection, app_id)
         time.sleep(0.25)
+
+
+def _is_gone(connection: Connection, app_id: int) -> bool:
+    """Whether Steam itself does not know the shortcut any more, although its file still has it."""
+    try:
+        known = connection.run(
+            f"return typeof appStore === 'undefined' ? null : !!appStore.GetAppOverviewByAppID({int(app_id)});"
+        )
+    except (OSError, ValueError) as exc:
+        logger.warning("Steam did not say whether it still has the shortcut %s: %s", app_id, exc)
+        return False
+    logger.info("Steam's file still has the shortcut %s. Steam itself has it: %s", app_id, known)
+    return known is False
 
 
 def show_pictures(connection: Connection, app_id: int, grid_dir: Path, slots: Collection[str] = tuple(ART_NUMBERS)) -> bool:

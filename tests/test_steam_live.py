@@ -4,6 +4,7 @@ Its ``steam`` command writes the shortcut as Steam does, and its debugging conne
 """
 
 import base64
+import contextlib
 import hashlib
 import io
 import json
@@ -19,12 +20,13 @@ from unittest.mock import MagicMock
 import pytest
 from PIL import Image
 
-from tests._window import add_page, open_window, pump
-from furokuya import steam_guard, steam_live
+from tests._window import add_page, artwork_page, open_window, pump
+from furokuya import exe_icon, steam_connection, steam_guard, steam_live
 from furokuya.config_manager import ConfigManager
 from furokuya.exceptions import SteamLiveError
 from furokuya.gui import add_page as module
 from furokuya.gui import app_window, jobs
+from furokuya.gui.steam_adding import add_while_it_runs, new_shortcut
 from furokuya.ipc_service import FurokuyaService
 from furokuya.non_steam_manager import NonSteamManager
 from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
@@ -125,10 +127,12 @@ class Debugger(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     title = "SharedJSContext"
     broken = ""
+    known = True  # whether Steam itself has the shortcut, whatever its file says
 
     def __init__(self, steam):
         super().__init__(str(steam.root.parent / "debugger"), Page)
         self.steam = steam
+        self.icons = []  # the colour in the middle of each icon Steam was given
 
     def run(self, code):
         if self.broken and self.broken in code:
@@ -147,6 +151,19 @@ class Debugger(socketserver.ThreadingUnixStreamServer):
                 index: entry for index, entry in data["shortcuts"].items() if entry["appid"] % 2**32 != number
             }
             write_shortcuts_vdf(self.steam.shortcuts, data)
+        if "SetShortcutIcon(" in code:
+            number, icon = re.search(r"SetShortcutIcon\((\d+), (\".*\")\)", code).groups()
+            path = Path(json.loads(icon))
+            assert path.is_file()
+            with Image.open(path) as picture:
+                self.icons.append(picture.convert("RGBA").getpixel((picture.width // 2, picture.height // 2)))
+            data = load_shortcuts_vdf(self.steam.shortcuts)
+            for entry in data["shortcuts"].values():
+                if entry["appid"] % 2**32 == int(number):
+                    entry["icon"] = str(path)
+            write_shortcuts_vdf(self.steam.shortcuts, data)
+        if "GetAppOverviewByAppID(" in code:
+            return self.known
         if "SetCustomArtworkForApp(" in code:
             number, picture, slot = re.search(r"ForApp\((\d+), '([^']+)', 'png', (\d)\)", code).groups()
             ending = {"0": "p", "1": "_hero", "2": "_logo", "3": ""}[slot]
@@ -222,7 +239,7 @@ def manager(steam, temp_config_dir):
 
 def test_with_the_connection_the_game_has_its_title_and_cover_at_once(steam, debugger, manager, game):
     title = "Sample \"VN\" ü \\ 'x'"
-    assert manager.add_to_running_steam(game, title) == (APP_ID, True)
+    assert manager.add_to_running_steam(game, title) == (APP_ID, True, True)
     [entry] = steam.entries()
     assert (entry["AppName"], entry["Exe"]) == (title, f'"{game / "Game.exe"}"')
     # One picture for the slot: Steam's own.
@@ -234,7 +251,7 @@ def test_with_the_connection_the_game_has_its_title_and_cover_at_once(steam, deb
 
 
 def test_without_the_connection_the_title_has_to_wait(steam, manager, game):
-    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, False)
+    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, False, False)
     assert steam.entries()[0]["AppName"] == "Game.exe"
     assert [path.name for path in (steam.config / "grid").iterdir()] == [f"{APP_ID}p.jpg"]
 
@@ -244,13 +261,13 @@ def test_without_the_connection_the_title_has_to_wait(steam, manager, game):
 ])
 def test_a_call_that_fails_leaves_the_game_added(steam, debugger, manager, game, broken, titled, cover):
     debugger.broken = broken
-    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, titled)
+    assert manager.add_to_running_steam(game, "Sample VN")[:2] == (APP_ID, titled)
     assert [path.name for path in (steam.config / "grid").iterdir()] == [f"{APP_ID}{cover}"]
 
 
 def test_another_program_at_that_port_is_left_alone(steam, debugger, manager, game):
     debugger.title = "Something else"
-    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, False)
+    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, False, False)
 
 
 @pytest.mark.parametrize("answer", [
@@ -261,7 +278,7 @@ def test_another_program_at_that_port_is_left_alone(steam, debugger, manager, ga
 ])
 def test_steam_is_found_at_its_second_address(steam, debugger, manager, game, answer):
     steam.address, steam.other = ("::1", 8080), answer
-    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, True)
+    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, True, True)
 
 
 def test_a_steam_that_does_not_add_it(steam, manager, game, monkeypatch):
@@ -272,11 +289,173 @@ def test_a_steam_that_does_not_add_it(steam, manager, game, monkeypatch):
     assert manager.config_manager.added_shortcuts() == {}
 
 
-def test_a_game_steam_has_already_is_not_added_twice(steam, manager, game):
+# ------------------------------------------------------------ a game Steam has already
+
+
+def test_a_game_steam_has_already_gets_what_is_new(steam, debugger, manager, game):
     manager.add_to_running_steam(game, "Sample VN")
-    with pytest.raises(SteamLiveError):
+    data = load_shortcuts_vdf(steam.shortcuts)
+    data["shortcuts"]["0"].update(LaunchOptions="-window", icon="")
+    write_shortcuts_vdf(steam.shortcuts, data)
+    (game / "Game.exe").write_bytes(program(icon("red")))
+    novel = {"vn_id": "v7", "vn_title": "Sample VN"}
+    assert manager.add_to_running_steam(game, "Other title", novel) == (APP_ID, True, True)
+    [entry] = steam.entries()
+    assert (entry["AppName"], entry["LaunchOptions"]) == ("Other title", "-window")
+    assert entry["icon"].endswith(f"{APP_ID}_icon.png") and debugger.icons[-1] == RED
+    assert manager.config_manager.chosen_novels()[str(APP_ID)]["vn_id"] == "v7"
+
+
+def test_its_own_icon_and_pictures_stay(steam, debugger, manager, game):
+    manager.add_to_running_steam(game, "Sample VN")
+    data = load_shortcuts_vdf(steam.shortcuts)
+    data["shortcuts"]["0"]["icon"] = "/pictures/mine.png"
+    write_shortcuts_vdf(steam.shortcuts, data)
+    (game / "Game.exe").write_bytes(program(icon("red")))
+    cover = steam.config / "grid" / f"{APP_ID}p.png"
+    cover.write_bytes(b"mine")
+    manager.cover_manager.fill_grid_from_cache.side_effect = None
+    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, True, True)
+    assert steam.entries()[0]["icon"] == "/pictures/mine.png" and cover.read_bytes() == b"mine"
+
+
+def test_nothing_new_needs_no_connection(steam, manager, game):
+    """It was added with the title of its file, and that is the title it is to have."""
+    manager.add_to_running_steam(game, "Game.exe")
+    assert manager.add_to_running_steam(game, "Game.exe") == (APP_ID, True, True)
+    with pytest.raises(SteamLiveError, match="as “Game.exe”.*debugger"):
         manager.add_to_running_steam(game, "Other title")
-    assert len(steam.entries()) == 1
+    assert manager.config_manager.added_shortcuts() == {str(APP_ID): "Game.exe"}
+
+
+# ------------------------------------------------------------ the icon
+
+
+RED = (255, 0, 0, 255)
+
+
+def icon(color, size=48):
+    """As a program has it: the picture, and its line in the group."""
+    buffer = io.BytesIO()
+    Image.new("RGBA", (size, size), color).save(buffer, format="PNG")
+    return buffer.getvalue(), struct.pack("<BBBBHHI", size % 256, size % 256, 0, 0, 1, 32, len(buffer.getvalue()))
+
+
+def program(*icons, address=0x3000):
+    """A Windows program with these icons and nothing else."""
+    group = struct.pack("<HHH", 0, 1, len(icons)) + b"".join(
+        line + struct.pack("<H", number) for number, (_data, line) in enumerate(icons, 1))
+    contents = [(3, number, data) for number, (data, _line) in enumerate(icons, 1)] + [(14, 1, group)]
+
+    def table(leads):
+        return struct.pack("<12xHH", 0, len(leads)) + b"".join(struct.pack("<II", *each) for each in leads)
+
+    kinds = [(3, len(icons)), (14, 1)]
+    first = 16 + 16
+    second = {3: first, 14: first + 16 + 8 * len(icons)}
+    third = second[14] + 24
+    place = third + 24 * len(contents)
+    data_at = place + 16 * len(contents)
+    parts = [table([(kind, 0x80000000 | second[kind]) for kind, _count in kinds])]
+    for kind, _count in kinds:
+        parts.append(table([
+            (number, 0x80000000 | third + 24 * at) for at, (each, number, _data) in enumerate(contents) if each == kind
+        ]))
+    parts += [table([(1033, place + 16 * at)]) for at in range(len(contents))]
+    for _kind, _number, data in contents:
+        parts.append(struct.pack("<IIII", address + data_at, len(data), 0, 0))
+        data_at += len(data)
+    resources = b"".join(parts) + b"".join(data for _kind, _number, data in contents)
+    head = b"MZ".ljust(60, b"\0") + struct.pack("<I", 64) + struct.pack("<4sHH12xHH", b"PE\0\0", 0x8664, 1, 0, 0)
+    head += struct.pack("<8sIIII16x", b".rsrc", len(resources), address, len(resources), 512)
+    return head.ljust(512, b"\0") + resources
+
+
+def test_the_largest_icon_of_a_program_is_taken(tmp_path):
+    path = tmp_path / "Game.exe"
+    path.write_bytes(program(icon("blue", 16), icon("red", 256), icon("green", 32)))
+    with Image.open(io.BytesIO(exe_icon.icon_png(path))) as picture:
+        assert (picture.format, picture.size, picture.convert("RGBA").getpixel((9, 9))) == ("PNG", (64, 64), RED)
+
+
+def test_a_damaged_program_has_no_icon(tmp_path):
+    path, whole = tmp_path / "Game.exe", program(icon("red"))
+    for size in range(0, len(whole), 7):
+        path.write_bytes(whole[:size])
+        assert exe_icon.icon_png(path) is None
+    path.write_bytes(program())
+    assert exe_icon.icon_png(path) is None
+    assert exe_icon.icon_png(tmp_path / "gone.exe") is None
+
+
+def test_a_new_game_has_the_icon_of_its_program_at_once(steam, debugger, manager, game):
+    (game / "Game.exe").write_bytes(program(icon("red")))
+    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, True, True)
+    assert steam.entries()[0]["icon"] == str(steam.config / "grid" / f"{APP_ID}_icon.png")
+    assert debugger.icons == [RED]
+
+
+def test_a_program_without_an_icon_gets_one_from_the_cover(steam, debugger, manager, game):
+    """Steam shows it only because it replaces another one: a clear picture that comes with the game."""
+    def fill(app_id, steam_root):
+        Image.new("RGB", (64, 64), "red").save(steam.config / "grid" / f"{app_id}_icon.png")
+
+    manager.cover_manager.fill_grid_from_cache.side_effect = fill
+    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, True, True)
+    assert debugger.icons == [(0, 0, 0, 0), RED]
+
+
+def close_steam(monkeypatch):
+    monkeypatch.setattr(steam_guard, "running_steam_clients", lambda **_kw: [])
+
+
+def apply_what_waits(steam, manager):
+    steam_guard.apply_pending_changes(steam_root=steam.root, handlers=steam_guard.default_handlers(steam.root, lambda: manager))
+
+
+def test_an_icon_steam_did_not_take_waits(steam, debugger, manager, game, monkeypatch):
+    (game / "Game.exe").write_bytes(program(icon("red")))
+    debugger.broken = "SetShortcutIcon("
+    change = new_shortcut(game, "Sample VN", None)
+    assert add_while_it_runs(manager, change) == (True, True)
+    [waiting] = steam_guard.load_pending()
+    assert (waiting["kind"], waiting["appid_32"]) == ("shortcut_icon", APP_ID)
+    close_steam(monkeypatch)
+    apply_what_waits(steam, manager)
+    assert steam.entries()[0]["icon"].endswith(f"{APP_ID}_icon.png") and steam_guard.load_pending() == []
+
+
+def test_a_chosen_icon_reaches_the_shortcut(steam, manager, game, monkeypatch):
+    grid = steam.config / "grid"
+    manager.add_to_running_steam(game, "Sample VN")
+    Image.new("RGB", (64, 64), "red").save(grid / f"{APP_ID}_icon.png")
+    assert manager.show_icon(APP_ID, "Sample VN") == manager.ICON_WAITS  # no connection, and Steam has no path to it
+    assert manager.show_icon(APP_ID, "Sample VN") == manager.ICON_WAITS
+    assert [item["kind"] for item in steam_guard.load_pending()] == ["shortcut_icon"]
+    with Debugger(steam) as server:
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        assert manager.show_icon(APP_ID, "Sample VN") == manager.ICON_AFTER_START  # its first one
+        assert manager.show_icon(APP_ID, "Sample VN") == manager.ICON_NOW
+        server.shutdown()
+        (steam.root.parent / "debugger").unlink()
+    assert manager.show_icon(APP_ID, "Sample VN") == manager.ICON_AFTER_START  # Steam knows the path
+    close_steam(monkeypatch)
+    data = load_shortcuts_vdf(steam.shortcuts)
+    data["shortcuts"]["0"]["icon"] = ""
+    write_shortcuts_vdf(steam.shortcuts, data)
+    assert manager.show_icon(APP_ID, "Sample VN") == manager.ICON_AFTER_START
+    assert steam.entries()[0]["icon"] == str(grid / f"{APP_ID}_icon.png")
+
+
+def test_a_game_added_without_an_icon_gets_it_later(steam, manager, game):
+    manager.add_to_running_steam(game, "Sample VN")
+    (game / "Game.exe").write_bytes(program(icon("red")))
+    assert manager.give_missing_icons() == 0  # the connection is off
+    with Debugger(steam) as server:
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        assert (manager.give_missing_icons(), manager.give_missing_icons()) == (1, 0)
+        assert server.icons == [RED]
+        server.shutdown()
 
 
 @pytest.mark.parametrize("clients", [[], [steam_guard.SteamClient(5, True)]])
@@ -331,6 +510,35 @@ def test_the_running_steam_renames_it(steam, debugger, manager, game):
         manager.rename_in_running_steam(APP_ID, "Other")
 
 
+def test_a_shortcut_that_is_gone_already_needs_no_closed_steam(steam, manager, game):
+    """Removed in Steam itself, while the library still showed it."""
+    manager.add_to_running_steam(game, "Sample VN")
+    data = load_shortcuts_vdf(steam.shortcuts)
+    write_shortcuts_vdf(steam.shortcuts, {**data, "shortcuts": {}})
+    assert "did not have" in manager.remove_from_running_steam("Sample VN", APP_ID)
+    assert manager.config_manager.added_shortcuts() == {} and list((steam.config / "grid").iterdir()) == []
+
+
+@pytest.mark.parametrize("known, removed", [(False, True), (True, False), (None, False)])
+def test_steam_itself_says_whether_it_removed_one_its_file_still_has(steam, debugger, manager, game, monkeypatch, known, removed):
+    manager.add_to_running_steam(game, "Sample VN")
+    monkeypatch.setattr(steam_live, "CHANGED_SECONDS", 0.3)
+    connection = steam_live.connect()
+    with contextlib.closing(connection):
+        debugger.run = lambda code: known if "GetAppOverviewByAppID(" in code else True
+        assert steam_live.remove(connection, APP_ID, steam.shortcuts) is removed
+
+
+def test_a_connection_that_is_not_ready_is_tried_once_more(steam, manager, monkeypatch):
+    answers = [None, "connected", None, None]
+    monkeypatch.setattr(steam_live, "connect", lambda: answers.pop(0))
+    monkeypatch.setattr("furokuya.non_steam_manager.time.sleep", lambda _seconds: None)
+    (steam.root / steam_connection.SWITCH).touch()
+    assert manager._connection() == "connected"
+    (steam.root / steam_connection.SWITCH).unlink()
+    assert manager._connection() is None and len(answers) == 1  # off: once is enough
+
+
 def test_an_id_that_two_shortcuts_share_is_not_enough(steam, debugger, manager, game):
     manager.add_to_running_steam(game, "Sample VN")
     data = load_shortcuts_vdf(steam.shortcuts)
@@ -345,7 +553,7 @@ def test_the_same_removal_that_waits_does_not_hold_it_up(temp_config_dir):
     change = {"kind": "remove_shortcut", "app_name": "Sample VN", "appid_32": 7, "exe_path": "/games/a/Game.exe"}
     steam_guard.queue_change(change)
     assert not steam_guard.shortcut_waits(change)
-    assert steam_guard.drop_same_removals(change) == 1 and steam_guard.load_pending() == []
+    assert steam_guard.drop_replaced(change) == 1 and steam_guard.load_pending() == []
     steam_guard.queue_change({"kind": "add_shortcut", "game_path": "/games/a", "app_name": "Sample VN"})
     assert steam_guard.shortcut_waits(change)
 
@@ -424,6 +632,31 @@ def test_only_the_title_waits_for_steam_to_close(app, steam, game, monkeypatch):
     [entry] = steam.entries()
     assert (entry["AppName"], entry["appid"] % 2**32) == ("Sample VN", APP_ID)
     assert steam_guard.load_pending() == []
+
+
+def test_adding_a_game_again_does_not_close_steam(app, steam, debugger, game, monkeypatch):
+    monkeypatch.setattr(module, "gate_steam_write", lambda *_a, **_kw: pytest.fail("Steam does not have to be closed"))
+    for title in ("Sample VN", "Sample VN", "Other title"):
+        app._rescan_pending = False  # the scan after the one before, which this window does not make
+        add_page(app, game, title).add()
+        pump(app, lambda: not jobs.busy(app))
+        assert [entry["AppName"] for entry in steam.entries()] == [title]
+
+
+def test_the_question_says_why_steam_has_to_close(app, steam, game, monkeypatch):
+    asked = MagicMock()
+    monkeypatch.setattr("furokuya.gui.steam_gate.dialogs.confirm", asked)
+    app.non_steam_manager.add_to_running_steam(game, "Sample VN")
+    add_page(app, game, "Other title").add()
+    pump(app, lambda: asked.called)
+    assert asked.call_args.args[2].startswith("Steam has this game already, as “Game.exe”. Its title cannot be changed")
+
+
+def test_a_game_from_steam_has_no_icon_to_choose(app):
+    for game, there in (({"name": "Sample VN", "is_non_steam": False}, False), ({"name": "Sample VN", "is_non_steam": True}, True)):
+        page = artwork_page(app, game=game)
+        assert ("Icon" in [item.name for item in page.column]) is there
+        page.close()
 
 
 def test_when_steam_does_not_take_it_the_page_asks_as_before(app, steam, game, monkeypatch):

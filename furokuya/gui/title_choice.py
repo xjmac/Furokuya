@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from .. import steam_guard
 from ..exceptions import SteamLiveError
 from ..novel_search import usable
 from ..titles import plain_names
@@ -40,11 +41,12 @@ def _chosen(app: Any, app_id: str, game_data: LibraryGame, title: str) -> None:
         done, not_live = jobs.on_main_thread(app, changed), jobs.on_main_thread(app, gate)
         try:
             manager.rename_in_running_steam(shortcut_id, title)
+            steam_guard.drop_replaced(update)
             if novel is not None:
                 app.config_manager.note_chosen_novel(shortcut_id, novel)
         except SteamLiveError as exc:
             logger.info("The running Steam did not rename %s: %s", shortcut_id, exc)
-            not_live()
+            not_live(str(exc))
         except Exception as exc:
             logger.error("Could not rename %s: %s", shortcut_id, exc, exc_info=True)
             done(str(exc))
@@ -74,10 +76,10 @@ def _chosen(app: Any, app_id: str, game_data: LibraryGame, title: str) -> None:
             jobs.announce(app, f"Changing the title to '{title}'…")
             app._start_mutation(work)
 
-    def gate() -> None:
+    def gate(why: str) -> None:
         app._stop_progress()
         jobs.over(app)
-        gate_steam_write(app, update, start, action="Changing the title")
+        gate_steam_write(app, update, start, action="Changing the title", why=why)
 
     def changed(problem: str) -> None:
         app._stop_progress()

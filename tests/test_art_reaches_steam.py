@@ -14,7 +14,7 @@ from furokuya.gui.artwork_page import KINDS
 from tests._window import artwork_page, only_dialog, pump, searched, texts
 
 APP_ID = "900001"
-SLOTS = {"capsule": "p.jpg", "wide": ".jpg", "hero": "_hero.jpg", "logo": "_logo.png", "icon": "_icon.jpg"}
+SLOTS = {"capsule": "p.jpg", "wide": ".jpg", "hero": "_hero.jpg", "logo": "_logo.png", "icon": "_icon.png"}
 
 
 def _picture(size=(600, 900)) -> bytes:

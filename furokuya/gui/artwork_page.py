@@ -216,6 +216,8 @@ class ArtworkPage(OverlayPage):
         super().__init__(app, None, "Artwork")
         self.app_id, self.name = str(app_id), str(game.get("name") or "")
         self._vndb = game.get("vndb")
+        # Steam shows its own icon for a game from Steam, whatever is in the folder for artwork.
+        self._kinds = [kind for kind in KINDS if kind.key != "icon" or game.get("is_non_steam") is not False]
         self.kind = KINDS[0]
         config = app.config_manager.config
         self.nsfw = bool(config.get("steamgriddb_nsfw", True))
@@ -243,7 +245,7 @@ class ArtworkPage(OverlayPage):
 
     def _list_kinds(self) -> None:
         self._fill_column(
-            [(kind.icon, kind.name, functools.partial(self.open_kind, kind)) for kind in KINDS], self._chosen(), "Show"
+            [(kind.icon, kind.name, functools.partial(self.open_kind, kind)) for kind in self._kinds], self._chosen(), "Show"
         )
         sized, canvas = self.layout.sized, self._left._parent_canvas
         width, size = sized(272, 208), sized(17, 16)
@@ -263,10 +265,10 @@ class ArtworkPage(OverlayPage):
         self._show_lake()
 
     def _chosen(self) -> int:
-        return KINDS.index(self.kind)
+        return self._kinds.index(self.kind)
 
     def _tabs(self) -> int:
-        return len(KINDS)
+        return len(self._kinds)
 
     def _show_state(self) -> None:
         """On the strip: what was chosen last, or else what there is to choose from."""
@@ -526,10 +528,7 @@ class ArtworkPage(OverlayPage):
 
     def _ask_and_pick(self, kind: Kind, url: str, work: Callable[[Callable[..., None]], None]) -> None:
         """``work`` runs on a thread, puts the picture in Steam's folder and tells how that went."""
-        if kind.key in steam_live.ART_NUMBERS:
-            connection_question.before_change(self.app, lambda: self._put(kind, url, work), host=self.scrim)
-        else:
-            self._put(kind, url, work)
+        connection_question.before_change(self.app, lambda: self._put(kind, url, work), host=self.scrim)
 
     def _put(self, kind: Kind, url: str, work: Callable[[Callable[..., None]], None]) -> None:
         app = self.app
@@ -610,6 +609,8 @@ def _where(app: Any, app_id: str, kind: Kind) -> str:
     """For a thread: show the new picture in the Steam that runs, and say where it is now."""
     try:
         grid_dir = app.cover_manager.active_grid_dir()
+        if grid_dir is not None and kind.key == "icon":
+            return _where_icon(app, app_id)
         if grid_dir is not None and steam_guard.is_steam_running(steam_root=app.non_steam_manager.steam_root):
             if steam_live.show_new_picture(int(app_id), kind.key, grid_dir):
                 return "in Steam now."
@@ -617,6 +618,18 @@ def _where(app: Any, app_id: str, kind: Kind) -> str:
     except Exception as exc:  # the picture itself is in place
         logger.warning("Could not show the new picture in the running Steam: %s", exc)
     return "in place."
+
+
+def _where_icon(app: Any, app_id: str) -> str:
+    """Steam finds the icon by its path, which stands in its list of games."""
+    manager = app.non_steam_manager
+    name = str((app._all_supported_games.get(app_id) or {}).get("name") or app_id)
+    when = manager.show_icon(int(app_id), name)
+    if when == manager.ICON_NOW:
+        return "in Steam now."
+    if when == manager.ICON_WAITS:
+        return "saved. Close Steam once, and the icon is there when you start it again."
+    return "in place. Steam shows it the next time it starts."
 
 
 def _from_file(app: Any, app_id: str, kind: Kind, path: Path, finished: Callable[[bool, str, bool, str], None]) -> None:

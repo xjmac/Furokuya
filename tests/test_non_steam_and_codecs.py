@@ -207,7 +207,7 @@ def test_cover_art_set_custom_artwork(mock_steam_userdata, tmp_path):
     assert (grid_dir / "555555.jpg").exists()
     assert (grid_dir / "555555p.jpg").exists()
     assert (grid_dir / "555555_hero.jpg").exists()
-    assert (grid_dir / "555555_icon.jpg").exists()
+    assert (grid_dir / "555555_icon.png").exists()
 
 
 def _other_game_shortcuts() -> bytes:

@@ -897,6 +897,7 @@ class FurokuyaApp(
                     self.run_on_main_thread(self._start_cover_prefetch, news)
                 self.run_on_main_thread(self._show_offline_note)
                 self.run_on_main_thread(self.vndb_list.scanned)
+                self._give_missing_icons()
 
             except Exception as e:
                 err_msg = str(e)
@@ -908,6 +909,13 @@ class FurokuyaApp(
                 self.run_on_main_thread(lambda: self._scan_worker_done(generation))
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _give_missing_icons(self) -> None:
+        """Worker thread. A game without an icon is no reason for a failed scan."""
+        try:
+            self.non_steam_manager.give_missing_icons()
+        except Exception as exc:
+            logger.warning("Could not give the added games their icons: %s", exc)
 
     def _prepare_covers(self, games: Dict[str, LibraryGame], layout: LibraryLayout) -> None:
         """Worker thread: read the covers the library shows next."""
@@ -2272,12 +2280,13 @@ class FurokuyaApp(
             jobs.announce(self, f"Removing non-Steam game '{name}'...")
             self._start_mutation(_worker)
 
-        def _gate() -> None:
+        def _gate(why: str = "") -> None:
             gate_steam_write(
                 self,
                 change,
                 _start,
                 action="Removing this shortcut",
+                why=why,
             )
 
         def _live_worker() -> None:
@@ -2285,12 +2294,12 @@ class FurokuyaApp(
             removed, not_live = jobs.on_main_thread(self, _removed_live), jobs.on_main_thread(self, _not_live)
             try:
                 message = self.non_steam_manager.remove_from_running_steam(app_name=name, **key)
-                steam_guard.drop_same_removals(change)
+                steam_guard.drop_replaced(change)
             except Exception as exc:
                 if not isinstance(exc, SteamLiveError):
                     logger.error("Could not have Steam remove the game: %s", exc, exc_info=True)
                 logger.info("The running Steam did not remove %s: %s", name, exc)
-                not_live()
+                not_live(str(exc))
                 return
             removed(message)
 
@@ -2301,10 +2310,10 @@ class FurokuyaApp(
             self.lbl_status.configure(text=f"✅ {message}", text_color=COLOR_SUCCESS)
             self.refresh_data()
 
-        def _not_live() -> None:
+        def _not_live(why: str) -> None:
             self._stop_progress()
             jobs.over(self)
-            _gate()
+            _gate(why)
 
         def _go() -> None:
             if game_action_blocked(self):

@@ -78,7 +78,7 @@ def test_a_replaced_shortcut_keeps_its_id_so_a_moved_game_keeps_its_saves(steam)
     assert ok, message
     entry = _entries(steam)[0]
     assert appid == entry["appid"] & 0xFFFFFFFF == STEAMS_OWN_ID
-    assert entry["Exe"] == f'"{steam.exe}"' and entry["icon"].endswith(f"/{STEAMS_OWN_ID}_icon.jpg")
+    assert entry["Exe"] == f'"{steam.exe}"' and entry["icon"].endswith(f"/{STEAMS_OWN_ID}_icon.png")
 
 
 @pytest.mark.parametrize("entry", [None, {"appid": 0}, {"appid": "none"}], ids=["new", "zero", "not a number"])

@@ -55,7 +55,8 @@ KIND_ADD_SHORTCUT = "add_shortcut"
 KIND_REMOVE_SHORTCUT = "remove_shortcut"
 KIND_PROTON = "proton_version"
 KIND_STARTER = "starter_option"
-CHANGE_KINDS: Tuple[str, ...] = (KIND_LUNA_OPTION, KIND_CLEAR_LUNA, KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_PROTON, KIND_STARTER)
+KIND_ICON = "shortcut_icon"
+CHANGE_KINDS: Tuple[str, ...] = (KIND_LUNA_OPTION, KIND_CLEAR_LUNA, KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_PROTON, KIND_STARTER, KIND_ICON)
 _OPTIONS = (KIND_LUNA_OPTION, KIND_STARTER)  # a wrapper in the launch options of one game
 
 STEAM_RUNNING_MESSAGE = (
@@ -504,7 +505,7 @@ def dismiss_failures(ids: Sequence[str], share_dir: Optional[Path] = None) -> in
 def needs_account(change: Mapping[str, Any]) -> bool:
     """True for a change to one account's profile. Removing LunaTranslator's option covers every profile."""
     kind = change.get("kind")
-    return kind in (KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT) or (
+    return kind in (KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_ICON) or (
         kind in _OPTIONS and bool(change.get("enabled"))
     )
 
@@ -570,6 +571,11 @@ def _validate_fields(change: Mapping[str, Any]) -> Change:
         if not _is_number(app_id) or not isinstance(tool, str):
             raise ValueError("proton_version needs a numeric app_id and a tool")
         return {"kind": kind, "app_id": app_id, "tool": tool, "app_name": _required_text(change, "app_name")}
+    if kind == KIND_ICON:
+        app_id = str(change.get("appid_32") or "")
+        if not _is_number(app_id):
+            raise ValueError("shortcut_icon needs a numeric appid_32")
+        return {"kind": kind, "appid_32": int(app_id), "app_name": _required_text(change, "app_name")}
     raise ValueError(f"unknown Steam change kind: {kind!r}")
 
 
@@ -608,6 +614,8 @@ def _replaces(new: Change, old: Change) -> bool:
         return new["game_path"] == old["game_path"]
     if new["kind"] == KIND_PROTON:
         return new["app_id"] == old["app_id"]
+    if new["kind"] == KIND_ICON:
+        return new["appid_32"] == old["appid_32"]
     # remove_shortcut: the same stable key, never the name alone
     return (new["appid_32"], new["exe_path"]) == (old["appid_32"], old["exe_path"])
 
@@ -635,24 +643,20 @@ def _same_shortcut(a: Change, b: Change) -> bool:
 def shortcut_waits(change: Mapping[str, Any], share_dir: Optional[Path] = None) -> bool:
     """True when a waiting change may be about the shortcut ``change`` is about: applied later, it would undo it.
 
-    The same removal, asked for before, undoes nothing. ``drop_same_removals`` takes it out of the queue.
+    One that ``change`` replaces undoes nothing. ``drop_replaced`` takes it out of the queue.
     """
     entry = validate_change(change)
     return any(
         item["kind"] in (KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT) and _same_shortcut(entry, item)
-        and not (entry["kind"] == KIND_REMOVE_SHORTCUT and _same_removal(entry, item))
+        and not _replaces(entry, item)
         for item in load_pending(share_dir)
     )
 
 
-def _same_removal(a: Change, b: Change) -> bool:
-    return b["kind"] == KIND_REMOVE_SHORTCUT and (a["appid_32"], a["exe_path"]) == (b["appid_32"], b["exe_path"])
-
-
-def drop_same_removals(change: Mapping[str, Any], share_dir: Optional[Path] = None) -> int:
-    """The shortcut is gone, so what waits to remove it has nothing left to do."""
+def drop_replaced(change: Mapping[str, Any], share_dir: Optional[Path] = None) -> int:
+    """The running Steam made ``change``, so an older one for the same that waits has nothing left to do."""
     entry = validate_change(change)
-    return _drop_where(lambda item: _same_removal(entry, item), share_dir)
+    return _drop_where(lambda item: _replaces(entry, item), share_dir)
 
 
 def _must_stay_in_order(a: Change, b: Change) -> bool:
@@ -882,6 +886,9 @@ def default_handlers(
         )
         return bool(ok), str(message)
 
+    def _icon(change: Change) -> Tuple[bool, str]:
+        return _manager().write_icon(change["appid_32"])
+
     def _proton(change: Change) -> Tuple[bool, str]:
         from . import steam_compat
 
@@ -907,6 +914,7 @@ def default_handlers(
         KIND_REMOVE_SHORTCUT: _remove,
         KIND_PROTON: _proton,
         KIND_STARTER: _starter,
+        KIND_ICON: _icon,
     }
 
 
@@ -921,6 +929,8 @@ def describe_change(change: Mapping[str, Any]) -> str:
         return f"Add the non-Steam shortcut '{change.get('app_name')}'"
     if kind == KIND_REMOVE_SHORTCUT:
         return f"Remove the non-Steam shortcut '{change.get('app_name')}'"
+    if kind == KIND_ICON:
+        return f"Change the icon of '{change.get('app_name')}'"
     if kind == KIND_PROTON:
         from .proton_builds import shown_name
 

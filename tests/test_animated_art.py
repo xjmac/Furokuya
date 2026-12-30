@@ -53,13 +53,24 @@ def test_animated_art_is_only_asked_for_when_it_is_wanted(animated, types):
 
 
 @pytest.mark.parametrize("fmt", ["PNG", "WEBP"])
-@pytest.mark.parametrize("slot", ["capsule", "wide", "hero", "logo", "icon"])
+@pytest.mark.parametrize("slot", ["capsule", "wide", "hero", "logo"])
 def test_an_animated_picture_is_written_unchanged(tmp_path, slot, fmt):
     grid = tmp_path / "Steam" / "userdata" / "10001" / "config" / "grid"
     grid.mkdir(parents=True)
     data = _picture(fmt, frames=3)
     assert CoverArtManager(tmp_path / "covers").set_specific_grid_asset(APP_ID, slot, data, tmp_path / "Steam") is True
     assert [path.read_bytes() for path in grid.iterdir()] == [data]
+
+
+def test_an_icon_stands_still(tmp_path):
+    """Steam gets it as a small PNG and draws it at 20 pixels."""
+    grid = tmp_path / "Steam" / "userdata" / "10001" / "config" / "grid"
+    grid.mkdir(parents=True)
+    covers = CoverArtManager(tmp_path / "covers")
+    assert covers.set_specific_grid_asset(APP_ID, "icon", _picture("WEBP", frames=3), tmp_path / "Steam") is True
+    [icon] = grid.iterdir()
+    with Image.open(icon) as picture:
+        assert (icon.name, picture.size, getattr(picture, "n_frames", 1)) == (f"{APP_ID}_icon.png", (64, 64), 1)
 
 
 @pytest.fixture

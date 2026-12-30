@@ -116,7 +116,7 @@ def test_custom_artwork_goes_only_to_the_active_account(tmp_path, two_account_ro
 
     grid_a = _grid(two_account_root, USER_A)
     assert sorted(p.name for p in grid_a.iterdir()) == sorted(
-        [f"{APP_ID}.jpg", f"{APP_ID}p.jpg", f"{APP_ID}_hero.jpg", f"{APP_ID}_icon.jpg"]
+        [f"{APP_ID}.jpg", f"{APP_ID}p.jpg", f"{APP_ID}_hero.jpg", f"{APP_ID}_icon.png"]
     )
     assert not _grid(two_account_root, USER_B).exists()
 
@@ -157,7 +157,7 @@ def test_automatic_artwork_fills_empty_slots_only(tmp_path, two_account_root):
     assert custom_wide.read_bytes() == b"user landscape"
     assert not (grid / f"{APP_ID}p.jpg").exists()
     assert (grid / f"{APP_ID}_hero.jpg").is_file()
-    assert (grid / f"{APP_ID}_icon.jpg").is_file()
+    assert (grid / f"{APP_ID}_icon.png").is_file()
 
 
 def test_manual_pick_replaces_the_slot_in_place_without_backup(tmp_path, two_account_root, furokuya_isolation):
@@ -183,7 +183,7 @@ def test_manual_pick_replaces_the_slot_in_place_without_backup(tmp_path, two_acc
     image.write_bytes(_jpeg())
     assert mgr.set_custom_artwork(APP_ID, image, steam_root=two_account_root, replace=True) is True
     assert sorted(p.name for p in grid.iterdir()) == sorted(
-        [f"{APP_ID}.jpg", f"{APP_ID}p.jpg", f"{APP_ID}_hero.jpg", f"{APP_ID}_icon.jpg"]
+        [f"{APP_ID}.jpg", f"{APP_ID}p.jpg", f"{APP_ID}_hero.jpg", f"{APP_ID}_icon.png"]
     )
     assert len(list(old_backups.iterdir())) == 1
     assert not list(grid.glob("*.bak"))
