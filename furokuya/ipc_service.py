@@ -498,7 +498,12 @@ class FurokuyaService:
             # VNDB may remove a game. One that Furokuya changed must still be here to be restored.
             if not self.changed_by_furokuya(install_path):
                 return None
-        is_patched = bool(install_path and PatchExecutionEngine.get_patch_status(install_path, patch_data, vn_info))
+        no_patch = bool(gdata.get("is_non_steam")) and (
+            str(gdata.get("shortcut_app_id") or app_id) in self.config_manager.no_patch_needed()
+        )
+        is_patched = no_patch or bool(
+            install_path and PatchExecutionEngine.get_patch_status(install_path, patch_data, vn_info)
+        )
         backup = BackupManager.backup_status(install_path) if install_path else BackupStatus(False, False, False)
 
         entry: ScanGameSummary = {
@@ -519,6 +524,8 @@ class FurokuyaService:
         }
         if backup.unreadable:
             entry["backup_unreadable"] = True
+        if no_patch:
+            entry["no_patch_needed"] = True
         if gdata.get("installed_addons"):
             entry["installed_addons"] = list(gdata["installed_addons"])
         questions = self.repo.questions_for(app_id)

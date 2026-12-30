@@ -172,6 +172,18 @@ def test_a_change_is_remembered(app, tmp_path):
     assert alone.title_now() == "My title" and alone._starts_with == "y.exe"
 
 
+def test_one_that_needs_no_patch(app, tmp_path):
+    page = look(app, make(tmp_path, "Known A/a.exe", "Known BB/b.exe"))
+    page.change(page.found[0])
+    change = dialogs.open_overlays(app)[-1]
+    change.tick_no_patch()
+    change.add()
+    assert "Starts with a.exe · Needs no patch" in texts(page.scrim)
+    page.add()
+    pump(app, lambda: not page.alive())
+    assert [game["no_patch"] for game in app.non_steam_manager.registered] == [True, False]
+
+
 def test_not_a_game_stays_away_until_it_is_shown_again(app, tmp_path):
     page = look(app, make(tmp_path, "Mystery/m.exe"))
     page.change(page.found[0])

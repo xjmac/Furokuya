@@ -152,9 +152,9 @@ def test_game_detail_modal_lifecycle_and_controller(tmp_path):
 
     # Move right then left
     modal._handle_controller_input(ACTION_RIGHT)
-    assert modal._focused_btn_idx == 4
+    assert modal._focused_btn_idx == 5
     modal._handle_controller_input(ACTION_LEFT)
-    assert modal._focused_btn_idx == 3  # above it are only "Change title", "Find on VNDB" and "Hide from library"
+    assert modal._focused_btn_idx == 4  # above it are only "Mark as patched", "Change title", "Find on VNDB" and "Hide from library"
 
     # Test selecting the primary action button ([A] Apply Patch)
     modal._handle_controller_input(ACTION_SELECT)

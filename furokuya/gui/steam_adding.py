@@ -12,9 +12,13 @@ logger = logging.getLogger(__name__)
 
 
 def new_shortcut(
-    game_path: Path, title: str, novel: Optional[Mapping[str, Any]], replaces: Optional[ShortcutRef] = None
+    game_path: Path, title: str, novel: Optional[Mapping[str, Any]], replaces: Optional[ShortcutRef] = None,
+    no_patch: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """The change for the queue. ``replaces`` is the shortcut the user agreed to replace."""
+    """The change for the queue. ``replaces`` is the shortcut the user agreed to replace.
+
+    ``no_patch`` says whether this version of the game needs no patch. None leaves an earlier answer as it is.
+    """
     return {
         "kind": steam_guard.KIND_ADD_SHORTCUT,
         "game_path": str(game_path),
@@ -23,6 +27,7 @@ def new_shortcut(
         "replace_exe": replaces.exe if replaces is not None else None,
         "replace_appid_32": replaces.appid_32 if replaces is not None else None,
         "novel": novel,
+        "no_patch": no_patch,
     }
 
 
@@ -48,7 +53,9 @@ def add_while_it_runs(manager: Any, change: Mapping[str, Any]) -> Tuple[bool, bo
 
     Raises SteamLiveError when Steam did not take the game.
     """
-    app_id, titled, iconed = manager.add_to_running_steam(Path(change["game_path"]), change["app_name"], change["novel"])
+    app_id, titled, iconed = manager.add_to_running_steam(
+        Path(change["game_path"]), change["app_name"], change["novel"], change["no_patch"]
+    )
     if titled:
         try:
             steam_guard.drop_replaced(change)

@@ -25,6 +25,10 @@ FILTER_LABELS: dict[str, str] = {
 HIDE = "Hide from library"
 SHOW_AGAIN = "Show in library"
 
+MARK = "mark"  # the button for both
+MARK_PATCHED = "Mark as patched"
+MARK_NOT_PATCHED = "Mark as not patched"
+
 # The next step for a game, in the words of its button
 APPLY = "Apply patch"
 GET_PATCH = "Get the patch"
@@ -56,6 +60,9 @@ __all__ = [
     "FILTER_LABELS",
     "HIDE",
     "SHOW_AGAIN",
+    "MARK",
+    "MARK_PATCHED",
+    "MARK_NOT_PATCHED",
     "SORT_ORDER",
     "APPLY",
     "GET_PATCH",

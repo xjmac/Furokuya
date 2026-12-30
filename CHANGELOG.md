@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Games that are not from Steam can be marked as needing no patch, for example the full version of a novel from another shop. Tick "This version doesn't require a patch" when you add the game, or press "Mark as patched" at the top of its page later. The game then counts as patched, and Furokuya no longer asks for a patch. "Mark as not patched" takes it back.
+- The box of a game without a tick can be seen again in the list of games that are not in Steam yet.
 - "Which game do you want to add?" starts with your own saved folders instead of suggestions. Open any folder and press "Save this folder" (Y, or F4), for example one that has a folder for each game. The same button takes it out again. Until you save one, Furokuya still shows folders that look like games there.
 - The list of places beside it is shorter. The subvolumes of a BTRFS drive are no longer listed as drives of their own, and the games of a Steam library only when no other place leads to them.
 - "Microsoft's video files" is the last thing "Doesn't run right?" tries for videos, and a row in "Advanced settings". Protontricks downloads and installs Windows Media Player 9 for that one game. Furokuya copies the game's Proton folder first, so it can be undone, and what you saved in the meantime comes along. The folder from before the undo is kept until you delete it. They cannot be installed while the game runs with GE-Proton 11, because they can stop it there.

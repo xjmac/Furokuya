@@ -183,6 +183,27 @@ def test_the_choice_goes_through_the_queue(steam):
     assert registered.call_args.kwargs["novel"] == CHOSEN
 
 
+def test_a_game_that_needs_no_patch_is_remembered_until_it_is_removed(steam, scanner):
+    ours = manager(steam, scanner)
+    appid = ours.register_non_steam_game(steam.game, "My title", no_patch=True)[2]
+    ours.register_non_steam_game(steam.game, "Another title")  # says nothing about it
+    assert ConfigManager().no_patch_needed() == [str(appid)]
+    ours.register_non_steam_game(steam.game, "Another title", no_patch=False)
+    assert ConfigManager().no_patch_needed() == []
+    ours.register_non_steam_game(steam.game, "Another title", no_patch=True)
+    assert ours.remove_non_steam_game("Another title", appid_32=appid)[0]
+    assert ConfigManager().no_patch_needed() == []
+
+
+@pytest.mark.parametrize("said, kept", [(True, True), (False, False), ("yes", None)])
+def test_that_a_game_needs_no_patch_goes_through_the_queue(steam, said, kept):
+    change = {"kind": "add_shortcut", "game_path": str(steam.game), "app_name": "My title", "no_patch": said}
+    registered = MagicMock(return_value=(True, "Added", 5))
+    write = steam_guard.default_handlers(steam.root, lambda: SimpleNamespace(register_non_steam_game=registered))["add_shortcut"]
+    write(steam_guard.validate_change(change))
+    assert registered.call_args.kwargs["no_patch"] is kept
+
+
 def test_the_library_shows_the_chosen_novel(steam, scanner):
     ok, message, appid = manager(steam, scanner).register_non_steam_game(steam.game, "My title", novel=CHOSEN)
     assert ok, message
@@ -363,7 +384,7 @@ def on_page(app, tmp_path, **more):
 def test_the_novel_is_changed_on_the_page_of_the_game(app, tmp_path):
     page = on_page(app, tmp_path)
     assert page._btn_novel.cget("text") == "Find on VNDB"
-    assert page._action_buttons[:3] == [page._btn_title, page._btn_novel, page._btn_hide]
+    assert page._action_buttons[:4] == [page._btn_mark, page._btn_title, page._btn_novel, page._btn_hide]
     assert page._action_buttons[page._focused_btn_idx] in page._strip.buttons
     app.refresh_data = MagicMock()
     answers(app, ROW)  # the page searches as soon as it opens

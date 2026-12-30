@@ -299,11 +299,12 @@ def test_a_game_steam_has_already_gets_what_is_new(steam, debugger, manager, gam
     write_shortcuts_vdf(steam.shortcuts, data)
     (game / "Game.exe").write_bytes(program(icon("red")))
     novel = {"vn_id": "v7", "vn_title": "Sample VN"}
-    assert manager.add_to_running_steam(game, "Other title", novel) == (APP_ID, True, True)
+    assert manager.add_to_running_steam(game, "Other title", novel, True) == (APP_ID, True, True)
     [entry] = steam.entries()
     assert (entry["AppName"], entry["LaunchOptions"]) == ("Other title", "-window")
     assert entry["icon"].endswith(f"{APP_ID}_icon.png") and debugger.icons[-1] == RED
     assert manager.config_manager.chosen_novels()[str(APP_ID)]["vn_id"] == "v7"
+    assert manager.config_manager.no_patch_needed() == [str(APP_ID)]
 
 
 def test_its_own_icon_and_pictures_stay(steam, debugger, manager, game):

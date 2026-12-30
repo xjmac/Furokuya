@@ -30,7 +30,10 @@ class GameCardMixin(MixinHost):
         if is_installed and install_path:
             # Taken first: a change while the status is read is then noticed later.
             self.__dict__.setdefault("_status_stamps", {})[app_id] = outside_changes.game_stamp(install_path)
-        is_patched = bool(is_installed and install_path and PatchExecutionEngine.get_patch_status(install_path, patch_info, vn_payload))
+        no_patch = bool(game_data.get("no_patch_needed"))
+        is_patched = no_patch or bool(
+            is_installed and install_path and PatchExecutionEngine.get_patch_status(install_path, patch_info, vn_payload)
+        )
         backup = BackupStatus(False, False, False)
         if is_installed and install_path:
             backup = BackupManager.backup_status(install_path)
@@ -52,6 +55,7 @@ class GameCardMixin(MixinHost):
         info: LibraryStatusInfo = {
             "is_installed": is_installed,
             "is_patched": is_patched,
+            "no_patch_needed": no_patch,
             "has_backup": backup.exists,
             "has_clean_backup": backup.clean,
             "backup_unreadable": backup.unreadable,

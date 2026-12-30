@@ -396,6 +396,7 @@ class NonSteamManager:
         replace_same_name: bool = False,
         replace_target: Optional[ShortcutRef] = None,
         novel: Optional[dict[str, Any]] = None,
+        no_patch: Optional[bool] = None,
     ) -> tuple[bool, str, Optional[int]]:
         """
         Creates or updates the Steam shortcut for the game's executable and deploys grid artwork.
@@ -417,6 +418,7 @@ class NonSteamManager:
         shortcuts.vdf is backed up before each write; grid art is replaced in place.
         ``novel`` is the visual novel the user chose (``novel_search``). It is remembered. Without
         one, an earlier choice for the shortcut stays, and else the title decides.
+        ``no_patch`` says whether the user marked the game as needing no patch. None leaves that as it is.
         Returns: (success: bool, message: str, appid_32: Optional[int])
         """
         if vdf is None:
@@ -515,6 +517,7 @@ class NonSteamManager:
             return False, refusal, appid_32
         self._note_added(appid_32, app_name)
         novel = self._note_novel(appid_32, novel)
+        self._note_no_patch(appid_32, no_patch)
         grid_dir.mkdir(parents=True, exist_ok=True)
 
         # Deploy the art given only after the shortcut file is in place.
@@ -584,7 +587,7 @@ class NonSteamManager:
         return True
 
     def add_to_running_steam(
-        self, game_path: Path, app_name: str, novel: Optional[dict[str, Any]] = None
+        self, game_path: Path, app_name: str, novel: Optional[dict[str, Any]] = None, no_patch: Optional[bool] = None
     ) -> tuple[int, bool, bool]:
         """Have the Steam that runs add a game, or change the shortcut it has for it already.
 
@@ -606,11 +609,12 @@ class NonSteamManager:
         shortcuts = data[shortcuts_key(data)]
         there = find_entry_by_exe(shortcuts, str(exe_file), app_name)
         if there is not None:
-            return self._change_in_running_steam(shortcuts, there, exe_file, app_name, novel, config_dir)
+            return self._change_in_running_steam(shortcuts, there, exe_file, app_name, novel, no_patch, config_dir)
 
         appid_32 = steam_live.add(exe_file, shortcuts_file, self.steam_root)
         self._note_added(appid_32, app_name)
         novel = self._note_novel(appid_32, novel)
+        self._note_no_patch(appid_32, no_patch)
         connection = self._connection()
         try:
             grid_dir = config_dir / "grid"
@@ -634,7 +638,8 @@ class NonSteamManager:
         return appid_32, titled, iconed
 
     def _change_in_running_steam(
-        self, shortcuts: dict, index: str, exe_file: Path, app_name: str, novel: Optional[dict[str, Any]], config_dir: Path
+        self, shortcuts: dict, index: str, exe_file: Path, app_name: str, novel: Optional[dict[str, Any]],
+        no_patch: Optional[bool], config_dir: Path,
     ) -> tuple[int, bool, bool]:
         """``add_to_running_steam`` for a game Steam has already. What needs no change is left alone.
 
@@ -656,6 +661,7 @@ class NonSteamManager:
                     raise SteamLiveError(f"Steam has this game already, as “{old_title}”, and did not take the new title.")
             self._note_added(appid_32, app_name)
             novel = self._note_novel(appid_32, novel)
+            self._note_no_patch(appid_32, no_patch)
             with contextlib.suppress(OSError):
                 grid_dir.mkdir(parents=True, exist_ok=True)
             self._make_icon(grid_dir, appid_32, exe_file)
@@ -806,6 +812,12 @@ class NonSteamManager:
         if not self.config_manager.note_chosen_novel(appid_32, novel):
             logger.warning("Could not save which visual novel the game is")
         return novel
+
+    def _note_no_patch(self, appid_32: int, marked: Optional[bool]) -> None:
+        if marked is None or self.config_manager is None:
+            return
+        if not self.config_manager.note_no_patch_needed(appid_32, marked):
+            logger.warning("Could not save whether the game needs a patch")
 
     def match_of(self, novel: dict[str, Any]) -> dict:
         """A novel the user chose, in the form of ``match_vn_metadata``."""
@@ -995,6 +1007,7 @@ class NonSteamManager:
             self._note_added(stored, None)
             if self.config_manager is not None:
                 self.config_manager.note_chosen_novel(stored, None)
+                self.config_manager.note_no_patch_needed(stored, False)
 
         # Older versions put the art under the computed id. Another shortcut with the same id keeps its art.
         for art_id in {stored_appid(dropped), computed_appid(dropped)} - ids_left:

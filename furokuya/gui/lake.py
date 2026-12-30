@@ -179,6 +179,8 @@ class Lake:
         elif isinstance(widget, ctk.CTkFrame):
             self._add(widget._canvas, scrolls)
             self._follow(widget, functools.partial(self._show_frame, widget))
+            if widget.cget("border_width"):  # the ring needs the size, which the frame gets later
+                widget._canvas.bind("<Configure>", lambda _event: self._show_frame(widget), add="+")
         elif isinstance(widget, (ctk.CTkButton, ctk.CTkEntry, ctk.CTkScrollbar)):
             self._add(widget._canvas, scrolls)
             self._follow(widget, functools.partial(self._show_other, widget))

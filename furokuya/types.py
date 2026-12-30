@@ -192,6 +192,7 @@ class ScanGameSummary(TypedDict, total=False):
     has_backup: bool
     has_clean_backup: bool
     backup_unreadable: bool  # only when it cannot be told whether there is a backup
+    no_patch_needed: bool  # only when the user said so
     vndb_rating: Optional[float]
     developer: Optional[str]
     released: Optional[str]
@@ -210,6 +211,7 @@ class LibraryStatusInfo(TypedDict, total=False):
     has_local_patch: bool
     has_vndb_18_patch: bool
     checking: bool
+    no_patch_needed: bool  # the user said so. ``is_patched`` is true then as well
     is_non_steam: bool
     rating: Optional[float]
     vn_info: VNInfo
@@ -230,6 +232,7 @@ class LibraryGame(TypedDict, total=False):
     is_non_steam: bool
     exe_path: str
     shortcut_app_id: str
+    no_patch_needed: bool  # non-Steam games only: the user marked it as patched, or as a version that needs no patch
     old_app_id: str  # the id older Furokuya versions listed this shortcut under, when it is another one
     appid: str
     steam_app_id: str

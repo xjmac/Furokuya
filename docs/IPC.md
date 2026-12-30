@@ -332,8 +332,10 @@ lists an English 18+ patch for the game; many have none.
 `developer` and `released` can be `null`. The last two are known only once the game's
 page was opened in the window, which asks VNDB for them; a scan does not. `released`
 is `YYYY-MM-DD`, or only `YYYY-MM` or `YYYY`. `has_clean_backup` is a backup of the
-original game; `has_backup` alone may hold patched files. `backup_unreadable` and
-`patch_questions` are there only when they apply. A game's DLC, such as the later
+original game; `has_backup` alone may hold patched files. `backup_unreadable`,
+`patch_questions` and `no_patch_needed` are there only when they apply. With
+`no_patch_needed` the user marked a non-Steam game as needing no patch, and `is_patched`
+is `true` as well. A game's DLC, such as the later
 seasons of a novel, has no entry of its own while the game is in the list:
 `installed_addons` then has the app ids of the DLC that is installed, and `addons` what
 they are called beside the title, such as `"Season 2"`. Both are missing when there

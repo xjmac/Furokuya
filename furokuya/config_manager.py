@@ -37,6 +37,9 @@ SAVED_FOLDERS_KEY = "saved_folders"
 # The visual novels the user chose for non-Steam games, by the app id of the shortcut (novel_search.py).
 CHOSEN_NOVELS_KEY = "chosen_novels"
 
+# The non-Steam games the user marked as patched, or as a version that needs no patch: the app ids of their shortcuts.
+NO_PATCH_NEEDED_KEY = "no_patch_needed"
+
 # A save that races a writer on another thread is retried this many times.
 _SNAPSHOT_ATTEMPTS = 5
 
@@ -550,6 +553,30 @@ class ConfigManager:
                 chosen[str(app_id)] = novel
             return self.update_and_save({CHOSEN_NOVELS_KEY: chosen})
 
+    def no_patch_needed(self) -> List[str]:
+        """The app ids of the shortcuts whose games need no patch, because the user said so.
+
+        They come from the file for the same reason as ``added_shortcuts``.
+        """
+        with self._lock:
+            try:
+                saved = _read_config_object(Path(_get_config_file())).get(NO_PATCH_NEEDED_KEY)
+            except (OSError, ValueError):
+                saved = self.config.get(NO_PATCH_NEEDED_KEY)
+            return [app_id for app_id in saved if isinstance(app_id, str)] if isinstance(saved, list) else []
+
+    def note_no_patch_needed(self, app_id: int, marked: bool) -> bool:
+        """Remember that a game needs no patch, or forget it. False when that could not be saved."""
+        with self._lock:
+            games = self.no_patch_needed()
+            if (str(app_id) in games) == marked:
+                return True
+            if marked:
+                games.append(str(app_id))
+            else:
+                games = [game for game in games if game != str(app_id)]
+            return self.update_and_save({NO_PATCH_NEEDED_KEY: games})
+
     def _folders(self, key: str) -> List[str]:
         with self._lock:
             folders = self.config.get(key)
@@ -564,7 +591,7 @@ class ConfigManager:
         return self._folders(SAVED_FOLDERS_KEY)
 
     def game_answers(self) -> Dict[str, Dict[str, Any]]:
-        """What the user said about folders with games, by folder: ``title``, ``file``, ``novel``, or ``no_game``."""
+        """What the user said about folders with games, by folder: ``title``, ``file``, ``novel``, ``no_patch``, or ``no_game``."""
         with self._lock:
             answers = self.config.get(GAME_ANSWERS_KEY)
             answers = answers if isinstance(answers, dict) else {}

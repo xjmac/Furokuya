@@ -80,6 +80,16 @@ def test_the_page_that_adds_a_game_shows_it(app, tmp_path):
     assert flat(page) == []
 
 
+def test_a_box_without_a_tick_has_its_border(app, tmp_path):
+    (tmp_path / "game.exe").write_bytes(b"MZ")
+    page = add_page(app, tmp_path / "game.exe")
+    settled(app, page)
+    box = page._no_patch_row._box._canvas
+    assert box.find_withtag("ring")
+    page.tick_no_patch()
+    assert not box.find_withtag("ring")
+
+
 def test_every_part_shows_what_is_behind_it_also_after_scrolling(app):
     app._open_settings("library")
     app.geometry("1000x420")

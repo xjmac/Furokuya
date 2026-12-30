@@ -280,10 +280,35 @@ def test_added(app, page):
         page.add()
         pump(app, lambda: not jobs.busy(app))
     register.assert_called_once_with(
-        game_path=page.game_path, app_name="Sample VN", replace_same_name=False, replace_target=None, novel=None
+        game_path=page.game_path, app_name="Sample VN", replace_same_name=False, replace_target=None, novel=None,
+        no_patch=False,
     )
     app.refresh_data.assert_called_once_with()
     assert not page.alive()
+
+
+def test_a_version_that_needs_no_patch(app, tmp_path, asked):
+    folder = folder_with(tmp_path, "game.exe")
+    page = add_page(app, folder)
+    press(app, *[ACTION_DOWN] * 6, ACTION_SELECT)
+    assert page.focused().name == module.NO_PATCH and page.no_patch
+    page.choose_file()  # the rows are drawn again
+    only_dialog(app).finish(folder / "game.exe")
+    page.add()
+    assert [change["no_patch"] for change in asked] == [True] and page.answer()["no_patch"]
+    app.config_manager.note_game_answer(folder, page.answer())
+    page.close()
+    again = AddPage(app, folder)
+    assert again.no_patch
+    again.tick_no_patch()
+    again.add()
+    assert asked[-1]["no_patch"] is False and "no_patch" not in (again.answer() or {})
+
+
+def test_a_game_that_is_marked_already_is_ticked(app, tmp_path):
+    folder = folder_with(tmp_path, "bin/game.exe")
+    app._all_supported_games = {"5": {"exe_path": str(folder / "bin/game.exe"), "no_patch_needed": True}}
+    assert AddPage(app, folder).no_patch
 
 
 def test_the_launch_option_code_is_loaded_with_the_window():

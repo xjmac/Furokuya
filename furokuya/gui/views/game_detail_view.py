@@ -23,10 +23,10 @@ from ...vndb_scanner import VNDBScanner
 from ...novel_parts import Novel, includes
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
-from .. import dialogs, fix_flow, furoko, hidden_games, novel_choice, patch_question, proton_choice, title_choice, undo_fixes
+from .. import dialogs, fix_flow, furoko, hidden_games, novel_choice, patch_question, patched_mark, proton_choice, title_choice, undo_fixes
 from ..action_state import game_action_blocked
 from ..button_names import KEYS
-from ..constants import APPLY, GET_PATCH, HIDE, PLAY, SHOW_AGAIN
+from ..constants import APPLY, GET_PATCH, HIDE, MARK, MARK_NOT_PATCHED, MARK_PATCHED, PLAY, SHOW_AGAIN
 from ..fix_panel import FixPanel, Panel
 from ..focus import MOVES, in_rows, step
 from ..icons import icon
@@ -65,7 +65,7 @@ _STEAM_CLOSED_NOTE = (
 
 BACK = "Back to library"
 CHANGE_NOVEL, FIND_NOVEL, CHANGE_TITLE = "Change novel", "Find on VNDB", "Change title"
-AT_ONCE = (APPLY, PLAY, HIDE, SHOW_AGAIN)  # these do something without a question
+AT_ONCE = (APPLY, PLAY, HIDE, SHOW_AGAIN, MARK)  # these do something without a question
 # So long they take no press where they came up under a finger, or right after the press that opened the page.
 NEW_APPLY_PAUSE_MS = 600
 MORE, LESS = "Read the full synopsis", "Show less"
@@ -313,6 +313,7 @@ class GamePage(ctk.CTkFrame):
         self._btn_hide: Any = None
         self._btn_novel: Any = None
         self._btn_title: Any = None
+        self._btn_mark: Any = None
         if self.run is None and self.result is None:
             self._add_picture_buttons()
         if self._novel_parts is not None:
@@ -363,11 +364,18 @@ class GamePage(ctk.CTkFrame):
                 CHANGE_TITLE, lambda: title_choice.change(self.parent, self.app_id, self.game_data),
                 right + self._btn_novel.cget("width") + 8,
             )
+            marked = bool(self.status_info.get("no_patch_needed"))
+            if marked or status_word(self.status_info) != "Patched":
+                self._btn_mark = self._picture_button(
+                    MARK_NOT_PATCHED if marked else MARK_PATCHED,
+                    lambda: patched_mark.change(self.parent, self.app_id, self.game_data, not marked),
+                    right + self._btn_novel.cget("width") + self._btn_title.cget("width") + 16, MARK,
+                )
 
-    def _picture_button(self, text: str, press: Callable[[], Any], right: int) -> Any:
-        font = ctk.CTkFont(size=17, weight="bold")
+    def _picture_button(self, text: str, press: Callable[[], Any], right: int, name: str = "") -> Any:
+        font = ctk.CTkFont(size=self.layout.sized(17, 15), weight="bold")  # four have to fit beside the way back
         button = self._new_button(
-            self, text, text, press, width=text_width(font, text) + 32, height=MIN_TOUCH_TARGET, corner_radius=0,
+            self, name or text, text, press, width=text_width(font, text) + 32, height=MIN_TOUCH_TARGET, corner_radius=0,
             fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2, font=font,
         )
         button._place = {"relx": 1, "x": -right, "y": 14, "anchor": "ne"}
@@ -376,7 +384,7 @@ class GamePage(ctk.CTkFrame):
 
     def _on_picture(self) -> List[Any]:
         """The buttons there, from left to right."""
-        return [button for button in (self._btn_title, self._btn_novel, self._btn_hide) if button is not None]
+        return [button for button in (self._btn_mark, self._btn_title, self._btn_novel, self._btn_hide) if button is not None]
 
     def _place_parts(self) -> None:
         """The sizes that follow from the width and height of the page."""
@@ -623,7 +631,10 @@ class GamePage(ctk.CTkFrame):
     def _questions(self) -> List[PatchQuestion]:
         finder = getattr(getattr(self.parent, "repo", None), "questions_for", None)
         questions = finder(self.app_id) if finder is not None else []
-        return questions if isinstance(questions, list) else []
+        questions = questions if isinstance(questions, list) else []
+        if self.status_info.get("no_patch_needed"):  # an answer can still be changed
+            return [question for question in questions if question["answer"] is not None]
+        return questions
 
     def _open_question(self) -> Optional[PatchQuestion]:
         """The one the strip asks: only when there is nothing better to say."""
@@ -722,6 +733,8 @@ class GamePage(ctk.CTkFrame):
 
     def _patch_note(self) -> str:
         """What the user should know about the patch before applying it."""
+        if self.status_info.get("no_patch_needed"):
+            return ""
         note = getattr(getattr(self.parent, "repo", None), "unused_note", None)
         text = note(self.app_id) if note is not None else ""
         return text if isinstance(text, str) else ""
@@ -1016,6 +1029,8 @@ class GamePage(ctk.CTkFrame):
     def _primary_spec(self, word: str) -> Optional[Tuple[str, Callable[[], None]]]:
         if word == "Ready":
             return (APPLY, self._apply)
+        if self.status_info.get("no_patch_needed"):
+            return None
         if word == "Patched":
             return ("Re-apply", self._reapply)
         if word == "Missing" and vndb_url(self.status_info):

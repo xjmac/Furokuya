@@ -552,6 +552,8 @@ def _validate_fields(change: Mapping[str, Any]) -> Change:
             "replace_exe": replaced_exe if isinstance(replaced_exe, str) else None,
             "replace_appid_32": int(replaced_id) if replaced_id is not None and _is_number(str(replaced_id)) else None,
             "novel": novel_search.usable(change.get("novel")),  # that the user chose
+            # Whether the user marked it as needing no patch. None says nothing about it.
+            "no_patch": change["no_patch"] if isinstance(change.get("no_patch"), bool) else None,
         }
     if kind == KIND_REMOVE_SHORTCUT:
         raw_id = change.get("appid_32")
@@ -874,6 +876,7 @@ def default_handlers(
             replace_same_name=bool(change.get("replace_same_name")),
             replace_target=target,
             novel=change.get("novel"),
+            no_patch=change.get("no_patch"),
         )
         return bool(ok), str(message)
 

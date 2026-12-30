@@ -40,6 +40,7 @@ from .touch import open_keyboard_on_tap
 logger = logging.getLogger(__name__)
 
 EXECUTABLE_PATTERNS = ("*.exe", "*.sh", "*.bin", "*.x86_64")
+NO_PATCH = "This version doesn't require a patch"
 BUSY = "Another change is still running. Try again when it has finished."
 _COVER = (300, 450)
 _SMALL_COVER = (232, 348)
@@ -110,6 +111,7 @@ class AddPage(OverlayPage):
         self._covers: Dict[str, Optional[Image.Image]] = {}  # of the novels that were looked up
         self._starts_with = ""
         self._own_file = False
+        self.no_patch = False  # the user says that this version needs none
         self._said: Optional[Dict[str, Any]] = None  # about the game that is being added
         self._adding = False
         self.problem = ""
@@ -129,10 +131,18 @@ class AddPage(OverlayPage):
         self.match = self.app.non_steam_manager.match_vn_metadata(self.folder.name, chosen.name)
         self.title_text = str(self.match["title"])
         self.novel, self._own_title, self._own_file = None, False, chosen.is_file()
+        self.no_patch = self._marked()
         answer = self.app.config_manager.game_answers().get(str(self.folder))
         if answer and chosen.is_dir():
             self._take_answer(answer)
         self._check_file()
+
+    def _marked(self) -> bool:
+        """Whether the game is in the library already, marked as patched."""
+        return any(
+            game.get("no_patch_needed") and Path(str(game.get("exe_path") or "")).is_relative_to(self.folder)
+            for game in self.app._all_supported_games.values()
+        )
 
     def _take_answer(self, answer: Mapping[str, Any]) -> None:
         """What the user said about this folder before."""
@@ -143,12 +153,13 @@ class AddPage(OverlayPage):
             self.title_text = str(novel["vn_title"])
         if isinstance(answer.get("title"), str) and answer["title"].strip():
             self.title_text, self._own_title = answer["title"], True
+        self.no_patch = self.no_patch or answer.get("no_patch") is True
 
     def answer(self) -> Optional[Dict[str, Any]]:
         """What the user said that Furokuya did not find by itself."""
         said = {
             "file": str(self.game_path) if self._own_file else None, "novel": self.novel,
-            "title": self.title_now() if self._own_title else None,
+            "title": self.title_now() if self._own_title else None, "no_patch": self.no_patch,
         }
         return {name: value for name, value in said.items() if value} or None
 
@@ -266,6 +277,13 @@ class AddPage(OverlayPage):
             row.pack(anchor="w", pady=(0, sized(6, 0)))
             if press is not None:
                 self.items.append(Item(does, press, does, widget=row))
+        self._no_patch_row = Row(
+            self._rows_above, "archive", NO_PATCH, width=self.width, height=sized(68, 60), size=sized(17, 16),
+            below="For a full version, for example from another shop. Furokuya then doesn't look for a patch.",
+            press=self.tick_no_patch, canvas=self.list._parent_canvas, ticked=self.no_patch,
+        )
+        self._no_patch_row.pack(anchor="w", pady=(0, sized(6, 0)))
+        self.items.append(Item(NO_PATCH, self.tick_no_patch, "Tick or untick", widget=self._no_patch_row))
         self._stretch()
 
     def _line(self, text: str, above: int) -> None:
@@ -358,6 +376,11 @@ class AddPage(OverlayPage):
         self._show_match()
 
     # -- another title, novel, game or file
+
+    def tick_no_patch(self) -> None:
+        if not self._adding:
+            self.no_patch = not self.no_patch
+            self._no_patch_row.tick(self.no_patch)
 
     def choose_title(self) -> None:
         def picked(title: str) -> None:
@@ -520,9 +543,9 @@ class AddPage(OverlayPage):
         )
 
     def _register(self, title: str, *, replaces: Optional[ShortcutRef] = None) -> None:
-        app, game_path, novel = self.app, self.game_path, self.novel
+        app, game_path, novel, no_patch = self.app, self.game_path, self.novel, self.no_patch
         file_name = Path(self._starts_with).name
-        change = new_shortcut(game_path, title, novel, replaces)
+        change = new_shortcut(game_path, title, novel, replaces, no_patch)
 
         def work() -> None:
             added = jobs.on_main_thread(app, self._added)
@@ -533,7 +556,7 @@ class AddPage(OverlayPage):
                 # A yes counts only for the shortcut the question named.
                 success, message, _ = app.non_steam_manager.register_non_steam_game(
                     game_path=game_path, app_name=title, replace_same_name=replaces is not None, replace_target=replaces,
-                    novel=novel,
+                    novel=novel, no_patch=no_patch,
                 )
                 return success
 
