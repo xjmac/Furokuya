@@ -316,7 +316,7 @@ def test_the_debugger_is_offered_before_anyone_has_to_exit_steam(tmp_path, steam
             pump(app, lambda: choice.choice is not None)
             next(item for item in choice.items if item.name == "proton_9").press()
         (question,) = open_dialogs(app)
-        assert question.title == connection_question.TITLE and "change how they start" in connection_question.what_it_does()
+        assert question.title == connection_question.TITLE and "change how they look and start" in connection_question.what_it_does()
         question.press("Not now")
         pump(app, lambda: getattr(app, "_steam_gate_busy", False))  # as before, and it is not asked again
         assert app.config_manager.config[connection_question.ASKED_KEY]

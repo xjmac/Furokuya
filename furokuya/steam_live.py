@@ -27,7 +27,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, Collection, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
 from . import steam_guard
@@ -284,25 +284,46 @@ def remove(connection: Connection, app_id: int, shortcuts_file: Path) -> bool:
         time.sleep(0.25)
 
 
-def show_pictures(connection: Connection, app_id: int, grid_dir: Path) -> None:
+def show_pictures(connection: Connection, app_id: int, grid_dir: Path, slots: Collection[str] = tuple(ART_NUMBERS)) -> bool:
     """Hand Steam the pictures in its folder, which it otherwise reads only when it starts.
 
     Steam stores each as a PNG of its own. The same picture in another format then goes.
+    True when it took all there are of ``slots``.
     """
-    for slot, number in ART_NUMBERS.items():
+    taken = True
+    for slot in slots:
+        number = ART_NUMBERS[slot]
         files = slot_files(grid_dir, str(app_id), slot)
         if not files:
             continue
         try:
-            buffer = io.BytesIO()
-            open_picture(files[0].read_bytes()).save(buffer, format="PNG")
-            data = base64.b64encode(buffer.getvalue()).decode()
+            picture = files[0].read_bytes()
+            if files[0].suffix != ".png":  # one that is there as a PNG may be a moving one, and goes as it is
+                buffer = io.BytesIO()
+                open_picture(picture).save(buffer, format="PNG")
+                picture = buffer.getvalue()
+            data = base64.b64encode(picture).decode()
             connection.run(
                 f"await SteamClient.Apps.SetCustomArtworkForApp({int(app_id)}, '{data}', 'png', {number}); return true;"
             )
             _drop_doubles(grid_dir, app_id, slot, files)
         except (OSError, ValueError) as exc:  # the file stays, so the picture is there after Steam's next start
             logger.warning("Steam did not take the %s picture of %s: %s", slot, app_id, exc)
+            taken = False
+    return taken
+
+
+def show_new_picture(app_id: int, slot: str, grid_dir: Path) -> bool:
+    """Have the Steam that runs show the picture that was just put in its folder. Not for the Tk thread."""
+    if slot not in ART_NUMBERS:
+        return False
+    connection = connect()
+    if connection is None:
+        return False
+    try:
+        return show_pictures(connection, app_id, grid_dir, (slot,))
+    finally:
+        connection.close()
 
 
 def _drop_doubles(grid_dir: Path, app_id: int, slot: str, sent: List[Path]) -> None:

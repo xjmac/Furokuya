@@ -350,6 +350,46 @@ def test_the_same_removal_that_waits_does_not_hold_it_up(temp_config_dir):
     assert steam_guard.shortcut_waits(change)
 
 
+def moving_picture():
+    buffer = io.BytesIO()
+    frames = [Image.new("RGB", (60, 90), color) for color in ("red", "blue")]
+    frames[0].save(buffer, format="PNG", save_all=True, append_images=frames[1:], duration=50)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("slot, ending", [("capsule", "p"), ("wide", ""), ("hero", "_hero"), ("logo", "_logo")])
+def test_steam_shows_a_new_picture_at_once(steam, debugger, slot, ending):
+    grid = steam.config / "grid"
+    grid.mkdir(exist_ok=True)
+    Image.new("RGB", (60, 90), "green").save(grid / f"400{ending}.jpg")
+    assert steam_live.show_new_picture(400, slot, grid)
+    assert [path.name for path in grid.iterdir()] == [f"400{ending}.png"]
+
+
+def test_a_moving_picture_goes_as_it_is(steam, debugger):
+    grid = steam.config / "grid"
+    grid.mkdir(exist_ok=True)
+    sent = []
+    debugger.run = lambda code: sent.append(code) or True
+    (grid / "400p.png").write_bytes(moving_picture())
+    assert steam_live.show_new_picture(400, "capsule", grid)
+    assert base64.b64encode(moving_picture()).decode() in sent[-1]
+
+
+def test_a_picture_steam_does_not_take_stays_in_its_folder(steam, game):
+    grid = steam.config / "grid"
+    grid.mkdir(exist_ok=True)
+    Image.new("RGB", (60, 90), "green").save(grid / "400p.jpg")
+    assert not steam_live.show_new_picture(400, "capsule", grid)  # the connection is off
+    with Debugger(steam) as server:
+        server.broken = "SetCustomArtworkForApp("
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        assert not steam_live.show_new_picture(400, "capsule", grid)
+        assert not steam_live.show_new_picture(400, "icon", grid)
+        server.shutdown()
+    assert [path.name for path in grid.iterdir()] == ["400p.jpg"]
+
+
 # ------------------------------------------------------------ the window
 
 

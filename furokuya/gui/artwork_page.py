@@ -11,11 +11,12 @@ from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Seq
 import customtkinter as ctk
 from PIL import Image, ImageSequence
 
+from .. import steam_guard, steam_live
 from ..controller_manager import ACTION_SEARCH
 from ..cover_art_manager import DOWNLOAD_POOL_SIZE
 from ..pictures import open_picture
 from ..steamgriddb_client import Problem, find_game, is_video
-from . import closing, jobs
+from . import closing, connection_question, jobs
 from .column_page import ITEMS, Item, OverlayPage, Work
 from .file_picker import new_picture, pick_path
 from .focus import in_rows
@@ -472,16 +473,16 @@ class ArtworkPage(OverlayPage):
         self._show_state()
         self.paint()
 
-    def _applied(self, kind: Kind, url: str) -> None:
+    def _applied(self, kind: Kind, url: str, where: str) -> None:
         self._refresh_covers()
         self.in_use[kind.key] = url
         show = None
         if self.alive():
-            show = functools.partial(self.say, STRIP_PATCHED, f"{kind.name} changed", f"The new {kind.what} is in place.")
+            show = functools.partial(self.say, STRIP_PATCHED, f"{kind.name} changed", f"The new {kind.what} is {where}")
         if show is not None and kind is self.kind:
             for item in self.items[: len(self.found.pictures)]:
                 item.widget.mark("In use" if item.name == url else "")
-        tell(self.app, show, "", f"The new {kind.what} of {self.name} is in place.", worked=True)
+        tell(self.app, show, "", f"The new {kind.what} of {self.name} is {where}", worked=True)
 
     def _failed(self, kind: Kind, reason: str, error: bool) -> None:
         """Say why a picture did not reach Steam. Furokuya may still have saved it for its own pages.
@@ -520,13 +521,24 @@ class ArtworkPage(OverlayPage):
 
     def use(self, url: str, kind: Optional[Kind] = None) -> None:
         """Download the picture and put it in place."""
-        app, app_id, kind = self.app, self.app_id, kind or self.kind
+        kind = kind or self.kind
+        self._ask_and_pick(kind, url, functools.partial(_download, self.app, self.app_id, kind, url))
+
+    def _ask_and_pick(self, kind: Kind, url: str, work: Callable[[Callable[..., None]], None]) -> None:
+        """``work`` runs on a thread, puts the picture in Steam's folder and tells how that went."""
+        if kind.key in steam_live.ART_NUMBERS:
+            connection_question.before_change(self.app, lambda: self._put(kind, url, work), host=self.scrim)
+        else:
+            self._put(kind, url, work)
+
+    def _put(self, kind: Kind, url: str, work: Callable[[Callable[..., None]], None]) -> None:
+        app = self.app
 
         def start(over: Callable[[], None]) -> None:
-            def finish(worked: bool, reason: str, error: bool) -> None:
+            def finish(worked: bool, reason: str, error: bool, where: str) -> None:
                 try:
                     if worked:
-                        self._applied(kind, url)
+                        self._applied(kind, url, where)
                     else:
                         self._failed(kind, reason, error)
                 finally:
@@ -535,7 +547,7 @@ class ArtworkPage(OverlayPage):
             if self.alive():
                 self.say(STRIP_PATCHED, "One moment", f"Furokuya puts the new {kind.what} in place.")
             finished = jobs.on_main_thread(app, finish)
-            threading.Thread(target=_download, args=(app, app_id, kind, url, finished), daemon=True).start()
+            threading.Thread(target=work, args=(finished,), daemon=True).start()
 
         self._pick(kind, start)
 
@@ -548,25 +560,8 @@ class ArtworkPage(OverlayPage):
     def use_file(self, chosen: Any, kind: Optional[Kind] = None) -> None:
         if not chosen or not self.alive():
             return
-        path, kind = Path(chosen), kind or self.kind
-
-        def start(over: Callable[[], None]) -> None:
-            reason = f"{path.name} could not be used as the {kind.what}. Choose a PNG, JPEG, WebP or BMP picture."
-            worked = error = False
-            try:
-                worked = self.app.cover_manager.set_specific_grid_asset(self.app_id, kind.key, path.read_bytes())
-            except Exception as exc:
-                logger.error("Could not use a picture from a file: %s", exc, exc_info=True)
-                reason, error = f"{path.name} could not be used: {exc}", True
-            try:
-                if worked:
-                    self._applied(kind, "")
-                else:
-                    self._failed(kind, reason, error)
-            finally:
-                over()
-
-        self._pick(kind, start)
+        kind = kind or self.kind
+        self._ask_and_pick(kind, "", functools.partial(_from_file, self.app, self.app_id, kind, Path(chosen)))
 
     # -- moving, and what shows the buttons of the pad
 
@@ -611,7 +606,32 @@ def _source(asset: Mapping[str, Any]) -> str:
     return _SOURCES.get(source, source)
 
 
-def _download(app: Any, app_id: str, kind: Kind, url: str, finished: Callable[[bool, str, bool], None]) -> None:
+def _where(app: Any, app_id: str, kind: Kind) -> str:
+    """For a thread: show the new picture in the Steam that runs, and say where it is now."""
+    try:
+        grid_dir = app.cover_manager.active_grid_dir()
+        if grid_dir is not None and steam_guard.is_steam_running(steam_root=app.non_steam_manager.steam_root):
+            if steam_live.show_new_picture(int(app_id), kind.key, grid_dir):
+                return "in Steam now."
+            return "in place. Steam shows it once it has been restarted."
+    except Exception as exc:  # the picture itself is in place
+        logger.warning("Could not show the new picture in the running Steam: %s", exc)
+    return "in place."
+
+
+def _from_file(app: Any, app_id: str, kind: Kind, path: Path, finished: Callable[[bool, str, bool, str], None]) -> None:
+    """For a thread."""
+    reason = f"{path.name} could not be used as the {kind.what}. Choose a PNG, JPEG, WebP or BMP picture."
+    worked = error = False
+    try:
+        worked = app.cover_manager.set_specific_grid_asset(app_id, kind.key, path.read_bytes())
+    except Exception as exc:
+        logger.error("Could not use a picture from a file: %s", exc, exc_info=True)
+        reason, error = f"{path.name} could not be used: {exc}", True
+    finished(bool(worked), reason, error, _where(app, app_id, kind) if worked else "")
+
+
+def _download(app: Any, app_id: str, kind: Kind, url: str, finished: Callable[[bool, str, bool, str], None]) -> None:
     """For a thread."""
     reason, error = f"Furokuya could not load or save this {kind.what}.", False
     try:
@@ -621,4 +641,4 @@ def _download(app: Any, app_id: str, kind: Kind, url: str, finished: Callable[[b
     except Exception as exc:
         logger.error("Could not apply a picture: %s", exc, exc_info=True)
         worked, reason, error = False, str(exc), True
-    finished(bool(worked), reason, error)
+    finished(bool(worked), reason, error, _where(app, app_id, kind) if worked else "")

@@ -187,7 +187,7 @@ Left in place on purpose, and listed at the end:
 
 - Matches Steam App IDs against VNDB (Visual Novel Database) metadata.
 - Automatically downloads and caches high-quality cover art and game information locally.
-- Steam grid art is written only to the active Steam account (the most recently logged-in one). When Steam does not say which one that is, nothing is written and the artwork browser says so. Automatic art fills empty slots only. Art you pick yourself replaces the existing grid file in place, with no backup: the new file is written to a temporary file in the same folder and renamed over the old one. Old `grid-backups` folders from earlier versions are left on disk for you to delete.
+- Steam grid art is written only to the active Steam account (the most recently logged-in one). When Steam does not say which one that is, nothing is written and the artwork browser says so. Automatic art fills empty slots only. Art you pick yourself replaces the existing grid file in place, with no backup: the new file is written to a temporary file in the same folder and renamed over the old one. With [the connection to the running Steam](#changing-steam-while-it-runs), Steam shows a cover, banner or logo you pick at once; otherwise, and for icons, after its next start. Old `grid-backups` folders from earlier versions are left on disk for you to delete.
 - The settings "Adult pictures" and "Animated pictures" count for automatic downloads as well, from the moment they are changed. With adult art off, SteamGridDB is asked for safe pictures only, and VNDB covers rated above 1.3 of 2 for sexual content are left out; a cover without a rating is shown. Pictures Furokuya already has stay.
 - Art that is found by name belongs to a game of exactly that title. Capitals, punctuation, full-width letters and the name of an edition do not matter. Without such a title there is no automatic picture.
 
@@ -235,9 +235,9 @@ Left in place on purpose, and listed at the end:
 
 ### Changing Steam while it runs
 
-The first time you add, rename or remove a game, or change its Proton version or launch options, while Steam runs, Furokuya asks whether it may change Steam directly. You can also turn that on or off in Settings > Steam.
+The first time you add, rename or remove a game, choose artwork, or change a game's Proton version or launch options, while Steam runs, Furokuya asks whether it may change Steam directly. You can also turn that on or off in Settings > Steam.
 
-- **On:** new titles, removed games, the covers of games you add, another Proton version and the "Japanese language and time" switch are in Steam right away. Steam has to be restarted once before this works, and once more after you turn it off.
+- **On:** new titles, new artwork, removed games, another Proton version and the "Japanese language and time" switch are in Steam right away. The icon of a game is the exception: Steam shows a new one after its next start. Steam has to be restarted once before this works, and once more after you turn it off.
 - **Off:** you have to restart Steam to apply such changes, on SteamOS from Desktop Mode, as described above.
 
 What it does: Steam has a debugging connection, which it opens when the empty file `.cef-enable-remote-debugging` is in its folder. Furokuya makes that file, as the installer of Decky does. Steam listens only on the device itself (port 8080 at `127.0.0.1`, or at `::1` when another program has that one), so other devices on your network cannot use it. Decky has a setting of its own that opens it to the network; Furokuya does not touch that.

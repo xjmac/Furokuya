@@ -164,6 +164,7 @@ def test_an_older_problem_does_not_hide_the_reason_of_this_one(app, tmp_path):
     app.cover_manager.asset_problem = lambda *_a: "Not applied: unknown account"
     browser = artwork_page(app)
     browser.use_file(tmp_path / "gone.png")
+    pump(app, lambda: not jobs.running(app))
     assert "gone.png" in footer(app) and "unknown account" not in footer(app)
 
 

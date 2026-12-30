@@ -395,6 +395,7 @@ def test_a_search_that_ends_later_leaves_what_is_said_about_the_picture(app, tmp
     page = artwork_page(app)
     pump(app, lambda: app.downloads)
     page.use_file(picture)
+    pump(app, lambda: not jobs.running(app))
     assert "Cover changed" in texts(page.strip)
     go_on.set()
     searched(app, page)
@@ -406,6 +407,7 @@ def test_a_file_that_is_no_picture(app, tmp_path):
     broken.write_bytes(b"not a picture")
     page = artwork_page(app)
     page.use_file(broken)
+    pump(app, lambda: not jobs.running(app))
     assert "That did not work" in texts(page.strip)
     assert "broken.png could not be used as the cover" in " ".join(texts(page.strip)) and "broken.png" in footer(app)
 
@@ -431,5 +433,6 @@ def test_an_unknown_steam_account_is_not_shown_as_applied(app, tmp_path, monkeyp
     # Once Steam says who is logged in, the same choice works and the note is gone.
     monkeypatch.setattr(app.cover_manager, "active_grid_dir", lambda _root=None: tmp_path / "grid")
     page.use_file(picked)
+    pump(app, lambda: not jobs.running(app))
     assert f"{kind.name} changed" in texts(page.strip)
     assert app.cover_manager.asset_problem(APP_ID, kind.key) == ""

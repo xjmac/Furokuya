@@ -7,11 +7,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from furokuya import FurokuyaApp, steam_scanner
+from furokuya import FurokuyaApp, steam_guard, steam_live, steam_scanner
 from furokuya.cover_art_manager import CoverArtManager
-from furokuya.gui import jobs
+from furokuya.gui import connection_question, jobs
 from furokuya.gui.artwork_page import KINDS
-from tests._window import artwork_page, pump, searched, texts
+from tests._window import artwork_page, only_dialog, pump, searched, texts
 
 APP_ID = "900001"
 SLOTS = {"capsule": "p.jpg", "wide": ".jpg", "hero": "_hero.jpg", "logo": "_logo.png", "icon": "_icon.jpg"}
@@ -113,4 +113,41 @@ def test_the_browser_says_so_for_every_slot(app, tmp_path, steam, problem, sourc
             pump(app, lambda: not jobs.running(app))
             assert page.strip.word.cget("text") == (f"{kind.name} changed" if problem is None else "That did not work"), texts(page.strip)
             assert (grid / (APP_ID + SLOTS[kind.key])).exists() is (problem is None)
+        page.close()
+
+
+@pytest.mark.parametrize("runs, takes, said", [
+    (True, True, "The new cover is in Steam now."),
+    (True, False, "Steam shows it once it has been restarted."),
+    (False, False, "The new cover is in place."),
+])
+def test_the_browser_says_when_steam_shows_it(app, tmp_path, steam, monkeypatch, runs, takes, said):
+    monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: runs)
+    shown = MagicMock(return_value=takes)
+    monkeypatch.setattr(steam_live, "show_new_picture", shown)
+    app.config_manager.config[connection_question.ASKED_KEY] = True
+    chosen = tmp_path / "chosen.png"
+    chosen.write_bytes(_picture())
+    with patch.object(app.steamgriddb_client, "get_fallback_assets", return_value=[]):
+        page = artwork_page(app)
+        page.use_file(str(chosen))
+        pump(app, lambda: not jobs.running(app))
+        assert said in " ".join(texts(page.strip))
+        page.close()
+    assert [call.args for call in shown.call_args_list] == ([(int(APP_ID), "capsule", steam[1])] if runs else [])
+
+
+def test_the_first_picture_asks_about_the_running_steam(app, tmp_path, steam, monkeypatch):
+    monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: True)
+    monkeypatch.setattr(steam_live, "show_new_picture", lambda *_a: False)
+    app.non_steam_manager.steam_root = steam[0]
+    chosen = tmp_path / "chosen.png"
+    chosen.write_bytes(_picture())
+    with patch.object(app.steamgriddb_client, "get_fallback_assets", return_value=[]):
+        page = artwork_page(app)
+        page.use_file(str(chosen))
+        assert only_dialog(app).title == connection_question.TITLE and list(steam[1].iterdir()) == []
+        only_dialog(app).choose(False)
+        pump(app, lambda: not jobs.running(app))
+        assert (steam[1] / f"{APP_ID}p.jpg").exists()
         page.close()

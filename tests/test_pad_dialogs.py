@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests._window import add_page, artwork_page
+from tests._window import add_page, artwork_page, pump
 from furokuya import FurokuyaApp, luna, steam_guard
 from furokuya.controller_manager import (
     ACTION_BACK,
@@ -32,7 +32,7 @@ from furokuya.controller_manager import (
     ACTION_SEARCH,
     ACTION_SELECT,
 )
-from furokuya.gui import dialogs, steam_gate
+from furokuya.gui import dialogs, jobs, steam_gate
 from furokuya.gui.file_picker import PathPicker
 from furokuya.gui.action_state import WAITING_FOR_STEAM_MESSAGE, game_action_blocked
 
@@ -391,6 +391,7 @@ def test_artwork_y_opens_the_file_picker_and_b_stays_in_it(app, tmp_path):
     image.parent.mkdir()
     image.write_bytes(b"\x89PNG")
     (image.parent / "readme.txt").write_text("x")
+    app.steamgriddb_client.get_fallback_assets = lambda **_kw: []  # the page looks for covers while the test waits
     page = artwork_page(app)
     app._handle_pad_action(ACTION_SEARCH)
     picker = _only_dialog(app)
@@ -402,6 +403,7 @@ def test_artwork_y_opens_the_file_picker_and_b_stays_in_it(app, tmp_path):
     app._handle_pad_action(ACTION_SELECT)  # the focus is on the folder it came from
     with patch.object(app.cover_manager, "set_specific_grid_asset", return_value=True) as apply:
         app._handle_pad_action(ACTION_SELECT)
+        pump(app, lambda: not jobs.running(app))
     apply.assert_called_once()
     assert apply.call_args.args[2] == b"\x89PNG"
     page.close()
