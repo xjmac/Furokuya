@@ -11,6 +11,8 @@ from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
 from furokuya.vndb_scanner import VNDBScanner
 
+SEARCH_NOVELS = VNDBScanner.search_novels  # conftest.py puts another in its place
+
 JA, EN, ZH, UNKNOWN = "900001", "900002", "900003", "900004"
 
 
@@ -232,6 +234,7 @@ def answer_with(scanner, *answers):
         return None if rows is None else {"results": rows}
 
     scanner._post_query = post
+    scanner.search_novels = SEARCH_NOVELS.__get__(scanner)
     return asked
 
 

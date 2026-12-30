@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import customtkinter as ctk
 from PIL import Image, ImageOps
 
-from .. import places, titles
+from .. import novel_search, places, titles
 from ..exceptions import SteamLiveError
 from ..game_search import chosen_file
 from ..novel_search import Novel, usable
@@ -45,6 +45,9 @@ BUSY = "Another change is still running. Try again when it has finished."
 _COVER = (300, 450)
 _SMALL_COVER = (232, 348)
 _TYPED_MS = 600  # after the last letter VNDB is asked
+_ASKING = "Asking VNDB about this title…"
+_NOTHING = "VNDB found nothing for this title. Search with another name, or add the game anyway."
+_CONFIRM = "Yes, this one"
 
 
 def add_game(app: Any) -> None:
@@ -92,6 +95,15 @@ def _look_up(scanner: Any, covers: Any, match: Mapping[str, Any], work: Work) ->
     work.results.put(("cover", picture))
 
 
+def _search(scanner: Any, title: str, work: Work) -> None:
+    """For a thread: the novels VNDB finds for the title, or None when it does not answer."""
+    try:
+        work.results.put(scanner.search_novels(title))
+    except Exception:  # the game can be added without
+        logger.warning("The search on VNDB failed", exc_info=True)
+        work.results.put(None)
+
+
 class AddPage(OverlayPage):
     """Adds the game when the user says so. It can be closed while that runs."""
 
@@ -105,6 +117,9 @@ class AddPage(OverlayPage):
         self.entry_title: Any = None
         self.match: Mapping[str, Any] = {}
         self.novel: Optional[Dict[str, Any]] = None  # that the user chose. It stays when the title is changed
+        self._found: Optional[Dict[str, Any]] = None  # that VNDB has under exactly this title
+        self._maybe: Optional[Novel] = None  # the closest one, for the user to confirm
+        self._searched = ""  # what the search on VNDB came to: _ASKING, _NOTHING or "" for no answer
         self._own_title = False  # the user typed it
         self._details: Dict[str, Any] = {}
         self._novels: Dict[str, Novel] = {}  # as VNDB has them now, by id
@@ -131,6 +146,7 @@ class AddPage(OverlayPage):
         self.match = self.app.non_steam_manager.match_vn_metadata(self.folder.name, chosen.name)
         self.title_text = str(self.match["title"])
         self.novel, self._own_title, self._own_file = None, False, chosen.is_file()
+        self._found, self._maybe, self._searched = None, None, ""
         self.no_patch = self._marked()
         answer = self.app.config_manager.game_answers().get(str(self.folder))
         if answer and chosen.is_dir():
@@ -262,7 +278,12 @@ class AddPage(OverlayPage):
             child.destroy()
         del self.items[1:]
         found = self._starts_with or ("Several files could start it" if not self.problem else "No file found")
+        maybe, closest = self._maybe, []
+        if maybe is not None:
+            made = ", ".join(filter(None, (maybe.maker, maybe.year)))
+            closest = [("cover", f"Is it this one? {made}".strip(), self._title_of(maybe), _CONFIRM, functools.partial(self._use, maybe))]
         rows: Tuple[Tuple[str, str, str, str, Optional[Callable[[], Any]]], ...] = (
+            *closest,
             ("cover", "Visual novel", "Choose it yourself", "Search VNDB", self.choose_novel),
             ("folder", "Folder", self._way(), "Another game" if self.any_game else "", self.choose_game if self.any_game else None),
             ("play", "Starts with", found, "Another file" if self._starts_with else "Choose a file", self.choose_file),
@@ -306,8 +327,10 @@ class AddPage(OverlayPage):
             text = "The game needs a title."
         elif self.match.get("vndb_id"):
             text = found_text(self.match, self._details, self.title_now())
+        elif self._maybe is not None:
+            text = "Furokuya is not sure which visual novel this is. The closest one on VNDB is below."
         else:
-            text = "Furokuya does not know this title. Search VNDB for it, or add the game anyway."
+            text = self._searched or "Furokuya does not know this title. Search VNDB for it, or add the game anyway."
         self.lbl_match.configure(text=text)
         if self.title_now() and self.match.get("vndb_id"):
             self._check.pack(side="left", padx=(0, 10), before=self.lbl_match)
@@ -328,6 +351,8 @@ class AddPage(OverlayPage):
         if self.novel is None:
             self.match = self.app.non_steam_manager.match_vn_metadata(title) if title else {}
             self._details = {}
+            self._found, self._searched = None, ""
+            self._suggest(None)
         self._show_match()
         self._later("look", _TYPED_MS, self._look)
 
@@ -336,6 +361,7 @@ class AddPage(OverlayPage):
         self._show_cover()
         novel = str(self.match.get("vndb_id") or "")
         if not novel:
+            self._ask_for_title()
             return
         scanner = self.app.vndb_scanner
         if isinstance(scanner, VNDBScanner):
@@ -359,6 +385,44 @@ class AddPage(OverlayPage):
             return kind != "cover"
 
         self._start(functools.partial(_look_up, scanner, self.app.cover_manager, dict(self.match)), show)
+
+    def _ask_for_title(self) -> None:
+        """The stored list has only novels with a Steam release, so search VNDB for a title it does not have."""
+        title, scanner = self.title_now(), self.app.vndb_scanner
+        if not title or not isinstance(scanner, VNDBScanner):
+            return
+        scanner.clear_offline()  # the user waits for this game
+        self._searched = _ASKING
+        self._show_match()
+
+        def show(found: Optional[List[Novel]]) -> bool:
+            if title != self.title_now() or self.match.get("vndb_id"):
+                return False  # another title was typed since
+            self._searched = _NOTHING if found == [] else ""
+            novel = novel_search.named(found or [], title)
+            if novel is not None:
+                self._found = novel.record
+                self.match = self.app.non_steam_manager.match_of(novel.record)
+                self._take_names(novel)
+                self._look()
+            elif found:
+                self._suggest(found[0])
+            self._show_match()
+            return False
+
+        self._start(functools.partial(_search, scanner, title), show)
+
+    def _suggest(self, novel: Optional[Novel]) -> None:
+        """Show the row for the closest novel, or take it away. The focus stays on what it is on."""
+        if novel is self._maybe:
+            return
+        zone, index = self.zone, self.focus_index
+        name = self.items[index].name if zone == ITEMS and index < len(self.items) else ""
+        self._maybe = novel
+        self._draw_rows()
+        if zone == ITEMS:
+            index = next((at for at, item in enumerate(self.items) if item.name == name), 0)
+        self._focus(zone, index)
 
     def _title_of(self, novel: Novel) -> str:
         return novel.title(titles.chosen(self.app.config_manager.config))
@@ -403,27 +467,29 @@ class AddPage(OverlayPage):
         )
 
     def choose_novel(self) -> None:
-        def picked(novel: Novel) -> None:
-            if not self.alive():
-                return
-            self.novel = novel.record
-            self.match = self.app.non_steam_manager.match_of(novel.record)
-            self._details = {}
-            self._novels[novel.record["vn_id"]] = novel
-            if not self._own_title:
-                self.title_text = self._title_of(novel)
-                self.entry_title = None
-            self.problem = ""
-            self._check_file()
-            self._show_state()
-            self._draw()
-            self._focus_next_step()
-            self._look()
-            if not self._own_title and len(novel.names) > 1:
-                self.choose_title()
-
         if not self._adding:
-            NovelPage(self.app, self.title_now(), picked, host=self.scrim)
+            NovelPage(self.app, self.title_now(), self._use, host=self.scrim)
+
+    def _use(self, novel: Novel) -> None:
+        """The user says that this is the novel."""
+        if not self.alive() or self._adding:
+            return
+        self.novel = novel.record
+        self.match = self.app.non_steam_manager.match_of(novel.record)
+        self._details = {}
+        self._found, self._maybe, self._searched = None, None, ""
+        self._novels[novel.record["vn_id"]] = novel
+        if not self._own_title:
+            self.title_text = self._title_of(novel)
+            self.entry_title = None
+        self.problem = ""
+        self._check_file()
+        self._show_state()
+        self._draw()
+        self._focus_next_step()
+        self._look()
+        if not self._own_title and len(novel.names) > 1:
+            self.choose_title()
 
     def choose_game(self) -> None:
         def picked(chosen: Any) -> None:
@@ -463,7 +529,7 @@ class AddPage(OverlayPage):
     def _focus_next_step(self) -> None:
         """The button that adds the game, or the one for another game when this is none."""
         if self.problem:
-            self._focus(ITEMS, 2)
+            self._focus(ITEMS, 2 if self._maybe is None else 3)
         else:
             self._focus(STRIP)
 
@@ -543,7 +609,7 @@ class AddPage(OverlayPage):
         )
 
     def _register(self, title: str, *, replaces: Optional[ShortcutRef] = None) -> None:
-        app, game_path, novel, no_patch = self.app, self.game_path, self.novel, self.no_patch
+        app, game_path, novel, no_patch = self.app, self.game_path, self.novel or self._found, self.no_patch
         file_name = Path(self._starts_with).name
         change = new_shortcut(game_path, title, novel, replaces, no_patch)
 

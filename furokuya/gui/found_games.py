@@ -188,7 +188,7 @@ class ChangePage(AddPage):
             self.choose_file(then_add=True)
         else:
             found = self.found
-            found.title, found.match, found.novel = title, self.match, self.novel
+            found.title, found.match, found.novel = title, self.match, self.novel or self._found
             found.no_patch = self.no_patch
             found.file = self.app.non_steam_manager.find_game_executable(self.game_path)
             self.app.config_manager.note_game_answer(found.game.folder, self.answer())

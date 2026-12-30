@@ -23,7 +23,7 @@ ROW = {
     "released": "2003-12-26", "developers": [{"name": "Sample Studio"}],
     "image": {"url": "https://t.example/1.jpg", "thumbnail": "https://t.example/1.t.jpg", "sexual": 0.2},
 }
-LOAD_DETAILS = VNDBScanner.load_details  # conftest.py puts another in its place
+LOAD_DETAILS, SEARCH_NOVELS = VNDBScanner.load_details, VNDBScanner.search_novels  # conftest.py puts others in their place
 CHOSEN = {"vn_id": "v900001", "vn_title": "Sample no Uta", "rating": 7.8, "votecount": 12, "original_language": "ja",
           "other_titles": ["見本の唄"]}
 
@@ -75,6 +75,7 @@ def test_damaged_answers():
 @pytest.fixture
 def scanner(tmp_path, monkeypatch):
     monkeypatch.setattr(VNDBScanner, "load_details", LOAD_DETAILS)
+    monkeypatch.setattr(VNDBScanner, "search_novels", SEARCH_NOVELS)
     database = tmp_path / "db.json"
     database.write_text(
         '{"20": {"is_vn": true, "is_addon": true, "vn_id": "v7", "vn_title": "On Steam"},'
@@ -269,7 +270,7 @@ def test_choosing_a_novel_with_the_pad(app, tmp_path, monkeypatch):
     press(app, ACTION_DOWN, ACTION_DOWN, ACTION_SELECT)
     search = only_dialog(app)
     searched(app, search)
-    assert isinstance(search, NovelPage) and asked == [page.title_now()]
+    assert isinstance(search, NovelPage) and set(asked) == {page.title_now()}
     assert [item.name for item in search.items] == ["name", "v900001", "v900002"]
     press(app, ACTION_DOWN, ACTION_UP, ACTION_SELECT)  # the focus begins at the best answer
     assert not search.alive()
@@ -397,3 +398,96 @@ def test_the_novel_is_changed_on_the_page_of_the_game(app, tmp_path):
 
 def test_a_game_from_steam_has_no_such_button(app, tmp_path):
     assert on_page(app, tmp_path, is_non_steam=False)._btn_novel is None
+
+
+# ------------------------------------------------------------ the page that adds a game asks by itself
+
+SIMILAR = {**ROW, "id": "v900002", "title": "Sample no Uta 2", "alttitle": None}
+
+
+def adding(app, tmp_path, name, *rows):
+    asked = answers(app, *rows)
+    game = tmp_path / name
+    game.mkdir()
+    (game / "game.exe").write_bytes(b"MZ")
+    page = add_module.AddPage(app, game)
+    return page, asked
+
+
+def settled(app, page):
+    pump(app, lambda: page._work is None and "look" not in page._jobs)
+
+
+def said(page):
+    return page.lbl_match.cget("text")
+
+
+def names_of(page):
+    return [item.name for item in page.items]
+
+
+def test_a_title_that_is_not_in_the_stored_list_is_found_by_itself(app, tmp_path, monkeypatch):
+    changes = []
+    monkeypatch.setattr(add_module, "gate_steam_write", lambda _app, change, *_args, **_kw: changes.append(change))
+    row = {**ROW, "title": "Sample: My Song!"}
+    page, asked = adding(app, tmp_path, "sample my song", SIMILAR, row)
+    assert said(page) == add_module._ASKING and page.focused().name == "add"  # nothing waits for the answer
+    settled(app, page)
+    assert asked == ["Sample My Song"] and "Found on VNDB" in said(page)
+    assert page.title_now() == "Sample: My Song!" and add_module._CONFIRM not in names_of(page)
+    assert page.answer() is None  # the user said nothing that has to be remembered
+    page.add()
+    assert changes[0]["novel"]["vn_id"] == "v900001"
+
+
+def test_a_similar_novel_is_only_suggested(app, tmp_path):
+    page, _asked = adding(app, tmp_path, "Sample Uta", SIMILAR, ROW)
+    press(app, ACTION_DOWN)
+    page._focus("items", names_of(page).index("Search VNDB"))
+    settled(app, page)
+    assert page.focused().name == "Search VNDB"  # it moved down, and the focus with it
+    assert names_of(page)[1] == add_module._CONFIRM and "not sure" in said(page)
+    assert {"Sample no Uta 2", "Is it this one? Sample Studio, 2003"} <= set(texts(page.list))
+    assert not page.match["vndb_id"] and page.novel is None and page._found is None
+    page.items[1].press()
+    assert page.novel["vn_id"] == "v900002" and "Found on VNDB" in said(page)
+    assert page.title_now() == "Sample no Uta 2" and add_module._CONFIRM not in names_of(page)
+
+
+def test_two_novels_with_the_name_are_not_told_apart(app, tmp_path):
+    page, _asked = adding(app, tmp_path, "Sample no Uta", ROW, {**ROW, "id": "v900003"})
+    settled(app, page)
+    assert not page.match["vndb_id"] and page._maybe.record["vn_id"] == "v900001"
+
+
+def test_nothing_found_and_no_answer(app, tmp_path):
+    page, _asked = adding(app, tmp_path, "Sample no Uta")
+    settled(app, page)
+    assert said(page) == add_module._NOTHING
+    page.close()
+    app.vndb_scanner.search_novels = lambda _text: None
+    page = add_module.AddPage(app, tmp_path / "Sample no Uta")
+    settled(app, page)
+    assert "does not know this title" in said(page)
+
+
+def test_a_typed_title_is_asked_for_and_stays(app, tmp_path):
+    page, asked = adding(app, tmp_path, "Sample Uta", ROW)
+    settled(app, page)
+    page.entry_title.delete(0, "end")
+    page.entry_title.insert(0, "sample no uta")
+    page._typed()
+    assert page._maybe is None and add_module._CONFIRM not in names_of(page)
+    settled(app, page)
+    assert asked == ["Sample Uta", "sample no uta"]
+    assert page.title_now() == "sample no uta" and page._found == CHOSEN
+    page.entry_title.insert("end", " 7")
+    page._typed()
+    assert page._found is None and not page.match["vndb_id"]
+
+
+def test_an_answer_for_an_older_title_is_dropped(app, tmp_path):
+    page, _asked = adding(app, tmp_path, "Sample no Uta", ROW)
+    page.entry_title.insert("end", " 7")  # no key was let go yet
+    settled(app, page)
+    assert page._found is None and not page.match["vndb_id"]

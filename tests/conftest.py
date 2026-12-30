@@ -102,6 +102,7 @@ def vndb_details(monkeypatch):
 
     monkeypatch.setattr(VNDBScanner, "load_details", lambda self, vn_id: None)
     monkeypatch.setattr(VNDBScanner, "novels_with", lambda self, ids: [])
+    monkeypatch.setattr(VNDBScanner, "search_novels", lambda self, text: None)
 
 
 @pytest.fixture(autouse=True)
