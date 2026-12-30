@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-30)
 
 - Games that are not from Steam can be hidden in your Steam library. Tick "Hide in Steam" when you add the game, or press the button of that name on its page later. "Show in Steam" brings it back. Steam keeps such games in its own list of hidden games. Furokuya needs the Steam debugger for this and offers to turn it on. When Steam is closed, the change waits until Steam and Furokuya are both open.
 - Resizing the window is much smoother, above all on the page of a game. Its text disappeared at every step, and the whole page went blank for a second when the texts changed size. Furokuya searched all installed fonts again each time it wrote something, which is slow on a desktop with many fonts. Now it keeps the ones it uses, so other pages open faster there too.
@@ -34,7 +34,7 @@
 - The Director's Cut patch of the first *Muv-Luv* is installed under the file name the game looks for. Its installer renames that file, so unpacking alone changed nothing in the game. The game also keeps its own program, because the patch does not show with the older one it brings.
 - `innoextract`, which unpacks those installers, no longer comes with Furokuya. It is downloaded from its official release and checked the first time a patch needs it. An installed copy stays in use.
 - Settings has a new section, "Advanced". It says when Furokuya last fetched VNDB's list of visual novels, which it does by itself once a day, and "Update now" fetches it at once. When that has not worked for two weeks, a yellow line in the window says so.
-- The list of visual novels that comes with Furokuya, for a first start without internet, is up to date again. It has 1,237 more games than the one from August, all the aliases for the search, and the engines.
+- The list of visual novels that comes with Furokuya, for a first start without internet, is up to date again. It has 1,238 more games than the one from August, all the aliases for the search, and the engines.
 - Moving over the library with the mouse or a controller no longer flickers. The picture of one game and the colour around the covers or the list fade to those of the next together. Before, they changed one after the other, and the plain background showed for a moment.
 - Maximizing the window on the page of a game, or making it small again, no longer brings the library's bar back over the page, with a part of the picture that does not fit.
 
