@@ -71,7 +71,7 @@ def user_sets(root, tools):
 
 
 def test_the_installed_versions_with_the_names_steam_uses(root):
-    assert steam_compat.tools(root) == [
+    assert [tool[:2] for tool in steam_compat.tools(root)] == [
         ("proton_experimental", "Proton Experimental"), ("GE-Proton10-34", "GE-Proton 10-34"), ("proton_9", "Proton 9.0"),
     ]
 
@@ -250,7 +250,7 @@ def open_page(app, tmp_path, root, **more):
 
 def open_choices(app):
     """The way a person goes there."""
-    app._game_page._advanced()
+    advanced_page.show(app, APP_ID, app._game_page.game_data)
     page = open_overlays(app)[-1]
     pump(app, lambda: page.found is not None)
     page.items[0].press()
@@ -281,7 +281,7 @@ def test_choose_and_undo_while_steam_is_closed(app, tmp_path, root):
     assert proton_choice.AT_ONCE in texts(page.scrim) and [button.name for button in page.buttons] == ["cancel"]
     pick(app, page, "GE-Proton10-34")
     assert mapping(root)[APP_ID] == "GE-Proton10-34" and "starts with GE-Proton 10-34" in footer(app)
-    assert shows(app, "Runs with GE-Proton 10-34, set by you.")
+    assert shows(app, "Runs with GE-Proton 10-34.")
     page = open_choices(app)
     assert page.focused().name == "ge-proton10-34" and "Set now" in texts(page.scrim) and "Set before" in texts(page.scrim)
     page.buttons[-1].press()
@@ -341,7 +341,7 @@ def test_a_running_steam_does_it_at_once(live, app, tmp_path, root):
     assert proton_choice.AT_ONCE in texts(page.scrim)
     pick(app, page, "proton_9")
     assert live.tools == {APP_ID: "proton_9"} and not steam_guard.load_pending()
-    assert shows(app, "Runs with Proton 9.0, set by you.")
+    assert shows(app, "Runs with Proton 9.0.")
 
 
 def test_a_shortcut_has_the_id_steam_gave_it(app, tmp_path, root):

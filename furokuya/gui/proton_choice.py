@@ -21,7 +21,7 @@ from .parts import Hint
 from .picker_parts import Row
 from .scroll_focus import FittedScrollFrame
 from .status import STEAMS_CHOICE
-from .steam_gate import finish_steam_change, gate_steam_write, queued_message, write_in_order
+from .steam_gate import CANCELLED, FAILED, QUEUED, WRITTEN_NOW, finish_steam_change, gate_steam_write, queued_message, write_in_order
 from .theme import COLOR_ERROR, COLOR_SUCCESS, COLOR_TEXT_SECONDARY, STRIP_NOTICE
 
 logger = logging.getLogger(__name__)
@@ -196,7 +196,16 @@ def _chosen(app: Any, place: Place, game_data: LibraryGame, tool: str, is_set: b
         app.lbl_status.configure(text="The Proton version stays as it is.", text_color=COLOR_SUCCESS)
         app._remount_game_page()
         return
-    name = str(game_data.get("name") or place.app_id)
+
+    def after(how: str) -> None:
+        if how in (WRITTEN_NOW, QUEUED):
+            app._remount_game_page()
+
+    set_tool(app, place, str(game_data.get("name") or place.app_id), tool, after)
+
+
+def set_tool(app: Any, place: Place, name: str, tool: str, after: Callable[[str], None]) -> None:
+    """Have Steam start the game with this one, then call ``after`` with how that went, as ``steam_gate`` says it."""
     update = {"kind": steam_guard.KIND_PROTON, "app_id": place.app_id, "tool": tool, "app_name": name}
 
     def live() -> None:
@@ -228,9 +237,11 @@ def _chosen(app: Any, place: Place, game_data: LibraryGame, tool: str, is_set: b
         done(problem)
 
     def start(work: Callable[[], None] = closed) -> None:
-        if not game_action_blocked(app):
-            jobs.announce(app, "Changing the Proton version…")
-            app._start_mutation(work)
+        if game_action_blocked(app):
+            after(CANCELLED)
+            return
+        jobs.announce(app, "Changing the Proton version…")
+        app._start_mutation(work)
 
     def gate() -> None:
         app._stop_progress()
@@ -238,29 +249,30 @@ def _chosen(app: Any, place: Place, game_data: LibraryGame, tool: str, is_set: b
         ask()
 
     def ask() -> None:
-        gate_steam_write(app, update, start, action="Changing the Proton version", on_queued=queued)
+        gate_steam_write(app, update, start, action="Changing the Proton version", on_queued=queued, on_cancel=lambda: after(CANCELLED))
 
     def queued(entry: Any) -> None:
         app.lbl_status.configure(text=queued_message(entry), text_color=COLOR_SUCCESS)
-        app._remount_game_page()
+        after(QUEUED)
 
     def changed(problem: str) -> None:
         app._stop_progress()
         if problem:
             closing.keep_open(app)
+            after(FAILED)  # first, so that the message is above what that shows
             app.lbl_status.configure(text=f"❌ The Proton version was not changed: {problem}", text_color=COLOR_ERROR)
             dialogs.notify(app, "Could not change the Proton version", problem, level="error")
         else:
             what = f"starts with {shown_name(tool)} from now on" if tool else "starts with the version Steam chooses again"
             app.lbl_status.configure(text=f"✅ {name} {what}.", text_color=COLOR_SUCCESS)
-            app._remount_game_page()
+            after(WRITTEN_NOW)
         finish_steam_change(app)
 
     def go() -> None:
-        if game_action_blocked(app):
-            return
         if steam_guard.is_steam_running(steam_root=place.steam_root):
             start(live)
+        elif game_action_blocked(app):
+            after(CANCELLED)
         else:
             ask()
 

@@ -35,6 +35,7 @@ ASKING = "asking"
 QUEUED = "queued"
 CANCELLED = "cancelled"
 BUSY = "busy"
+FAILED = "failed"
 # Kept for callers that still compare with it: the change runs after Steam exits.
 AFTER_SHUTDOWN = ASKING
 

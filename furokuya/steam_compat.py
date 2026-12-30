@@ -25,7 +25,7 @@ import vdf
 from . import steam_guard, steam_live
 from .exceptions import SteamFileError, SteamLiveError
 from .file_lock import file_lock
-from .proton_builds import SYSTEM_TOOL_FOLDERS, ProtonBuild, configured_tool, custom_builds, installed_builds, order, shown_name
+from .proton_builds import SYSTEM_TOOL_FOLDERS, ProtonBuild, configured_tool, custom_builds, installed_builds, made_by, order, shown_name
 from .safe_write import atomic_write_text
 from .steam_files import edit_steam_file, lossy_file_error
 from .steam_launch_options import same_vdf
@@ -40,6 +40,7 @@ _LOCK_SECONDS = 5.0
 class Tool(NamedTuple):
     name: str  # in Steam's settings
     shown: str
+    made: str = ""  # the version it says it has. The folder of a build may be named "Latest"
 
 
 class Setting(NamedTuple):
@@ -54,7 +55,7 @@ def tools(steam_root: Path, library_path: Optional[Path] = None) -> List[Tool]:
         builds += [build for folder in SYSTEM_TOOL_FOLDERS for build in custom_builds(folder)]
     found: Dict[str, Tool] = {}
     for build in sorted(builds, key=order, reverse=True):
-        found.setdefault(build.steam_name.lower(), Tool(build.steam_name, shown_name(build.name)))
+        found.setdefault(build.steam_name.lower(), Tool(build.steam_name, shown_name(build.name), made_by(build)))
     return list(found.values())
 
 

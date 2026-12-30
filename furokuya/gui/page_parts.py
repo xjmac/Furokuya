@@ -222,17 +222,24 @@ class StepList(ctk.CTkFrame):
 
     @staticmethod
     def _dot(row: Any, shown: int, number: int, now: int) -> Any:
-        done = number < now
-        fill, ink = (COLOR_PRIMARY, COLOR_ON_PRIMARY) if number == now else (COLOR_ELEVATION_2, COLOR_TEXT_SECONDARY)
-        dot = ctk.CTkFrame(
-            row, width=28, height=28, corner_radius=14, fg_color=fill if number <= now else "transparent",
-            border_width=2 if number > now else 0, border_color=COLOR_TRACK,
-        )
-        ctk.CTkLabel(
-            dot, text="" if done else str(shown), image=icon("check", 16) if done else None, text_color=ink,
-            font=ctk.CTkFont(size=14, weight="bold"), height=16, width=10,
-        ).place(relx=0.5, rely=0.5, anchor="center")
-        return dot
+        if number < now:
+            return step_dot(row, symbol="check")
+        return step_dot(row, str(shown), now=number == now)
+
+
+def step_dot(parent: Any, text: str = "", *, symbol: str = "", now: bool = False) -> Any:
+    """What stands before a step: its number while it is ``now`` or still to come, and later a symbol."""
+    fill, ink = (COLOR_PRIMARY, COLOR_ON_PRIMARY) if now else (COLOR_ELEVATION_2, COLOR_TEXT_SECONDARY)
+    ahead = not symbol and not now
+    dot = ctk.CTkFrame(
+        parent, width=28, height=28, corner_radius=14, fg_color="transparent" if ahead else fill,
+        border_width=2 if ahead else 0, border_color=COLOR_TRACK,
+    )
+    ctk.CTkLabel(
+        dot, text=text, image=icon(symbol, 16) if symbol else None, text_color=ink,
+        font=ctk.CTkFont(size=14, weight="bold"), height=16, width=10,
+    ).place(relx=0.5, rely=0.5, anchor="center")
+    return dot
 
 
 class SwitchRow(ctk.CTkFrame):

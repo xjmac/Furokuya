@@ -151,6 +151,12 @@ def order(build: ProtonBuild) -> Tuple:
     return (int(version.group(1)), minor, name.startswith("Proton "), rest, name)
 
 
+def made_by(build: ProtonBuild) -> str:
+    """The version a build says it has, such as ``GE-Proton11-3``, else the name of its folder."""
+    words = _text(build.script.parent / "version").split()  # "1788000000 GE-Proton11-3"
+    return words[-1] if words else build.name
+
+
 def newest(builds: List[ProtonBuild]) -> Optional[ProtonBuild]:
     return max(builds, key=order, default=None)
 

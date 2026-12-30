@@ -7,12 +7,11 @@ from typing import Any, Callable, List, NamedTuple, Optional
 import customtkinter as ctk
 
 from .. import game_starter, steam_compat, steam_guard
-from ..exceptions import SteamLiveError
-from ..game_starter import JAPANESE, State
+from ..game_starter import GRAPHICS, LANGUAGE, State
 from ..proton_builds import ProtonUse, shown_name, used_by
 from ..steam_launch_options import unsupported_reason
 from ..types import LibraryGame
-from . import closing, connection_question, dialogs, jobs, proton_choice
+from . import connection_question, proton_choice, undo_fixes
 from .action_state import game_action_blocked
 from .column_page import ITEMS, Item, OverlayPage, Work
 from .page_parts import OUTLINE, StripButton
@@ -21,14 +20,17 @@ from .picker_parts import RING_SPACE, Row, ToggleRow
 from .proton_choice import Place
 from .scroll_focus import FittedScrollFrame
 from .status import STEAMS_CHOICE, proton_text
-from .steam_gate import finish_steam_change, gate_steam_write, write_in_order
-from .theme import COLOR_ERROR, COLOR_HINT_BAR, COLOR_SUCCESS, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_PATCHED
+from .start_settings import NAMES, SYMBOLS, Change
+from .theme import COLOR_ERROR, COLOR_HINT_BAR, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_PATCHED
 
 logger = logging.getLogger(__name__)
 
 TITLE = "Advanced settings"
-PROTON, LANGUAGE, VIDEO = "Proton version", "Japanese language and time", "Fix video"
-WHAT_FOR = "For garbled text, or a game that only runs on a Japanese computer"
+PROTON, VIDEO = "Proton version", "Fix video"
+WHAT_FOR = {
+    LANGUAGE: "For garbled text, or a game that only runs on a Japanese computer",
+    GRAPHICS: "For DirectX errors, flicker and crashes in menus. Can be slow",
+}
 BY_USER = "Set by you in the launch options"
 COUNTS = "Changes count from the next start of the game."
 NOT_IN_FLATPAK = "Not possible with the Flatpak version of Steam"
@@ -40,6 +42,7 @@ class Found(NamedTuple):
     state: Optional[State]  # None: the launch options could not be read
     possible: bool
     when: str  # a change counts
+    fixes: int  # how many of Furokuya's changes there are
 
 
 def show(app: Any, app_id: str, game_data: LibraryGame) -> None:
@@ -78,6 +81,7 @@ class AdvancedPage(OverlayPage):
             mine.results.put(Found(
                 used_by(steam_compat.setting(place.steam_root, place.app_id).tool, place.compatdata), steam_guard.pending_proton(place.app_id), state,
                 not unsupported_reason(place.steam_root), proton_choice.when_it_counts(place.steam_root),
+                undo_fixes.how_many(place),
             ))
 
         self._start(work, self._take)
@@ -98,7 +102,9 @@ class AdvancedPage(OverlayPage):
     def _show_question(self) -> None:
         when = self.found.when if self.found is not None else ""
         lines = (self.name, COUNTS if when == proton_choice.AT_ONCE else when)
-        self._show_strip(STRIP_PATCHED, TITLE, lines, StripButton("done", "Done", self.go_back, OUTLINE))
+        done = StripButton("done", "Done", self.go_back, OUTLINE)
+        undo = [StripButton("undo", undo_fixes.TITLE, self._undo_all, OUTLINE)] if self.found is not None and self.found.fixes else []
+        self._show_strip(STRIP_PATCHED, TITLE, lines, *undo, done)
 
     def _draw(self) -> None:
         for child in self._side.winfo_children():
@@ -114,8 +120,9 @@ class AdvancedPage(OverlayPage):
             if found.waiting_proton is not None:
                 runs = f"{shown_name(found.waiting_proton) or STEAMS_CHOICE} once Steam is closed"
             self._row("play", PROTON, runs, "Change", self._proton)
-            self._language(found)
-            self._row("picture", VIDEO, "Sets how Proton plays videos. Try another Proton version first", "Open", self._video)
+            for what in NAMES:
+                self._setting(what, found)
+            self._row("play", VIDEO, "Sets how Proton plays videos. Try another Proton version first", "Open", self._video)
             self._options(found.state)
         self._stretch()
 
@@ -129,22 +136,24 @@ class AdvancedPage(OverlayPage):
         if press is not None:
             self.items.append(Item(name, press, does, widget=row))
 
-    def _language(self, found: Found) -> None:
-        state, sized = found.state, self.layout.sized
+    def _setting(self, what: str, found: Found) -> None:
+        """A switch for one of ``game_starter.SETS``."""
+        state, sized, name, symbol = found.state, self.layout.sized, NAMES[what], SYMBOLS[what]
         if state is None:
-            self._row("chat", LANGUAGE, "Steam's launch options could not be read, so this cannot be changed now")
-        elif state.own:
-            self._row("chat", LANGUAGE, BY_USER, note="On")
-        elif not found.possible and not state.on:
-            self._row("chat", LANGUAGE, NOT_IN_FLATPAK, note="Off")
+            self._row(symbol, name, "Steam's launch options could not be read, so this cannot be changed now")
+        elif what in state.own:
+            self._row(symbol, name, BY_USER, note="On")
+        elif not found.possible and what not in state.on:
+            self._row(symbol, name, NOT_IN_FLATPAK, note="Off")
         else:
-            below = WHAT_FOR if not state.on else "On once Steam is closed" if state.waiting else "Turned on by Furokuya"
+            on = what in state.on
+            below = WHAT_FOR[what] if not on else "On once Steam is closed" if state.waiting else "Turned on by Furokuya"
             toggle = ToggleRow(
-                self.list, LANGUAGE, state.on, self._switched, below=below, width=self.width, height=sized(76, 66),
-                size=sized(19, 17), canvas=self.list._parent_canvas, symbol="chat",
+                self.list, name, on, functools.partial(self._switched, what), below=below, width=self.width, height=sized(76, 66),
+                size=sized(19, 17), canvas=self.list._parent_canvas, symbol=symbol,
             )
             toggle.pack(anchor="w")
-            self.items.append(Item(LANGUAGE, toggle.toggle, "Turn off" if state.on else "Turn on", widget=toggle))
+            self.items.append(Item(name, toggle.toggle, "Turn off" if on else "Turn on", widget=toggle))
 
     def _options(self, state: Optional[State]) -> None:
         sized = self.layout.sized
@@ -177,6 +186,11 @@ class AdvancedPage(OverlayPage):
             self.close()
             proton_choice.change(self.app, self.app_id, self.game_data, self._again)
 
+    def _undo_all(self) -> None:
+        if not self.closed:
+            self.close()
+            undo_fixes.show(self.app, self.app_id, self.game_data)
+
     def _video(self) -> None:
         if not self.closed:
             self.close()
@@ -184,17 +198,17 @@ class AdvancedPage(OverlayPage):
             if page is not None:
                 page._fix_video()
 
-    def _switched(self, on: bool) -> None:
+    def _switched(self, what: str, on: bool) -> None:
         if game_action_blocked(self.app):
             self._changed()
             return
-        change = _Change(self.app, self.place, self.name, self.non_steam, on, self._changed)
+        change = Change(self.app, self.place, self.name, self.non_steam, what, on, self._changed)
         if on and self.found is not None and self.found.state is not None and not self.found.state.named:
             connection_question.before_change(self.app, change.begin)
         else:  # Furokuya's own file is enough
             change.begin()
 
-    def _changed(self) -> None:
+    def _changed(self, _how: str = "") -> None:
         """Show how it is now, and what the footer below this page says."""
         if not self.closed:
             self.note.configure(text=self.app.lbl_status.cget("text"))
@@ -205,115 +219,3 @@ class AdvancedPage(OverlayPage):
 
     def _hints(self) -> List[Hint]:
         return self._common_hints("Back to the game")
-
-
-class _Change:
-    """Turns the Japanese language on or off for one game.
-
-    Furokuya's own file is changed at once. Steam is needed only the first time, for the starter in the launch options,
-    and to take that out again. Nobody has to close Steam for the last: without its file the starter does nothing.
-    """
-
-    def __init__(self, app: Any, place: Place, name: str, non_steam: bool, on: bool, shown: Callable[[], None]):
-        self.app, self.place, self.name, self.non_steam, self.on, self.shown = app, place, name, non_steam, on, shown
-        self.update = {
-            "kind": steam_guard.KIND_STARTER, "app_id": place.app_id, "enabled": on, "is_non_steam": non_steam,
-            "wrapper_path": str(game_starter.path()), "app_name": name,
-        }
-
-    def begin(self) -> None:
-        self._run(self._own_file_first)
-
-    def _run(self, work: Callable[[], bool]) -> None:
-        """``work`` returns False when Steam has to be closed for it."""
-        if game_action_blocked(self.app):
-            self.shown()
-            return
-        jobs.announce(self.app, "Changing the launch options…")
-
-        def task() -> None:
-            done, gate = jobs.on_main_thread(self.app, self._done), jobs.on_main_thread(self.app, self._gate)
-            try:
-                if work():
-                    done("")
-                else:
-                    gate()
-            except Exception as exc:
-                logger.error("Could not change the language of %s: %s", self.place.app_id, exc, exc_info=True)
-                done(str(exc) or type(exc).__name__)
-
-        self.app._start_mutation(task)
-
-    def _own_file_first(self) -> bool:
-        place, on = self.place, self.on
-        if on:
-            game_starter.ensure()
-        left = game_starter.change(place.app_id, JAPANESE if on else dict.fromkeys(JAPANESE))
-        now = game_starter.state(place.steam_root, place.app_id, self.non_steam)
-        if now.named == on or (left and not on):
-            steam_guard.drop_pending_starter(place.app_id)
-            return True
-        if not steam_guard.is_steam_running(steam_root=place.steam_root):
-            return self._write()
-        try:
-            game_starter.tell_steam(place.app_id, on, self.non_steam)
-        except SteamLiveError as exc:
-            logger.info("The running Steam did not change the launch options of %s: %s", place.app_id, exc)
-            return False
-        return True
-
-    def _write(self) -> bool:
-        problem = ""
-
-        def write() -> bool:
-            nonlocal problem
-            ok, message = steam_guard.default_handlers(self.place.steam_root)[steam_guard.KIND_STARTER](self.update)
-            problem = "" if ok else message
-            return ok
-
-        write_in_order(self.app, self.update, write)
-        if problem:
-            raise RuntimeError(problem)
-        return True
-
-    def _gate(self) -> None:
-        self.app._stop_progress()
-        jobs.over(self.app)
-        if self.on:
-            gate_steam_write(
-                self.app, self.update, functools.partial(self._run, self._write), action="Turning this on",
-                on_queued=lambda _entry: self._done(""), on_cancel=self._given_up,
-            )
-            return
-        try:
-            steam_guard.queue_change(self.update, steam_root=self.place.steam_root)
-        except (OSError, ValueError) as exc:
-            logger.warning("Furokuya's starter stays in the launch options of %s: %s", self.place.app_id, exc)
-        self._done("")
-
-    def _take_back(self) -> None:
-        try:
-            game_starter.change(self.place.app_id, dict.fromkeys(JAPANESE))
-        except OSError as exc:
-            logger.error("Could not take back the settings of %s: %s", self.place.app_id, exc)
-
-    def _given_up(self) -> None:
-        self._take_back()
-        self.shown()
-
-    def _done(self, problem: str) -> None:
-        app = self.app
-        app._stop_progress()
-        if problem:
-            if self.on:
-                self._take_back()
-            closing.keep_open(app)
-            app.lbl_status.configure(text="❌ The language was not changed.", text_color=COLOR_ERROR)
-            dialogs.notify(app, "Could not change the language", problem, level="error")
-        else:
-            waits = self.on and bool(steam_guard.pending_starter(self.place.app_id))
-            starts = "starts" if self.on else "no longer starts"
-            text = f"✅ {self.name} {starts} with the Japanese language and time{' once Steam was closed' if waits else ''}."
-            app.lbl_status.configure(text=text, text_color=COLOR_SUCCESS)
-        self.shown()
-        finish_steam_change(app)

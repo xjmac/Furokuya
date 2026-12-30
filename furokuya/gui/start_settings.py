@@ -1,0 +1,136 @@
+"""Turns a setting on or off that Furokuya's starter gives to a game, such as the Japanese language."""
+
+import functools
+import logging
+from typing import Any, Callable
+
+from .. import game_starter, steam_guard
+from ..exceptions import SteamLiveError
+from ..game_starter import GRAPHICS, LANGUAGE, SETS
+from . import closing, dialogs, jobs
+from .action_state import game_action_blocked
+from .proton_choice import Place
+from .steam_gate import CANCELLED, FAILED, QUEUED, WRITTEN_NOW, finish_steam_change, gate_steam_write, write_in_order
+from .theme import COLOR_ERROR, COLOR_SUCCESS
+
+logger = logging.getLogger(__name__)
+
+NAMES = {LANGUAGE: "Japanese language and time", GRAPHICS: "Older graphics mode"}
+SYMBOLS = {LANGUAGE: "letters", GRAPHICS: "picture"}
+
+
+def take_back(app_id: str, what: str) -> None:
+    """Without asking Steam: a starter that is left in the launch options does nothing."""
+    try:
+        game_starter.change(app_id, dict.fromkeys(SETS[what]))
+    except OSError as exc:
+        logger.error("Could not take back the settings of %s: %s", app_id, exc)
+
+
+class Change:
+    """Turns one of ``SETS`` on or off for one game, then calls ``after`` with how that went, as ``steam_gate`` says it.
+
+    Furokuya's own file is changed at once. Steam is needed only the first time, for the starter in the launch options,
+    and to take that out again. Nobody has to close Steam for the last: without its file the starter does nothing.
+    """
+
+    def __init__(self, app: Any, place: Place, name: str, non_steam: bool, what: str, on: bool, after: Callable[[str], None]):
+        self.app, self.place, self.name, self.non_steam = app, place, name, non_steam
+        self.what, self.on, self.after = what, on, after
+        self.update = {
+            "kind": steam_guard.KIND_STARTER, "app_id": place.app_id, "enabled": on, "is_non_steam": non_steam,
+            "wrapper_path": str(game_starter.path()), "app_name": name,
+        }
+
+    def begin(self) -> None:
+        self._run(self._own_file_first)
+
+    def _run(self, work: Callable[[], bool]) -> None:
+        """``work`` returns False when Steam has to be closed for it."""
+        if game_action_blocked(self.app):
+            self.after(CANCELLED)
+            return
+        jobs.announce(self.app, "Changing the launch options…")
+
+        def task() -> None:
+            done, gate = jobs.on_main_thread(self.app, self._done), jobs.on_main_thread(self.app, self._gate)
+            try:
+                if work():
+                    done("")
+                else:
+                    gate()
+            except Exception as exc:
+                logger.error("Could not change %s of %s: %s", self.what, self.place.app_id, exc, exc_info=True)
+                done(str(exc) or type(exc).__name__)
+
+        self.app._start_mutation(task)
+
+    def _own_file_first(self) -> bool:
+        place, values = self.place, SETS[self.what]
+        if self.on:
+            game_starter.ensure()
+        left = game_starter.change(place.app_id, values if self.on else dict.fromkeys(values))
+        now = game_starter.state(place.steam_root, place.app_id, self.non_steam)
+        if now.named == self.on or left and not self.on:
+            if now.named or not left:  # else the starter still waits for Steam, for what is left
+                steam_guard.drop_pending_starter(place.app_id)
+            return True
+        if not steam_guard.is_steam_running(steam_root=place.steam_root):
+            return self._write()
+        try:
+            game_starter.tell_steam(place.app_id, self.on, self.non_steam)
+        except SteamLiveError as exc:
+            logger.info("The running Steam did not change the launch options of %s: %s", place.app_id, exc)
+            return False
+        return True
+
+    def _write(self) -> bool:
+        problem = ""
+
+        def write() -> bool:
+            nonlocal problem
+            ok, message = steam_guard.default_handlers(self.place.steam_root)[steam_guard.KIND_STARTER](self.update)
+            problem = "" if ok else message
+            return ok
+
+        write_in_order(self.app, self.update, write)
+        if problem:
+            raise RuntimeError(problem)
+        return True
+
+    def _gate(self) -> None:
+        self.app._stop_progress()
+        jobs.over(self.app)
+        if self.on:
+            gate_steam_write(
+                self.app, self.update, functools.partial(self._run, self._write), action="Turning this on",
+                on_queued=lambda _entry: self._done(""), on_cancel=self._given_up,
+            )
+            return
+        try:
+            steam_guard.queue_change(self.update, steam_root=self.place.steam_root)
+        except (OSError, ValueError) as exc:
+            logger.warning("Furokuya's starter stays in the launch options of %s: %s", self.place.app_id, exc)
+        self._done("")
+
+    def _given_up(self) -> None:
+        take_back(self.place.app_id, self.what)
+        self.after(CANCELLED)
+
+    def _done(self, problem: str) -> None:
+        app = self.app
+        app._stop_progress()
+        if problem:
+            if self.on:
+                take_back(self.place.app_id, self.what)
+            closing.keep_open(app)
+            self.after(FAILED)  # first, so that the message is above what that shows
+            app.lbl_status.configure(text="❌ The launch options were not changed.", text_color=COLOR_ERROR)
+            dialogs.notify(app, f"Could not change the {'language' if self.what == LANGUAGE else 'graphics mode'}", problem, level="error")
+        else:
+            waits = self.on and bool(steam_guard.pending_starter(self.place.app_id))
+            starts, what = "starts" if self.on else "no longer starts", NAMES[self.what]
+            text = f"✅ {self.name} {starts} with the {what if self.what == LANGUAGE else what.lower()}{' once Steam was closed' if waits else ''}."
+            app.lbl_status.configure(text=text, text_color=COLOR_SUCCESS)
+            self.after(QUEUED if waits else WRITTEN_NOW)
+        finish_steam_change(app)

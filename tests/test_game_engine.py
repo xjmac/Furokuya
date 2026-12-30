@@ -7,6 +7,7 @@ from tests._window import APP_ID, make_game, open_window, pump, texts
 from furokuya import game_engine
 from furokuya.game_engine import engine_in
 from furokuya.gui.status import how_it_runs
+from furokuya.gui.views.game_detail_view import Running
 from furokuya.proton_builds import ProtonUse, configured_tool, shown_name, used_by
 
 
@@ -215,7 +216,7 @@ def test_an_open_question_is_not_disturbed(app, tmp_path):
     page = app._open_game_page(APP_ID, game, game["status_info"])
     pump(app, page.running_looked_up.is_set)
     page._ask_restore()
-    page._show_how_it_runs(("KiriKiri", None, None))
+    page._show_how_it_runs(Running("KiriKiri"))
     assert "KiriKiri engine." not in texts(page)
     page._confirm.close()
     page._confirm_closed()

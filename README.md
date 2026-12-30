@@ -46,9 +46,8 @@ It needs no root access. Later, Furokuya tells you when there is a new release a
 | The patch failed | The page says why. **Try again** once that is fixed |
 | The game does not work with the patch | Open the game and press **Restore backup**, or **Restore via Steam** if you saved none (Steam games only). Your saves stay |
 | The backup is missing or damaged | Press **Restore via Steam** to repair the game (Steam games only) |
-| A game does not start or run right | Open it, press **Advanced settings**, then **Proton version**, and try another one. **Undo** brings the old one back |
-| Its text is garbled, or it only runs on a Japanese computer | Turn on **Japanese language and time** in its **Advanced settings** |
-| Videos do not play | Try another **Proton version** first. **Fix video** is in **Advanced settings** too |
+| A game does not start or run right: black videos, garbled text, crashes | Open it, press **Doesn't run right?** and pick what goes wrong. Furokuya tries one fix at a time and undoes those that don't help |
+| You know which setting it needs | **Doesn't run right?**, then **Advanced settings**, has the Proton version, the Japanese language and the older graphics mode |
 | A game is not listed | Furokuya lists every game in your Steam library that has a page on [VNDB](https://vndb.org). It fetches the list of them once a day; for a page that is new, press **Update now** under **Settings > Advanced**. Add other games with **Add a game** |
 
 ## What else can you do?
@@ -58,6 +57,7 @@ It needs no root access. Later, Furokuya tells you when there is a new release a
 - Unpack zip, rar, 7z and tar patches and many `setup.exe` installers (also when they are inside an archive), and run other Windows installers with the game's own Proton
 - Start your games with **Play**, patched or not
 - See which engine a game is made with and which Proton it runs with, and switch to another Proton
+- Look for a fix when a game doesn't run right: one change at a time, each with undo
 - Start a game as on a Japanese computer, with the Japanese language and time
 - Work with a controller, in Game Mode and on the desktop
 - Change how any of your visual novels looks in Steam, with pictures from SteamGridDB

@@ -14,9 +14,10 @@ from tests.test_proton_change import root  # noqa: F401
 from tests.test_steam_live import Debugger, steam as running_steam  # noqa: F401
 from furokuya import game_starter, steam_guard, steam_live
 from furokuya.exceptions import SteamLiveError
-from furokuya.game_starter import JAPANESE
+from furokuya.game_starter import GRAPHICS, JAPANESE, LANGUAGE
 from furokuya.gui import advanced_page, connection_question, jobs
 from furokuya.gui.dialogs import open_dialogs, open_overlays
+from furokuya.gui.start_settings import NAMES
 from furokuya.launch_option_words import strip_wrapper
 from furokuya.steam_launch_options import insert_wrapper
 
@@ -139,36 +140,36 @@ def open_page(app, tmp_path, steam, **more):
     game = {**make_game(tmp_path), "library_path": str(steam), **more}
     app._selected_app_id, app._selected_game, app._selected_status = APP_ID, game, game["status_info"]
     app._mount_game_page()
-    app._game_page._advanced()
+    advanced_page.show(app, APP_ID, app._game_page.game_data)
     page = open_overlays(app)[-1]
     pump(app, lambda: page.found is not None)
     return page
 
 
-def switch(app, page):
+def switch(app, page, name=NAMES[LANGUAGE]):
     page.found = None
-    next(item for item in page.items if item.name == advanced_page.LANGUAGE).press()
+    next(item for item in page.items if item.name == name).press()
     pump(app, lambda: page.found is not None and not jobs.busy(app))
     app.update()
 
 
 def test_on_and_off_while_steam_is_closed(app, tmp_path, steam):
     page = open_page(app, tmp_path, steam)
-    assert advanced_page.WHAT_FOR in texts(page.scrim) and "gamemoderun %command%" in texts(page.scrim)
+    assert advanced_page.WHAT_FOR[LANGUAGE] in texts(page.scrim) and "gamemoderun %command%" in texts(page.scrim)
     switch(app, page)
     assert options(steam) == with_starter() and game_starter.settings(APP_ID) == JAPANESE
     assert "Turned on by Furokuya" in texts(page.scrim) and with_starter() in texts(page.scrim)
     assert "starts with the Japanese language" in footer(app)
     switch(app, page)
     assert options(steam) == "gamemoderun %command%" and game_starter.settings(APP_ID) == {}
-    assert advanced_page.WHAT_FOR in texts(page.scrim) and "no longer" in footer(app)
+    assert advanced_page.WHAT_FOR[LANGUAGE] in texts(page.scrim) and "no longer" in footer(app)
 
 
 def test_what_the_user_set_is_shown_and_left_alone(app, tmp_path, steam):
     write_options(steam, "LANG=ja_JP.UTF-8 %command%")
     page = open_page(app, tmp_path, steam)
     assert advanced_page.BY_USER in texts(page.scrim)
-    assert [item.name for item in page.items] == [advanced_page.PROTON, advanced_page.VIDEO]
+    assert [item.name for item in page.items] == [advanced_page.PROTON, NAMES[GRAPHICS], advanced_page.VIDEO]
 
 
 def test_a_starter_the_user_took_out_counts_as_off(app, tmp_path, steam):
@@ -219,7 +220,7 @@ def test_in_game_mode_only_the_first_time_waits(app, tmp_path, steam, game_mode,
 def test_on_the_desktop_a_no_leaves_it_off(app, tmp_path, steam, game_mode, monkeypatch):
     monkeypatch.setattr(steam_guard, "is_game_mode", lambda: False)
     page = open_page(app, tmp_path, steam)
-    next(item for item in page.items if item.name == advanced_page.LANGUAGE).press()
+    next(item for item in page.items if item.name == NAMES[LANGUAGE]).press()
     pump(app, lambda: getattr(app, "_steam_gate_busy", False))
     page.found = None
     app._steam_gate_cancel()

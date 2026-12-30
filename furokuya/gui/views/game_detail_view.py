@@ -11,6 +11,7 @@ from PIL import Image
 
 from ...disk_space import format_bytes
 from ...game_engine import engine_in
+from ...game_fixes import Try, on_trial, tries
 from ...left_copies import LeftCopies, find_left_copies, in_one_line
 from ... import steam_compat
 from ...proton_builds import ProtonUse, shown_name, used_by
@@ -22,9 +23,11 @@ from ...vndb_scanner import VNDBScanner
 from ...novel_parts import Novel, includes
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
-from .. import advanced_page, dialogs, furoko, hidden_games, novel_choice, patch_question, proton_choice, title_choice
+from .. import dialogs, fix_flow, furoko, hidden_games, novel_choice, patch_question, proton_choice, title_choice, undo_fixes
+from ..action_state import game_action_blocked
 from ..button_names import KEYS
 from ..constants import APPLY, GET_PATCH, HIDE, PLAY, SHOW_AGAIN
+from ..fix_panel import FixPanel, Panel
 from ..focus import MOVES, in_rows, step
 from ..icons import icon
 from ..links import open_link
@@ -40,6 +43,7 @@ from ..theme import (
     COLOR_CANVAS,
     COLOR_ELEVATION_2,
     COLOR_ON_SELECTED,
+    COLOR_PRIMARY,
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
@@ -120,6 +124,17 @@ def _steam_restore_space_text(install_path: Any) -> str:
     return space
 
 
+class Running(NamedTuple):
+    """How the game runs, as far as that is known."""
+
+    engine: str = ""  # the one its files show
+    proton: Optional[ProtonUse] = None
+    waiting: Optional[str] = None  # the Proton it gets once Steam is closed
+    ours: bool = False  # Furokuya chose the Proton version
+    fixes: int = 0  # how many changes of Furokuya are on
+    trial: Optional[Try] = None  # a fix the user has not judged yet
+
+
 class PageView(NamedTuple):
     """What the user sees of a page, for the one that takes its place (``GamePage.take_over``)."""
 
@@ -131,6 +146,7 @@ class PageView(NamedTuple):
     shown: str
     synopsis_open: bool
     apply_waits: bool
+    running: Running
 
 
 class GamePage(ctk.CTkFrame):
@@ -189,9 +205,7 @@ class GamePage(ctk.CTkFrame):
             # The look at the game afterwards has the last word on whether it is patched.
             if result.worked is False or status_word(status_info) == "Patched":
                 self.result = result
-        self._files_engine = ""  # both are read off the Tk thread
-        self._proton: Optional[ProtonUse] = None
-        self._next_proton: Optional[str] = None
+        self._running = Running()  # read off the Tk thread
         self._left_copies: List[LeftCopies] = []
         self._shown = STORY
         self._synopsis_expanded = False
@@ -316,6 +330,7 @@ class GamePage(ctk.CTkFrame):
         self._side.grid(row=0, column=3, sticky="nw", pady=(0, big(16, 10)))
         self._steps: Optional[StepList] = None
         self._side_buttons: List[Any] = []
+        self._fixes_note: Any = None
         if self.run is not None:
             self._steps = StepList(self._side, self.layout, PATCHING_NOTE)
             self._steps.pack(anchor="w")
@@ -355,7 +370,8 @@ class GamePage(ctk.CTkFrame):
             self, text, text, press, width=text_width(font, text) + 32, height=MIN_TOUCH_TARGET, corner_radius=0,
             fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2, font=font,
         )
-        button.place(relx=1, x=-right, y=14, anchor="ne")
+        button._place = {"relx": 1, "x": -right, "y": 14, "anchor": "ne"}
+        button.place(**button._place)
         return button
 
     def _on_picture(self) -> List[Any]:
@@ -373,7 +389,7 @@ class GamePage(ctk.CTkFrame):
             self._scroll.grid_columnconfigure(column, minsize=round(width * scale))
         choosing = isinstance(self._confirm, CoverChoice)
         self._lines.update_idletasks()
-        below = 0 if choosing or not self._lines.winfo_children() else round(self._lines.winfo_reqheight() / scale)
+        below = 0 if choosing or isinstance(self._confirm, FixPanel) or not self._lines.winfo_children() else round(self._lines.winfo_reqheight() / scale)
         gap = layout.gap - (4 if below else 0)
         self._story.grid(pady=(gap, _STORY_END))
         self._side.grid(pady=(gap + 6, layout.sized(16, 10)))
@@ -413,6 +429,10 @@ class GamePage(ctk.CTkFrame):
 
     def _place_part_buttons(self) -> None:
         if self._novel_parts is None or not self._part_buttons:
+            return
+        if isinstance(self._confirm, FixPanel):
+            for button in self._part_buttons:
+                button.place_forget()
             return
         shown, margin = self._parts_with_room(), self.layout.margin
         changed, self._parts_shown = shown != self._parts_shown, shown
@@ -478,6 +498,9 @@ class GamePage(ctk.CTkFrame):
         self._place_parts()
         if self._confirm is None:
             self._show_story()
+        elif isinstance(self._confirm, FixPanel):
+            self._confirm.show(self.layout)
+            self._show_panel_frame(self._confirm)
 
     # ------------------------------------------------------------ the picture
 
@@ -502,6 +525,8 @@ class GamePage(ctk.CTkFrame):
 
     def _pose(self) -> Optional[str]:
         """How Furoko stands in the picture. She is there while something happens, and not on a page at rest."""
+        if isinstance(self._confirm, FixPanel):
+            return self._confirm.panel.pose
         if self.run is not None:
             return furoko.PATCHING
         if self.result is not None:
@@ -636,6 +661,37 @@ class GamePage(ctk.CTkFrame):
         self._confirm.paint()
         self._tell_hints()
 
+    def show_panel(self, panel: Panel, on_result: Callable[[Optional[str]], None], on_leave: Callable[[], None]) -> None:
+        """A step on the way to a fix. It takes the place of the story and the actions, or of the step before."""
+        if isinstance(self._confirm, FixPanel):
+            self._confirm.close()
+        else:
+            self._close_confirm()
+            self._place_before = self.focus_place()
+            self._begin_question(on_page=True)
+            self._lines.grid_remove()
+            self._scroll.grid_remove()
+            for button in self._on_picture():
+                button.place_forget()
+        self._confirm = FixPanel(self.parent, self, self._strip, self.layout, panel, on_result, on_leave)
+        self._show_panel_frame(self._confirm)
+
+    def _show_panel_frame(self, panel: FixPanel) -> None:
+        panel.frame.grid(row=3, column=0, sticky="nsew")
+        self._place_parts()
+        panel.frame.update_idletasks()
+        panel.frame.stretch()
+        panel.paint()
+        self._tell_hints()
+
+    def end_panel(self) -> None:
+        if isinstance(self._confirm, FixPanel):
+            self._confirm.close()
+            for button in self._on_picture():
+                button.place(**button._place)
+            self._question_over(self._place_before)
+            self._confirm_answered(None)
+
     def _begin_question(self, on_page: bool = False) -> None:
         self.confirming = True
         if on_page:  # it has the focus now
@@ -678,6 +734,8 @@ class GamePage(ctk.CTkFrame):
                         patch_question.ask_lines(question)[0], f"question {question['patch']}", "Choose the game",
                         lambda q=question: patch_question.ask(self.parent, q),
                     )
+            if self._running.trial is not None:
+                self._add_line(fix_flow.question(self._running.trial), "fix", "Answer", self._find_fix)
             for text in (self._patch_note(), BACKUP_UNREADABLE_NOTE if self.status_info.get("backup_unreadable") else ""):
                 if text:
                     self._add_line(text)
@@ -754,29 +812,46 @@ class GamePage(ctk.CTkFrame):
         if self.status_info.get("is_installed", True):
             self.running_looked_up = self._run_off_tk(self._read_how_it_runs, self._show_how_it_runs, "engine and Proton")
 
-    def _read_how_it_runs(self) -> Tuple[str, Optional[ProtonUse], Optional[str]]:
-        """The engine the files show, the Proton of the game, and the one it gets once Steam is closed."""
+    def _read_how_it_runs(self) -> Running:
         engine = "" if self._steam_engine() else engine_in(self.game_data.get("path"))
         place = proton_choice.place_of(self.parent, self.app_id, self.game_data)
         if place is None:
-            return engine, None, None
+            return Running(engine)
         try:
             waiting = pending_proton(place.app_id)
         except OSError:
             waiting = None
-        tool = steam_compat.setting(place.steam_root, place.app_id).tool
-        return engine, used_by(tool, place.compatdata), None if waiting is None else shown_name(waiting)
+        setting = steam_compat.setting(place.steam_root, place.app_id)
+        return Running(
+            engine, used_by(setting.tool, place.compatdata), None if waiting is None else shown_name(waiting),
+            setting.undo is not None, undo_fixes.how_many(place), on_trial(tries(place.app_id)),
+        )
 
-    def _show_how_it_runs(self, found: Tuple[str, Optional[ProtonUse], Optional[str]]) -> None:
+    def _show_how_it_runs(self, found: Running) -> None:
         if self._confirm is not None:
             self._after_answer.append(lambda: self._show_how_it_runs(found))
             return
-        before = self._places()
-        shown = self._engine()
-        self._files_engine, self._proton, self._next_proton = found
-        if self._proton is not None or self._next_proton is not None or self._engine() != shown:
-            self._show_story()
-            self._hold_clicks_if_moved(before)
+        if found == self._running:
+            return
+        before, in_sight, trial = self._places(), self._focus_in_sight(), self._running.trial
+        self._running = found
+        self._show_fixes()
+        if found.trial != trial:
+            self._build_lines()
+            self._place_parts()
+        self._show_story()
+        self._hold_clicks_if_moved(before)
+        self._keep_focus_in_sight(in_sight)
+
+    def _show_fixes(self) -> None:
+        """How many are on, at the end of the button for them."""
+        if self._fixes_note is not None:
+            number = self._running.fixes
+            self._fixes_note.configure(text=f"{number} {'fix' if number == 1 else 'fixes'} on")
+            if number:
+                self._fixes_note.place(relx=1, x=-14, rely=0.5, anchor="e")
+            else:
+                self._fixes_note.place_forget()
 
     def _steam_engine(self) -> str:
         """The engine VNDB names for the Steam release, when this is that release."""
@@ -786,7 +861,7 @@ class GamePage(ctk.CTkFrame):
 
     def _engine(self) -> str:
         """The files are those of this copy. What VNDB says about other releases comes after them."""
-        return self._steam_engine() or self._files_engine or self._novel().get("usual_engine") or ""
+        return self._steam_engine() or self._running.engine or self._novel().get("usual_engine") or ""
 
     def _show_vn_details(self, details: Optional[Dict[str, Any]]) -> None:
         """The answer of VNDB, for the page that asked. Neither the focus nor an open question changes."""
@@ -862,7 +937,7 @@ class GamePage(ctk.CTkFrame):
         if facts:
             label = self._tell(facts, big(16, 15), COLOR_TEXT_SECONDARY, gap - 2)
             used += self._height_of(label) + gap
-        runs = how_it_runs(self._engine(), self._proton, self._next_proton)
+        runs = how_it_runs(self._engine(), self._running.proton, self._running.waiting, self._running.ours)
         if runs:
             label = self._tell(runs, big(16, 15), COLOR_TEXT_SECONDARY, 2 if facts else gap - 2)
             used += self._height_of(label) + (4 if facts else gap)
@@ -921,7 +996,7 @@ class GamePage(ctk.CTkFrame):
             ("Release", novel.get("released")),
             ("Length", novel.get("length_str")),
             ("Engine", self._engine()),
-            ("Proton", proton_text(self._proton) if self._proton else ""),
+            ("Proton", proton_text(self._running.proton, self._running.ours) if self._running.proton else ""),
             ("App ID", "Non-Steam" if self.game_data.get("is_non_steam") else self.app_id),
             ("Install path", str(self.game_data.get("path") or "Not installed")),
         ]
@@ -987,7 +1062,10 @@ class GamePage(ctk.CTkFrame):
         if self.status_info.get("is_installed", True) and not non_steam:
             self._side_button("Restore via Steam", self._steam_restore)
         if self.status_info.get("is_installed", True):
-            self._side_button("Advanced settings", self._advanced)  # "Fix video" is there
+            fix = self._side_button(fix_flow.BUTTON, self._find_fix)  # "Advanced settings" is there
+            self._fixes_note = ctk.CTkLabel(
+                fix, text="", font=ctk.CTkFont(size=13), text_color=COLOR_PRIMARY, height=20, fg_color="transparent")
+            self._fixes_note.bind("<Button-1>", lambda _event: self._clicked(fix), add="+")
         else:
             self._side_button("Fix video", self._fix_video)
         self._side_button("Artwork", self._artwork)
@@ -1212,8 +1290,9 @@ class GamePage(ctk.CTkFrame):
             self._apply,
         )
 
-    def _advanced(self) -> None:
-        advanced_page.show(self.parent, self.app_id, self.game_data)
+    def _find_fix(self) -> None:
+        if not game_action_blocked(self.parent):
+            fix_flow.FixFlow.start(self)
 
     def _fix_video(self):
         name = self.game_data.get("name", "this game")
@@ -1386,7 +1465,9 @@ class GamePage(ctk.CTkFrame):
 
     def _close_confirm(self):
         """Answer an open confirm with Cancel."""
-        if self._confirm is not None:
+        if isinstance(self._confirm, FixPanel):
+            self.end_panel()
+        elif self._confirm is not None:
             self._confirm.choose(None)
 
     def _accept_confirm(self):
@@ -1461,6 +1542,7 @@ class GamePage(ctk.CTkFrame):
             shown=self._shown,
             synopsis_open=self._synopsis_expanded,
             apply_waits=self._apply_waits > 0,
+            running=self._running,
         )
 
     def take_over(self, old: PageView) -> None:
@@ -1471,6 +1553,8 @@ class GamePage(ctk.CTkFrame):
         """
         if self.game_data.get("path") and self.run is None:
             self._left_copies = old.left_copies  # until they are measured again
+            self._running = old.running
+            self._show_fixes()
         self._synopsis_expanded = old.synopsis_open
         self._shown = STORY if old.shown == COPIES and not self._left_copies or self.run is not None else old.shown
         if self._btn_details is not None and self._shown == DETAILS:
@@ -1555,7 +1639,7 @@ class GamePage(ctk.CTkFrame):
 
     def hints(self) -> List[Hint]:
         """What the pad does here."""
-        if isinstance(self._confirm, (StripQuestion, CoverChoice)):
+        if isinstance(self._confirm, (StripQuestion, CoverChoice, FixPanel)):
             return self._confirm.hints()
         if self._confirm is not None:
             return [("A", "Select"), ("B", "Back")]

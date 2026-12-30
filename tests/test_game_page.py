@@ -8,7 +8,7 @@ import pytest
 
 from tests._window import APP_ID, body, footer, make_game, only_dialog, open_window, pump, show_library
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
-from furokuya.gui import dialogs, furoko
+from furokuya.gui import dialogs, fix_flow, furoko
 from furokuya.gui.look import first_lines, wrapped
 from furokuya.gui.page_layout import BANNER_MIN, MAX_ACTIONS, MAX_STORY, page_layout
 from furokuya.gui.patch_run import STEPS, PatchRun
@@ -337,7 +337,7 @@ def test_remove_is_asked_in_the_strip(app, tmp_path, monkeypatch, game_mode, sec
 @pytest.mark.parametrize("way", [[ACTION_SELECT], [ACTION_BACK], [ACTION_RIGHT, ACTION_LEFT, ACTION_SELECT], [ACTION_RIGHT, ACTION_BACK]])
 def test_the_page_is_as_it_was_after_keep_it(app, tmp_path, way):
     page = open_shortcut(app, tmp_path)
-    advanced = next(button for button in page._side_buttons if button._action_name == "Advanced settings")
+    advanced = next(button for button in page._side_buttons if button._action_name == fix_flow.BUTTON)
     faded = advanced.cget("fg_color")
     press(app, *way)
     app.run_remove_non_steam.assert_not_called()

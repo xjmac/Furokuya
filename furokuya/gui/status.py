@@ -100,14 +100,15 @@ def facts(novel: Mapping[str, Any], status_info: LibraryStatusInfo, on_vndb: boo
 STEAMS_CHOICE = "Steam's choice"
 
 
-def proton_text(proton: ProtonUse) -> str:
-    return f"{proton.name}, set by you" if proton.chosen else proton.name
+def proton_text(proton: ProtonUse, ours: bool = False) -> str:
+    """``ours``: Furokuya set it for the user."""
+    return f"{proton.name}, set by you" if proton.chosen and not ours else proton.name
 
 
-def how_it_runs(engine: str, proton: Optional[ProtonUse], waiting: Optional[str] = None) -> str:
+def how_it_runs(engine: str, proton: Optional[ProtonUse], waiting: Optional[str] = None, ours: bool = False) -> str:
     """The engine of a game and its Proton, without what is not known. ``waiting`` is the Proton it gets later."""
     made = f"{engine}{'' if engine.lower().endswith('engine') else ' engine'}." if engine else ""
-    runs = f"{'Runs' if proton.chosen else 'Last ran'} with {proton_text(proton)}." if proton else ""
+    runs = f"{'Runs' if proton.chosen else 'Last ran'} with {proton_text(proton, ours)}." if proton else ""
     later = "" if waiting is None else f"{waiting or STEAMS_CHOICE} once Steam is closed."
     return " ".join(filter(None, (made, runs, later)))
 

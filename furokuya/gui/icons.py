@@ -1,6 +1,7 @@
 """Small monochrome icons drawn with Pillow so the Deck and the desktop match."""
 
-from typing import Dict, Tuple
+import math
+from typing import Dict, List, Tuple
 
 from PIL import Image, ImageDraw
 import customtkinter as ctk
@@ -8,6 +9,14 @@ import customtkinter as ctk
 from .theme import COLOR_TEXT_PRIMARY
 
 _pil_cache: Dict[Tuple[str, int, str], Image.Image] = {}
+
+
+def _round(x: float, y: float, radius: float, start: int = 0, end: int = 360) -> List[Tuple[float, float]]:
+    """Points around a middle, from ``start`` to ``end`` degrees. 0 is at the right, and it goes on clockwise."""
+    turns = [math.radians(angle) for angle in range(start, end + 1, 10)]
+    return [(x + radius * math.cos(turn), y + radius * math.sin(turn)) for turn in turns]
+
+
 # Lines through these points of a field of 24 by 24.
 _LINES = {
     "folder": [[(3, 19.5), (3, 6), (9.5, 6), (11.5, 8.5), (21, 8.5), (21, 19.5), (3, 19.5), (3, 18)]],
@@ -37,6 +46,12 @@ _LINES = {
     "square": [[(4.5, 4.5), (19.5, 4.5), (19.5, 19.5), (4.5, 19.5), (4.5, 4.5), (5.5, 4.5)]],
     "triangle": [[(12, 4), (21, 19.5), (3, 19.5), (12, 4), (12.6, 5)]],
     "picture": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5), (4, 5)], [(4, 17), (9, 12), (13, 16), (16, 13), (20, 17)]],
+    "letters": [[(5, 8.5), (5, 5), (19, 5), (19, 8.5)], [(12, 5), (12, 19)], [(9, 19), (15, 19)]],
+    "power": [[(12, 3), (12, 11.5)], _round(12, 13, 7.5, -50, 230)],
+    "warning": [[(12, 4), (21.5, 20), (2.5, 20), (12, 4), (12.6, 5)], [(12, 10), (12, 14.5)], [(12, 16.4), (12, 17.6)]],
+    "clock": [_round(12, 12, 8.5, 0, 370), [(12, 7), (12, 12.5), (15.5, 14)]],
+    "half": [_round(12, 12, 8, 0, 370), *([(x, 12 - deep), (x, 12 + deep)] for x, deep in ((5.6, 4), (7.4, 6), (9.2, 7), (11, 7.6)))],
+    "undo": [[(8.5, 4.5), (4, 9), (8.5, 13.5)], [(4, 9), (14.5, 9), *_round(14.5, 14, 5, -90, 90), (9, 19)]],
 }
 _SMOOTH = 4  # drawn this much bigger, then shrunk
 

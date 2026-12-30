@@ -256,8 +256,8 @@ What the risk is: the connection has no password. While it is on, any program on
 - Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.
 - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step. X does the same as that button. A press on the cover opens the game's page, where you also find "Re-apply" for a patched game.
 - "Play" on a game's page, or in the library when there is nothing to patch, starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
-- Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is the version chosen for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. What Furokuya does not know is left out.
-- "Advanced settings" on the same page has the Proton version, the Japanese language, "Fix video", and the launch options Steam has for the game. Furokuya shows those as they are; to change your own part, open the game's Properties in Steam.
+- Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is a version you chose for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. What Furokuya does not know is left out.
+- "Doesn't run right?" on the same page looks for a fix, see [below](#when-a-game-doesnt-run-right). "Advanced settings" is behind that button, with the Proton version, the Japanese language, the older graphics mode, "Fix video", and the launch options Steam has for the game. Furokuya shows those as they are; to change your own part, open the game's Properties in Steam.
 - "Proton version" there lists the Proton versions that are installed, the newest first, and "Steam's choice". It changes Steam's own setting for the game, the one under Properties > Compatibility, and counts from the next start. "Undo" brings back what was set before Furokuya's first change. A version you chose in Steam after that is yours, so Furokuya does not undo it.
 - The page says first when a change counts. While Steam is closed it is made at once. While Steam runs, Furokuya asks Steam to make it when [the Steam debugger](#changing-steam-while-it-runs) is on. Else it offers to exit Steam on the desktop, and in Game Mode the change waits until Steam is closed. To give up a change that waits, choose the version that is set now.
 - Furokuya does not download Proton versions. ProtonPlus does, for example GE-Proton. A game made for Linux that gets a Proton version runs as its Windows version, which Steam then downloads.
@@ -266,6 +266,7 @@ What the risk is: the connection has no password. While it is on, any program on
   - The first time needs Steam, in the same way as the Proton version. After that a change counts from the next start of the game, also while Steam runs. Turning it off works at once too. The starter then leaves the launch options, when Steam runs perhaps only after it closes.
   - When your own launch options set a Japanese language already (`HOST_LC_ALL`, `LC_ALL` or `LANG`), the page says "Set by you" and Furokuya leaves it alone.
   - It is not possible with the Flatpak version of Steam, which cannot see Furokuya's folder.
+- "Older graphics mode" uses the same starter and gives Proton `PROTON_USE_WINED3D=1`: the game is drawn with WineD3D and OpenGL instead of DXVK and Vulkan. It helps against DirectX errors at the start, flicker and crashes in some games, and can be much slower.
 - The bottom bar shows the keys, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense, whichever was used last. In Game Mode it always shows those of the pad.
 - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
@@ -298,9 +299,35 @@ What the risk is: the connection has no password. While it is on, any program on
 - When every source says that it has no hero or no portrait cover for a game, Furokuya does not look again for 7 days. A new SteamGridDB key, a changed art setting or new Steam art is picked up only then, or when the marker (`*.hero-miss`, `*.header-only` in `~/.cache/furokuya/covers`) is deleted. A source that could not be reached or refused the key leaves no marker. A server that fails twice in a row is left alone for two minutes or until the next scan. The game page's own Steam hero search still runs.
 - The Luna result file is plain on disk by design, readable only by its owner.
 
+## When a game doesn't run right
+
+Press "Doesn't run right?" on the page of the game and pick what you see. Furokuya suggests one fix and says why. When you agree, it makes the change. Play up to the place where it went wrong, come back and say whether it helped:
+
+- **Yes:** the fix stays on for this game.
+- **Partly:** it stays on, and Furokuya looks for another one to go with it. A game can need several together.
+- **No:** the game goes back to how it was before this fix, and the next one comes.
+
+You can leave the page while you play. It then has a line that asks whether the fix helped.
+
+| What you see | What Furokuya tries, in this order |
+|---|---|
+| Videos are black, silent or skipped | GE-Proton 11, then GE-Proton 10. The other way round for CatSystem2 games |
+| Text is garbled or missing | Japanese language and time |
+| It doesn't start | Japanese language and time, unless VNDB says the novel was not written in Japanese; the older graphics mode; GE-Proton 11 |
+| The picture flickers or is broken | The older graphics mode, then GE-Proton 11 |
+| It crashes or freezes | The older graphics mode, Japanese language and time, GE-Proton 11. FVP games get the language first |
+| It is slow | The older graphics mode off, when Furokuya had turned it on; GE-Proton 11; Valve's own Proton |
+
+- The order comes from player reports on [ProtonDB](https://www.protondb.com) up to November 2026, matched with the engines on VNDB. It says what is likely, not what is sure to work.
+- What is on already is not suggested, also when you set it yourself, and neither is a Proton version that would take back a fix that helped. "Skip" leaves out what you tried before.
+- Furokuya does not download Proton versions. When the likeliest one is missing, it leads you to ProtonPlus, which installs it.
+- When nothing is left to try, "Look on ProtonDB" opens what other players wrote about the game, and "Start over" tries everything again.
+- "Undo all fixes" lists what each setting goes back to, and then takes back everything Furokuya changed about how the game starts. Your saves, the patch and what you set yourself stay.
+- What was tried is in `~/.local/share/furokuya/fixes.json`. Nothing of it is sent anywhere.
+
 ## Fix video
 
-- "Fix video" is under "Advanced settings" on the page of a game. Try another Proton version first: that can be undone.
+- "Fix video" is under "Advanced settings" on the page of a game. Try "Doesn't run right?" first: those fixes can be undone.
 - Applies Proton video codec fixes for a game from the desktop window or from the daemon. The prefix in the Steam library that holds the game is used first; the message says so when only another library has one. The first run keeps a copy of the registry as `user.reg.furokuya_bak` in the prefix.
 
 ## LunaTranslator

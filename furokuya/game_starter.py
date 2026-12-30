@@ -15,7 +15,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, Mapping, NamedTuple, Optional
+from typing import Any, Dict, FrozenSet, Mapping, NamedTuple, Optional
 
 from . import steam_guard, steam_live
 from .exceptions import LunaError, ShortcutsVdfError, SteamFileError, SteamLiveError
@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 NAME = "furokuya-launch"
 JAPANESE = {"HOST_LC_ALL": "ja_JP.UTF-8", "TZ": "Asia/Tokyo"}
+LANGUAGE, GRAPHICS = "language", "graphics"
+# What can be turned on for a game. The second has Proton draw with WineD3D in place of DXVK.
+SETS: Dict[str, Dict[str, str]] = {LANGUAGE: JAPANESE, GRAPHICS: {"PROTON_USE_WINED3D": "1"}}
 _LANGUAGE = ("HOST_LC_ALL", "LC_ALL", "LANG")
 _ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 
@@ -59,8 +62,8 @@ exec "$@"
 
 
 class State(NamedTuple):
-    on: bool
-    own: bool  # the user set the language in the launch options
+    on: FrozenSet[str]  # of SETS: what Furokuya turned on
+    own: FrozenSet[str]  # what the user set in the launch options
     waiting: Optional[bool]  # what the launch options get once Steam is closed: the starter, or no starter any more
     options: str  # the launch options, as Steam has them
     named: bool  # they name the starter
@@ -84,6 +87,12 @@ def settings(app_id: str, share_dir: Optional[Path] = None) -> Dict[str, str]:
         logger.warning("Could not read the start settings of %s: %s", app_id, exc)
         return {}
     return {match[1]: match[2] for match in map(_ASSIGNMENT.fullmatch, lines) if match}
+
+
+def turned_on(app_id: str, share_dir: Optional[Path] = None) -> FrozenSet[str]:
+    """What the file has for this game. It counts only while the launch options name the starter: see ``state``."""
+    now = settings(app_id, share_dir)
+    return frozenset(name for name, values in SETS.items() if values.items() <= now.items())
 
 
 def change(app_id: str, values: Mapping[str, Optional[str]], share_dir: Optional[Path] = None) -> Dict[str, str]:
@@ -152,11 +161,14 @@ def state(steam_root: Path, app_id: str, is_non_steam: bool, share_dir: Optional
         except (LunaError, ShortcutsVdfError) as exc:
             raise OSError(f"The launch options could not be read: {exc}") from exc
     named, waiting = names_wrapper(options, path(share_dir)), steam_guard.pending_starter(app_id, share_dir)
-    now, own = settings(app_id, share_dir), set_by_user(options)
+    own = set_by_user(options)
+    by_user = {
+        LANGUAGE: any(own.get(name, "").startswith("ja") for name in _LANGUAGE),
+        GRAPHICS: own.get("PROTON_USE_WINED3D", "") not in ("", "0"),
+    }
     return State(
-        now.get("HOST_LC_ALL") == JAPANESE["HOST_LC_ALL"] and (named if waiting is None else waiting),
-        any(own.get(name, "").startswith("ja") for name in _LANGUAGE),
-        waiting, options, named,
+        turned_on(app_id, share_dir) if (named if waiting is None else waiting) else frozenset(),
+        frozenset(name for name, there in by_user.items() if there), waiting, options, named,
     )
 
 
