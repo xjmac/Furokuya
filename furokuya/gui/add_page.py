@@ -19,7 +19,7 @@ from ..novel_search import Novel, usable
 from ..pictures import open_picture
 from ..shortcuts_vdf import ShortcutRef
 from ..vndb_scanner import VNDBScanner
-from . import closing, connection_question, dialogs, jobs
+from . import closing, connection_question, dialogs, jobs, steam_hiding
 from .column_page import ITEMS, STRIP, Item, OverlayPage, Work
 from .file_picker import new_game, pick_path, starting_file
 from .icons import icon
@@ -127,6 +127,7 @@ class AddPage(OverlayPage):
         self._starts_with = ""
         self._own_file = False
         self.no_patch = False  # the user says that this version needs none
+        self.hide = False  # in Steam's own library
         self._said: Optional[Dict[str, Any]] = None  # about the game that is being added
         self._adding = False
         self.problem = ""
@@ -147,7 +148,7 @@ class AddPage(OverlayPage):
         self.title_text = str(self.match["title"])
         self.novel, self._own_title, self._own_file = None, False, chosen.is_file()
         self._found, self._maybe, self._searched = None, None, ""
-        self.no_patch = self._marked()
+        self.no_patch, self.hide = self._marked(), self._hidden()
         answer = self.app.config_manager.game_answers().get(str(self.folder))
         if answer and chosen.is_dir():
             self._take_answer(answer)
@@ -160,6 +161,14 @@ class AddPage(OverlayPage):
             for game in self.app._all_supported_games.values()
         )
 
+    def _hidden(self) -> bool:
+        """Whether Steam has the game already and hides it."""
+        return any(
+            self.app.config_manager.hidden_in_steam(int(game.get("shortcut_app_id") or app_id))
+            for app_id, game in self.app._all_supported_games.items()
+            if game.get("is_non_steam") and Path(str(game.get("exe_path") or "")).is_relative_to(self.folder)
+        )
+
     def _take_answer(self, answer: Mapping[str, Any]) -> None:
         """What the user said about this folder before."""
         if (file := chosen_file(answer)) is not None:
@@ -170,12 +179,13 @@ class AddPage(OverlayPage):
         if isinstance(answer.get("title"), str) and answer["title"].strip():
             self.title_text, self._own_title = answer["title"], True
         self.no_patch = self.no_patch or answer.get("no_patch") is True
+        self.hide = self.hide or answer.get("hide") is True
 
     def answer(self) -> Optional[Dict[str, Any]]:
         """What the user said that Furokuya did not find by itself."""
         said = {
             "file": str(self.game_path) if self._own_file else None, "novel": self.novel,
-            "title": self.title_now() if self._own_title else None, "no_patch": self.no_patch,
+            "title": self.title_now() if self._own_title else None, "no_patch": self.no_patch, "hide": self.hide,
         }
         return {name: value for name, value in said.items() if value} or None
 
@@ -305,6 +315,13 @@ class AddPage(OverlayPage):
         )
         self._no_patch_row.pack(anchor="w", pady=(0, sized(6, 0)))
         self.items.append(Item(NO_PATCH, self.tick_no_patch, "Tick or untick", widget=self._no_patch_row))
+        self._hide_row = Row(
+            self._rows_above, "eye", steam_hiding.HIDE, width=self.width, height=sized(68, 60), size=sized(17, 16),
+            below="The game stays out of your Steam library. You play it from Furokuya.",
+            press=self.tick_hide, canvas=self.list._parent_canvas, ticked=self.hide,
+        )
+        self._hide_row.pack(anchor="w", pady=(0, sized(6, 0)))
+        self.items.append(Item(steam_hiding.HIDE, self.tick_hide, "Tick or untick", widget=self._hide_row))
         self._stretch()
 
     def _line(self, text: str, above: int) -> None:
@@ -445,6 +462,19 @@ class AddPage(OverlayPage):
         if not self._adding:
             self.no_patch = not self.no_patch
             self._no_patch_row.tick(self.no_patch)
+
+    def tick_hide(self) -> None:
+        def tick() -> None:
+            if self.alive() and not self._adding:
+                self.hide = not self.hide
+                self._hide_row.tick(self.hide)
+
+        if self._adding:
+            return
+        if self.hide:
+            tick()
+        else:
+            steam_hiding.with_debugger(self.app, tick, host=self.scrim)
 
     def choose_title(self) -> None:
         def picked(title: str) -> None:
@@ -609,9 +639,10 @@ class AddPage(OverlayPage):
         )
 
     def _register(self, title: str, *, replaces: Optional[ShortcutRef] = None) -> None:
-        app, game_path, novel, no_patch = self.app, self.game_path, self.novel or self._found, self.no_patch
+        app, game_path, novel = self.app, self.game_path, self.novel or self._found
+        no_patch, hide = self.no_patch, self.hide
         file_name = Path(self._starts_with).name
-        change = new_shortcut(game_path, title, novel, replaces, no_patch)
+        change = new_shortcut(game_path, title, novel, replaces, no_patch, hide)
 
         def work() -> None:
             added = jobs.on_main_thread(app, self._added)
@@ -622,7 +653,7 @@ class AddPage(OverlayPage):
                 # A yes counts only for the shortcut the question named.
                 success, message, _ = app.non_steam_manager.register_non_steam_game(
                     game_path=game_path, app_name=title, replace_same_name=replaces is not None, replace_target=replaces,
-                    novel=novel, no_patch=no_patch,
+                    novel=novel, no_patch=no_patch, hide=hide,
                 )
                 return success
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Games that are not from Steam can be hidden in your Steam library. Tick "Hide in Steam" when you add the game, or press the button of that name on its page later. "Show in Steam" brings it back. Steam keeps such games in its own list of hidden games. Furokuya needs the Steam debugger for this and offers to turn it on. When Steam is closed, the change waits until Steam and Furokuya are both open.
 - Resizing the window is much smoother, above all on the page of a game. Its text disappeared at every step, and the whole page went blank for a second when the texts changed size. Furokuya searched all installed fonts again each time it wrote something, which is slow on a desktop with many fonts. Now it keeps the ones it uses, so other pages open faster there too.
 - Looking for games in your folders no longer ends Furokuya with "BadAlloc" when it finds many. The background of a long list was painted in one piece as high as the whole list, which some graphics drivers cannot do. Now it is as high as the window, in every list with the lake behind it.
 - While it looks, the strip at the top counts the games without flickering, and the list is only added to. It is also much faster with many games.

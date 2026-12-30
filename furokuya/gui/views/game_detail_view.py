@@ -23,7 +23,7 @@ from ...vndb_scanner import VNDBScanner
 from ...novel_parts import Novel, includes
 from ...controller_manager import ACTION_BACK, ACTION_SELECT
 from ...steamos_helper import SteamOSHelper
-from .. import dialogs, fix_flow, furoko, hidden_games, novel_choice, patch_question, patched_mark, proton_choice, title_choice, undo_fixes
+from .. import dialogs, fix_flow, furoko, hidden_games, novel_choice, patch_question, patched_mark, proton_choice, steam_hiding, title_choice, undo_fixes
 from ..action_state import game_action_blocked
 from ..button_names import KEYS
 from ..constants import APPLY, GET_PATCH, HIDE, MARK, MARK_NOT_PATCHED, MARK_PATCHED, PLAY, SHOW_AGAIN
@@ -66,7 +66,7 @@ _STEAM_CLOSED_NOTE = (
 
 BACK = "Back to library"
 CHANGE_NOVEL, FIND_NOVEL, CHANGE_TITLE = "Change novel", "Find on VNDB", "Change title"
-AT_ONCE = (APPLY, PLAY, HIDE, SHOW_AGAIN, MARK)  # these do something without a question
+AT_ONCE = (APPLY, PLAY, HIDE, SHOW_AGAIN, MARK, steam_hiding.NAME)  # these do something without a question
 # So long they take no press where they came up under a finger, or right after the press that opened the page.
 NEW_APPLY_PAUSE_MS = 600
 MORE, LESS = "Read the full synopsis", "Show less"
@@ -338,6 +338,7 @@ class GamePage(ctk.CTkFrame):
         self._steps: Optional[StepList] = None
         self._side_buttons: List[Any] = []
         self._fixes_note: Any = None
+        self._btn_steam_hiding: Any = None
         if self.run is not None:
             self._steps = StepList(self._side, self.layout, PATCHING_NOTE)
             self._steps.pack(anchor="w")
@@ -353,6 +354,7 @@ class GamePage(ctk.CTkFrame):
         self._show_story()
         self._look_for_copies()
         self._look_for_picture()
+        self._look_in_steam()
 
     def _add_picture_buttons(self) -> None:
         """On the picture, across from the way back. Up from the strip leads there; the focus starts in the strip."""
@@ -407,7 +409,7 @@ class GamePage(ctk.CTkFrame):
         gap = layout.gap - (4 if below else 0)
         self._story.grid(pady=(gap, _STORY_END))
         self._side.grid(pady=(gap + 6, layout.sized(16, 10)))
-        self._banner_height = layout.banner(below, choosing)
+        self._banner_height = layout.banner(below, choosing, -(-len(self._side_buttons) // layout.columns) if layout.columns > 1 else 4)
         self._story_room = layout.height - self._banner_height - layout.strip - below - gap
         self._place_part_buttons()
         self._paint_picture()
@@ -1149,8 +1151,31 @@ class GamePage(ctk.CTkFrame):
                 button = self._side_button("Change patch's game", lambda q=question: patch_question.ask(self.parent, q))
                 button._action_name = f"question {question['patch']}"
         if non_steam:
+            hidden = steam_hiding.is_hidden(self.parent, self.app_id, self.game_data)
+            self._btn_steam_hiding = self._side_button(
+                steam_hiding.SHOW if hidden else steam_hiding.HIDE,
+                lambda: steam_hiding.change(self.parent, self.app_id, self.game_data),
+            )
+            self._btn_steam_hiding._action_name = steam_hiding.NAME
             self._side_button("Remove from Steam", self._ask_remove)
         self._btn_details = self._side_button("Details", self._toggle_details)
+
+    def _look_in_steam(self) -> None:
+        """Ask the Steam that runs whether it hides the game, on a worker. The user can change that there too."""
+        ask = getattr(getattr(self.parent, "non_steam_manager", None), "is_hidden_in_steam", None)
+        if self._btn_steam_hiding is None or ask is None:
+            return
+        game = steam_hiding.shortcut_id(self.app_id, self.game_data)
+
+        def show(_hidden: Any) -> None:  # another press may have changed it meanwhile
+            self.show_steam_hiding(steam_hiding.is_hidden(self.parent, self.app_id, self.game_data))
+
+        self.hiding_looked_up = self._run_off_tk(lambda: ask(game), show, "hidden in Steam")
+
+    def show_steam_hiding(self, hidden: bool) -> None:
+        """What the button does now."""
+        if self._btn_steam_hiding is not None:
+            self._btn_steam_hiding.configure(text=steam_hiding.SHOW if hidden else steam_hiding.HIDE)
 
     def _luna_can_launch(self) -> bool:
         try:

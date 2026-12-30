@@ -554,6 +554,8 @@ def _validate_fields(change: Mapping[str, Any]) -> Change:
             "novel": novel_search.usable(change.get("novel")),  # that the user chose
             # Whether the user marked it as needing no patch. None says nothing about it.
             "no_patch": change["no_patch"] if isinstance(change.get("no_patch"), bool) else None,
+            # Whether Steam should hide it in its library. None leaves that as it is.
+            "hide": change["hide"] if isinstance(change.get("hide"), bool) else None,
         }
     if kind == KIND_REMOVE_SHORTCUT:
         raw_id = change.get("appid_32")
@@ -877,6 +879,7 @@ def default_handlers(
             replace_target=target,
             novel=change.get("novel"),
             no_patch=change.get("no_patch"),
+            hide=change.get("hide"),
         )
         return bool(ok), str(message)
 

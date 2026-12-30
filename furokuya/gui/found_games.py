@@ -53,6 +53,7 @@ class Found:
     novel: Optional[Dict[str, Any]] = None  # that was chosen, or found by a search on VNDB
     file: Optional[Path] = None  # None while several could start it
     no_patch: bool = False  # the user says that this version needs none
+    hide: bool = False  # in Steam's own library
     ticked: bool = False
     named: bool = False  # the user gave it this title before
     touched: bool = False  # the user ticked or changed it, so it stays as it is
@@ -67,7 +68,10 @@ class Found:
         starts = "Several files could start it" if self.file is None else (
             f"Starts with {self.file.relative_to(folder) if self.file.is_relative_to(folder) else self.file}"
         )
-        parts = ("" if self.match.get("vndb_id") else "Not known to VNDB", starts, "Needs no patch" if self.no_patch else "")
+        parts = (
+            "" if self.match.get("vndb_id") else "Not known to VNDB", starts, "Needs no patch" if self.no_patch else "",
+            "Hidden in Steam" if self.hide else "",
+        )
         return " · ".join(filter(None, parts))
 
 
@@ -80,7 +84,7 @@ def _found(manager: Any, game: game_search.FoundGame, answer: Mapping[str, Any])
     named = isinstance(title, str) and bool(title.strip())
     return Found(
         game, str(title if named else match["title"]), match, novel, file, ticked=known and file is not None, named=named,
-        no_patch=answer.get("no_patch") is True,
+        no_patch=answer.get("no_patch") is True, hide=answer.get("hide") is True,
     )
 
 
@@ -164,7 +168,7 @@ class ChangePage(AddPage):
         if not self._own_file:
             self.game_path = self.found.file or files[0].parent
         self.match, self.novel, self.title_text = self.found.match, self.found.novel, self.found.title
-        self.no_patch = self.found.no_patch
+        self.no_patch, self.hide = self.found.no_patch, self.found.hide
         self._check_file()
 
     def _show_state(self) -> None:
@@ -189,7 +193,7 @@ class ChangePage(AddPage):
         else:
             found = self.found
             found.title, found.match, found.novel = title, self.match, self.novel or self._found
-            found.no_patch = self.no_patch
+            found.no_patch, found.hide = self.no_patch, self.hide
             found.file = self.app.non_steam_manager.find_game_executable(self.game_path)
             self.app.config_manager.note_game_answer(found.game.folder, self.answer())
             self.close()
@@ -510,7 +514,8 @@ class _Batch:
         self.rest = list(chosen)
         self.count = len(self.rest)
         self.changes = [
-            new_shortcut(each.file, each.title, each.novel, no_patch=each.no_patch) for each in self.rest if each.file is not None
+            new_shortcut(each.file, each.title, each.novel, no_patch=each.no_patch, hide=each.hide)
+            for each in self.rest if each.file is not None
         ]
         self.added: List[Found] = []
         self.waiting: List[Found] = []  # in the queue, until Steam is closed
@@ -571,7 +576,7 @@ class _Batch:
             nonlocal success, message
             success, message, _ = self.app.non_steam_manager.register_non_steam_game(
                 game_path=Path(change["game_path"]), app_name=change["app_name"], novel=change["novel"],
-                no_patch=change["no_patch"],
+                no_patch=change["no_patch"], hide=change["hide"],
             )
             return success
 

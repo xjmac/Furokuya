@@ -911,7 +911,7 @@ class FurokuyaApp(
                     self.run_on_main_thread(self._start_cover_prefetch, news)
                 self.run_on_main_thread(self._show_offline_note)
                 self.run_on_main_thread(self.vndb_list.scanned)
-                self._give_missing_icons()
+                self._finish_added_games()
 
             except Exception as e:
                 err_msg = str(e)
@@ -924,12 +924,16 @@ class FurokuyaApp(
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _give_missing_icons(self) -> None:
-        """Worker thread. A game without an icon is no reason for a failed scan."""
+    def _finish_added_games(self) -> None:
+        """Worker thread. A game without an icon, or one Steam still shows, is no reason for a failed scan."""
         try:
             self.non_steam_manager.give_missing_icons()
         except Exception as exc:
             logger.warning("Could not give the added games their icons: %s", exc)
+        try:
+            self.non_steam_manager.settle_hiding()
+        except Exception as exc:
+            logger.warning("Could not tell Steam which games it should hide: %s", exc)
 
     def _prepare_covers(self, games: Dict[str, LibraryGame], layout: LibraryLayout) -> None:
         """Worker thread: read the covers the library shows next."""

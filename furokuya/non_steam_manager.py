@@ -14,7 +14,7 @@ except ImportError:
 
 from . import game_files, novel_search, steam_connection, steam_guard, steam_live, steam_paths
 from .exceptions import SteamFileError, SteamLiveError, SteamRunningError
-from .config_manager import ConfigManager
+from .config_manager import HIDDEN, HIDE, SHOW, ConfigManager
 from .shortcuts_vdf import (
     FUROKUYA_TAG,
     ShortcutRef,
@@ -71,6 +71,9 @@ class _Known(NamedTuple):
         }
 
 
+_HIDING_TRIES = 5
+
+
 class NonSteamManager:
     """
     Manages discovering standalone non-Steam visual novels, matching them with VNDB,
@@ -95,6 +98,7 @@ class NonSteamManager:
         self._title_list: list[_Known] = []
         self._indexed: Optional[tuple] = None  # the state of the list from VNDB these were made of
         self._icons_tried: set[int] = set()  # see give_missing_icons
+        self._hiding_failed: dict[int, int] = {}  # how often, see settle_hiding
 
     def _ensure_title_index(self) -> None:
         """The titles of all known novels for a fast lookup, built again once the list from VNDB is another one.
@@ -397,6 +401,7 @@ class NonSteamManager:
         replace_target: Optional[ShortcutRef] = None,
         novel: Optional[dict[str, Any]] = None,
         no_patch: Optional[bool] = None,
+        hide: Optional[bool] = None,
     ) -> tuple[bool, str, Optional[int]]:
         """
         Creates or updates the Steam shortcut for the game's executable and deploys grid artwork.
@@ -419,6 +424,7 @@ class NonSteamManager:
         ``novel`` is the visual novel the user chose (``novel_search``). It is remembered. Without
         one, an earlier choice for the shortcut stays, and else the title decides.
         ``no_patch`` says whether the user marked the game as needing no patch. None leaves that as it is.
+        ``hide`` says the same about hiding the game in Steam, which waits until Steam runs (``settle_hiding``).
         Returns: (success: bool, message: str, appid_32: Optional[int])
         """
         if vdf is None:
@@ -518,6 +524,7 @@ class NonSteamManager:
         self._note_added(appid_32, app_name)
         novel = self._note_novel(appid_32, novel)
         self._note_no_patch(appid_32, no_patch)
+        self._wish_hiding(appid_32, hide)
         grid_dir.mkdir(parents=True, exist_ok=True)
 
         # Deploy the art given only after the shortcut file is in place.
@@ -591,7 +598,8 @@ class NonSteamManager:
         return True
 
     def add_to_running_steam(
-        self, game_path: Path, app_name: str, novel: Optional[dict[str, Any]] = None, no_patch: Optional[bool] = None
+        self, game_path: Path, app_name: str, novel: Optional[dict[str, Any]] = None, no_patch: Optional[bool] = None,
+        hide: Optional[bool] = None,
     ) -> tuple[int, bool, bool]:
         """Have the Steam that runs add a game, or change the shortcut it has for it already.
 
@@ -613,7 +621,7 @@ class NonSteamManager:
         shortcuts = data[shortcuts_key(data)]
         there = find_entry_by_exe(shortcuts, str(exe_file), app_name)
         if there is not None:
-            return self._change_in_running_steam(shortcuts, there, exe_file, app_name, novel, no_patch, config_dir)
+            return self._change_in_running_steam(shortcuts, there, exe_file, app_name, novel, no_patch, hide, config_dir)
 
         grid_dir = config_dir / "grid"
         with contextlib.suppress(OSError):  # the game can be in Steam without pictures
@@ -635,6 +643,7 @@ class NonSteamManager:
             self._note_added(appid_32, app_name)
             novel = self._note_novel(appid_32, novel)
             self._note_no_patch(appid_32, no_patch)
+            self._wish_hiding(appid_32, hide)
             titled = connection is not None and steam_live.rename(
                 connection, appid_32, app_name, exe_file, shortcuts_file
             )
@@ -645,6 +654,7 @@ class NonSteamManager:
                 if not made and icon.is_file():  # it came with the cover
                     iconed = steam_live.set_icon(connection, appid_32, icon, shortcuts_file)
                 steam_live.log_icon(connection, appid_32)
+                self._tell_hiding(connection, appid_32)
         finally:
             if connection is not None:
                 connection.close()
@@ -652,7 +662,7 @@ class NonSteamManager:
 
     def _change_in_running_steam(
         self, shortcuts: dict, index: str, exe_file: Path, app_name: str, novel: Optional[dict[str, Any]],
-        no_patch: Optional[bool], config_dir: Path,
+        no_patch: Optional[bool], hide: Optional[bool], config_dir: Path,
     ) -> tuple[int, bool, bool]:
         """``add_to_running_steam`` for a game Steam has already. What needs no change is left alone.
 
@@ -675,6 +685,7 @@ class NonSteamManager:
             self._note_added(appid_32, app_name)
             novel = self._note_novel(appid_32, novel)
             self._note_no_patch(appid_32, no_patch)
+            self._wish_hiding(appid_32, hide)
             with contextlib.suppress(OSError):
                 grid_dir.mkdir(parents=True, exist_ok=True)
             self._make_icon(grid_dir, appid_32, exe_file)
@@ -682,6 +693,7 @@ class NonSteamManager:
             self._fetch_art(appid_32, app_name, novel)
             if connection is not None:
                 steam_live.show_pictures(connection, appid_32, grid_dir, empty)
+                self._tell_hiding(connection, appid_32)
             icon = self._icon_file(grid_dir, appid_32)
             iconed = (
                 not icon.is_file() or field(entry, "icon") == str(icon) or not self._icon_is_ours(entry, grid_dir, appid_32)
@@ -810,6 +822,87 @@ class NonSteamManager:
         finally:
             connection.close()
         return given
+
+    def _wish_hiding(self, appid_32: int, hide: Optional[bool]) -> bool:
+        """Note whether Steam should hide the game. Steam can be told only while it runs. False when that could not be saved."""
+        if hide is None or self.config_manager is None or self.config_manager.hidden_in_steam(appid_32) == hide:
+            return True
+        saved = self.config_manager.note_steam_hiding(appid_32, HIDE if hide else SHOW)
+        if not saved:
+            logger.warning("Could not save whether Steam hides the game")
+        return saved
+
+    def _tell_hiding(self, connection: steam_live.Connection, appid_32: int) -> bool:
+        """Have Steam hide or show the game when that waits. False when it still does."""
+        wish = self.config_manager.steam_hiding().get(str(appid_32)) if self.config_manager is not None else None
+        if self.config_manager is None or wish not in (HIDE, SHOW):
+            return True
+        if not steam_live.set_hidden(connection, appid_32, wish == HIDE):
+            return False
+        self.config_manager.note_steam_hiding(appid_32, HIDDEN if wish == HIDE else None)
+        return True
+
+    def hide_in_steam(self, appid_32: int, hide: bool) -> bool:
+        """Hide the game in Steam's library, or show it there again. True when Steam did it, False when it waits for that.
+
+        Raises SteamLiveError when Steam answers and does not do it, and OSError when the wish could not be saved.
+        Nothing has changed then. Not for the Tk thread.
+        """
+        if self.config_manager is None:
+            raise SteamLiveError("Furokuya's settings are not there.")
+        before = self.config_manager.steam_hiding().get(str(appid_32))
+        if not self._wish_hiding(appid_32, hide):
+            raise OSError("Furokuya's settings could not be saved.")
+        connection = self._connection() if steam_guard.is_steam_running(steam_root=self.steam_root) else None
+        if connection is None:
+            return False
+        try:
+            if self._tell_hiding(connection, appid_32):
+                return True
+        finally:
+            connection.close()
+        self.config_manager.note_steam_hiding(appid_32, before)
+        raise SteamLiveError("Steam did not do it.")
+
+    def is_hidden_in_steam(self, appid_32: int) -> bool:
+        """Whether Steam hides the game, or will. The user can change it in Steam too, so a running one is asked."""
+        if self.config_manager is None:
+            return False
+        if self.config_manager.steam_hiding().get(str(appid_32)) not in (HIDE, SHOW) and steam_connection.is_on(self.steam_root):
+            connection = steam_live.connect()
+            if connection is not None:
+                try:
+                    hidden = steam_live.is_hidden(connection, appid_32)
+                finally:
+                    connection.close()
+                if hidden is not None:
+                    self.config_manager.note_steam_hiding(appid_32, HIDDEN if hidden else None)
+        return self.config_manager.hidden_in_steam(appid_32)
+
+    def settle_hiding(self) -> int:
+        """Tell the Steam that runs which games it should hide or show, as far as that waits. Not for the Tk thread.
+
+        A game is tried a few times while Furokuya is open: a Steam that has just started may not know it yet.
+        """
+        waiting = [] if self.config_manager is None else [
+            int(app_id) for app_id, state in self.config_manager.steam_hiding().items() if state in (HIDE, SHOW) and app_id.isdigit() and self._hiding_failed.get(int(app_id), 0) < _HIDING_TRIES
+        ]
+        if not waiting or not steam_connection.is_on(self.steam_root):
+            return 0
+        connection = steam_live.connect()
+        if connection is None:
+            return 0
+        settled = 0
+        try:
+            for app_id in waiting:
+                if self._tell_hiding(connection, app_id):
+                    settled += 1
+                    self._hiding_failed.pop(app_id, None)
+                else:
+                    self._hiding_failed[app_id] = self._hiding_failed.get(app_id, 0) + 1
+            return settled
+        finally:
+            connection.close()
 
     def _note_added(self, appid_32: int, title: Optional[str]) -> None:
         """The library lists a game Furokuya added also when no catalogue knows its title. None forgets it."""
@@ -1021,6 +1114,7 @@ class NonSteamManager:
             if self.config_manager is not None:
                 self.config_manager.note_chosen_novel(stored, None)
                 self.config_manager.note_no_patch_needed(stored, False)
+                self.config_manager.note_steam_hiding(stored, None)
 
         # Older versions put the art under the computed id. Another shortcut with the same id keeps its art.
         for art_id in {stored_appid(dropped), computed_appid(dropped)} - ids_left:

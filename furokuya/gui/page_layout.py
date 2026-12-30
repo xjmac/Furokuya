@@ -35,8 +35,9 @@ class PageLayout:
     def actions_at(self) -> int:
         return self.width - self.margin - self.actions
 
-    def banner(self, below: int, choosing: bool = False) -> int:
-        """The height of the picture. ``below`` is what the lines under the strip take.
+    def banner(self, below: int, choosing: bool = False, rows: int = 4) -> int:
+        """The height of the picture. ``below`` is what the lines under the strip take,
+        ``rows`` how many of buttons there are.
 
         The rest of the page comes first: it should fit without scrolling.
         """
@@ -46,6 +47,8 @@ class PageLayout:
             needed = 282 if self.compact else 296
         else:
             needed = 310 if self.compact else 320
+        if not choosing:
+            needed += 56 * max(rows - 4, 0)
         most = round(self.width * 0.3)
         return max(BANNER_MIN, min(self.height - self.strip - below - needed, most))
 

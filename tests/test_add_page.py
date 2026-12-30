@@ -281,7 +281,7 @@ def test_added(app, page):
         pump(app, lambda: not jobs.busy(app))
     register.assert_called_once_with(
         game_path=page.game_path, app_name="Sample VN", replace_same_name=False, replace_target=None, novel=None,
-        no_patch=False,
+        no_patch=False, hide=False,
     )
     app.refresh_data.assert_called_once_with()
     assert not page.alive()
@@ -303,6 +303,23 @@ def test_a_version_that_needs_no_patch(app, tmp_path, asked):
     again.tick_no_patch()
     again.add()
     assert asked[-1]["no_patch"] is False and "no_patch" not in (again.answer() or {})
+
+
+def test_a_game_to_hide_in_steam(app, tmp_path, asked):
+    folder = folder_with(tmp_path, "game.exe")
+    page = add_page(app, folder)
+    press(app, *[ACTION_DOWN] * 7, ACTION_SELECT)
+    assert page.focused().name == "Hide in Steam" and page.hide
+    page.add()
+    assert asked[-1]["hide"] is True and page.answer()["hide"]
+
+
+def test_a_game_steam_hides_already_is_ticked(app, tmp_path):
+    folder = folder_with(tmp_path, "bin/game.exe")
+    app._all_supported_games = {"5": {"exe_path": str(folder / "bin/game.exe"), "is_non_steam": True, "shortcut_app_id": "5"}}
+    assert not AddPage(app, folder).hide
+    app.config_manager.note_steam_hiding(5, "hidden")
+    assert AddPage(app, folder).hide
 
 
 def test_a_game_that_is_marked_already_is_ticked(app, tmp_path):

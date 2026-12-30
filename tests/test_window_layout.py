@@ -114,9 +114,12 @@ def test_the_page_does_not_wait_for_its_own_replacement(window, tmp_path):
     """tkinter deletes the command of a call that has run. The name of a dead page's could be the new page's."""
     app = window("1280x800")
     page = open_page(app, tmp_path)
-    with patch.object(page, "_measure", return_value=page_layout(1000, 566)), patch.object(page, "after") as after:
+    pump(app, lambda: page._picture_job is None)
+    measured = patch.object(page, "_measure", return_value=page_layout(1000, 566))
+    with measured, patch.object(page, "after", wraps=page.after) as after:
         page._resized(SimpleNamespace(width=1000, height=566))
-        after.assert_not_called()  # at once: while the window runs, the page may use it for other things
+        # Only its picture follows with a call of its own, which goes with the page.
+        assert [call.args[1] for call in after.call_args_list] == [page._follow_window]
         pump(app, lambda: app._game_page is not page)
 
 

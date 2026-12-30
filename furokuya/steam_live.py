@@ -356,6 +356,49 @@ def _is_gone(connection: Connection, app_id: int) -> bool:
     return known is False
 
 
+# The list "Hidden" in Steam's library. ``IsHidden`` in shortcuts.vdf looks like it, but Steam ignores that.
+_HIDING = """
+const store = typeof collectionStore === 'undefined' ? null : collectionStore;
+if (typeof store?.SetAppsAsHidden !== 'function') return null;
+const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+const hidden = () => !!store.BIsHidden?.(%(id)d)
+  || [...(store.GetCollection?.('hidden')?.allApps ?? [])].some((app) => app.appid === %(id)d);
+"""
+_IS_HIDDEN = _HIDING + "return hidden();"
+_SET_HIDDEN = _HIDING + """
+for (let i = 0; i < 16 && !appStore.GetAppOverviewByAppID(%(id)d); i++) await pause();  // it was added a moment ago
+if (hidden() === %(hide)s) return true;
+await store.SetAppsAsHidden([%(id)d], %(hide)s);
+for (let i = 0; i < 12; i++) {
+  if (hidden() === %(hide)s) return true;
+  await pause();
+}
+return false;
+"""
+
+
+def is_hidden(connection: Connection, app_id: int) -> Optional[bool]:
+    """Whether Steam hides the game in its library. None when it does not say."""
+    try:
+        answer = connection.run(_IS_HIDDEN % {"id": int(app_id)})
+    except (OSError, ValueError) as exc:
+        logger.info("Steam did not say whether it hides %s: %s", app_id, exc)
+        return None
+    return answer if isinstance(answer, bool) else None
+
+
+def set_hidden(connection: Connection, app_id: int, hide: bool) -> bool:
+    """Hide the game in Steam's library, or show it again. True once Steam says that it is so."""
+    try:
+        answer = connection.run(_SET_HIDDEN % {"id": int(app_id), "hide": json.dumps(hide)})
+    except (OSError, ValueError) as exc:
+        logger.warning("Steam did not change whether it hides %s: %s", app_id, exc)
+        return False
+    if answer is not True:
+        logger.warning("Steam did not change whether it hides %s: %s", app_id, "it cannot" if answer is None else "nothing happened")
+    return answer is True
+
+
 def show_pictures(connection: Connection, app_id: int, grid_dir: Path, slots: Collection[str] = tuple(ART_NUMBERS)) -> bool:
     """Hand Steam the pictures in its folder, which it otherwise reads only when it starts.
 

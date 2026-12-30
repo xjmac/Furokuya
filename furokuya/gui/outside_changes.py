@@ -117,6 +117,10 @@ def check(app: Any) -> None:
     stamps = [(key, games[key].get("path"), stamp) for key, stamp in list(app._status_stamps.items()) if key in games]
 
     def _look() -> None:
+        try:
+            app.non_steam_manager.settle_hiding()  # Steam may have been started since
+        except Exception as exc:
+            logger.warning("Could not tell Steam which games it should hide: %s", exc)
         applied = False
         if seen is None or _changed_at(steam_guard.pending_file()) != file_stamp:
             note_waiting(app)

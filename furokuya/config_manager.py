@@ -40,6 +40,10 @@ CHOSEN_NOVELS_KEY = "chosen_novels"
 # The non-Steam games the user marked as patched, or as a version that needs no patch: the app ids of their shortcuts.
 NO_PATCH_NEEDED_KEY = "no_patch_needed"
 
+# The non-Steam games that are hidden in Steam itself, by the app id of the shortcut. HIDE and SHOW wait for a Steam that can be told.
+STEAM_HIDING_KEY = "steam_hiding"
+HIDDEN, HIDE, SHOW = "hidden", "hide", "show"
+
 # A save that races a writer on another thread is retried this many times.
 _SNAPSHOT_ATTEMPTS = 5
 
@@ -577,6 +581,35 @@ class ConfigManager:
                 games = [game for game in games if game != str(app_id)]
             return self.update_and_save({NO_PATCH_NEEDED_KEY: games})
 
+    def steam_hiding(self) -> Dict[str, str]:
+        """The games that Steam hides (HIDDEN), or should hide (HIDE) or show again (SHOW) as soon as it can be told.
+
+        They come from the file for the same reason as ``added_shortcuts``.
+        """
+        with self._lock:
+            try:
+                saved = _read_config_object(Path(_get_config_file())).get(STEAM_HIDING_KEY)
+            except (OSError, ValueError):
+                saved = self.config.get(STEAM_HIDING_KEY)
+            saved = saved if isinstance(saved, dict) else {}
+            return {app_id: state for app_id, state in saved.items() if state in (HIDDEN, HIDE, SHOW)}
+
+    def hidden_in_steam(self, app_id: int) -> bool:
+        """Whether the game is hidden in Steam, or will be."""
+        return self.steam_hiding().get(str(app_id)) in (HIDDEN, HIDE)
+
+    def note_steam_hiding(self, app_id: int, state: Optional[str]) -> bool:
+        """Remember it, or that Steam shows the game when ``state`` is None. False when that could not be saved."""
+        with self._lock:
+            games = self.steam_hiding()
+            if games.get(str(app_id)) == state:
+                return True
+            if state is None:
+                del games[str(app_id)]
+            else:
+                games[str(app_id)] = state
+            return self.update_and_save({STEAM_HIDING_KEY: games})
+
     def _folders(self, key: str) -> List[str]:
         with self._lock:
             folders = self.config.get(key)
@@ -591,7 +624,7 @@ class ConfigManager:
         return self._folders(SAVED_FOLDERS_KEY)
 
     def game_answers(self) -> Dict[str, Dict[str, Any]]:
-        """What the user said about folders with games, by folder: ``title``, ``file``, ``novel``, ``no_patch``, or ``no_game``."""
+        """What the user said about folders with games, by folder: ``title``, ``file``, ``novel``, ``no_patch``, ``hide``, or ``no_game``."""
         with self._lock:
             answers = self.config.get(GAME_ANSWERS_KEY)
             answers = answers if isinstance(answers, dict) else {}

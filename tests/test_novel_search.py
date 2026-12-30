@@ -205,6 +205,21 @@ def test_that_a_game_needs_no_patch_goes_through_the_queue(steam, said, kept):
     assert registered.call_args.kwargs["no_patch"] is kept
 
 
+@pytest.mark.parametrize("said, kept", [(True, True), (False, False), ("yes", None)])
+def test_hiding_it_in_steam_goes_through_the_queue(steam, said, kept):
+    change = {"kind": "add_shortcut", "game_path": str(steam.game), "app_name": "My title", "hide": said}
+    registered = MagicMock(return_value=(True, "Added", 5))
+    write = steam_guard.default_handlers(steam.root, lambda: SimpleNamespace(register_non_steam_game=registered))["add_shortcut"]
+    write(steam_guard.validate_change(change))
+    assert registered.call_args.kwargs["hide"] is kept
+
+
+def test_hiding_waits_while_steam_is_closed(steam, scanner):
+    ours = manager(steam, scanner)
+    appid = ours.register_non_steam_game(steam.game, "My title", hide=True)[2]
+    assert ConfigManager().steam_hiding() == {str(appid): "hide"}
+
+
 def test_the_library_shows_the_chosen_novel(steam, scanner):
     ok, message, appid = manager(steam, scanner).register_non_steam_game(steam.game, "My title", novel=CHOSEN)
     assert ok, message

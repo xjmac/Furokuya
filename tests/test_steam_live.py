@@ -132,6 +132,8 @@ class Debugger(socketserver.ThreadingUnixStreamServer):
     def __init__(self, steam):
         super().__init__(str(steam.root.parent / "debugger"), Page)
         self.steam = steam
+        self.hidden = set()  # the ids in the list "Hidden" of Steam's library
+        self.hides = True  # whether it takes a change of that
         self.icons = []  # the colour in the middle of each icon Steam was given
 
     def run(self, code):
@@ -162,6 +164,15 @@ class Debugger(socketserver.ThreadingUnixStreamServer):
                 if entry["appid"] % 2**32 == int(number):
                     entry["icon"] = str(path)
             write_shortcuts_vdf(self.steam.shortcuts, data)
+        if "collectionStore" in code:
+            number = int(re.search(r"BIsHidden\?\.\((\d+)\)", code).group(1))
+            asked = re.search(r"SetAppsAsHidden\(\[(\d+)\], (true|false)\)", code)
+            if asked is None:
+                return number in self.hidden
+            assert int(asked.group(1)) == number
+            if self.hides:
+                (self.hidden.add if asked.group(2) == "true" else self.hidden.discard)(number)
+            return self.hides
         if "GetAppOverviewByAppID(" in code:
             return self.known
         if "SetCustomArtworkForApp(" in code:
@@ -287,6 +298,65 @@ def test_a_steam_that_does_not_add_it(steam, manager, game, monkeypatch):
     with pytest.raises(SteamLiveError):
         manager.add_to_running_steam(game, "Sample VN")
     assert manager.config_manager.added_shortcuts() == {}
+
+
+# ------------------------------------------------------------ hiding a game in Steam's library
+
+
+def turn_connection_on(steam):
+    (steam.root / steam_connection.SWITCH).touch()
+
+
+def test_a_game_is_hidden_as_it_is_added(steam, debugger, manager, game):
+    manager.add_to_running_steam(game, "Sample VN", hide=True)
+    assert debugger.hidden == {APP_ID} and manager.config_manager.steam_hiding() == {str(APP_ID): "hidden"}
+    manager.add_to_running_steam(game, "Sample VN")  # says nothing about it
+    assert debugger.hidden == {APP_ID}
+    manager.add_to_running_steam(game, "Sample VN", hide=False)
+    assert debugger.hidden == set() and manager.config_manager.steam_hiding() == {}
+
+
+def test_hiding_waits_for_a_steam_that_answers(steam, manager, game, request):
+    turn_connection_on(steam)
+    manager.add_to_running_steam(game, "Sample VN", hide=True)
+    assert manager.config_manager.steam_hiding() == {str(APP_ID): "hide"} and manager.settle_hiding() == 0
+    assert manager.is_hidden_in_steam(APP_ID)  # it will be
+    debugger = request.getfixturevalue("debugger")
+    assert manager.settle_hiding() == 1 and debugger.hidden == {APP_ID}
+    assert manager.config_manager.steam_hiding() == {str(APP_ID): "hidden"} and manager.settle_hiding() == 0
+
+
+def test_a_game_steam_does_not_hide_is_not_tried_for_ever(steam, debugger, manager):
+    turn_connection_on(steam)
+    debugger.hides = False
+    manager.config_manager.note_steam_hiding(APP_ID, "hide")
+    for _ in range(10):
+        assert manager.settle_hiding() == 0
+    debugger.hides = True
+    assert manager.settle_hiding() == 0 and debugger.hidden == set()
+
+
+def test_hiding_and_showing_later(steam, debugger, manager):
+    assert manager.hide_in_steam(APP_ID, True) and debugger.hidden == {APP_ID}
+    assert manager.hide_in_steam(APP_ID, False) and debugger.hidden == set()
+    debugger.hides = False
+    with pytest.raises(SteamLiveError):
+        manager.hide_in_steam(APP_ID, True)
+    assert manager.config_manager.steam_hiding() == {}
+
+
+def test_what_the_user_changed_in_steam_counts(steam, debugger, manager):
+    turn_connection_on(steam)
+    debugger.hidden = {APP_ID}
+    assert manager.is_hidden_in_steam(APP_ID) and manager.config_manager.hidden_in_steam(APP_ID)
+    debugger.hidden = set()
+    assert not manager.is_hidden_in_steam(APP_ID) and manager.config_manager.steam_hiding() == {}
+
+
+def test_a_removed_game_is_not_hidden_any_more(steam, debugger, manager, game):
+    manager.add_to_running_steam(game, "Sample VN", hide=True)
+    manager.remove_from_running_steam("Sample VN", appid_32=APP_ID)
+    assert manager.config_manager.steam_hiding() == {}
 
 
 # ------------------------------------------------------------ a game Steam has already
