@@ -6,6 +6,9 @@ and that counts from the next start of the game, also while Steam runs.
 
 The settings are environment variables. Proton reads ``HOST_LC_ALL`` in place of ``LC_ALL``, which Steam sets itself,
 and Steam's container makes that language available to the game. Wine takes the time zone from ``TZ``.
+
+A second file beside it counts for one start only: the starter reads it and takes it away. Proton's log is turned on
+that way, because it makes a game slower and Proton writes over the last one each time.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ logger = logging.getLogger(__name__)
 NAME = "furokuya-launch"
 JAPANESE = {"HOST_LC_ALL": "ja_JP.UTF-8", "TZ": "Asia/Tokyo"}
 LANGUAGE, GRAPHICS = "language", "graphics"
+_ONCE = ".once"  # the end of the name of the file for one start
 # What can be turned on for a game. The second has Proton draw with WineD3D in place of DXVK.
 SETS: Dict[str, Dict[str, str]] = {LANGUAGE: JAPANESE, GRAPHICS: {"PROTON_USE_WINED3D": "1"}}
 _LANGUAGE = ("HOST_LC_ALL", "LC_ALL", "LANG")
@@ -44,17 +48,23 @@ game="${STEAM_COMPAT_DATA_PATH%/}"
 game="${game##*/}"
 [ -n "$game" ] || game="$SteamAppId"
 settings="${0%/*}/../launch/$game"
+use() {
+    if [ -f "$1" ] && [ -r "$1" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "${line%%=*}" in
+                "$line" | '' | [0-9]* | *[!A-Z0-9_]*) ;;
+                *) export "${line?}" ;;
+            esac
+        done < "$1"
+    fi
+}
 case "$game" in
     '' | *[!0-9]*) ;;
     *)
-        if [ -f "$settings" ] && [ -r "$settings" ]; then
-            while IFS= read -r line || [ -n "$line" ]; do
-                case "${line%%=*}" in
-                    "$line" | '' | [0-9]* | *[!A-Z0-9_]*) ;;
-                    *) export "${line?}" ;;
-                esac
-            done < "$settings"
-        fi
+        use "$settings"
+        # This one is for a single start.
+        use "$settings.once"
+        rm -f "$settings.once"
         ;;
 esac
 exec "$@"
@@ -108,6 +118,37 @@ def change(app_id: str, values: Mapping[str, Optional[str]], share_dir: Optional
     else:
         target.unlink(missing_ok=True)
     return now
+
+
+def log_folder(app_id: str, share_dir: Optional[Path] = None) -> Path:
+    """Where Proton writes its log when Furokuya asked for one."""
+    return steam_guard.pending_file(share_dir).parent / "logs" / str(int(app_id))
+
+
+def _once(app_id: str, share_dir: Optional[Path]) -> Path:
+    target = _file(app_id, share_dir)
+    return target.with_name(target.name + _ONCE)
+
+
+def record(app_id: str, on: bool, share_dir: Optional[Path] = None) -> None:
+    """Have Proton write a log the next time the game starts, and only then, or not after all. Raises OSError."""
+    target, folder = _once(app_id, share_dir), log_folder(app_id, share_dir)
+    if not on:
+        target.unlink(missing_ok=True)
+        return
+    for path_ in (folder, target.parent):
+        path_.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(target, f"PROTON_LOG=1\nPROTON_LOG_DIR={folder}\n", mode=0o600)
+
+
+def recording(app_id: str, share_dir: Optional[Path] = None) -> bool:
+    """Whether the next start is the one that gets a log."""
+    return _once(app_id, share_dir).is_file()
+
+
+def needed(app_id: str, share_dir: Optional[Path] = None) -> bool:
+    """Whether the starter has anything to do for this game."""
+    return bool(settings(app_id, share_dir)) or recording(app_id, share_dir)
 
 
 def ensure(share_dir: Optional[Path] = None) -> None:

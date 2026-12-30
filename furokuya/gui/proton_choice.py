@@ -11,7 +11,7 @@ from .. import steam_compat, steam_guard
 from ..exceptions import ProtonExecutionError, SteamLiveError
 from ..patch_execution import PatchExecutionEngine
 from ..proton_builds import shown_name
-from ..steam_compat import Setting, Tool
+from ..steam_compat import Place, Setting, Tool
 from ..types import GameData, LibraryGame
 from . import closing, connection_question, dialogs, jobs
 from .action_state import game_action_blocked
@@ -32,13 +32,6 @@ AFTER_EXIT = "Steam has to close for this. Furokuya asks first."
 ONCE_CLOSED = "It changes once Steam is closed, not at once."
 MADE_FOR_LINUX = "If this game is made for Linux, Steam downloads its Windows version."
 MORE = "Is one missing? ProtonPlus installs more, such as GE-Proton. Steam lists them after its next start."
-
-
-class Place(NamedTuple):
-    steam_root: Path
-    app_id: str  # the one Steam knows the game by. A shortcut has its own
-    library: Path
-    compatdata: Path
 
 
 class Choice(NamedTuple):

@@ -263,7 +263,7 @@ What the risk is: the connection has no password. While it is on, any program on
 - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step. X does the same as that button. A press on the cover opens the game's page, where you also find "Re-apply" for a patched game.
 - "Play" on a game's page, or in the library when there is nothing to patch, starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
 - Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is a version you chose for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. What Furokuya does not know is left out.
-- "Doesn't run right?" on the same page looks for a fix, see [below](#when-a-game-doesnt-run-right). "Advanced settings" is behind that button, with the Proton version, the Japanese language, the older graphics mode, Microsoft's video files, and the launch options Steam has for the game. Furokuya shows those as they are; to change your own part, open the game's Properties in Steam.
+- "Doesn't run right?" on the same page looks for a fix, see [below](#when-a-game-doesnt-run-right). "Advanced settings" is behind that button, with the Proton version, the Japanese language, the older graphics mode, Microsoft's video files, an [error log](#an-error-log-to-share), and the launch options Steam has for the game. Furokuya shows those as they are, with its own part in pink. "Explain" says what each part does, and has a button that copies the line. To change your own part, open the game's Properties in Steam.
 - "Proton version" there lists the Proton versions that are installed, the newest first, and "Steam's choice". It changes Steam's own setting for the game, the one under Properties > Compatibility, and counts from the next start. "Undo" brings back what was set before Furokuya's first change. A version you chose in Steam after that is yours, so Furokuya does not undo it.
 - The page says first when a change counts. While Steam is closed it is made at once. While Steam runs, Furokuya asks Steam to make it when [the Steam debugger](#changing-steam-while-it-runs) is on. Else it offers to exit Steam on the desktop, and in Game Mode the change waits until Steam is closed. To give up a change that waits, choose the version that is set now.
 - Furokuya does not download Proton versions. ProtonPlus does, for example GE-Proton. A game made for Linux that gets a Proton version runs as its Windows version, which Steam then downloads.
@@ -327,9 +327,20 @@ You can leave the page while you play. It then has a line that asks whether the 
 - The order comes from player reports on [ProtonDB](https://www.protondb.com) up to November 2026, matched with the engines on VNDB. It says what is likely, not what is sure to work.
 - What is on already is not suggested, also when you set it yourself, and neither is a Proton version that would take back a fix that helped. "Skip" leaves out what you tried before.
 - Furokuya does not download Proton versions. When the likeliest one is missing, it leads you to ProtonPlus, which installs it.
-- When nothing is left to try, "Look on ProtonDB" opens what other players wrote about the game, and "Start over" tries everything again.
+- When nothing is left to try, "ProtonDB" opens what other players wrote about the game, "Save error log" makes [a file](#an-error-log-to-share) for someone who may know more, and "Start over" tries everything again.
 - "Undo all fixes" lists what each setting goes back to, and then takes back everything Furokuya changed about how the game starts. Your saves, the patch and what you set yourself stay.
 - What was tried is in `~/.local/share/furokuya/fixes.json`. Nothing of it is sent anywhere.
+
+## An error log to share
+
+When you ask someone for help with a game, "Save error log" gives you a file for them. It is in "Advanced settings", and in "Doesn't run right?" when no fix is left. Furokuya sends nothing: the file is saved in your downloads, and you decide who gets it.
+
+- **What is in it:** the game's title, engine and patch, how the game is set and what you tried, your system, graphics card, processor and Proton version, and Proton's own log. Of a long log the first 1 MB and the last 4 MB are kept.
+- **Proton's log** has to be recorded first, because Proton writes one only when it is asked to. Press "Record a log", play until it goes wrong, and come back. Furokuya turns the log on for that one start (`PROTON_LOG=1`), with the same starter in the launch options as the Japanese language. The game can be slower that time. "Save without it" makes the file without a log.
+- **What is taken out:** your user name and your full name, the name of the computer, the names and numbers of your Steam accounts, email addresses, and the way to your folders. Of a path only the part inside the game, its Proton folder or Proton itself stays. The file says "removed" in those places.
+- A name of up to three letters is only found as a whole word, and names that say nothing about you, such as "deck", stay. A log can also hold things that nobody expects. So press "Read it first", which shows the whole file, before you share it.
+- A log you turned on yourself with `PROTON_LOG=1` in the launch options is used too, when it is newer. Furokuya does not delete that one. Its own, in `~/.local/share/furokuya/logs/`, is deleted once the file is saved.
+- With the Flatpak version of Steam no log can be recorded, so the file comes without one.
 
 ## Microsoft's video files
 

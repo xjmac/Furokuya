@@ -19,14 +19,6 @@ NAMES = {LANGUAGE: "Japanese language and time", GRAPHICS: "Older graphics mode"
 SYMBOLS = {LANGUAGE: "letters", GRAPHICS: "picture"}
 
 
-def take_back(app_id: str, what: str) -> None:
-    """Without asking Steam: a starter that is left in the launch options does nothing."""
-    try:
-        game_starter.change(app_id, dict.fromkeys(SETS[what]))
-    except OSError as exc:
-        logger.error("Could not take back the settings of %s: %s", app_id, exc)
-
-
 class Change:
     """Turns one of ``SETS`` on or off for one game, then calls ``after`` with how that went, as ``steam_gate`` says it.
 
@@ -44,6 +36,29 @@ class Change:
 
     def begin(self) -> None:
         self._run(self._own_file_first)
+
+    # -- what it is about
+
+    def _put(self, on: bool) -> None:
+        """Into Furokuya's own file, or out of it. Raises OSError."""
+        values = SETS[self.what]
+        game_starter.change(self.place.app_id, values if on else dict.fromkeys(values))
+
+    def _success(self, waits: bool) -> str:
+        starts, what = "starts" if self.on else "no longer starts", NAMES[self.what]
+        return f"{self.name} {starts} with the {what if self.what == LANGUAGE else what.lower()}{' once Steam was closed' if waits else ''}."
+
+    def _failure(self) -> str:
+        return f"Could not change the {'language' if self.what == LANGUAGE else 'graphics mode'}"
+
+    # -- how it is done
+
+    def _take_back(self) -> None:
+        """Without asking Steam: a starter that is left in the launch options does nothing."""
+        try:
+            self._put(False)
+        except OSError as exc:
+            logger.error("Could not take back the settings of %s: %s", self.place.app_id, exc)
 
     def _run(self, work: Callable[[], bool]) -> None:
         """``work`` returns False when Steam has to be closed for it."""
@@ -66,10 +81,11 @@ class Change:
         self.app._start_mutation(task)
 
     def _own_file_first(self) -> bool:
-        place, values = self.place, SETS[self.what]
+        place = self.place
         if self.on:
             game_starter.ensure()
-        left = game_starter.change(place.app_id, values if self.on else dict.fromkeys(values))
+        self._put(self.on)
+        left = game_starter.needed(place.app_id)
         now = game_starter.state(place.steam_root, place.app_id, self.non_steam)
         if now.named == self.on or left and not self.on:
             if now.named or not left:  # else the starter still waits for Steam, for what is left
@@ -114,7 +130,7 @@ class Change:
         self._done("")
 
     def _given_up(self) -> None:
-        take_back(self.place.app_id, self.what)
+        self._take_back()
         self.after(CANCELLED)
 
     def _done(self, problem: str) -> None:
@@ -122,15 +138,31 @@ class Change:
         app._stop_progress()
         if problem:
             if self.on:
-                take_back(self.place.app_id, self.what)
+                self._take_back()
             closing.keep_open(app)
             self.after(FAILED)  # first, so that the message is above what that shows
             app.lbl_status.configure(text="❌ The launch options were not changed.", text_color=COLOR_ERROR)
-            dialogs.notify(app, f"Could not change the {'language' if self.what == LANGUAGE else 'graphics mode'}", problem, level="error")
+            dialogs.notify(app, self._failure(), problem, level="error")
         else:
             waits = self.on and bool(steam_guard.pending_starter(self.place.app_id))
-            starts, what = "starts" if self.on else "no longer starts", NAMES[self.what]
-            text = f"✅ {self.name} {starts} with the {what if self.what == LANGUAGE else what.lower()}{' once Steam was closed' if waits else ''}."
-            app.lbl_status.configure(text=text, text_color=COLOR_SUCCESS)
+            app.lbl_status.configure(text=f"✅ {self._success(waits)}", text_color=COLOR_SUCCESS)
             self.after(QUEUED if waits else WRITTEN_NOW)
         finish_steam_change(app)
+
+
+class Recording(Change):
+    """Has Proton write a log the next time the game starts. The starter turns that off again by itself."""
+
+    def __init__(self, app: Any, place: Place, name: str, non_steam: bool, on: bool, after: Callable[[str], None]):
+        super().__init__(app, place, name, non_steam, "log", on, after)
+
+    def _put(self, on: bool) -> None:
+        game_starter.record(self.place.app_id, on)
+
+    def _success(self, waits: bool) -> str:
+        if not self.on:
+            return "The next start is not recorded."
+        return "Close Steam once. After that, the next start is recorded." if waits else "The next start is recorded."
+
+    def _failure(self) -> str:
+        return "Could not turn on the log" if self.on else "Could not turn off the log"

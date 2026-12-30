@@ -6,23 +6,24 @@ from typing import Any, Callable, List, NamedTuple, Optional
 
 import customtkinter as ctk
 
-from .. import game_fixes, game_starter, steam_compat, steam_guard, video_files
+from .. import error_log, game_fixes, game_starter, launch_parts, steam_compat, steam_guard, video_files
 from ..game_fixes import Now
 from ..game_starter import GRAPHICS, LANGUAGE, State
 from ..proton_builds import ProtonUse, shown_name, used_by
 from ..steam_launch_options import unsupported_reason
 from ..types import LibraryGame
-from . import connection_question, proton_choice, undo_fixes
+from . import connection_question, error_log_page, proton_choice, undo_fixes
 from .action_state import game_action_blocked
 from .column_page import ITEMS, Item, OverlayPage, Work
 from .page_parts import OUTLINE, StripButton
+from .launch_options_page import LaunchOptionsPage, marked_line
 from .parts import Hint
 from .picker_parts import RING_SPACE, Row, ToggleRow
 from .proton_choice import Place
 from .scroll_focus import FittedScrollFrame
 from .status import STEAMS_CHOICE, proton_text
 from .start_settings import NAMES, SYMBOLS, Change
-from .theme import COLOR_ERROR, COLOR_HINT_BAR, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, STRIP_PATCHED
+from .theme import COLOR_ERROR, COLOR_TEXT_SECONDARY, STRIP_PATCHED
 from .video_job import NAME as VIDEO_FILES
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,8 @@ WHAT_FOR = {
     GRAPHICS: "For DirectX errors, flicker and crashes in menus. Can be slow",
 }
 BY_USER = "Set by you in the launch options"
+ERROR_LOG = "Error log"
+OPTIONS = "Launch options"
 COUNTS = "Changes count from the next start of the game."
 NOT_IN_FLATPAK = "Not possible with the Flatpak version of Steam"
 
@@ -48,6 +51,8 @@ class Found(NamedTuple):
     files: video_files.Status
     no_files: str  # why Microsoft's video files are of no use for this game, else ""
     clash: bool = False  # they are not for the Proton version it runs with
+    records: bool = False  # Proton writes a log the next time the game starts
+    recorded: bool = False  # and has written one since Furokuya asked for it
 
 
 def show(app: Any, app_id: str, game_data: LibraryGame) -> None:
@@ -91,10 +96,12 @@ class AdvancedPage(OverlayPage):
             setting = steam_compat.setting(place.steam_root, place.app_id)
             proton = used_by(setting.tool, place.compatdata)
             now = Now("", None, setting, proton, steam_compat.tools(place.steam_root, place.library), None, False)
+            log = error_log.recorded(place.app_id, non_steam)
             mine.results.put(Found(
                 proton, steam_guard.pending_proton(place.app_id), state,
                 not unsupported_reason(place.steam_root), proton_choice.when_it_counts(place.steam_root),
                 undo_fixes.how_many(place), video_files.status(place.compatdata), no_files(), game_fixes.files_clash(now),
+                game_starter.recording(place.app_id), log is not None and log.ours,
             ))
 
         self._start(work, self._take)
@@ -136,6 +143,7 @@ class AdvancedPage(OverlayPage):
             for what in NAMES:
                 self._setting(what, found)
             self._files(found)
+            self._log(found)
             self._options(found.state)
         self._stretch()
 
@@ -182,20 +190,22 @@ class AdvancedPage(OverlayPage):
         else:
             self._row("play", VIDEO_FILES, "The last resort for videos. Not together with GE-Proton 11", "Install", self._video)
 
+    def _log(self, found: Found) -> None:
+        below = "For someone who may know what is wrong. Nothing is sent"
+        if found.records:
+            below = "The next start of the game is recorded"
+        elif found.recorded:
+            below = "Recorded, and ready to save"
+        self._row("archive", ERROR_LOG, below, "Open" if found.records else "Save", self._save_log)
+
     def _options(self, state: Optional[State]) -> None:
-        sized = self.layout.sized
-        self._words("Launch options in Steam", COLOR_TEXT_PRIMARY, sized(20, 10))
         if state is None or not state.options:
-            self._words("None set for this game" if state is not None else "They could not be read")
+            self._row("list", OPTIONS, "None set for this game" if state is not None else "They could not be read")
             return
-        box = ctk.CTkFrame(self.list, fg_color=COLOR_HINT_BAR, corner_radius=4)
-        box.pack(anchor="w", padx=RING_SPACE, pady=(6, 0))
-        ctk.CTkLabel(
-            box, text=state.options, font=ctk.CTkFont(size=sized(16, 15)), text_color=COLOR_TEXT_PRIMARY, justify="left",
-            anchor="w", wraplength=self.width - 60,
-        ).pack(anchor="w", padx=14, pady=8)
-        if state.named:
-            self._words(f"The part with {game_starter.NAME} is from Furokuya. It turns on what is set above.")
+        pieces = launch_parts.marked(state.options)
+        ours = any(ours for _text, ours in pieces)
+        self._row("list", OPTIONS, f"As Steam has them{'. The pink part is from Furokuya' if ours else ''}", "Explain", self._explain)
+        marked_line(self.list, pieces, self.width, self.layout.sized(16, 15)).pack(anchor="w", padx=RING_SPACE, pady=(2, 0))
 
     def _words(self, text: str, color: str = COLOR_TEXT_SECONDARY, above: int = 6) -> None:
         ctk.CTkLabel(
@@ -217,6 +227,18 @@ class AdvancedPage(OverlayPage):
         if not self.closed:
             self.close()
             undo_fixes.show(self.app, self.app_id, self.game_data)
+
+    def _save_log(self) -> None:
+        if not self.closed:
+            self.close()
+            error_log_page.show(self.app, self.app_id, self.game_data)
+
+    def _explain(self) -> None:
+        """On top of this page, which is still there afterwards."""
+        state = self.found.state if self.found is not None else None
+        if state is not None and not self.closed:
+            values, records = game_starter.settings(self.place.app_id), game_starter.recording(self.place.app_id)
+            LaunchOptionsPage(self.app, self.game_data, state.options, launch_parts.parts(state.options, values, records))
 
     def _video(self) -> None:
         if not self.closed:

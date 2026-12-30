@@ -122,7 +122,7 @@ def texts(widget):
     found = []
     for child in widget.winfo_children():
         with contextlib.suppress(ValueError, tkinter.TclError):  # not every widget has a text
-            found.append(str(child.cget("text")))
+            found.append(child.get("1.0", "end-1c") if type(child) is tkinter.Text else str(child.cget("text")))
         found.extend(texts(child))
     return found
 

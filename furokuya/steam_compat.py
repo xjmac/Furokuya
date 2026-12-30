@@ -37,6 +37,15 @@ NOTES_FILE = "proton-changes.json"
 _LOCK_SECONDS = 5.0
 
 
+class Place(NamedTuple):
+    """Where Steam keeps what belongs to the Proton of one game."""
+
+    steam_root: Path
+    app_id: str  # the one Steam knows the game by. A shortcut has its own
+    library: Path
+    compatdata: Path
+
+
 class Tool(NamedTuple):
     name: str  # in Steam's settings
     shown: str

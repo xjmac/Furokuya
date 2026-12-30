@@ -67,6 +67,8 @@ Furokuya/
 │   ├── steam_play.py         # Asks Steam to start a game
 │   ├── steam_compat.py       # Changes the Proton version of a game in Steam, with undo
 │   ├── game_starter.py       # The starter in the launch options, and what each game is started with
+│   ├── launch_parts.py       # What each part of the launch options does, in plain words
+│   ├── error_log.py          # The file to share when a game goes wrong, without names and folders
 │   ├── game_fixes.py         # Which fix to try next when a game does not run right, and what was tried
 │   ├── steam_launch_options.py  # Confirm-gated Steam LaunchOptions edits
 │   ├── launch_option_words.py   # Finds the wrappers in launch-option text

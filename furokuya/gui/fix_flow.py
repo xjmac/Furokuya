@@ -18,7 +18,7 @@ from ..game_fixes import (
 from ..game_starter import GRAPHICS, LANGUAGE
 from ..proton_builds import shown_name, used_by
 from ..steam_launch_options import unsupported_reason
-from . import advanced_page, connection_question, furoko, jobs, proton_choice, undo_fixes
+from . import advanced_page, connection_question, error_log_page, furoko, jobs, proton_choice, undo_fixes
 from .fix_panel import AHEAD, DONE, NOW, UNDONE, Answer, Card, Panel, Step
 from .links import open_link
 from .page_parts import OUTLINE
@@ -402,12 +402,13 @@ class FixFlow:
             texts.append("Steam's launch options could not be read, so some fixes were left out.")
         elif not now.possible:
             texts.append("Some fixes don't work with the Flatpak version of Steam, so they were left out.")
-        buttons = [Answer("db", "Look on ProtonDB"), Answer("done", "Done", OUTLINE)]
+        texts.append("If you ask someone for help, give them an error log. It says how this game is set, and what Proton noted while it ran.")
+        buttons = [Answer("db", "ProtonDB"), Answer("log", error_log_page.TITLE, OUTLINE), Answer("done", "Done", OUTLINE)]
         if tried:
-            buttons.insert(1, Answer("again", "Start over", OUTLINE))
+            buttons.insert(2, Answer("again", "Start over", OUTLINE))
         panel = Panel(
-            "No fix left to try", (before or "Furokuya knows no other fix.",
-                                   "Furokuya remembers what you tried." if tried else ""),
+            "No fix left", (before or "Furokuya knows no other fix.",
+                            "Furokuya remembers what you tried." if tried else ""),
             tuple(buttons), STRIP_FAILED, furoko.WORRIED, head="What you can still do", texts=tuple(texts), steps=tuple(self._before(now)),
         )
 
@@ -417,12 +418,16 @@ class FixFlow:
             address = f"search?q={name}" if self.page.game_data.get("is_non_steam") else f"app/{self.page.app_id}"
             open_link(self.app, f"https://www.protondb.com/{address}")
 
+        def save_log() -> None:
+            self._show(panel, answers)
+            error_log_page.show(self.app, self.page.app_id, self.page.game_data)
+
         def again() -> None:
             self._forget(self.problem)
             self.suggest()
 
         answers: Dict[Optional[str], Callable[[], None]] = {
-            "db": open_protondb, "again": again, "done": self._leave, None: self._leave}
+            "db": open_protondb, "log": save_log, "again": again, "done": self._leave, None: self._leave}
         self._show(panel, answers)
 
     # -- the change

@@ -168,7 +168,7 @@ def test_what_the_user_set_is_shown_and_left_alone(app, tmp_path, steam):
     write_options(steam, "LANG=ja_JP.UTF-8 %command%")
     page = open_page(app, tmp_path, steam)
     assert advanced_page.BY_USER in texts(page.scrim)
-    assert [item.name for item in page.items] == [advanced_page.PROTON, NAMES[GRAPHICS]]
+    assert [item.name for item in page.items] == [advanced_page.PROTON, NAMES[GRAPHICS], advanced_page.ERROR_LOG, advanced_page.OPTIONS]
 
 
 def test_a_starter_the_user_took_out_counts_as_off(app, tmp_path, steam):
