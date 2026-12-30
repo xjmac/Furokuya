@@ -396,6 +396,18 @@ def test_a_new_game_has_the_icon_of_its_program_at_once(steam, debugger, manager
     assert debugger.icons == [RED]
 
 
+def test_the_icon_does_not_wait_for_the_steam_command(steam, debugger, manager, game):
+    """Steam shows a first icon at once only when it follows the game closely. The command can end seconds later."""
+    done = steam.root / "command-ended"
+    steam.answers(STEAM + f"import time\ntime.sleep(3)\nPath({str(done)!r}).touch()\n")
+    (game / "Game.exe").write_bytes(program(icon("red")))
+    given = []
+    run = debugger.run
+    debugger.run = lambda code: (given.append(done.exists()) if "SetShortcutIcon(" in code else None, run(code))[1]
+    assert manager.add_to_running_steam(game, "Sample VN") == (APP_ID, True, True)
+    assert given == [False] and debugger.icons == [RED]
+
+
 def test_a_program_without_an_icon_gets_one_from_the_cover(steam, debugger, manager, game):
     """Steam shows it only because it replaces another one: a clear picture that comes with the game."""
     def fill(app_id, steam_root):

@@ -573,10 +573,14 @@ class NonSteamManager:
 
     def _make_icon(self, grid_dir: Path, appid_32: int, exe_file: Path) -> bool:
         """Fill an empty icon slot with the icon of the game's own program. True when there is an icon now."""
+        there = self._icon_file(grid_dir, appid_32).is_file()
+        return there or self._save_icon(grid_dir, appid_32, exe_file, icon_png(exe_file))
+
+    def _save_icon(self, grid_dir: Path, appid_32: int, exe_file: Path, data: Optional[bytes]) -> bool:
+        """Put ``data``, the icon of the program, in an empty icon slot. True when there is an icon now."""
         icon = self._icon_file(grid_dir, appid_32)
         if icon.is_file():
             return True
-        data = icon_png(exe_file)
         if data is None:
             return False
         try:
@@ -611,18 +615,26 @@ class NonSteamManager:
         if there is not None:
             return self._change_in_running_steam(shortcuts, there, exe_file, app_name, novel, no_patch, config_dir)
 
-        appid_32 = steam_live.add(exe_file, shortcuts_file, self.steam_root)
-        self._note_added(appid_32, app_name)
-        novel = self._note_novel(appid_32, novel)
-        self._note_no_patch(appid_32, no_patch)
+        grid_dir = config_dir / "grid"
+        with contextlib.suppress(OSError):  # the game can be in Steam without pictures
+            grid_dir.mkdir(parents=True, exist_ok=True)
+        # Only an icon that comes right after the game itself shows before Steam's next start. So all that takes
+        # time is done before: the connection, and reading the program, which may be on a network share.
+        own_icon = icon_png(exe_file)
         connection = self._connection()
         try:
-            grid_dir = config_dir / "grid"
-            with contextlib.suppress(OSError):  # the game is in Steam already, with or without pictures
-                grid_dir.mkdir(parents=True, exist_ok=True)
-            # The icon first: only one that comes right after the game itself shows before Steam's next start.
-            made = self._make_icon(grid_dir, appid_32, exe_file)
+            began = time.monotonic()
+            appid_32 = steam_live.add(exe_file, shortcuts_file, self.steam_root)
+            listed = time.monotonic()
+            made = self._save_icon(grid_dir, appid_32, exe_file, own_icon)
             iconed = connection is not None and self._first_icon(connection, appid_32, grid_dir, shortcuts_file, made)
+            logger.info(
+                "Steam added the shortcut %s after %.2f s. Its icon %s %.2f s later",
+                appid_32, listed - began, "was there" if iconed else "was still missing", time.monotonic() - listed,
+            )
+            self._note_added(appid_32, app_name)
+            novel = self._note_novel(appid_32, novel)
+            self._note_no_patch(appid_32, no_patch)
             titled = connection is not None and steam_live.rename(
                 connection, appid_32, app_name, exe_file, shortcuts_file
             )
@@ -632,6 +644,7 @@ class NonSteamManager:
                 icon = self._icon_file(grid_dir, appid_32)
                 if not made and icon.is_file():  # it came with the cover
                     iconed = steam_live.set_icon(connection, appid_32, icon, shortcuts_file)
+                steam_live.log_icon(connection, appid_32)
         finally:
             if connection is not None:
                 connection.close()

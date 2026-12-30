@@ -27,6 +27,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -82,12 +83,31 @@ def _entry_of(shortcuts_file: Path, exe: Path) -> Optional[dict[str, Any]]:
     return shortcuts[index] if index is not None else None
 
 
-def _wait_for_entry(shortcuts_file: Path, exe: Path, seconds: float, title: Optional[str] = None) -> Optional[dict[str, Any]]:
-    """The shortcut of ``exe`` once Steam wrote it down, with an id and, when given, with ``title``."""
+def _wait_until_added(shortcuts_file: Path, exe: Path, process: "subprocess.Popen[bytes]") -> Optional[int]:
+    """The id of the new shortcut, as soon as Steam wrote it down.
+
+    The command can take seconds longer to end than Steam to add the game, and a first icon has to follow at once.
+    """
+    end = time.monotonic() + HAND_OVER_SECONDS + LISTED_SECONDS
+    ended = False
+    while True:
+        entry = _entry_of(shortcuts_file, exe)
+        if entry is not None and (app_id := stored_appid(entry)):
+            return app_id
+        now = time.monotonic()
+        if not ended and process.poll() is not None:
+            ended, end = True, min(end, now + LISTED_SECONDS)
+        if now >= end:
+            return None
+        time.sleep(0.05)
+
+
+def _wait_for_entry(shortcuts_file: Path, exe: Path, seconds: float, title: str) -> Optional[dict[str, Any]]:
+    """The shortcut of ``exe`` once Steam wrote it down with ``title``."""
     end = time.monotonic() + seconds
     while True:
         entry = _entry_of(shortcuts_file, exe)
-        if entry is not None and stored_appid(entry) and title in (None, field(entry, "AppName")):
+        if entry is not None and stored_appid(entry) and title == field(entry, "AppName"):
             return entry
         if time.monotonic() >= end:
             return None
@@ -95,7 +115,7 @@ def _wait_for_entry(shortcuts_file: Path, exe: Path, seconds: float, title: Opti
 
 
 def add(exe: Path, shortcuts_file: Path, steam_root: Optional[Path]) -> int:
-    """Have Steam add ``exe``. Returns the id of the new shortcut.
+    """Have Steam add ``exe``. Returns the id of the new shortcut at once, so that its icon can follow.
 
     Raises SteamLiveError when Steam did not do it. Not for the Tk thread: it can take half a minute.
     """
@@ -111,12 +131,9 @@ def add(exe: Path, shortcuts_file: Path, steam_root: Optional[Path]) -> int:
         )
     except OSError as exc:
         raise SteamLiveError(f"Steam could not be asked to add the game ({exc}).") from exc
-    try:
-        process.wait(HAND_OVER_SECONDS)
-    except subprocess.TimeoutExpired:
-        logger.info("The steam command still runs after %s seconds", HAND_OVER_SECONDS)
-    entry = _wait_for_entry(shortcuts_file, exe, LISTED_SECONDS)
-    app_id = stored_appid(entry) if entry is not None else None
+    app_id = _wait_until_added(shortcuts_file, exe, process)
+    if process.poll() is None:  # wait for its end elsewhere, or it stays in the list of processes
+        threading.Thread(target=process.wait, name="FurokuyaSteamCommand", daemon=True).start()
     if app_id is None:
         raise SteamLiveError("Steam did not add the game.")
     return app_id
@@ -270,9 +287,16 @@ def rename(connection: Connection, app_id: int, title: str, exe: Path, shortcuts
 
 
 def set_icon(connection: Connection, app_id: int, icon: Path, shortcuts_file: Path) -> bool:
-    """Point the shortcut at this picture, a PNG. Steam reads it again, also at the same path. True once Steam wrote it down."""
+    """Point the shortcut at this picture, a PNG. Steam reads it again, also at the same path. True once Steam wrote it down.
+
+    Steam can lose what is set before its own page knows a new shortcut, which takes it about a tenth of a second.
+    """
     try:
-        connection.run(f"await SteamClient.Apps.SetShortcutIcon({int(app_id)}, {json.dumps(str(icon))}); return true;")
+        connection.run(
+            f"const known = () => typeof appStore === 'undefined' || !!appStore.GetAppOverviewByAppID({int(app_id)}); "
+            "for (let tries = 0; tries < 50 && !known(); tries++) await new Promise((resolve) => setTimeout(resolve, 20)); "
+            f"await SteamClient.Apps.SetShortcutIcon({int(app_id)}, {json.dumps(str(icon))}); return true;"
+        )
     except (OSError, ValueError) as exc:
         logger.warning("Steam did not take the icon of %s: %s", app_id, exc)
         return False
@@ -289,6 +313,16 @@ def set_icon(connection: Connection, app_id: int, icon: Path, shortcuts_file: Pa
             logger.warning("Steam did not write down the icon of %s", app_id)
             return False
         time.sleep(0.25)
+
+
+def log_icon(connection: Connection, app_id: int) -> None:
+    """Note whether Steam's page has an icon for the shortcut now. Without one it shows after Steam's next start."""
+    with contextlib.suppress(OSError, ValueError):
+        has = connection.run(
+            f"const app = typeof appStore === 'undefined' ? null : appStore.GetAppOverviewByAppID({int(app_id)}); "
+            "return app ? !!(app.icon_data || app.icon_hash) : null;"
+        )
+        logger.info("Steam's page has an icon for the shortcut %s: %s", app_id, has)
 
 
 def remove(connection: Connection, app_id: int, shortcuts_file: Path) -> bool:
