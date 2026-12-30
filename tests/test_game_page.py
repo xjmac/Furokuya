@@ -352,10 +352,25 @@ def test_behind_the_question_no_button_takes_a_click(app, tmp_path):
     for button in page._side_buttons:
         if button is not page.switch_luna_steam:
             button.invoke()
-    page._back.invoke()
     assert app._game_page is page and page.confirming and dialogs.open_dialogs(app) == []
     page._strip.buttons[1].invoke()  # the ones of the question do
     app.run_remove_non_steam.assert_called_once()
+
+
+def test_library_works_behind_the_question_and_cancels_it(app, tmp_path):
+    page = open_shortcut(app, tmp_path)
+    page._back.invoke()
+    assert app._game_page is None and app._modal_controller_stack == [] and app._focused_zone == "LIBRARY"
+    app.run_remove_non_steam.assert_not_called()
+
+
+def test_library_works_behind_the_covers(app, tmp_path):
+    answers = []
+    page = open_shortcut(app, tmp_path)
+    page._close_confirm()
+    page.choose_by_cover("Which game?", ["One", "Two"], [("Sample VN", APP_ID), ("None", "")], APP_ID, answers.append)
+    page._back.invoke()
+    assert answers == [None] and app._game_page is None and app._modal_controller_stack == []
 
 
 def test_leaving_the_page_ends_the_question(app, tmp_path):

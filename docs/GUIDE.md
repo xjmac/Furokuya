@@ -318,7 +318,7 @@ You can leave the page while you play. It then has a line that asks whether the 
 |---|---|
 | Videos are black, silent or skipped | GE-Proton 11, then GE-Proton 10, the other way round for CatSystem2 games. Last, [Microsoft's video files](#microsofts-video-files) |
 | Text is garbled or missing | Japanese language and time |
-| It doesn't start | Japanese language and time, unless VNDB says the novel was not written in Japanese; the older graphics mode; GE-Proton 11 |
+| It doesn't start | Japanese language and time (a box that says "Syntax error" is a sign for it), unless VNDB says the novel was not written in Japanese; the older graphics mode; GE-Proton 11 |
 | The picture flickers or is broken | The older graphics mode, then GE-Proton 11 |
 | It crashes or freezes | The older graphics mode, Japanese language and time, GE-Proton 11. FVP games get the language first |
 | It is slow | The older graphics mode off, when Furokuya had turned it on; GE-Proton 11; Valve's own Proton |
@@ -340,7 +340,7 @@ Some games play their videos only with Microsoft's own files, whatever Proton ve
 - Furokuya first copies the game's whole Proton folder, which can take a few hundred megabytes or more. It checks the space before. The copy is in `furokuya-video-files`, beside the folder itself in `steamapps/compatdata/<app id>`.
 - Afterwards Furokuya looks whether Microsoft's files are there, because the installer can report a failure although they are. If they are not, the folder goes back to how it was.
 - **Undo** brings the copy back. Everything on the game's drive C that was written since the files were installed comes along, apart from the folders `windows` and `temp`. Settings that a game keeps in the Windows registry go back to how they were before.
-- The folder from before the undo is kept, in case a save is missing. "Microsoft's video files" in "Advanced settings" then offers to bring it back or to delete it.
+- The folder from before the undo is kept, in case a save is missing. "Microsoft's video files" in "Advanced settings" then offers to bring it back or to delete it. Before you bring it back, choose another version than GE-Proton 11.
 - It takes back nothing the user installed with Protontricks or winetricks.
 
 ## Video overrides

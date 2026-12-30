@@ -54,6 +54,8 @@ furokuya = ["requirements-lock.txt", "gui/fonts/*", "gui/pictures/*", "gui/pictu
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+# A test that hangs writes where it is, so that the log of a check that never ends names it. It is not stopped.
+faulthandler_timeout = 300
 
 [tool.ruff]
 line-length = 120

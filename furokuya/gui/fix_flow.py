@@ -122,6 +122,8 @@ def _why(fix: str, problem: str, now: Now) -> Tuple[str, ...]:
         return ("Some games only run with another version of Proton. GE-Proton has fixes for single games in it.",)
     if problem == CRASH and fix == LANGUAGE and engine == "FVP":
         return ("This game is made with FVP. Players of two such games report that they crash without this.", why[1])
+    if problem == START and fix == LANGUAGE:
+        return (why[0], 'One sign of that is a box that says "Syntax error" when the game starts.', why[1])
     return why
 
 
@@ -629,7 +631,7 @@ class FixFlow:
             if status.ours:
                 self._ask_undo(status.copied, newer)
             elif status.kept is not None:
-                self._kept(status.kept)
+                self._kept(status.kept, clash)
             elif clash:
                 self._other_proton_first(clash)
             elif not protontricks:
@@ -683,14 +685,15 @@ class FixFlow:
             "cancel": self._leave, None: self._leave,
         })
 
-    def _kept(self, undone: float) -> None:
-        job = VideoJob(self.app, self.place, self.name, self._then_page(lambda: self._kept(undone)))
+    def _kept(self, undone: float, clash: str) -> None:
+        job = VideoJob(self.app, self.place, self.name, self._then_page(lambda: self._kept(undone, clash)))
         panel = Panel(
             "Video files undone", ("The folder with them is", f"kept since {_day(undone)}."),
-            (Answer("back", "Bring them back"), Answer("delete", "Delete that folder", OUTLINE), Answer("done", "Done", OUTLINE)),
+            (Answer("done", "Done"), Answer("back", "Bring them back", OUTLINE), Answer("delete", "Delete that folder", OUTLINE)),
             STRIP_PATCHED, furoko.QUESTION, head="Is everything there?",
             texts=("Look at your saves in the game. If one is missing, bring the folder back. What you saved since the undo then stays behind.",
-                   "If all is well, delete it to free the space. After that, the video files can only be installed anew."), focus="done",
+                   "If all is well, delete it to free the space. After that, the video files can only be installed anew.",
+                   *((f"{clash} {IN_THE_WAY} Choose another version before you bring them back.",) if clash else ())),
         )
         self._show(panel, {"back": job.bring_back, "delete": job.delete_kept, "done": self._leave, None: self._leave})
 

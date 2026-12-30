@@ -1,6 +1,7 @@
 """The library as it was drawn: the bar, the order, the covers, and the lines at the bottom."""
 
 import itertools
+import time
 
 import customtkinter as ctk
 import pytest
@@ -9,7 +10,7 @@ from tests._window import make_game, only_dialog, open_window, pump, show_librar
 from furokuya import places
 from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_SEARCH, ACTION_SELECT
-from furokuya.gui import theme
+from furokuya.gui import parts, theme
 from furokuya.gui.look import text_width
 from furokuya.gui.views.poster_card import in_two_lines
 from furokuya.scan_status import FAILED, ScanStatus
@@ -195,6 +196,45 @@ def test_a_quiet_line_without_room_is_never_cut_off_silently(app, busy):
     else:
         assert shown == "" and app.status_strip.label.cget("text") == text
         assert app.status_strip.cget("fg_color") != theme.STRIP_NOTICE[0]
+
+
+def test_a_line_stays_where_it_is_while_the_hints_change(app, games):
+    """They do with every game under the mouse, and with them the room beside them."""
+    show_library(app, games)
+    settle(app)
+    line, room = app.lbl_status, [1000.0]
+    line._room = lambda: room[0]
+    line.configure(text="The kept folder is deleted.", text_color=theme.COLOR_SUCCESS)
+    places = []
+    for room[0] in (1000.0, 20.0, 1000.0, 20.0, 1000.0):
+        app.update_controller_prompts()
+        settle(app)
+        places.append(bool(app.status_strip.winfo_ismapped()))
+    assert places == [False, True, True, True, True]
+    line.configure(text="Another one.")
+    settle(app)
+    assert not app.status_strip.winfo_ismapped() and line._label.cget("text") == "Another one."
+
+
+def test_what_is_done_goes_away_and_a_problem_stays(app, monkeypatch):
+    monkeypatch.setattr(parts, "STATUS_MS", 50)
+    line = app.lbl_status
+
+    def after_a_while(text, color):
+        line.configure(text="", text_color=color)
+        line.configure(text=text, text_color=color)
+        pump(app, lambda: line._timer is None or app._scan_running)
+        for _ in range(20):
+            app.update()
+            time.sleep(0.01)
+        return line.cget("text")
+
+    assert after_a_while("It is deleted.", theme.COLOR_SUCCESS) == ""
+    assert after_a_while("The patch failed.", theme.COLOR_ERROR) == "The patch failed."
+    app._scan_running = True
+    assert after_a_while("Reading.", theme.COLOR_TEXT_MUTED) == "Reading."
+    app._scan_running = False
+    pump(app, lambda: line.cget("text") == "")
 
 
 # ------------------------------------------------------------ the first-run page

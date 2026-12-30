@@ -104,8 +104,21 @@ def use_font(window: Any) -> None:
     """Before the first text is drawn. Where Tk does not know the font, customtkinter's own stays."""
     if FONT_FAMILY in tkfont.families(window):
         ctk.ThemeManager.theme["CTkFont"]["family"] = FONT_FAMILY
+        _draw_fonts_at_their_size(window)
     else:
         logger.warning("The font %s was not found; the window uses the standard one", FONT_FAMILY)
+
+
+def _draw_fonts_at_their_size(window: Any) -> None:
+    """Where the desktop makes text larger (Xft.dpi), Tk also does it to sizes given in pixels. The layout stays as it is,
+    so text was cut off, and with it customtkinter's round corners, which are letters of a font. Tk turns the pixels into
+    points on the way, so its own scale can make up for that.
+    """
+    size, text = 1000, "Furokuya"  # large, so that rounding does not count
+    drawn = tkfont.Font(window, family=FONT_FAMILY, size=-size, weight="bold").measure(text)
+    larger = drawn / ImageFont.truetype(str(FONT_FOLDER / "ZenKakuGothicNew-Bold.ttf"), size).getlength(text)
+    if abs(larger - 1) > 0.02 and 0.25 < larger < 8:
+        window.tk.call("tk", "scaling", float(window.tk.call("tk", "scaling")) * larger)
 
 
 def _install_font_files() -> None:

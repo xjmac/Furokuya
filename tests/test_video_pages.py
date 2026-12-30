@@ -170,6 +170,40 @@ def test_files_that_no_longer_fit_the_version_are_pointed_out(app, tmp_path, ste
     assert any("not together with GE-Proton 11" in text for text in texts(look(app).scrim))
 
 
+def test_the_kept_files_come_with_a_warning_for_ge_proton_11(app, tmp_path, steam, latest, compatdata, protontricks):  # noqa: F811
+    video_files.install(APP_ID, compatdata, steam)
+    video_files.undo(compatdata)
+    app.geometry("1000x610")
+    game = {**make_game(tmp_path, vn_info={"engine": "KiriKiri"}), "library_path": str(steam)}
+    pump(app, app._open_game_page(APP_ID, game, game["status_info"]).running_looked_up.is_set)
+    press(app, look(app), "Video files undone")
+    assert "Choose another version before you bring them back." in shown(app)
+    question = app._game_page._confirm
+    assert question.hints()[0] == ("A", "Done")
+    pump(app, lambda: question.frame._parent_canvas.winfo_height() > 1)
+    app.update()
+    assert question.frame.winfo_reqheight() <= question.frame._parent_canvas.winfo_height()
+
+
+@pytest.mark.parametrize("when", ["asked", "installing", "undoing"])
+def test_library_works_on_every_step(app, tmp_path, steam, compatdata, protontricks, when):  # noqa: F811
+    """What runs goes on, and its result is in the footer."""
+    if when == "installing":
+        protontricks(HELD)
+    elif when == "undoing":
+        video_files.install(APP_ID, compatdata, steam)
+    open_game(app, tmp_path, steam)
+    press(app, look(app), "Undo the video" if when == "undoing" else "Install video files?")
+    if when != "asked":
+        app._game_page._confirm.choose("yes")
+    app._game_page._back.invoke()
+    assert app._game_page is None and app._modal_controller_stack == [] and app._focused_zone == "LIBRARY"
+    write(tmp_path / "called.go")
+    pump(app, lambda: not jobs.busy(app))
+    assert video_files.status(compatdata).ours == (when == "installing")
+    assert app._game_page is None and {"asked": "", "installing": "are installed for", "undoing": "are out of"}[when] in footer(app)
+
+
 def test_advanced_settings_install_undo_bring_back_and_delete(app, tmp_path, steam, compatdata):  # noqa: F811
     open_game(app, tmp_path, steam)
     press(app, look(app), "Install video files?")

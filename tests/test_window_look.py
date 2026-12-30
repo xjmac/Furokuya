@@ -1,12 +1,16 @@
 """The colours, the font and the shared pieces of the window."""
 
 import logging
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import customtkinter as ctk
 import pytest
 
+from tests._isolation import has_display
 from furokuya.controller_manager import XBOX
 from furokuya.gui import look, theme
 from furokuya.gui.parts import ButtonHints, StatusStrip
@@ -142,3 +146,30 @@ def test_the_button_hints_are_redrawn_only_when_they_change(window):
     assert [child for child in hints.winfo_children() if isinstance(child, ctk.CTkLabel)] == drawn
     hints.show([("A", "Dismiss")])
     assert _texts(hints) == ["A", "Dismiss"]
+
+
+_MEASURE = f"""
+import customtkinter as ctk
+from tkinter import font
+from furokuya.gui import look
+look.set_defaults()
+window = ctk.CTk()
+look.use_font(window)
+print(font.Font(window, family={look.FONT_FAMILY!r}, size=-400).measure("Furokuya"))
+window.destroy()
+"""
+
+
+@pytest.mark.skipif(not has_display(), reason="opens a window in a process of its own")
+def test_text_keeps_its_size_on_a_desktop_that_makes_text_larger(tmp_path):
+    """The layout does not grow with it, and customtkinter's round corners are letters of a font: both were cut off."""
+    widths = []
+    for dpi in (100, 125, 200):
+        settings = tmp_path / f"{dpi}.resources"
+        settings.write_text(f"Xft.dpi: {dpi}\n", encoding="utf-8")
+        run = subprocess.run(
+            [sys.executable, "-c", _MEASURE], env={**os.environ, "XENVIRONMENT": str(settings)}, cwd=Path(look.__file__).parents[2],
+            capture_output=True, text=True, timeout=60, check=True,
+        )
+        widths.append(int(run.stdout))
+    assert max(widths) - min(widths) <= 0.02 * min(widths)

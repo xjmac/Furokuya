@@ -307,7 +307,7 @@ class GamePage(ctk.CTkFrame):
         self._back = ctk.CTkButton(
             self, text="Library", image=icon("back", 18), width=100, height=MIN_TOUCH_TARGET, corner_radius=0,
             fg_color=COLOR_CANVAS, hover_color=COLOR_ELEVATION_2, font=ctk.CTkFont(size=17, weight="bold"),
-            command=lambda: self._confirm is None and self._go_back(),
+            command=self._to_library,
         )
         self._back.place(x=24, y=14)
         self._btn_hide: Any = None
@@ -1388,8 +1388,8 @@ class GamePage(ctk.CTkFrame):
         self._tell_hints()
 
     def _far_parts(self) -> List[Any]:
-        """What steps back while the strip asks something."""
-        return [self._back, *self._on_picture(), *self._part_buttons, self._lines, self._story, self._side]
+        """What steps back while the strip asks something. "Library" stays, because it still works."""
+        return [*self._on_picture(), *self._part_buttons, self._lines, self._story, self._side]
 
     def _do_remove(self):
         runner = getattr(self.parent, "run_remove_non_steam", None)
@@ -1587,6 +1587,13 @@ class GamePage(ctk.CTkFrame):
             self._apply_waits -= 1  # last: whoever waits for it may press any of them then
 
         self.winfo_toplevel().after(NEW_APPLY_PAUSE_MS, ready)
+
+    def _to_library(self) -> None:
+        """The button works for as long as it is on the page. A question counts as cancelled, and a running job goes on."""
+        if isinstance(self._confirm, FixPanel):
+            self._confirm.on_leave()
+        self._close_confirm()
+        self._go_back()
 
     def _go_back(self):
         callback = self.on_back

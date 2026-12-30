@@ -188,11 +188,15 @@ class NoticeStrip(ctk.CTkFrame):
                 label.configure(wraplength=room)
 
 
+STATUS_MS = 10_000
+
+
 class StatusLine(ctk.CTkLabel):
     """What Furokuya is doing or has done, at the right end of the bottom bar.
 
     A warning or an error moves to ``strip`` above the bar, and so does a text that has no room
-    here. To the rest of the window it is one label with a text and a text colour.
+    here. To the rest of the window it is one label with a text and a text colour. What is done is shown
+    for ``STATUS_MS``; a warning or an error stays until it is dismissed or something else is said.
     """
 
     def __init__(
@@ -207,6 +211,8 @@ class StatusLine(ctk.CTkLabel):
     ):
         self._message, self._message_color = "", COLOR_TEXT_MUTED
         self._dismissed: Optional[str] = None
+        self._moved = False  # the message had no room beside the hints, which change with every game under the mouse
+        self._timer: Any = None
         self._strip, self._room, self._busy, self._action, self._on_strip = strip, room, busy, action, on_strip
         super().__init__(parent, text="", font=ctk.CTkFont(size=14), fg_color=COLOR_HINT_BAR, height=24)
 
@@ -215,13 +221,16 @@ class StatusLine(ctk.CTkLabel):
         if "text" in kwargs:
             text = str(kwargs.pop("text"))
             if text != self._message:
-                self._dismissed = None
+                self._dismissed, self._moved = None, False
+                self._stop_timer()
             self._message = text
         if "text_color" in kwargs:
             self._message_color = kwargs.pop("text_color")
         if kwargs or require_redraw:
             super().configure(require_redraw=require_redraw, **kwargs)
         if said:
+            if self._message and self._timer is None:
+                self._timer = self.after(STATUS_MS, self._time_is_up)
             self.show()
 
     def cget(self, attribute_name: str) -> Any:
@@ -236,6 +245,23 @@ class StatusLine(ctk.CTkLabel):
         self._dismissed = self._message
         self.show()
 
+    def _stop_timer(self) -> None:
+        if self._timer is not None:
+            self.after_cancel(self._timer)
+            self._timer = None
+
+    def _time_is_up(self) -> None:
+        self._timer = None
+        if self._message and self._message_color not in (COLOR_ERROR, COLOR_WARNING):
+            if self._busy():  # it says what runs
+                self._timer = self.after(STATUS_MS, self._time_is_up)
+            else:
+                self.configure(text="")
+
+    def destroy(self) -> None:
+        self._stop_timer()
+        super().destroy()
+
     def show(self) -> None:
         """Put the message where it belongs. Again when the room for it changes."""
         text, here, strip = self._message, "", False
@@ -243,7 +269,7 @@ class StatusLine(ctk.CTkLabel):
             if text and text != self._dismissed:
                 self._strip.say(text, self._action(text) or ("Dismiss", self.dismiss))
                 strip = True
-        elif self._fits(text):
+        elif self._fits(text) and (not self._moved or self._busy()):
             here = text
         elif self._busy():  # lines that come and go: the strip would make the window jump
             while text and not self._fits(text + "…"):
@@ -251,7 +277,7 @@ class StatusLine(ctk.CTkLabel):
             here = text.rstrip() + "…"
         else:
             self._strip.say(text)
-            strip = True
+            strip = self._moved = True
         super().configure(text=here, text_color=self._message_color)
         self._on_strip(strip)
 
