@@ -548,6 +548,8 @@ class FurokuyaApp(
         margin, size, gap = (24, 15, 6 if self._counts_fit else 4) if compact else (32, 16, 8)
         self.header.grid(pady=(8, 8) if compact else (14, 11))
         self.header.grid_configure(padx=margin)
+        if not self._library_bar_shown:
+            self.header.grid_remove()  # grid() brought it back, over the page of a game. It keeps the new margins
         for button in self._chip_buttons:
             button.configure(font=ctk.CTkFont(size=size, weight="bold"))
         self._place_filters()

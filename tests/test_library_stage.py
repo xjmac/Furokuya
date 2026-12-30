@@ -402,3 +402,22 @@ def test_the_hints_that_stay_are_not_made_anew(deck, tmp_path):
     select(deck, "900002")
     assert "Play" in deck.lbl_prompt_hints.cget("text") and "Play" in texts(deck.lbl_prompt_hints)
     assert deck.lbl_prompt_hints.winfo_children() == before
+
+
+@pytest.mark.parametrize("page", ["game", "settings"])
+def test_another_window_size_does_not_bring_the_bar_back_over_a_page(deck, tmp_path, page):
+    games = library(deck, tmp_path)
+    if page == "game":
+        deck.open_game_detail("900003", games["900003"])
+    else:
+        deck._open_settings()
+    for size, compact in (("1000x610", True), ("1280x800", False), ("1000x610", True)):
+        deck.geometry(size)
+        pump(deck, lambda: deck._header_shape[0] is compact)
+        assert not deck.header.grid_info()
+    if page == "game":
+        deck._game_page._go_back()
+    else:
+        deck._close_settings()
+    pump(deck, lambda: deck.header.winfo_ismapped())
+    assert deck.header.grid_info()["padx"] == 24  # the margin of the small window
