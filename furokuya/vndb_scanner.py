@@ -17,70 +17,12 @@ from .vndb_details import DETAIL_KEYS, QUERY_FIELDS, RELEASE_FIELDS, read_detail
 
 logger = logging.getLogger(__name__)
 
-VNDB_SNAPSHOT_SQL = '''
-WITH steam_releases AS (
-    SELECT DISTINCT
-        e.value AS steam_appid,
-        rel.id AS steam_rel_id,
-        rel.title AS steam_rel_title,
-        rel.minage AS steam_minage,
-        rel.uncensored AS steam_uncensored,
-        rel.patch AS steam_patch,
-        eng.name AS engine,
-        COALESCE(rel.released, 20100101) AS steam_released,
-        v.id AS vn_id,
-        v.title AS vn_title,
-        v.olang,
-        concat_ws(E'\\n', v.alias, (
-            SELECT string_agg(concat_ws(E'\\n', t.title, t.latin), E'\\n' ORDER BY t.lang) FROM vn_titles t WHERE t.id = v.id
-        )) AS other_titles,
-        v.c_rating,
-        v.c_votecount
-    FROM extlinks e
-    JOIN releases_extlinks re ON re.link = e.id
-    JOIN releases rel ON rel.id = re.id
-    JOIN releases_vn rv ON rv.id = rel.id
-    JOIN vn v ON v.id = rv.vid
-    LEFT JOIN engines eng ON eng.id = rel.engine
-    WHERE e.site = 'steam'
-),
-patch_releases AS (
-    SELECT DISTINCT
-        sr.steam_appid,
-        rel.id AS patch_release_id,
-        rel.title AS patch_title,
-        rel.minage,
-        COALESCE(rel.released, 20300101) AS patch_released
-    FROM steam_releases sr
-    JOIN releases_vn rv ON rv.vid = sr.vn_id
-    JOIN releases rel ON rel.id = rv.id
-    JOIN releases_lang rl ON rl.id = rel.id
-    WHERE rel.patch = true
-      AND (rel.minage = 18 OR rel.uncensored = true)
-      AND rl.lang = 'en'
+# What the API is asked for, here and by scripts/make_vndb_list.py.
+STEAM_FIELDS = (
+    "id, title, minage, uncensored, patch, released, engine, extlinks.id, extlinks.name, "
+    "vns.id, vns.title, vns.olang, vns.aliases, vns.titles.title, vns.titles.latin, vns.rating, vns.votecount"
 )
-SELECT
-    sr.steam_appid,
-    sr.steam_rel_id,
-    sr.steam_rel_title,
-    sr.steam_minage,
-    sr.steam_uncensored,
-    sr.steam_patch,
-    sr.engine,
-    sr.steam_released,
-    sr.vn_id,
-    sr.vn_title,
-    sr.olang,
-    sr.other_titles,
-    sr.c_rating,
-    sr.c_votecount,
-    pr.patch_release_id,
-    pr.patch_title,
-    pr.minage,
-    pr.patch_released
-FROM steam_releases sr
-LEFT JOIN patch_releases pr ON pr.steam_appid = sr.steam_appid;
-'''
+PATCH_FIELDS = "id, title, minage, uncensored, released, languages.lang, vns.id, vns.title"
 
 # Words in the title of a patch that make it one for the Steam version, whenever it was released.
 _STEAM_PATCH_WORDS = (
@@ -153,7 +95,9 @@ def _usable_record(entry: Any) -> Any:
 
 
 def _date_number(date: Any) -> Optional[int]:
-    """A date of the VNDB API as the snapshot has it: "2021-04" is 20210499. None for "TBA"."""
+    """A date of the VNDB API as the snapshot has it: "2021-04" is 20210499, and "TBA" is after all others."""
+    if date == "TBA":
+        return 99999999
     if not isinstance(date, str) or not re.fullmatch(r"\d{4}(-\d\d){0,2}", date):
         return None
     return int(date.replace("-", "").ljust(8, "9"))
@@ -164,7 +108,10 @@ class VNDBScanner:
 
     API_URL = "https://api.vndb.org/kana/release"
     NOVEL_URL = "https://api.vndb.org/kana/vn"
-    SNAPSHOT_URL = "https://query.vndb.org/"
+    # Made once a day from VNDB's API by .github/workflows/vndb-list.yml, so that VNDB is not asked by every
+    # Furokuya. query.vndb.org has all of it in one answer, but it is for people only, not for programs.
+    SNAPSHOT_URL = "https://raw.githubusercontent.com/xjmac/Furokuya/vndb-list/vndb_list.json"
+    SNAPSHOT_MAX_AGE = 86400 * 7  # an older one means that it is not made any more
     CACHE_FILE = Path.home() / ".cache" / "furokuya" / "vndb_cache.json"
     CACHE_TTL_SECONDS = 86400 * 7 # 7 days (bundled DB provides instant offline baseline)
 
@@ -616,13 +563,11 @@ class VNDBScanner:
             self._asked.update(dict.fromkeys(batch, time.monotonic()))
             data = self._post_query_all({
                 "filters": ["or"] + [["extlink", "=", ["steam", int(a)]] for a in batch],
-                "fields": "id, title, minage, uncensored, patch, released, engine, extlinks.id, extlinks.name, "
-                          "vns.id, vns.title, vns.olang, vns.aliases, vns.titles.title, vns.titles.latin, vns.rating, "
-                          "vns.votecount",
+                "fields": STEAM_FIELDS,
                 "results": 50
             })
             if data and "results" in data:
-                rows = self._release_rows(data["results"], set(batch))
+                rows = self.release_rows(data["results"], set(batch))
                 patches_complete = self._add_patches(rows)
                 by_app, damaged = self._rows_by_app(rows)
                 now = time.time()
@@ -657,18 +602,19 @@ class VNDBScanner:
         self.cache[app_id] = {"is_vn": False, "cached_at": now}
 
     @staticmethod
-    def _release_rows(releases: list, app_ids: set[str]) -> list[dict]:
-        """The answer of the VNDB API as rows of the snapshot, still without patches."""
+    def release_rows(releases: list, app_ids: Optional[set[str]] = None) -> list[dict]:
+        """The answer of the VNDB API as rows of the snapshot, still without patches. Of all apps without ``app_ids``."""
         rows = []
         for release in releases:
             links = {str(link.get("id")) for link in release.get("extlinks") or [] if link.get("name") == "steam"}
-            for app_id in sorted(links & app_ids):
+            for app_id in sorted(links if app_ids is None else links & app_ids):
                 for novel in release.get("vns") or []:
                     titles = [title.get(key) for title in novel.get("titles") or [] for key in ("title", "latin")]
                     other_titles = "\n".join(filter(None, [*(novel.get("aliases") or []), *titles]))
                     rating = novel.get("rating")
                     rows.append({
                         "steam_appid": app_id,
+                        "steam_rel_id": release.get("id"),
                         "steam_rel_title": release.get("title"),
                         "steam_minage": release.get("minage"),
                         "steam_uncensored": release.get("uncensored"),
@@ -691,28 +637,37 @@ class VNDBScanner:
             return True
         data = self._post_query_all({
             "filters": ["and", ["patch", "=", True], ["or"] + [["vn", "=", ["id", "=", vid]] for vid in vn_ids]],
-            "fields": "id, title, minage, uncensored, released, languages.lang, vns.id, vns.title",
+            "fields": PATCH_FIELDS,
             "results": 50
         })
         if not data or "results" not in data:
             return False
-        without = list(rows)
-        for patch in data["results"]:
+        rows[:] = self.with_patches(rows, data["results"])
+        return bool(data.get("complete", True))
+
+    @staticmethod
+    def with_patches(rows: list[dict], patches: list) -> list[dict]:
+        """``rows``, and one more of each for every English 18+ patch of its novel."""
+        by_novel: dict[Any, list[dict]] = {}
+        for row in rows:
+            by_novel.setdefault(row["vn_id"], []).append(row)
+        added = []
+        for patch in patches:
             adult = patch.get("minage") == 18 or patch.get("uncensored") is True
             if not adult or "en" not in [language.get("lang") for language in patch.get("languages") or []]:
                 continue
-            novels = {novel.get("id") for novel in patch.get("vns") or []}
-            rows.extend(
-                {
-                    **row,
-                    "patch_release_id": patch.get("id"),
-                    "patch_title": patch.get("title"),
-                    "minage": patch.get("minage"),
-                    "patch_released": _date_number(patch.get("released")),
-                }
-                for row in without if row["vn_id"] in novels
-            )
-        return bool(data.get("complete", True))
+            for vn_id in dict.fromkeys(novel.get("id") for novel in patch.get("vns") or []):
+                added += [
+                    {
+                        **row,
+                        "patch_release_id": patch.get("id"),
+                        "patch_title": patch.get("title"),
+                        "minage": patch.get("minage"),
+                        "patch_released": _date_number(patch.get("released")),
+                    }
+                    for row in by_novel.get(vn_id, [])
+                ]
+        return rows + added
 
     @staticmethod
     def _rows_by_app(rows: list) -> tuple[dict[str, list[dict]], set[str]]:
@@ -831,9 +786,9 @@ class VNDBScanner:
 
     def sync_vndb_snapshot(self, timeout_sec=15, force=False) -> bool:
         """
-        Fetches the complete Steam VN mapping from query.vndb.org in a single bulk request (~3s)
+        Fetches the list of all visual novels on Steam, which GitHub makes from VNDB's API once a day,
         and updates the local cache.
-        Enforces a 24-hour cooldown unless force=True to respect VNDB server load.
+        Not more than once in 24 hours unless force=True: there is no newer one before that.
         """
         with self._sync_lock, self._updating():
             return self._sync_vndb_snapshot(timeout_sec, force)
@@ -882,17 +837,20 @@ class VNDBScanner:
 
         try:
             url = self.SNAPSHOT_URL
-            params = {"sql": VNDB_SNAPSHOT_SQL, "export": "json"}
             headers = {"User-Agent": "Furokuya/2.0 (Linux; SteamDeck; github.com/xjmac/Furokuya)"}
 
             response = self._session.get(
-                url, params=params, headers=headers, timeout=(min(self.CONNECT_TIMEOUT, timeout_sec), timeout_sec)
+                url, headers=headers, timeout=(min(self.CONNECT_TIMEOUT, timeout_sec), timeout_sec)
             )
             response.raise_for_status()
-            rows = response.json()
+            answer = response.json()
+            rows = answer.get("rows") if isinstance(answer, dict) else None
             by_app, damaged = self._rows_by_app(rows if isinstance(rows, list) else [])
             if not by_app:
                 raise ValueError("the answer holds no visual novels")
+            age = self._age(answer.get("made_at"))
+            if age is not None and age > self.SNAPSHOT_MAX_AGE:
+                raise ValueError(f"the list on GitHub is {age / 86400:.0f} days old")
             if damaged:
                 logger.warning("VNDB sent unusable entries for %d apps", len(damaged))
             # Records of apps that are not in the answer stay as they are.

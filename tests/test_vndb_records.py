@@ -40,7 +40,7 @@ def make(tmp_path):
 
 
 def _sync(scanner, answer, **options):
-    scanner._session.get.return_value.json = lambda: answer
+    scanner._session.get.return_value.json = lambda: {"rows": answer}
     return scanner.sync_vndb_snapshot(**options)
 
 

@@ -189,7 +189,7 @@ def test_an_older_record_takes_the_language_from_the_bundled_list(tmp_path):
 def test_a_list_of_an_older_version_is_asked_for_again_at_once(tmp_path, missing):
     scanner = scanner_with(tmp_path, {})
     row = {"steam_appid": JA, "vn_id": "v900001", "vn_title": "Sample VN", "olang": "ja"}
-    scanner._session = MagicMock(**{"get.return_value.json.return_value": [row]})
+    scanner._session = MagicMock(**{"get.return_value.json.return_value": {"rows": [row]}})
     assert scanner.sync_vndb_snapshot()
     assert not scanner.sync_vndb_snapshot()  # once a day is enough
     del scanner.cache[JA][missing]  # as an older Furokuya stored it

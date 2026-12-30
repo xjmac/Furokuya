@@ -94,7 +94,7 @@ def test_nothing_is_replaced_under_a_sync(service, window):
     def get(*_args, **_kwargs):
         asked.set()
         answer.wait(5)
-        return MagicMock(json=lambda: [{"steam_appid": "900002", "vn_id": "v1", "vn_title": "Sample VN Two"}])
+        return MagicMock(json=lambda: {"rows": [{"steam_appid": "900002", "vn_id": "v1", "vn_title": "Sample VN Two"}]})
 
     scanner._session = MagicMock(get=get)
     synced = []
@@ -165,7 +165,7 @@ def test_a_save_does_not_wait_for_ever_and_loses_nothing(window, monkeypatch):
 
 def test_a_sync_that_could_not_be_saved_is_no_success(window, monkeypatch):
     window._session = MagicMock()
-    window._session.get.return_value.json = lambda: [{"steam_appid": "900002", "vn_id": "v1", "vn_title": "Sample VN Two"}]
+    window._session.get.return_value.json = lambda: {"rows": [{"steam_appid": "900002", "vn_id": "v1", "vn_title": "Sample VN Two"}]}
     with monkeypatch.context() as patched:
         patched.setattr("furokuya.vndb_scanner.atomic_write_text", MagicMock(side_effect=OSError("disk full")))
         assert window.sync_vndb_snapshot(force=True) is False

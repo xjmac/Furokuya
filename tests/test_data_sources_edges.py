@@ -150,10 +150,10 @@ def test_snapshot_replaces_a_cached_negative(tmp_path):
     scanner.cache["900001"] = {"is_vn": False, "cached_at": time.time()}
     session.get.return_value = MagicMock(
         status_code=200,
-        json=lambda: [{
+        json=lambda: {"rows": [{
             "steam_appid": "900001", "vn_id": "v90001", "vn_title": "Sample VN",
             "c_rating": 700, "c_votecount": 10, "steam_released": 20200101,
-        }],
+        }]},
     )
 
     assert scanner.sync_vndb_snapshot(force=True) is True

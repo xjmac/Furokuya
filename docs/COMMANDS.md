@@ -8,7 +8,7 @@ With the package installed, `furokuya` opens the CustomTkinter window. `python f
 | `--debug`, `-d` | Enable verbose debug logging |
 | `--list`, `-l` | List detected visual novels and patch statuses without opening the window. Exit code 3: the patch folder could not be read, or not all of it, so patches can be missing in the list |
 | `--daemon`, `--service` | Run the headless JSON-RPC daemon for the Quick Access plugin |
-| `--sync-vndb` | Force-refresh the local VNDB database snapshot |
+| `--sync-vndb` | Fetch the newest list of visual novels now |
 | `--export-licenses [FILE]` | Read Steam AppIDs from `FILE` (default `raw_licenses.txt`) and export the names Steam's local cache has for them |
 | `--output-file`, `-o FILE` | Output path for `--export-licenses` (default `my_steam_games.txt` in the current folder). Only you can read the file |
 

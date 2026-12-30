@@ -570,7 +570,11 @@ class SettingsPage(ColumnPage):
             self._text(novels.problem, COLOR_ERROR)
         self._text(
             "Furokuya uses it to recognize your visual novels and to know which patches there are. It fetches the whole list "
-            "from VNDB by itself, at most once a day while you use it. Without internet, the last one stays in use."
+            "by itself, at most once a day while you use it. Without internet, the last one stays in use."
+        )
+        self._text(
+            "The list, and what the pages of your games say about them, comes from VNDB, the visual novel database at vndb.org. "
+            "VNDB's data is available under the Open Database License. Furokuya is not part of VNDB."
         )
 
     # -- leaving, and what shows the buttons of the pad

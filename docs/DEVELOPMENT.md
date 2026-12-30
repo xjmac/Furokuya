@@ -118,7 +118,7 @@ Furokuya/
 │   ├── exceptions.py         # Furokuya's own errors
 │   ├── utils.py              # Small shared helpers
 │   └── requirements-lock.txt # Pinned runtime packages for install.sh and start.sh
-├── scripts/                  # add_to_steam.py, refresh_vndb_list.py and license helpers
+├── scripts/                  # add_to_steam.py, make_vndb_list.py, refresh_vndb_list.py and license helpers
 ├── tests/                    # Automated unit and integration tests
 ├── docs/IPC.md               # JSON-RPC socket contract for furokuya --daemon
 ├── docs/PATCH_JSON.md        # How to write a patch.json
@@ -194,7 +194,7 @@ Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, susp
 
 The window offers the newest release on GitHub that is not a draft or a pre-release. A tag alone is not enough.
 
-1. Refresh the list of visual novels that comes with Furokuya: `python scripts/refresh_vndb_list.py`. An installed Furokuya fetches the list by itself, so this one is only for a first start without internet. The script asks VNDB once and changes nothing when the answer is damaged. Commit `vndb_steam_database.json` with the next step.
+1. Refresh the list of visual novels that comes with Furokuya: `python scripts/refresh_vndb_list.py`. An installed Furokuya fetches the list by itself, so this one is only for a first start without internet. The script takes the newest list from the branch `vndb-list` and changes nothing when that one is damaged. The workflow `vndb-list.yml` makes that list once a day from VNDB's API; never fetch it from query.vndb.org, which is for people only. Commit `vndb_steam_database.json` with the next step.
 2. Set the new version in `DEFAULT_VERSION` in `furokuya/version.py` and in `pyproject.toml`, run `uv lock`, and give the "Unreleased" part of `CHANGELOG.md` the version and the date. Merge that.
 3. Publish a release on GitHub from that commit on `main`, with a tag of the form `v0.3.0`. Any other form is refused by the window. Its description is shown in Settings as "What is new", without Markdown and cut after about 2,500 characters, so put the most important lines first.
 

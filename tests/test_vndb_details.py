@@ -204,7 +204,7 @@ def row(vn_id="v1"):
 def test_a_new_record_keeps_the_details_of_the_same_novel(make, vn_id, stays):
     scanner = make({APP_ID: record()})
     scanner.load_details("v1")
-    scanner._session.get.return_value.json.return_value = [row(vn_id)]
+    scanner._session.get.return_value.json.return_value = {"rows": [row(vn_id)]}
     assert scanner.sync_vndb_snapshot(force=True)
     new = scanner.cache[APP_ID]
     assert new["vn_title"] == "New title" and new["vn_id"] == vn_id

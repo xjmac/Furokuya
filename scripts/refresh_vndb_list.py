@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Fetch VNDB's list of visual novels on Steam anew, for the copy that comes with Furokuya.
+"""Fetch the newest list of visual novels on Steam, for the copy that comes with Furokuya.
 
 Usage: refresh_vndb_list.py [--file FILE]
 
-Part of every release (docs/DEVELOPMENT.md). It asks VNDB in the same way as the app, and
+Part of every release (docs/DEVELOPMENT.md). It gets the list in the same way as the app, and
 writes nothing when the answer is damaged or far shorter than the list there is.
 """
 
@@ -31,11 +31,11 @@ def fresh_list(file: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as folder:
         scanner = VNDBScanner(cache_file=Path(folder) / "cache.json", bundled_db_path=file)
         if not scanner.sync_vndb_snapshot(timeout_sec=60, force=True):
-            raise ValueError("VNDB did not send a usable list")
+            raise ValueError("there is no usable list on GitHub")
         found = {app_id: entry for app_id, entry in scanner.cache.items() if app_id.isdecimal()}
     before = len(scanner.bundled_db)
     if len(found) < before * SMALLEST_PART:
-        raise ValueError(f"VNDB sent {len(found)} games, far fewer than the {before} in the list")
+        raise ValueError(f"the new list has {len(found)} games, far fewer than the {before} in the list")
     return {
         app_id: {key: value for key, value in found[app_id].items() if key not in _ONLY_FROM_PAGES}
         for app_id in sorted(found, key=int)

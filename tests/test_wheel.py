@@ -49,6 +49,7 @@ def test_the_wheel_has_every_module_and_the_files_furokuya_reads(wheels, made_fr
         modules = {str(path.relative_to(ROOT)) for path in (ROOT / "furokuya").rglob("*.py")}
         assert names == modules | {
             "furokuya/requirements-lock.txt",
+            "furokuya/VNDB-LICENSE.md",
             "furokuya/vndb_steam_database.json",
             "furokuya/assets/app_icon.png",
             "furokuya/gui/fonts/ZenKakuGothicNew-Medium.ttf",

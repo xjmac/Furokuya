@@ -130,8 +130,8 @@ Left in place on purpose, and listed at the end:
 - `innoextract` reads installers made with Inno Setup up to 6.2. It takes out the files, but does nothing else the installer would do, such as renaming one. The one rename Furokuya knows is that of the first *Muv-Luv*'s Director's Cut patch, and it does that itself. It also leaves out the older `muvluv16.exe` of that patch, with which the 18+ content does not show. Furokuya says so after such a patch: check in the game whether it works. When the installer does not say plainly where its files belong, Furokuya changes nothing.
 - An installer made with Inno Setup inside a zip, 7z, rar or tar is handled the same way, when the archive holds nothing else but its `.bin` files, readmes and pictures. When there are other files too, everything is copied into the game and Furokuya names the installer it did not run. When there are several installers, unpack the archive yourself and keep only the one you want. For a step in a `patch.json` none of this happens: the archive is only unpacked.
 - Furokuya looks into at most 10 `.exe` files of a folder.
-- Furokuya reads VNDB's whole list of Steam releases at most once a day (`--sync-vndb` does it at once). It makes the record of every game in it anew, so a patch that VNDB withdrew goes. Games that are not in the list keep their record. After 7 days without a new one a game is asked about by itself, 15 games per scan: unknown ones first, then the oldest. It is dropped only when VNDB does not know it two times in a row. While VNDB cannot be reached, the old record stays in use.
-- An empty or damaged answer of VNDB does not count as a sync; the next scan tries again.
+- Furokuya fetches the whole list of VNDB's Steam releases at most once a day (`--sync-vndb` does it at once). It comes from the `vndb-list` branch of Furokuya's repository, where GitHub makes it anew from VNDB's API once a day, so VNDB is not asked for it by every Furokuya. It makes the record of every game in it anew, so a patch that VNDB withdrew goes. Games that are not in the list keep their record. After 7 days without a new one a game is asked about by itself, 15 games per scan: unknown ones first, then the oldest. It is dropped only when VNDB does not know it two times in a row. While VNDB cannot be reached, the old record stays in use.
+- An empty or damaged list, or one that is more than 7 days old, does not count as a sync; the next scan tries again.
 - Settings > Advanced says when the list was last fetched. "Update now" fetches it at once. When it could not be fetched for two weeks, counted from the first failure, a yellow line in the window says so and leads there. Once followed, that line stays away until updating has worked again; Settings goes on saying it.
 - A failed partial SMB copy relies on the temp-folder cleanup; the game is left untouched.
 - "Keep the password out of logs" covers Furokuya's own messages only. `smbprotocol` debug logging is not scrubbed.
@@ -388,11 +388,13 @@ Mochiy Pop One and Zen Maru Gothic, under the
 `innoextract` is a separate program by Daniel Scharrer that Furokuya downloads when a patch needs it.
 Its license is put beside it. [More about innoextract](INNOEXTRACT.md).
 
-The offline list of visual novels, `vndb_steam_database.json`, is not under the GPL. It holds data from
+The list of visual novels, both `vndb_steam_database.json` and the newer one Furokuya downloads, is not under the
+GPL. It holds data from
 [VNDB](https://vndb.org), made available under the
 [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1.0/). Any rights in its individual
 contents are under the [Database Contents License 1.0](https://opendatacommons.org/licenses/dbcl/1.0/).
-[VNDB's own page](https://vndb.org/d17#4) says so.
+[VNDB's own page](https://vndb.org/d17#4) says so. This notice is installed with Furokuya, as
+[VNDB-LICENSE.md](../furokuya/VNDB-LICENSE.md).
 
 Optional LunaTranslator support downloads the official binaries from
 [HIllya51/LunaTranslator](https://github.com/HIllya51/LunaTranslator), which is GPLv3.
