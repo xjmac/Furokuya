@@ -415,10 +415,13 @@ def test_new_art_replaces_the_picture_of_the_selected_game(shelf, host, tmp_path
     assert color.red() > 1.4 * max(color.green(), color.blue())
 
 
-def test_art_that_comes_during_the_fade_to_its_game_is_shown(shelf, host):
+def test_art_that_comes_during_the_fade_to_its_game_is_shown(shelf, host, monkeypatch):
     select(shelf, CLEAN)
     stage = host.stage
     wait_until(lambda: not stage.fading and stage._showing is not None and stage._showing[0] == CLEAN)
+    # The other game is not really selected, so a late look at the library would rightly go back to the one that is.
+    stage.ready.disconnect()
+    monkeypatch.setattr(stage, "_request", lambda: None)
     old, ground, _url = stage._current
     key = (READY, *stage._showing[1:])
     first, second = old.copy(), old.copy()
