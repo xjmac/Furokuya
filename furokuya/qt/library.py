@@ -12,7 +12,7 @@ import threading
 import time
 from functools import partial
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, cast
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, cast
 
 from PySide6.QtCore import (
     Property,
@@ -34,11 +34,11 @@ from ..steam_play import steam_game_id
 from ..steam_scanner import SteamScanner
 from ..swap_recovery import game_folder_exists
 from ..types import LibraryGame, LibraryStatusInfo
-from . import covers, hidden, jobs, vndb_details
+from . import covers, hidden, jobs, playing, vndb_details
 from . import outside
 from .action_state import SCAN_QUEUED_MESSAGE, game_action_blocked, show_busy
 from .closing import CLOSING_MESSAGE
-from .constants import APPLY, FILTER_ORDER, GET_PATCH, OPEN, PLAY, SHOW_AGAIN, SORT_ORDER
+from .constants import APPLY, FILTER_ORDER, GET_PATCH, OPEN, PLAY, SHOW_AGAIN, SORT_ORDER, STOP
 from .errors import report
 from .focus import Control, in_rows
 from .game_status import facts, ready_first, show_backup_mark, status_lines, status_word, strip_colors, strip_text, vndb_url
@@ -157,6 +157,14 @@ class Shown(QAbstractListModel):
         self._rows[index] = {**self._rows[index], "coverUrl": url}
         self._tell(index, index)
         return True
+
+    def set_steps(self, steps: Mapping[str, str]) -> None:
+        """What X does for these games now."""
+        for index, row in enumerate(self._rows):
+            step = steps.get(row["appId"], row["step"])
+            if step != row["step"]:
+                self._rows[index] = {**row, "step": step}
+                self._tell(index, index)
 
     def mark_selected(self, app_id: Optional[str]) -> None:
         """The ring follows the pad. This only keeps the row's selected flag with it."""
@@ -1211,6 +1219,8 @@ class Library(QObject):
         run = self.host._patch_run
         if run is not None and getattr(run, "app_id", None) == app_id:
             return OPEN
+        if playing.runs(self.host, app_id, game_data):
+            return OPEN if playing.stops(self.host, app_id, game_data) else STOP
         if word == "Ready":
             return APPLY if installed else OPEN
         if word not in ("Ready", "Patched") and any(
@@ -1220,6 +1230,13 @@ class Library(QObject):
         if word == "Missing" and vndb_url(info):
             return GET_PATCH
         return PLAY if installed and steam_game_id(app_id, game_data) else OPEN
+
+    def note_playing(self) -> None:
+        """A game started or ended. The covers stay where they are."""
+        games = self.host._all_supported_games
+        self.shown.set_steps({app_id: self.next_step(app_id, games[app_id]) for app_id in self.shown.ids() if app_id in games})
+        self._follow_stage()
+        self.host.shell.sync_hints()
 
     def note_focus(self) -> None:
         """The pad moved onto a card. The selected row follows, without scrolling."""
@@ -1283,6 +1300,9 @@ class Library(QObject):
         run = self.host._patch_run
         if run is not None and getattr(run, "app_id", None) == app_id:
             ink, says, line = ink_of(STRIP_READY), "Patching", "The page of the game shows how far it is."
+        elif playing.runs(self.host, app_id, game):
+            says, told = playing.says(self.host, app_id, game)
+            ink, line = ink_of(playing.COLORS), told[0]
         elif word == "Ready" and not info.get("is_installed", True):
             lines = status_lines(info)
             if len(lines) > 1:
@@ -1347,6 +1367,9 @@ class Library(QObject):
             hidden.show_again(self.host, app_id, game_data)
         elif step == PLAY:
             self.host.run_play(app_id, game_data)
+        elif step == STOP:
+            self.press_card(app_id)
+            self.host.confirm_stop()
         else:
             self.press_card(app_id)
 

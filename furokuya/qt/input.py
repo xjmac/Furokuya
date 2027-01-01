@@ -31,7 +31,7 @@ from ..controller_manager import (
     ACTION_UP,
     GamepadControllerManager,
 )
-from . import outside
+from . import outside, playing
 from .column_page import ColumnPage
 from .dialogs import open_overlays
 from .focus import MOVES
@@ -275,6 +275,7 @@ class Input(QObject):
         self.app_focused = focused
         if focused:
             outside.check(self._host)
+            playing.look_now(self._host)  # back from a game, most likely
         manager = getattr(self._host, "controller_manager", None)
         if manager is None:
             return
