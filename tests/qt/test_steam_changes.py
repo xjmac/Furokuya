@@ -14,6 +14,7 @@ from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK
 from furokuya.exceptions import LunaError, SteamFileError, SteamLiveError
 from furokuya.file_lock import file_lock
+from furokuya.non_steam_manager import calculate_shortcut_appid
 from furokuya.qt import closing, connection_question, how_it_runs, jobs, links, luna_state, outside, steam_gate
 from furokuya.qt.action_state import RESCAN_BUSY_MESSAGE, WAITING_FOR_STEAM_MESSAGE, game_action_blocked
 from furokuya.qt.how_it_runs import Running
@@ -817,3 +818,53 @@ def test_of_two_shortcuts_with_one_number_the_right_one_goes(host, steam):
     remove(host, "Sample Harbor")  # the number of the first one, the program of the second
     still(host)
     assert shortcuts(steam) == ["Sample Driftwood"]
+
+
+# ---- an older change that waits never undoes a newer one
+
+
+@pytest.mark.parametrize("older, newer", [(True, False), (False, True)])
+def test_a_switch_that_is_written_wins_over_an_older_one_that_waits(host, steam, older, newer):
+    have_luna(steam)
+    wrapper = str(luna.luna_wrapper_path())
+    steam_guard.queue_change({**luna_change(ONE), "enabled": older, "wrapper_path": wrapper}, steam_root=steam.root)
+    host.run_luna_steam_option(ONE, {}, newer)
+    still(host)
+    assert (wrapper in options(steam)) is newer and steam_guard.load_pending() == []
+    host._apply_pending_steam_changes()  # as the next start does
+    still(host)
+    assert (wrapper in options(steam)) is newer
+
+
+def test_removing_a_shortcut_wins_over_an_older_addition_that_waits(host, steam, tmp_path, monkeypatch):
+    monkeypatch.setattr(host.non_steam_manager, "_fetch_art", lambda *_args: None)
+    game = tmp_path / "Sample Lantern"
+    game.mkdir()
+    (game / "start.exe").write_bytes(b"MZ")
+    steam_guard.queue_change({"kind": "add_shortcut", "game_path": str(game), "app_name": "Sample Lantern"}, steam_root=steam.root)
+    _signed, app_id = calculate_shortcut_appid(str(game / "start.exe"), "Sample Lantern")
+    host.run_remove_non_steam(str(app_id), {"name": "Sample Lantern"})
+    still(host)
+    host._apply_pending_steam_changes()
+    still(host)
+    assert shortcuts(steam) == ["Sample Driftwood", "Sample Harbor"] and steam_guard.load_pending() == []
+
+
+def test_removing_luna_takes_the_waiting_switch_of_another_account_along(host, steam):
+    have_luna(steam)
+    wrapper = str(luna.luna_wrapper_path())
+    steam_guard.queue_change({**luna_change(ONE), "enabled": True, "wrapper_path": wrapper}, steam_root=steam.root)
+    (steam.root / "userdata" / "10002" / "config").mkdir(parents=True)
+    users = {"users": {str(76561197960265728 + 10002): {"AccountName": "second", "MostRecent": "1"}}}
+    (steam.root / "config" / "loginusers.vdf").write_text(vdf.dumps(users))
+    host.run_luna_remove(wipe_userconfig=True)
+    still(host)
+    assert steam_guard.load_pending() == [] and not luna.luna_is_installed()
+
+
+def test_a_switch_that_waits_has_its_wrapper_already(host, steam):
+    have_luna(steam)
+    luna.write_passthrough_wrapper()  # left by an earlier removal
+    steam.running = steam.game_mode = True
+    host.run_luna_steam_option(ONE, {}, True)
+    assert [change["enabled"] for change in steam_guard.load_pending()] == [True] and luna.wrapper_is_full()

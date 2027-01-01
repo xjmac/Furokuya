@@ -1,12 +1,7 @@
 """The settings for adult and animated art count for every picture Furokuya fetches by itself."""
 
-import tkinter
-from unittest.mock import patch
-
 import pytest
 
-from tests._window import artwork_page, searched
-from furokuya import FurokuyaApp
 from furokuya.config_manager import ConfigManager
 from furokuya.cover_art_manager import CoverArtManager
 from furokuya.steamgriddb_client import SteamGridDBClient
@@ -72,25 +67,6 @@ def test_an_explicit_vndb_cover_is_left_out_when_adult_art_is_off(tmp_path, ask,
     assert (EXPLICIT in manager._session.asked) is shown
 
 
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    tkinter._default_root = instance
-    yield instance
-    instance.destroy()
-
-
-def test_the_window_and_new_shortcuts_follow_the_settings(app):
-    """A shortcut had a cover manager of its own, without settings or SteamGridDB."""
-    assert app.non_steam_manager.cover_manager is app.cover_manager
-    app.cover_manager._session = Session()
-    for wanted in (False, True):
-        app.config_manager.update_and_save({"steamgriddb_nsfw": wanted})
-        assert app.cover_manager.fetch_vndb_cover(vn_id="v1") == (EXPLICIT if wanted else None)
-
-
 def test_a_shortcut_added_in_the_background_follows_the_settings(temp_config_dir, tmp_path, monkeypatch):
     from furokuya import background, steam_guard
 
@@ -102,16 +78,3 @@ def test_a_shortcut_added_in_the_background_follows_the_settings(temp_config_dir
     covers = made[0].cover_manager
     covers._session = Session()
     assert covers.fetch_vndb_cover(vn_id="v1") is None
-
-
-def test_the_browser_follows_its_own_switch(app):
-    session = app.cover_manager._session = Session()
-    app.steamgriddb_client._session = session
-    app.config_manager.config["steamgriddb_nsfw"] = True
-    page = artwork_page(app, game={"name": "Sample VN", "vndb": {"vn_id": "v1"}})
-    for wanted in (True, False):
-        searched(app, page)
-        assert (EXPLICIT in session.asked) is wanted
-        session.asked.clear()
-        next(item for item in page.column if item.name == "Adult").press()
-    page.close()

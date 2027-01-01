@@ -3,7 +3,6 @@ from unittest.mock import MagicMock, patch
 
 import vdf
 from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from furokuya.gui import FurokuyaApp, ACTION_LEFT, ACTION_RIGHT
 
 
 @pytest.fixture
@@ -313,31 +312,3 @@ def test_remove_non_steam_game(mock_steam_userdata, tmp_path):
         data = vdf.binary_loads(f.read())
         shortcuts = data.get("shortcuts", {})
         assert len(shortcuts) == 0
-
-
-def test_gui_header_navigation_and_modal_flow(tmp_path):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        app = FurokuyaApp()
-        app._focused_zone = "HEADER"
-        app._focused_header_idx = 1
-
-        # Press Left to focus Add Non-Steam button
-        app._handle_controller_action(ACTION_LEFT)
-        assert app._focused_header_idx == 0
-
-        # Press Right to focus Scan button
-        app._handle_controller_action(ACTION_RIGHT)
-        assert app._focused_header_idx == 1
-
-        mock_game = {"name": "Synthetic Mystery Novel", "is_installed": True, "is_non_steam": True}
-        # Test run_custom_artwork method dispatch
-        with patch("furokuya.gui.app_window.ArtworkPage") as page:
-            app.run_custom_artwork("123456", mock_game)
-            page.assert_called_once_with(app, "123456", mock_game)
-
-        # Test run_remove_non_steam
-        with patch("tkinter.messagebox.askyesno", return_value=True), \
-             patch.object(app.non_steam_manager, "remove_non_steam_game", return_value=(True, "Removed")):
-            app.run_remove_non_steam("123456", mock_game)
-
-        app.destroy()

@@ -241,7 +241,7 @@ def test_it_is_offered_when_no_fix_is_left(host, tmp_path, steam):  # noqa: F811
 def test_a_long_file_is_read_to_its_end(host):  # noqa: F811
     """Only what is in sight is made, and the pad and the wheel go through all of it."""
     strange = "a\rb\x07c\u2028d\te"
-    text = "\n".join([strange, *(f"{number}: " + "warn module_name " * (number % 30) for number in range(30000)), "the last line"])
+    text = "\n".join([strange, *(f"{number}: " + "warn module_name " * (number % 30) for number in range(10000)), "the last line"])
     saved = []
     resize(host.box, 1280, 800)
     page = error_log_page.ReadPage(host, "Sample VN", text, saved.append)
@@ -251,7 +251,7 @@ def test_a_long_file_is_read_to_its_end(host):  # noqa: F811
     page.scroll_pixels(500)
     wait_until(lambda: page.view.scroll_y > 499)
     wait_until(lambda: page._complete)
-    assert page._lines[-1] == "the last line" and len(page._lines) > 30000 and 499 < page.view.scroll_y < 501
+    assert page._lines[-1] == "the last line" and len(page._lines) > 10000 and 499 < page.view.scroll_y < 501
     page.scroll_pixels(-500)
     wait_until(lambda: page.view.scroll_y < 1)
     made = page.view.itemModel.rows

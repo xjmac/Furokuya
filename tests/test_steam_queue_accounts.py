@@ -11,8 +11,6 @@ import pytest
 import vdf
 
 from furokuya import luna, steam_guard, steam_paths
-from furokuya.gui import steam_gate
-from furokuya.gui.app_window import FurokuyaApp
 from furokuya.non_steam_manager import NonSteamManager
 
 APP = "900001"
@@ -158,22 +156,6 @@ def test_with_only_one_profile_there_is_nothing_to_guess(furokuya_isolation, ste
     assert len(_apply(steam)["applied"]) == 1
 
 
-def test_nothing_is_queued_for_an_unknown_account(steam, tmp_path, monkeypatch):
-    (steam.root / "config" / "loginusers.vdf").unlink()
-    with pytest.raises(ValueError, match="which Steam account"):
-        steam_guard.queue_change(_change("add", tmp_path), steam_root=steam.root)
-    steam.running = True
-    monkeypatch.setattr(steam_guard, "is_game_mode", lambda: True)
-    app = SimpleNamespace(lbl_status=MagicMock(), steam_scanner=SimpleNamespace(get_steam_root=lambda: steam.root))
-    cancelled = []
-    outcome = steam_gate.gate_steam_write(
-        app, _change("add", tmp_path), lambda: None, action="x", on_cancel=lambda: cancelled.append(True)
-    )
-    assert outcome == steam_gate.CANCELLED and cancelled == [True]
-    assert "which Steam account" in app.lbl_status.configure.call_args.kwargs["text"]
-    assert steam_guard.load_pending() == []
-
-
 # ------------------------------------------------------------------ one queue, two accounts
 
 
@@ -208,13 +190,8 @@ def test_the_game_page_does_not_show_another_accounts_change(steam, tmp_path):
     assert steam_guard.pending_for_app(APP) == []
 
 
-def test_the_window_says_why_a_change_still_waits(steam, tmp_path):
-    steam_guard.queue_change(_change("remove", tmp_path), steam_root=steam.root)
-    _log_in(steam.root, SECOND)
-    app = SimpleNamespace(
-        lbl_status=MagicMock(), steam_scanner=SimpleNamespace(get_steam_root=lambda: steam.root),
-        run_on_main_thread=lambda fn: fn(), _start_mutation=lambda task: task(),
-    )
-    FurokuyaApp._apply_pending_steam_changes(app)
-    text = app.lbl_status.configure.call_args.kwargs["text"]
-    assert text.startswith("1 Steam change(s) still wait.") and "'First Player'" in text
+def test_nothing_is_queued_for_an_unknown_account(steam, tmp_path):
+    (steam.root / "config" / "loginusers.vdf").unlink()
+    with pytest.raises(ValueError, match="which Steam account"):
+        steam_guard.queue_change(_change("add", tmp_path), steam_root=steam.root)
+    assert steam_guard.load_pending() == []

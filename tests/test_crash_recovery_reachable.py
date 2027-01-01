@@ -21,11 +21,8 @@ from tests._games import (
     steam_restore,
 )
 from tests._library import listed
-from tests._window import open_window, pump
 from furokuya.backup_manager import BackupManager
-from furokuya.gui import dialogs, jobs
 from furokuya.service import FurokuyaService
-from furokuya.patch_execution import PatchExecutionEngine
 from furokuya.steam_scanner import SteamScanner
 
 
@@ -190,18 +187,3 @@ def test_a_game_without_its_folder_is_listed_and_can_be_restored(tmp_path):
         result = service.restore_backup(APP_ID, found)
     assert result["success"] is True, result
     assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"
-
-
-@pytest.mark.parametrize("action", ["run_patch", "run_rollback", "run_steam_restore"])
-def test_the_window_does_not_call_such_a_game_uninstalled(tmp_path, action):
-    game = make_game(tmp_path)
-    assert apply(tmp_path, game, make_patch(tmp_path / "one", {"game.exe": b"PATCH-1"})) is True
-    record = {"name": "Sample VN", "path": str(game), "is_installed": True, "steam_app_id": APP_ID}
-    args = (make_patch(tmp_path / "two", {"game.exe": b"PATCH-2"}),) if action == "run_patch" else ()
-    with open_window() as app, patch.object(PatchExecutionEngine, "_spawn_steam_validate", return_value=True):
-        cut_off_between_the_renames(game)
-        getattr(app, action)(record, *args)
-        assert dialogs.open_dialogs(app) == []
-        pump(app, lambda: not jobs.running(app))
-        assert "installed" not in app.lbl_status.cget("text")
-    assert game.is_dir() and leftovers(tmp_path) == []

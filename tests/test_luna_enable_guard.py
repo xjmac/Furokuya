@@ -1,20 +1,17 @@
 """When Furokuya may add the LunaTranslator option to Steam, by every route.
 
-Routes: the window's switch, and a change queued in Game Mode and applied later.
+Route: a change queued in Game Mode and applied later.
 """
 
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 import vdf
 
 from furokuya import luna, steam_guard, steam_paths
 from furokuya import steam_launch_options as slo
-from furokuya.gui import app_window
-from furokuya.gui.app_window import FurokuyaApp
 
 APP = "900001"
 
@@ -34,13 +31,6 @@ def share(furokuya_isolation) -> Path:
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"MZ")
     return furokuya_isolation.share_dir
-
-
-@pytest.fixture
-def notes(monkeypatch):
-    shown = []
-    monkeypatch.setattr(app_window.dialogs, "notify", lambda app, title, body, **kw: shown.append(body))
-    return shown
 
 
 def _root(path: Path, options: str = "", accounts=("10001",)) -> Path:
@@ -64,20 +54,6 @@ def _flatpak_root(home: Path, options: str = "") -> Path:
     return _root(home / steam_paths.FLATPAK_APP / ".local" / "share" / "Steam", options)
 
 
-def _app(root) -> SimpleNamespace:
-    return SimpleNamespace(
-        _mutation_in_flight=False,
-        lbl_status=MagicMock(),
-        progress_bar=MagicMock(),
-        steam_scanner=SimpleNamespace(get_steam_root=lambda: root),
-        config_manager=MagicMock(config={}),
-        _stop_progress=lambda: None,
-        _refresh_luna_settings=lambda: None,
-        run_on_main_thread=lambda fn: fn(),
-        _start_mutation=lambda task: task(),
-    )
-
-
 def _queue(enabled: bool = True, wrapper=None) -> dict:
     return steam_guard.queue_change({
         "kind": "luna_option", "app_id": APP, "enabled": enabled,
@@ -86,16 +62,6 @@ def _queue(enabled: bool = True, wrapper=None) -> dict:
 
 
 # ------------------------------------------------------------------ Flatpak Steam
-
-
-@pytest.mark.parametrize("steam_running", [False, True])
-def test_window_refuses_to_enable_on_flatpak_steam(furokuya_isolation, share, steam_state, notes, steam_running):
-    root = _flatpak_root(furokuya_isolation.home)
-    steam_state.running = steam_running
-    FurokuyaApp.run_luna_steam_option(_app(root), APP, {}, True)
-    assert _options(root) == ""
-    assert steam_guard.load_pending() == []
-    assert len(notes) == 1 and "Flatpak" in notes[0]
 
 
 def test_queued_enable_is_refused_on_flatpak_steam(furokuya_isolation, share, steam_state):
@@ -107,16 +73,6 @@ def test_queued_enable_is_refused_on_flatpak_steam(furokuya_isolation, share, st
     assert _options(root) == ""
 
 
-def test_switching_off_and_clearing_still_work_on_flatpak_steam(furokuya_isolation, share, steam_state, notes):
-    option = f'"{luna.luna_wrapper_path()}" %command% -a'
-    root = _flatpak_root(furokuya_isolation.home, option)
-    FurokuyaApp.run_luna_steam_option(_app(root), APP, {}, False)
-    assert _options(root) == "%command% -a" and notes == []
-
-    shutil.rmtree(root)
-    _flatpak_root(furokuya_isolation.home, option)
-    assert slo.clear_luna_launch_options(wrapper_path=luna.luna_wrapper_path())["success"] is True
-    assert _options(root) == "%command% -a"
 
 
 def test_flatpak_root_is_recognised_through_a_link(tmp_path):
@@ -130,24 +86,6 @@ def test_flatpak_root_is_recognised_through_a_link(tmp_path):
 
 
 # ------------------------------------------------------------------ the wrapper exists first
-
-
-def test_queueing_an_enable_puts_the_wrapper_in_place_first(tmp_path, share, steam_state, notes):
-    root = _root(tmp_path / "Steam")
-    steam_state.running = True
-    luna.write_passthrough_wrapper()  # left by an earlier removal
-    FurokuyaApp.run_luna_steam_option(_app(root), APP, {}, True)
-    assert [change["enabled"] for change in steam_guard.load_pending()] == [True]
-    assert luna.wrapper_is_full()
-
-
-def test_nothing_is_queued_when_the_wrapper_cannot_be_written(tmp_path, share, steam_state, notes):
-    root = _root(tmp_path / "Steam")
-    steam_state.running = True
-    (share / "bin").write_text("a file where the folder belongs", encoding="utf-8")
-    FurokuyaApp.run_luna_steam_option(_app(root), APP, {}, True)
-    assert steam_guard.load_pending() == []
-    assert len(notes) == 1 and "could not be written" in notes[0]
 
 
 def test_applying_a_queued_enable_restores_a_missing_wrapper(tmp_path, share, steam_state):
@@ -216,3 +154,41 @@ def test_enabling_without_a_known_account_writes_nothing(tmp_path, share, steam_
     result = slo.apply_luna_launch_option(APP, True, wrapper_path=luna.luna_wrapper_path(), steam_root=root)
     assert result["success"] is False and "which Steam account" in result["message"]
     assert _options(root, "10001") == _options(root, "10002") == ""
+
+
+def test_a_wrapper_that_cannot_be_written_is_no_half_change(tmp_path, share, steam_state, monkeypatch):
+    root = _root(tmp_path / "Steam", "-a")
+    monkeypatch.setattr(luna, "write_wrapper", lambda *_args: (_ for _ in ()).throw(OSError("No space left on device")))
+    _queue()
+    failed = steam_guard.apply_pending_changes(steam_root=root)["failed"]
+    assert len(failed) == 1 and "No space left on device" in failed[0]["error"] and _options(root) == "-a"
+
+
+# ------------------------------------------------------------------ whether a game has it
+
+
+def test_whether_a_game_has_the_wrapper_is_read_from_steam(tmp_path, share):
+    wrapper = luna.luna_wrapper_path()
+    root = _root(tmp_path / "Steam", f'"{wrapper}" %command%')
+
+    def has(app_id, own=False):
+        return slo.read_luna_launch_option(app_id, wrapper_path=wrapper, is_non_steam=own, steam_root=root)
+
+    assert has(APP) and not has("900002") and not has("no number")
+    assert not has("5", own=True)  # Steam has no file with shortcuts yet
+    shortcuts = {"shortcuts": {
+        "0": {"appid": 5, "AppName": "A", "LaunchOptions": f'"{wrapper}" %command%'}, "1": {"appid": 6, "AppName": "B", "LaunchOptions": ""},
+    }}
+    file = root / "userdata" / "10001" / "config" / "shortcuts.vdf"
+    file.write_bytes(vdf.binary_dumps(shortcuts))
+    assert has("5", own=True) and not has("6", own=True)
+    file.write_bytes(b"damaged")
+    (root / "userdata" / "10001" / "config" / "localconfig.vdf").unlink()
+    slo.forget_read_cache()
+    assert not has("5", own=True) and not has(APP)
+
+
+def test_without_an_account_nothing_is_changed(tmp_path, share, steam_state):
+    (tmp_path / "Steam" / "steamapps").mkdir(parents=True)
+    result = slo.apply_luna_launch_option(APP, True, wrapper_path=luna.luna_wrapper_path(), steam_root=tmp_path / "Steam")
+    assert not result["success"] and "No Steam profile" in result["message"]

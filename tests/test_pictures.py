@@ -15,7 +15,6 @@ from PIL import Image
 
 from furokuya import cover_art_manager, pictures
 from furokuya.cover_art_manager import CoverArtManager
-from furokuya.gui import furoko
 from furokuya.pictures import NotAPicture, UnreachableHosts, http_session, open_picture, picture_size
 from furokuya.steamgriddb_client import SteamGridDBClient
 
@@ -116,16 +115,6 @@ def test_a_huge_chosen_picture_is_refused_with_the_reason(make, slot):
     manager = make()
     assert manager.set_specific_grid_asset(APP_ID, slot, _huge_png(13000, 13000)) is False
     assert "13000x13000" in manager.asset_problem(APP_ID, slot)
-
-
-def test_a_huge_picture_in_the_cache_is_not_decoded(make, tmp_path):
-    manager = make()
-    huge = _huge_png(13000, 13000)
-    for path in (manager.get_cached_path(APP_ID), manager.get_cached_hero_path(APP_ID), tmp_path / "chosen.png"):
-        path.write_bytes(huge)
-    assert manager.get_cover_image(APP_ID, size=(60, 90)) in manager._fallback_cache._buckets[(60, 90)].values()
-    assert manager.banner_picture(APP_ID, "S", size=(64, 22)).tobytes() == furoko.backdrop(APP_ID, (64, 22)).tobytes()
-    assert manager.set_custom_artwork(APP_ID, tmp_path / "chosen.png") is False
 
 
 # ------------------------------------------------------------ only pictures are stored

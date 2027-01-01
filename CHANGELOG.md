@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The old window (`furokuya --tk`) is still there, but it is no longer supported.
 - The parts of Furokuya that were only there for a plugin for the Quick Access menu are gone: `furokuya --daemon` no longer listens on a socket, and it cannot patch or restore games any more. The plugin was never published, and everything it did is in the window. The background service `furokuya.service` stays and now does one thing: it applies changes that wait for Steam to be closed, so the window does not have to stay open.
 - `fix_codecs`, what was left of "Fix video", is gone with them. "Microsoft's video files" in "Advanced settings" does the real thing.
 

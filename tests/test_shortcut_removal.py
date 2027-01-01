@@ -1,13 +1,11 @@
 """Removing takes away exactly one shortcut: the one with the stored app id, or nothing."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 import vdf
 
 from furokuya import steam_guard
-from furokuya.gui.app_window import FurokuyaApp
 from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
 
 A, B = "/games/a/start.exe", "/games/b/start.exe"
@@ -80,15 +78,3 @@ def test_a_removal_queued_by_an_older_version_still_finds_its_shortcut(steam):
     handlers = steam_guard.default_handlers(steam.root, lambda: steam.manager)
     assert len(steam_guard.apply_pending_changes(steam_root=steam.root, handlers=handlers)["applied"]) == 1
     assert _left(steam) == [(78, B)]
-
-
-@pytest.mark.usefixtures("steam_question_answered")
-def test_the_window_names_the_executable_too(steam):
-    _write(steam, (77, "Sample VN", A), (77, "Other VN", B))
-    app = SimpleNamespace(
-        _mutation_in_flight=False, lbl_status=MagicMock(), progress_bar=MagicMock(), refresh_data=MagicMock(),
-        steam_scanner=SimpleNamespace(get_steam_root=lambda: steam.root), non_steam_manager=steam.manager,
-        _stop_progress=lambda: None, run_on_main_thread=lambda fn: fn(), _start_mutation=lambda task: task(),
-    )
-    FurokuyaApp.run_remove_non_steam(app, "77", {"name": "Other VN", "exe_path": B})
-    assert _left(steam) == [(77, A)]

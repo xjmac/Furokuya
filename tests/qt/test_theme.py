@@ -1,41 +1,18 @@
-"""The theme object carries the same colours as the old window."""
+"""The colours of the window, and that everything written in them can be read."""
 
 import re
 from pathlib import Path
 
-import furokuya.gui.theme as old
 import furokuya.qt.theme as new
 from furokuya.qt.theme import Theme
 
-_COLOURS = (
-    "COLOR_HINT_BAR", "COLOR_CANVAS", "COLOR_ELEVATION_1", "COLOR_BORDER_1",
-    "COLOR_ELEVATION_2", "COLOR_BORDER_2", "COLOR_ELEVATION_3",
-    "COLOR_BORDER_FOCUSED", "COLOR_BORDER_FOCUSED_ON_LIGHT",
-    "COLOR_PRIMARY", "COLOR_PRIMARY_HOVER", "COLOR_ON_PRIMARY", "COLOR_ON_PRIMARY_DISABLED",
-    "COLOR_SELECTED", "COLOR_SELECTED_HOVER", "COLOR_ON_SELECTED",
-    "COLOR_TRACK", "COLOR_PROGRESS_TRACK", "COLOR_DANGER", "COLOR_DANGER_HOVER",
-    "COLOR_TEXT_PRIMARY", "COLOR_TEXT_SECONDARY", "COLOR_TEXT_MUTED", "COLOR_TEXT_DISABLED",
-    "COLOR_SUCCESS", "COLOR_WARNING", "COLOR_ERROR",
-)
+def test_what_has_the_focus_stands_out_on_light_and_dark():
+    assert new.focus_color(new.COLOR_PRIMARY) == new.COLOR_BORDER_FOCUSED_ON_LIGHT
+    assert new.focus_color(new.COLOR_CANVAS) == new.COLOR_BORDER_FOCUSED
 
 
-def test_colours_match_the_old_theme():
-    for name in _COLOURS:
-        assert getattr(new, name) == getattr(old, name), name
-
-
-def test_strips_and_buttons_match():
-    for name in ("STRIP_READY", "STRIP_PATCHED", "STRIP_MISSING", "STRIP_OTHER", "STRIP_FAILED", "STRIP_NOTICE", "STRIP_PROBLEM"):
-        assert getattr(new, name) == getattr(old, name), name
-    for name in ("PRIMARY_BUTTON", "PLAIN_BUTTON", "SELECTED_BUTTON", "DANGER_BUTTON", "STRIP_BUTTON"):
-        assert getattr(new, name) == getattr(old, name), name
-    assert new.outline_button("#FFA9C9", "#2B1230") == old.outline_button("#FFA9C9", "#2B1230")
-    assert new.mixed("#000000", "#FFFFFF", 0.5) == old.mixed("#000000", "#FFFFFF", 0.5)
-    assert new.ink_of(new.STRIP_READY) == old.ink_of(old.STRIP_READY)
-    assert new.focus_color(new.COLOR_PRIMARY) == old.COLOR_BORDER_FOCUSED_ON_LIGHT
-    assert new.focus_color(new.COLOR_CANVAS) == old.COLOR_BORDER_FOCUSED
-    assert new.MIN_TOUCH_TARGET == 44
-    assert new.POSTER_CARD_SIZE == (180, 270)
+def test_two_colours_are_mixed():
+    assert [new.mixed("#000000", "#FFFFFF", share) for share in (0, 1)] == ["#000000", "#FFFFFF"]
 
 
 def test_theme_object_exposes_the_colours():

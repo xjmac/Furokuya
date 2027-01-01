@@ -6,22 +6,16 @@ import contextlib
 import io
 import struct
 import threading
-from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
 
 from tests.fake_steam import APP_ID, STEAM, Debugger, debugger, game, manager, steam  # noqa: F401
-from tests._window import add_page, artwork_page, open_window, pump
 from furokuya import exe_icon, steam_connection, steam_guard, steam_live
 from furokuya.exceptions import SteamLiveError
-from furokuya.gui import add_page as module
-from furokuya.gui import app_window, jobs
-from furokuya.gui.steam_adding import add_while_it_runs, new_shortcut
 from furokuya.service import FurokuyaService
+from furokuya.qt.steam_adding import add_while_it_runs, new_shortcut
 from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
-
-pytestmark = pytest.mark.usefixtures("steam_question_answered")
 
 
 # ------------------------------------------------------------ Steam adds it
@@ -271,10 +265,6 @@ def close_steam(monkeypatch):
     monkeypatch.setattr(steam_guard, "running_steam_clients", lambda **_kw: [])
 
 
-def apply_what_waits(steam, manager):
-    steam_guard.apply_pending_changes(steam_root=steam.root, handlers=steam_guard.default_handlers(steam.root, lambda: manager))
-
-
 def test_an_icon_steam_did_not_take_waits(steam, debugger, manager, game, monkeypatch):
     (game / "Game.exe").write_bytes(program(icon("red")))
     debugger.broken = "SetShortcutIcon("
@@ -283,7 +273,7 @@ def test_an_icon_steam_did_not_take_waits(steam, debugger, manager, game, monkey
     [waiting] = steam_guard.load_pending()
     assert (waiting["kind"], waiting["appid_32"]) == ("shortcut_icon", APP_ID)
     close_steam(monkeypatch)
-    apply_what_waits(steam, manager)
+    steam_guard.apply_pending_changes(steam_root=steam.root, handlers=steam_guard.default_handlers(steam.root, lambda: manager))
     assert steam.entries()[0]["icon"].endswith(f"{APP_ID}_icon.png") and steam_guard.load_pending() == []
 
 
@@ -461,99 +451,6 @@ def test_a_picture_steam_does_not_take_stays_in_its_folder(steam, game):
 
 
 # ------------------------------------------------------------ the window
-
-
-@pytest.fixture
-def app(manager, monkeypatch):
-    with open_window() as window:
-        window.non_steam_manager.steam_root = manager.steam_root
-        window.non_steam_manager.cover_manager = manager.cover_manager
-        window.steam_scanner = MagicMock(get_steam_root=lambda: manager.steam_root)
-        window.refresh_data = MagicMock()
-        yield window
-
-
-def test_the_page_adds_it_without_closing_steam(app, steam, debugger, game, monkeypatch):
-    monkeypatch.setattr(module, "gate_steam_write", lambda *_a, **_kw: pytest.fail("Steam does not have to be closed"))
-    page = add_page(app, game, "Sample VN")
-    page.add()
-    pump(app, lambda: not jobs.busy(app))
-    assert not page.alive() and steam.entries()[0]["AppName"] == "Sample VN"
-    assert steam_guard.load_pending() == []
-    app.refresh_data.assert_called_once_with()
-
-
-def test_only_the_title_waits_for_steam_to_close(app, steam, game, monkeypatch):
-    add_page(app, game, "Sample VN").add()
-    pump(app, lambda: not jobs.busy(app))
-    [waiting] = steam_guard.load_pending()
-    assert (waiting["app_name"], waiting["game_path"]) == ("Sample VN", str(game))
-    monkeypatch.setattr(steam_guard, "running_steam_clients", lambda **_kw: [])
-    steam_guard.apply_pending_changes(
-        steam_root=steam.root, handlers=steam_guard.default_handlers(steam.root, lambda: app.non_steam_manager))
-    [entry] = steam.entries()
-    assert (entry["AppName"], entry["appid"] % 2**32) == ("Sample VN", APP_ID)
-    assert steam_guard.load_pending() == []
-
-
-def test_adding_a_game_again_does_not_close_steam(app, steam, debugger, game, monkeypatch):
-    monkeypatch.setattr(module, "gate_steam_write", lambda *_a, **_kw: pytest.fail("Steam does not have to be closed"))
-    for title in ("Sample VN", "Sample VN", "Other title"):
-        app._rescan_pending = False  # the scan after the one before, which this window does not make
-        add_page(app, game, title).add()
-        pump(app, lambda: not jobs.busy(app))
-        assert [entry["AppName"] for entry in steam.entries()] == [title]
-
-
-def test_the_question_says_why_steam_has_to_close(app, steam, game, monkeypatch):
-    asked = MagicMock()
-    monkeypatch.setattr("furokuya.gui.steam_gate.dialogs.confirm", asked)
-    app.non_steam_manager.add_to_running_steam(game, "Sample VN")
-    add_page(app, game, "Other title").add()
-    pump(app, lambda: asked.called)
-    assert asked.call_args.args[2].startswith("Steam has this game already, as “Game.exe”. Its title cannot be changed")
-
-
-def test_a_game_from_steam_has_no_icon_to_choose(app):
-    for entry, there in (({"name": "Sample VN", "is_non_steam": False}, False), ({"name": "Sample VN", "is_non_steam": True}, True)):
-        page = artwork_page(app, game=entry)
-        assert ("Icon" in [item.name for item in page.column]) is there
-        page.close()
-
-
-def test_when_steam_does_not_take_it_the_page_asks_as_before(app, steam, game, monkeypatch):
-    monkeypatch.setattr(steam_live, "LISTED_SECONDS", 0.3)
-    steam.answers("#!/bin/sh\nexit 0\n")
-    asked = []
-    monkeypatch.setattr(module, "gate_steam_write", lambda _app, change, *_a, **_kw: asked.append(change["app_name"]))
-    page = add_page(app, game, "Sample VN")
-    page.add()
-    pump(app, lambda: not jobs.busy(app))
-    assert asked == ["Sample VN"] and page.alive()
-    app.refresh_data.assert_not_called()
-
-
-def removal_of(game):
-    return {"name": "Sample VN", "shortcut_app_id": str(APP_ID), "exe_path": str(game / "Game.exe"), "is_non_steam": True}
-
-
-def test_the_window_removes_it_without_closing_steam(app, steam, debugger, game, monkeypatch):
-    app.non_steam_manager.add_to_running_steam(game, "Sample VN")
-    change = {"kind": "remove_shortcut", "app_name": "Sample VN", "appid_32": APP_ID, "exe_path": str(game / "Game.exe")}
-    steam_guard.queue_change(change)  # asked for with an older version
-    monkeypatch.setattr(app_window, "gate_steam_write", lambda *_a, **_kw: pytest.fail("Steam does not have to be closed"))
-    app.run_remove_non_steam(str(APP_ID), removal_of(game))
-    pump(app, lambda: not jobs.busy(app))
-    assert steam.entries() == [] and steam_guard.load_pending() == []
-    app.refresh_data.assert_called_once_with()
-
-
-def test_without_the_connection_the_removal_waits_as_before(app, steam, game, monkeypatch):
-    app.non_steam_manager.add_to_running_steam(game, "Sample VN")
-    monkeypatch.setattr(steam_guard, "is_game_mode", lambda: True)
-    app.run_remove_non_steam(str(APP_ID), removal_of(game))
-    pump(app, lambda: not jobs.busy(app))
-    assert [change["kind"] for change in steam_guard.load_pending()] == ["remove_shortcut"] and len(steam.entries()) == 1
 
 
 def test_the_library_shows_the_title_that_waits(temp_config_dir):

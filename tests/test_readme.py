@@ -56,7 +56,6 @@ def test_every_link_to_a_file_or_heading_leads_somewhere(name):
 
 
 def test_no_document_asks_for_a_virtual_display():
-    """The suite has to run without one; ``xvfb-run`` is only an offer."""
     for name in ("docs/DEVELOPMENT.md", "CONTRIBUTING.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
-        assert text.index("\npython -m pytest tests/") < text.index("xvfb-run")
+        assert "\npython -m pytest tests/" in text and "xvfb-run" not in text

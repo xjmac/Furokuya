@@ -4,81 +4,8 @@ import struct
 
 import pytest
 
-from tests._window import open_window
 from furokuya import controller_manager as cm
-from furokuya.controller_manager import ACTION_DOWN, PLAYSTATION, XBOX, GamepadControllerManager
-from furokuya.gui.button_names import KEYS, button_name
-from furokuya.steamos_helper import SteamOSHelper
-
-
-@pytest.fixture
-def app(temp_config_dir, tmp_path, monkeypatch):
-    monkeypatch.setattr(GamepadControllerManager, "JOYSTICK_GLOB", str(tmp_path / "js*"))
-    with open_window() as window:
-        window._app_has_focus = lambda: True
-        window._app_focused = True
-        window.update_controller_prompts()
-        yield window
-
-
-def said(app):
-    return app.lbl_prompt_hints.cget("text").split("  ")[0]
-
-
-# ------------------------------------------------------------ in the window
-
-
-def test_the_hints_follow_what_is_pressed(app, monkeypatch):
-    monkeypatch.setattr("furokuya.gui.navigation._PAD_ECHO_S", 0)
-    assert app.held() == KEYS and said(app) == "Enter"
-    app._handle_pad_action(ACTION_DOWN)
-    assert app.held() == XBOX and said(app) == "A"
-    app.controller_manager.pad_brand = PLAYSTATION
-    app._handle_pad_action(ACTION_DOWN)
-    assert said(app) == "Cross"
-    app.event_generate("<Button-1>", x=1, y=1)
-    assert said(app) == "Enter"
-    app._handle_pad_action(ACTION_DOWN)
-    app._on_key_event(ACTION_DOWN)
-    assert said(app) == "Enter"
-
-
-def test_a_key_that_steam_sends_for_a_pad_changes_nothing(app):
-    app._handle_pad_action(ACTION_DOWN)
-    app._on_key_event(ACTION_DOWN)
-    assert said(app) == "A"
-
-
-def test_game_mode_always_names_the_pad(app, monkeypatch):
-    monkeypatch.setattr(SteamOSHelper, "is_game_mode", lambda *a: True)
-    app._took(pad=False)
-    assert said(app) == "A"
-
-
-def test_the_keys_come_back_when_the_pad_is_gone(app):
-    app._handle_pad_action(ACTION_DOWN)
-    app._pad_came_or_went(False)
-    assert said(app) == "Enter"
-
-
-def test_every_key_in_the_hints_does_what_it_says(app):
-    bound = {sequence.strip("<>"): action for sequence, action in app.KEY_BINDINGS}
-    names = {"Enter": "Return", "Esc": "Escape"}
-    meant = {"A": cm.ACTION_SELECT, "B": cm.ACTION_BACK, "X": cm.ACTION_QUICK_ACTION, "Y": cm.ACTION_SEARCH, "Menu": cm.ACTION_SCAN}
-    for button, action in meant.items():
-        key = button_name(button, KEYS)
-        assert bound[names.get(key, key)] == action
-    assert [bound[key] for key in button_name("L1 R1", KEYS).split()] == [cm.ACTION_PREV_TAB, cm.ACTION_NEXT_TAB]
-
-
-def test_a_dialog_uses_the_same_names(app):
-    from furokuya.gui import dialogs
-
-    dialogs.notify(app, "Title", "Text")
-    (dialog,) = dialogs.open_dialogs(app)
-    assert dialog.hints.cget("text").startswith("Enter")
-    app._handle_pad_action("SCROLL_UP")
-    assert dialog.hints.cget("text").startswith("A ")
+from furokuya.controller_manager import PLAYSTATION, XBOX, GamepadControllerManager
 
 
 # ------------------------------------------------------------ which pad it is

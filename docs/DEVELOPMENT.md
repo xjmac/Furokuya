@@ -37,7 +37,7 @@ Steam keeps its settings in memory and writes them when it closes, so Furokuya d
 Furokuya/
 ├── furokuya/           # Core application package
 │   ├── qt/                   # The window: Python for what it knows and does, qml/ for what it shows
-│   ├── gui/                  # The old window, made with CustomTkinter (furokuya --tk)
+│   ├── gui/                  # The old window, no longer supported (furokuya --tk), and the fonts and pictures of both
 │   ├── controller_manager.py # Gamepad listener and button layouts
 │   ├── cli.py                # furokuya entry: GUI, --list, --daemon, VNDB, licenses
 │   ├── service.py            # What the window does to a game: patch it, restore it, list it
@@ -162,11 +162,7 @@ python -m pip install -e ".[dev]"
 python -m pytest tests/
 ```
 
-The tests never touch your real home, Steam folders, Furokuya settings or network. The tests of the window in `tests/qt` need no display: Qt draws into memory there. Those of the old window are skipped when there is no display. With one, they open windows on it, which can take the focus while you work. `xvfb-run` keeps them out of sight:
-
-```bash
-xvfb-run -a python -m pytest tests/
-```
+The tests never touch your real home, Steam folders, Furokuya settings or network. The tests of the window in `tests/qt` need no display: Qt draws into memory there. A few tests open one of the small Tk windows (`launch_notice.py`, `update_window.py`) for a moment; without a display they are skipped. The old window (`furokuya/gui`, `furokuya --tk`) is no longer supported and has no tests, and the coverage leaves it out.
 
 Add `-n 4` to run four tests at a time. That takes a few minutes instead of about a quarter of an hour.
 

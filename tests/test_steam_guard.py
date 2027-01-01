@@ -13,19 +13,15 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-import threading
-import time
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import vdf
 
-from furokuya import luna, steam_guard
+from furokuya import steam_guard
 from furokuya import steam_launch_options as slo
-from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
+from furokuya.non_steam_manager import NonSteamManager
 
 REPO = Path(__file__).resolve().parent.parent
 STEAM_PID = 4242
@@ -58,17 +54,6 @@ def _stop_steam(proc: Path, pid: int = STEAM_PID) -> None:
 
 
 @pytest.fixture
-def desktop_mode(monkeypatch):
-    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
-    monkeypatch.delenv("SteamGamepadUI", raising=False)
-
-
-@pytest.fixture
-def game_mode(monkeypatch):
-    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "gamescope")
-
-
-@pytest.fixture
 def luna_share(tmp_path, monkeypatch):
     share = tmp_path / "furokuya-share"
     share.mkdir()
@@ -91,45 +76,6 @@ def _localconfig(user_dir: Path, options: str, app_id: str = "900001") -> Path:
 def _options(path: Path, app_id: str = "900001") -> str:
     data = vdf.loads(path.read_text(encoding="utf-8"))
     return data["UserLocalConfigStore"]["Software"]["Valve"]["Steam"]["apps"][app_id]["LaunchOptions"]
-
-
-def _fake_luna_install(share: Path) -> None:
-    exe = luna.luna_exe_path(share)
-    exe.parent.mkdir(parents=True)
-    exe.write_bytes(b"MZ")
-    uc = luna.luna_userconfig_path(share) / "config.json"
-    uc.parent.mkdir(parents=True)
-    uc.write_text("{}")
-
-
-def _fake_app(steam_root: Path) -> SimpleNamespace:
-    calls: list = []
-    fake = SimpleNamespace(
-        _mutation_in_flight=False,
-        lbl_status=MagicMock(),
-        progress_bar=MagicMock(),
-        steam_scanner=SimpleNamespace(get_steam_root=lambda: steam_root),
-        config_manager=MagicMock(config={}),
-        _stop_progress=lambda: None,
-        _refresh_luna_settings=lambda: None,
-        run_on_main_thread=lambda fn, *results: fn(*results),
-        main_calls=calls,
-    )
-    fake._start_mutation = lambda task: task()
-    return fake
-
-
-def _status_text(fake) -> str:
-    return fake.lbl_status.configure.call_args.kwargs["text"]
-
-
-def _wait_for(predicate, timeout: float = 10.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.02)
-    return predicate()
 
 
 def _quiet_manager(steam_root: Path) -> NonSteamManager:
@@ -344,183 +290,7 @@ def test_shutdown_steam_times_out_when_steam_stays(fake_proc, tmp_path, monkeypa
     assert calls == [[str(bindir / "steam"), "-shutdown"]]
 
 
-def test_desktop_cancel_writes_nothing(fake_proc, desktop_mode, luna_share, tmp_path, monkeypatch):
-    from furokuya.gui import steam_gate
-    from furokuya.gui.app_window import FurokuyaApp
-
-    _fake_luna_install(luna_share)
-    steam_root = tmp_path / "Steam"
-    cfg = _localconfig(steam_root / "userdata" / "10001", "")
-    _start_steam(fake_proc)
-    asked = []
-    monkeypatch.setattr(
-        steam_gate, "ask_exit_steam", lambda app, action, on_answer, **kw: asked.append(action) or on_answer(False)
-    )
-
-    fake = _fake_app(steam_root)
-    FurokuyaApp.run_luna_steam_option(fake, "900001", {}, True)
-
-    assert asked == ["Changing this game's launch option"]
-    assert _options(cfg) == ""
-    assert "nothing was changed" in _status_text(fake)
-    assert steam_guard.load_pending() == []
-
-
-def test_desktop_exit_steam_and_apply(fake_proc, desktop_mode, luna_share, tmp_path, monkeypatch):
-    from furokuya.gui import steam_gate
-    from furokuya.gui.app_window import FurokuyaApp
-
-    log = _fake_steam_command(tmp_path, monkeypatch, fake_proc)
-    _fake_luna_install(luna_share)
-    steam_root = tmp_path / "Steam"
-    cfg = _localconfig(steam_root / "userdata" / "10001", "")
-    _start_steam(fake_proc)
-    monkeypatch.setattr(steam_gate, "ask_exit_steam", lambda app, action, on_answer, **kw: on_answer(True))
-    waiting = MagicMock()
-    monkeypatch.setattr(steam_gate, "show_waiting", lambda app, on_stop, **kw: waiting)
-
-    fake = _fake_app(steam_root)
-    lock = threading.Lock()
-    queued_calls: list = []
-
-    def run_on_main_thread(fn):
-        with lock:
-            queued_calls.append(fn)
-
-    fake.run_on_main_thread = run_on_main_thread
-    FurokuyaApp.run_luna_steam_option(fake, "900001", {}, True)
-    assert _options(cfg) == "", "nothing is written before Steam has exited"
-
-    assert _wait_for(lambda: bool(queued_calls)), "the shutdown worker reports back"
-    # Run queued callbacks outside the lock: the write itself reports back
-    # through run_on_main_thread again.
-    while True:
-        with lock:
-            pending = list(queued_calls)
-            queued_calls.clear()
-        if not pending:
-            break
-        for fn in pending:
-            fn()
-    assert log.read_text(encoding="utf-8").strip() == "-shutdown"
-    assert _options(cfg) == f'"{luna.luna_wrapper_path()}" %command%'
-    waiting.close.assert_called_once_with()
-
-
 # ------------------------------------------------------------------ Game Mode queue
-
-
-def test_game_mode_queues_launch_option_instead_of_writing(fake_proc, game_mode, luna_share, tmp_path, monkeypatch):
-    from furokuya.gui import steam_gate
-    from furokuya.gui.app_window import FurokuyaApp
-    from furokuya.gui.views.game_detail_view import GamePage
-
-    monkeypatch.setattr(steam_gate, "ask_exit_steam", lambda *a: pytest.fail("no dialog in Game Mode"))
-    _fake_luna_install(luna_share)
-    steam_root = tmp_path / "Steam"
-    cfg = _localconfig(steam_root / "userdata" / "10001", "")
-    _start_steam(fake_proc)
-
-    fake = _fake_app(steam_root)
-    FurokuyaApp.run_luna_steam_option(fake, "900001", {}, True)
-
-    assert _options(cfg) == ""
-    pending = steam_guard.load_pending()
-    assert [(p["kind"], p["app_id"], p["enabled"]) for p in pending] == [("luna_option", "900001", True)]
-    assert "pending until Steam is closed" in _status_text(fake)
-    page = SimpleNamespace(app_id="900001")
-    assert GamePage._luna_switch_text(page) == "On once Steam is closed"
-
-    # Switching back before Steam closes replaces the queued change.
-    FurokuyaApp.run_luna_steam_option(fake, "900001", {}, False)
-    assert [p["enabled"] for p in steam_guard.load_pending()] == [False]
-
-    # Next start with Steam closed applies it.
-    _localconfig(steam_root / "userdata" / "10001", f'"{luna.luna_wrapper_path()}" %command% -windowed')
-    _stop_steam(fake_proc)
-    summary = steam_guard.apply_pending_changes(steam_root=steam_root)
-    assert len(summary["applied"]) == 1 and summary["failed"] == []
-    assert _options(cfg) == "%command% -windowed"
-    assert steam_guard.load_pending() == []
-
-
-def test_game_mode_luna_remove_queues_clear_and_leaves_stub(fake_proc, game_mode, luna_share, tmp_path, monkeypatch):
-    from furokuya.gui import app_window as app_window_mod
-    from furokuya.gui.app_window import FurokuyaApp
-
-    _fake_luna_install(luna_share)
-    wrapper = luna.write_wrapper()
-    steam_root = tmp_path / "Steam"
-    cfg = _localconfig(steam_root / "userdata" / "10001", f'"{wrapper}" %command%')
-    before = cfg.read_bytes()
-    _start_steam(fake_proc)
-    errors = []
-    monkeypatch.setattr(app_window_mod.dialogs, "notify", lambda *a, **k: errors.append(a))
-
-    fake = _fake_app(steam_root)
-    FurokuyaApp.run_luna_remove(fake, wipe_userconfig=False)
-
-    assert not errors
-    assert not luna.luna_is_installed()
-    assert cfg.read_bytes() == before, "Steam files are untouched while Steam runs"
-    assert wrapper.read_text(encoding="utf-8") == luna.PASSTHROUGH_SCRIPT
-    assert [p["kind"] for p in steam_guard.load_pending()] == ["clear_luna"]
-    assert "pending until Steam is closed" in _status_text(fake)
-
-    _stop_steam(fake_proc)
-    summary = steam_guard.apply_pending_changes(steam_root=steam_root)
-    assert len(summary["applied"]) == 1
-    assert _options(cfg) == ""
-
-
-def test_desktop_cancel_keeps_luna_installed(fake_proc, desktop_mode, luna_share, tmp_path, monkeypatch):
-    from furokuya.gui import steam_gate
-    from furokuya.gui.app_window import FurokuyaApp
-
-    _fake_luna_install(luna_share)
-    wrapper = luna.write_wrapper()
-    steam_root = tmp_path / "Steam"
-    cfg = _localconfig(steam_root / "userdata" / "10001", f'"{wrapper}" %command%')
-    _start_steam(fake_proc)
-    monkeypatch.setattr(steam_gate, "ask_exit_steam", lambda app, action, on_answer, **kw: on_answer(False))
-
-    FurokuyaApp.run_luna_remove(_fake_app(steam_root), wipe_userconfig=False)
-
-    assert luna.luna_is_installed()
-    assert str(wrapper) in _options(cfg)
-    assert steam_guard.load_pending() == []
-
-
-@pytest.mark.usefixtures("steam_question_answered")
-def test_game_mode_remove_shortcut_is_queued(fake_proc, game_mode, luna_share, tmp_path, monkeypatch):
-    from furokuya.gui.app_window import FurokuyaApp
-
-    monkeypatch.setattr("furokuya.steam_live.connect", lambda: None)  # else Steam removes it itself
-
-    steam_root = tmp_path / "Steam"
-    config = steam_root / "userdata" / "10001" / "config"
-    config.mkdir(parents=True)
-    exe = "/home/user/vn/SampleVN.exe"
-    signed, appid_32 = calculate_shortcut_appid(exe, "Sample VN")
-    write_shortcuts_vdf(config / "shortcuts.vdf", {"shortcuts": {"0": {"appid": signed, "AppName": "Sample VN", "Exe": f'"{exe}"'}}})
-    before = (config / "shortcuts.vdf").read_bytes()
-    _start_steam(fake_proc)
-    fake = _fake_app(steam_root)
-    fake.non_steam_manager = _quiet_manager(steam_root)
-
-    FurokuyaApp.run_remove_non_steam(fake, str(appid_32), {"name": "Sample VN"})
-
-    assert (config / "shortcuts.vdf").read_bytes() == before
-    pending = steam_guard.load_pending()
-    assert [(p["kind"], p["app_name"], p["appid_32"]) for p in pending] == [("remove_shortcut", "Sample VN", appid_32)]
-
-    _stop_steam(fake_proc)
-    summary = steam_guard.apply_pending_changes(
-        steam_root=steam_root,
-        handlers=steam_guard.default_handlers(steam_root, lambda: fake.non_steam_manager),
-    )
-    assert len(summary["applied"]) == 1
-    assert load_shortcuts_vdf(config / "shortcuts.vdf")["shortcuts"] == {}
 
 
 def test_pending_changes_wait_while_steam_runs_and_failures_are_reported(fake_proc, luna_share, tmp_path):
@@ -549,21 +319,3 @@ def test_queue_rejects_bad_changes(luna_share):
     assert steam_guard.load_pending() == []
 
 
-def test_gui_start_applies_pending_changes_with_steam_closed(fake_proc, luna_share, tmp_path):
-    from furokuya.gui.app_window import FurokuyaApp
-
-    steam_root = tmp_path / "Steam"
-    wrapper = luna.luna_wrapper_path()
-    cfg = _localconfig(steam_root / "userdata" / "10001", f'"{wrapper}" %command%')
-    steam_guard.queue_change({"kind": "clear_luna", "wrapper_path": str(wrapper)})
-    fake = _fake_app(steam_root)
-
-    _start_steam(fake_proc)
-    FurokuyaApp._apply_pending_steam_changes(fake)
-    assert str(wrapper) in _options(cfg)
-    assert "pending until Steam is closed" in _status_text(fake)
-
-    _stop_steam(fake_proc)
-    FurokuyaApp._apply_pending_steam_changes(fake)
-    assert _options(cfg) == ""
-    assert _status_text(fake) == "Applied 1 pending Steam change(s)."

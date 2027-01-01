@@ -3,12 +3,10 @@
 import io
 import json
 import zipfile
-from unittest.mock import MagicMock
 
 import pytest
 
 from tests._games import APP_ID, apply, game_record, make_game, make_patch
-from tests._window import footer, only_dialog, open_window, pump
 from furokuya.backup_manager import BackupManager
 from furokuya.service import FurokuyaService
 from furokuya.types import UserNote
@@ -91,16 +89,6 @@ def test_a_restore_from_a_clean_backup_has_no_warning(tmp_path):
     result = FurokuyaService().restore_backup(APP_ID, game_data=game_record(game))
     assert result["success"] is True and "warning" not in result
     assert any("Original game restored" in line for line in result["logs"])
-
-
-def test_the_window_does_not_claim_the_original_files_either(temp_config_dir, tmp_path):
-    game = _patched_without_backup(tmp_path)
-    with open_window() as app:
-        app._refresh_after_action = MagicMock()
-        app.run_rollback(dict(game_record(game), is_installed=True))
-        pump(app, lambda: not app._mutation_in_flight and app._job is None)
-        assert footer(app) == "Restored the backup of Sample VN, which already held patched files."
-        assert only_dialog(app)
 
 
 # ------------------------------------------------------------ was the game patched already?

@@ -23,7 +23,8 @@ logger = logging.getLogger(__name__)
 DOWNLOAD_POOL_SIZE = 3
 
 
-class _PerSizeLRU:
+# The old window is no longer supported and has no tests. What only it uses is left out of the coverage here too.
+class _PerSizeLRU:  # pragma: no cover
     """In-memory image cache with one least-recently-used list per image size.
 
     Keys are tuples whose last item is the size. Posters and list
@@ -961,7 +962,9 @@ class CoverArtManager:
             centering = (0.5, 0.35 if flat else 0.5)
             return ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.BICUBIC, centering=centering)
 
-    def get_cover_image(
+    # From here to the end only the old window uses it, like _PerSizeLRU above.
+
+    def get_cover_image(  # pragma: no cover
         self, app_id: str, title: str = "", size: tuple[int, int] = (270, 125), badge: str = ""
     ):
         """Retrieves a CTkImage for the given AppID, from disk cache, or one of Furoko's covers.
@@ -1001,7 +1004,7 @@ class CoverArtManager:
         self._fallback_cache[fallback_key] = ctk_img
         return ctk_img
 
-    def prepare_covers(self, covers: Iterable[tuple[str, str]], size: tuple[int, int]) -> None:
+    def prepare_covers(self, covers: Iterable[tuple[str, str]], size: tuple[int, int]) -> None:  # pragma: no cover
         """Worker thread: have ``get_cover_image`` ready for these app ids and badges, so that the window need not wait."""
         def _prepare(cover: tuple[str, str]) -> None:
             try:
@@ -1012,7 +1015,7 @@ class CoverArtManager:
         with ThreadPoolExecutor(DOWNLOAD_POOL_SIZE) as pool:
             list(pool.map(_prepare, covers))
 
-    def banner_picture(
+    def banner_picture(  # pragma: no cover
         self, app_id: str, title: str = "", size: tuple[int, int] = (1280, 382), with_furoko: bool = True
     ) -> "Image.Image":
         """The picture across the top of a game's page or beside the list, in this size.
@@ -1036,7 +1039,7 @@ class CoverArtManager:
 
         return furoko.backdrop(str(app_id), size, with_her=with_furoko)
 
-    def banner_state(self, app_id: str) -> tuple[int, ...]:
+    def banner_state(self, app_id: str) -> tuple[int, ...]:  # pragma: no cover
         """Another value once ``banner_picture`` would show another picture."""
         found = []
         for path in (self.get_cached_hero_path(str(app_id)), self.get_cached_path(str(app_id))):
@@ -1046,7 +1049,7 @@ class CoverArtManager:
                 found.append(0)
         return tuple(found)
 
-    def _whole(self, path: Path, changed: int) -> "Image.Image":
+    def _whole(self, path: Path, changed: int) -> "Image.Image":  # pragma: no cover
         """The picture in this file. The last one is kept: while the window is resized it is needed for every size."""
         key = (path, changed)
         if self._banner_source is None or self._banner_source[0] != key:
@@ -1055,7 +1058,7 @@ class CoverArtManager:
         return self._banner_source[1]
 
     @staticmethod
-    def _across(picture: "Image.Image", size: tuple[int, int]) -> "Image.Image":
+    def _across(picture: "Image.Image", size: tuple[int, int]) -> "Image.Image":  # pragma: no cover
         from .gui.look import fullest_part, in_front_of_itself, soft_below
 
         upright, shape = picture.width < picture.height, size[0] / size[1]

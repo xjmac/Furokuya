@@ -2,13 +2,11 @@
 
 The GUI test runs the real worker thread (threading.Thread is not patched)."""
 
-import threading
-import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from furokuya import ConfigManager, PatchRepository, FurokuyaApp
+from furokuya import ConfigManager, PatchRepository
 from furokuya.patch_repository import FoundPatch
 from furokuya.patch_titles import Match
 
@@ -48,59 +46,3 @@ def test_failed_scan_keeps_the_previous_map(temp_config_dir):
 
     assert repo.available_patches == OLD
     assert repo._building_patches is None
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    yield instance
-    try:
-        instance.destroy()
-    except Exception:
-        pass
-
-
-def _pump(app, predicate, timeout=30.0):
-    end = time.time() + timeout
-    while time.time() < end:
-        app.update()
-        if predicate():
-            return True
-        time.sleep(0.01)
-    return False
-
-
-def test_overlapping_refresh_runs_one_worker_then_one_more(app):
-    gate = threading.Event()
-    calls = []
-
-    def blocking_refresh():
-        calls.append(threading.current_thread().name)
-        gate.wait(5)
-
-    app.steam_scanner.get_installed_games = MagicMock(return_value={})
-    app.steam_scanner.get_owned_games = MagicMock(return_value={})
-    app.vndb_scanner.sync_vndb_snapshot = MagicMock()
-    app.vndb_scanner.get_cached_vns = MagicMock(return_value={})
-    app.repo.refresh_patches = blocking_refresh
-    app._folder_missing = lambda: False
-    app._populate_game_list = MagicMock()
-
-    app.refresh_data()
-    assert _pump(app, lambda: len(calls) == 1)
-    app.refresh_data()
-    app.refresh_data()
-    app.update()
-    assert len(calls) == 1  # no second worker while the first runs
-    assert app._scan_requested is True
-
-    gate.set()
-    # Exactly one queued rescan follows, not one per request.
-    assert _pump(app, lambda: len(calls) == 2 and not app._scan_running)
-    time.sleep(0.2)
-    app.update()
-    assert len(calls) == 2
-    assert app._rescan_pending is False
-    assert app._scan_requested is False

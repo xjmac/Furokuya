@@ -153,10 +153,6 @@ def furokuya_isolation(request, tmp_path_factory, monkeypatch) -> Iterator[Isola
         monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(_no_steam_root))
 
     from furokuya.controller_manager import GamepadControllerManager
-    from furokuya.gui import outside_changes
-
-    # The timer of an open window would apply what a test has queued. Tests of that call the function itself.
-    monkeypatch.setattr(outside_changes, "WAITING_MS", 3_600_000)
 
     monkeypatch.setattr(GamepadControllerManager, "JOYSTICK_GLOB", str(home / "dev" / "input" / "js*"))
 

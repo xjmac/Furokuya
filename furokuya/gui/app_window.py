@@ -1041,7 +1041,7 @@ class FurokuyaApp(
         return names
 
     def _build_supported_games(self, all_games: Dict[str, Any]) -> Dict[str, LibraryGame]:
-        """The list of FurokuyaService.scan_games and every other game Furokuya changed, with status info computed."""
+        """The visual novels, and every other game Furokuya changed, with a status for each."""
         supported: Dict[str, LibraryGame] = {}
         chosen_novels = self.config_manager.chosen_novels()
         no_patch_needed = self.config_manager.no_patch_needed()

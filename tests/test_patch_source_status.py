@@ -11,7 +11,6 @@ import pytest
 from furokuya import cli
 from furokuya.config_manager import ConfigManager
 from furokuya.exceptions import PatchSourceError
-from furokuya.gui import patch_question
 from furokuya.service import FurokuyaService
 from furokuya.patch_repository import PatchRepository
 from furokuya.scan_status import ScanStatus
@@ -278,21 +277,6 @@ def test_the_list_command_says_it(service, root, capsys):
     root.rename(root.with_name("Away"))
     cli.cmd_list_games(None)
     assert f"Patch folder: The patch folder {root} was not found." in capsys.readouterr().out
-
-
-def test_the_line_in_the_window(repo, root, unreadable):
-    repo.refresh_patches()
-    assert patch_question.scan_note(repo) == ""
-    unreadable[str(root)] = PermissionError(13, "x")
-    repo.refresh_patches()
-    assert patch_question.scan_note(repo) == (
-        f"Furokuya may not read the patch folder {root}. The patches found before are still shown."
-    )
-    repo.scan_status = ScanStatus("partial", "limit", "One.", warnings=("One.", "Two."))
-    assert patch_question.scan_note(repo) == "One. (1 more in the log.)"
-    repo.scan_status = ScanStatus("complete")
-    repo.questions = [{"patch": "p", "name": "p", "candidates": [], "answer": None}]
-    assert patch_question.scan_note(repo) == "1 patch fits more than one game. Open the game to choose."
 
 
 # --- the listing of a share --------------------------------------------------------------

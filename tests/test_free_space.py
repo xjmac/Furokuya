@@ -11,12 +11,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._games import APP_ID, apply, game_record, leftovers, make_game, make_patch, snapshot
-from tests._window import body, open_window, pump
 from furokuya import disk_space, patch_execution
 from furokuya.backup_manager import BackupManager
 from furokuya.disk_space import CACHE_DRIVE, GAME_DRIVE, SpaceCheck, can_hardlink
 from furokuya.exceptions import NotEnoughSpaceError, PatchExtractionError
-from furokuya.gui import dialogs, jobs
 from furokuya.service import NOT_ENOUGH_SPACE_ERROR_CODE, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 
@@ -210,24 +208,6 @@ def test_an_older_backup_that_was_confirmed_stays_confirmed(tmp_path, drives, se
     assert result["actions"][0]["params"] == {"app_id": APP_ID, "allow_build_mismatch": True, "ignore_space": True}
 
 
-@pytest.mark.parametrize("go_on", [True, False])
-def test_the_window_offers_to_try_anyway(tmp_path, drives, go_on):
-    game = make_game(tmp_path)
-    before = snapshot(game)
-    record = {"name": "Sample VN", "path": str(game), "is_installed": True, "steam_app_id": APP_ID}
-    with open_window() as app, patch.object(patch_execution, "PATCH_SOURCE_ROOT", tmp_path / "cache" / "sources"):
-        drives.game = 1
-        app.run_patch(record, make_patch(tmp_path, {"game.exe": PATCH}), backup="full")
-        pump(app, lambda: dialogs.open_dialogs(app) and not jobs.running(app))
-        (dialog,) = dialogs.open_dialogs(app)
-        assert "needs about" in body(dialog) and "can only estimate" in body(dialog)
-        dialog.press("Try anyway" if go_on else "Cancel")
-        pump(app, lambda: not jobs.running(app))
-        assert dialogs.open_dialogs(app) == []
-        if not go_on:
-            assert "nothing was changed" in app.lbl_status.cget("text")
-    assert (snapshot(game) == before) is not go_on
-    assert (game / "game.exe").read_bytes() == (PATCH if go_on else b"ORIGINAL-EXE")
 
 
 def test_innoextract_gets_as_much_time_as_7z(tmp_path):

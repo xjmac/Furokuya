@@ -10,9 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from furokuya import background, steam_files, steam_guard
-from furokuya.gui import steam_gate
-from furokuya.gui.app_window import FurokuyaApp
+from furokuya import steam_files, steam_guard
 from furokuya.non_steam_manager import NonSteamManager
 
 REPO = Path(__file__).resolve().parent.parent
@@ -161,54 +159,3 @@ def test_repeating_a_change_after_a_crash_is_harmless(steam, tmp_path, monkeypat
 # ------------------------------------------------------------------ failures reach the user
 
 
-@pytest.fixture
-def notes(monkeypatch):
-    shown = []
-    monkeypatch.setattr(steam_gate.dialogs, "notify", lambda app, title, body, **kw: shown.append(body))
-    return shown
-
-
-def _app(root) -> SimpleNamespace:
-    return SimpleNamespace(
-        lbl_status=MagicMock(), steam_scanner=SimpleNamespace(get_steam_root=lambda: root),
-        run_on_main_thread=lambda fn: fn(), _start_mutation=lambda task: task(),
-    )
-
-
-def _status(app) -> str:
-    return app.lbl_status.configure.call_args.kwargs["text"]
-
-
-def test_a_failure_in_the_background_is_shown_by_the_window_once(steam, tmp_path, notes):
-    steam_guard.queue_change(_luna("900001"))
-    background.apply_waiting_changes(tmp_path / "Steam")
-    assert _queued() == [] and [item["error"] for item in steam_guard.load_failures()] == ["No Steam profile was found."]
-
-    app = _app(None)
-    FurokuyaApp._apply_pending_steam_changes(app)
-    assert len(notes) == 1 and "No Steam profile was found." in notes[0] and "app 900001" in notes[0]
-    assert "1 pending Steam change(s) failed" in _status(app)
-    FurokuyaApp._apply_pending_steam_changes(app)
-    assert len(notes) == 1
-
-
-def test_the_window_shows_failures_also_while_steam_runs(steam, notes):
-    for app_id in ("1", "2"):
-        steam_guard.queue_change(_luna(app_id))
-    steam_guard.apply_pending_changes(handlers={"luna_option": lambda c: (False, "No such app")})
-    steam_guard.queue_change(_luna("3"))
-    steam.running = True
-    FurokuyaApp._apply_pending_steam_changes(_app(None))
-    assert len(notes) == 1 and notes[0].count("No such app") == 2 and _queued() == ["3"]
-
-
-def test_the_window_says_when_the_queue_cannot_be_read(steam, notes):
-    steam_guard.queue_change(_luna("1"))
-    path = steam_guard.pending_file()
-    path.chmod(0)
-    try:
-        app = _app(None)
-        FurokuyaApp._apply_pending_steam_changes(app)
-    finally:
-        path.chmod(0o600)
-    assert len(notes) == 1 and "could not read the Steam changes" in notes[0] == _status(app)

@@ -212,15 +212,6 @@ def test_tk_root_without_display_skips(monkeypatch):
         tkinter.Tk()
 
 
-def test_app_without_display_skips(monkeypatch):
-    from furokuya import FurokuyaApp
-
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    with pytest.raises(pytest.skip.Exception):
-        FurokuyaApp()
-
-
 def _module_paths():
     """Every Path held by a furokuya module or one of its classes."""
     for info in pkgutil.walk_packages(furokuya.__path__, prefix="furokuya."):

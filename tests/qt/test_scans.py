@@ -11,14 +11,17 @@ import pytest
 from furokuya.backup_manager import BackupManager
 from furokuya.config_manager import ConfigManager
 from furokuya.cover_art_manager import DOWNLOAD_POOL_SIZE
+from furokuya.patch_execution import PatchExecutionEngine
 from furokuya.qt import artwork_jobs, covers, jobs
 from furokuya.qt.action_state import RESCAN_BUSY_MESSAGE, game_action_blocked
 from furokuya.qt.scan_note import scan_note
 from furokuya.scan_status import ScanStatus
+from furokuya.vndb_scanner import VNDBScanner
 from tests.qt.helpers import wait_until
 from tests.qt.test_library import _record
 from tests.qt.test_library_use import CLEAN, MISSING, PATCHED, READY, chips, filled, games, select
 
+SEARCH_NOVELS = VNDBScanner.search_novels  # conftest.py puts another in its place
 ALL = [READY, PATCHED, "900003", CLEAN]
 
 
@@ -487,3 +490,54 @@ def test_a_game_of_the_user_gets_its_novel_by_its_name(host, tmp_path, monkeypat
     game = {"name": "My sample", "path": str(tmp_path), "exe_path": str(tmp_path / "game.exe"), "is_non_steam": True, "made_by_furokuya": True}
     (found,) = host.library.build_supported({"2988863485": game}).values()
     assert found["vndb"]["vn_id"] == "v900009" and found["name"] == "My sample"
+
+
+def test_one_bad_game_does_not_hide_the_others(host, monkeypatch):
+    real = PatchExecutionEngine.get_patch_status
+    bad = host._all_supported_games[READY]["path"]
+
+    def status(path, *args):
+        if str(path) == str(bad):
+            raise RuntimeError("cannot be read")
+        return real(path, *args)
+
+    monkeypatch.setattr(PatchExecutionEngine, "get_patch_status", staticmethod(status))
+    host.refresh_data()
+    idle(host)
+    assert set(host._all_supported_games) == set(ALL) - {READY}
+
+
+def test_only_an_added_game_the_list_does_not_have_is_looked_up(host, tmp_path, monkeypatch):
+    scanner, manager = host.vndb_scanner, host.config_manager
+    for name in ("ask_for_names", "novel_named"):
+        monkeypatch.setattr(scanner, name, getattr(type(scanner), name).__get__(scanner))
+    asked = []
+    row = {"id": "v900200", "title": "Mihon no Minato", "aliases": ["Lantern & Harbor"], "olang": "ja"}
+    monkeypatch.setattr(scanner, "search_novels", SEARCH_NOVELS.__get__(scanner))
+    monkeypatch.setattr(scanner, "_post_query", lambda payload, **_kw: asked.append(payload["filters"][2]) or {"results": [row]})
+    manager.note_added_shortcut(5, "Lantern And Harbor")
+
+    def own(app_id, name):
+        return {"name": name, "path": str(tmp_path), "is_non_steam": True, "shortcut_app_id": app_id}
+
+    found = {"5": own("5", "Lantern And Harbor"), "6": own("6", "Some Web Browser"),
+             "900099": {"name": "Some Steam Game", "path": str(tmp_path)}}
+    assert host.library.names_to_ask(found) == ["Lantern And Harbor"]
+    for _again in range(2):
+        scanner.ask_for_names(host.library.names_to_ask(found))
+    assert asked == ["lantern and harbor"]
+    added = host.library.build_supported(found)["5"]
+    assert added["name"] == "Lantern And Harbor" and added["vndb"]["vn_id"] == "v900200"
+    assert host.library.tab_logic.origin_of(added) == "japanese"
+
+    manager.note_added_shortcut(7, "Another Harbor")
+    assert host.library.names_to_ask({"7": own("7", "Another Harbor")}) == ["Another Harbor"]
+    manager.note_chosen_novel(7, {"vn_id": "v7", "vn_title": "Another"})  # the user's own choice
+    assert host.library.names_to_ask({"7": own("7", "Another Harbor")}) == []
+
+
+def test_a_game_of_the_user_with_its_english_title_is_japanese(host, tmp_path, monkeypatch):
+    host.vndb_scanner.cache["900100"] = {**_record("900100", "Mihon no Akari", lang="ja"), "steam_title": "Sample Lantern"}
+    monkeypatch.setattr(host.service, "_include_in_library", lambda *_args: True)
+    found = host.library.build_supported({"-5": {"name": "Sample Lantern", "path": str(tmp_path), "is_non_steam": True}})["-5"]
+    assert host.library.tab_logic.origin_of(found) == "japanese" and found["name"] == "Sample Lantern"

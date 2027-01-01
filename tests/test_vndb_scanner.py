@@ -480,3 +480,8 @@ def test_sync_vndb_snapshot_network_failure(tmp_path):
 
     success = scanner.sync_vndb_snapshot(timeout_sec=1, force=True)
     assert success is False
+
+
+def test_an_old_novel_without_a_time_is_kept_and_an_old_no_is_asked_again(tmp_path):
+    scanner = VNDBScanner(cache_file=tmp_path / "cache.json", bundled_db_path=tmp_path / "none.json")
+    assert not scanner._entry_expired({"is_vn": True}) and scanner._entry_expired({"is_vn": False})

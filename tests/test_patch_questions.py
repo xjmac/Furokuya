@@ -1,7 +1,6 @@
 """A patch that may be for several games is not offered as a normal patch; the user is asked."""
 
 import json
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,14 +8,10 @@ from unittest.mock import patch
 import pytest
 
 from tests._library import listed
-from furokuya import ConfigManager, FurokuyaApp, cli
-from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
-from furokuya.gui import furoko, patch_question
-from furokuya.gui.scroll_focus import is_in_view
+from furokuya import ConfigManager, cli
 from furokuya.service import FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 from furokuya.patch_repository import PatchRepository
-from furokuya.scan_status import ScanStatus
 
 SCANNER = "furokuya.steam_scanner.SteamScanner."
 RED, BLUE = "900001", "900002"
@@ -99,124 +94,13 @@ def service(library, root, tmp_path, temp_config_dir):
 
 
 @pytest.fixture
-def app(service):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        window = FurokuyaApp()
-    window.withdraw()
-    window.repo = service.repo
-    window.service = service
-    yield window
-    try:
-        window.destroy()
-    except Exception:
-        pass
-
-
-def pump(app, done, seconds=30.0):
-    end = time.monotonic() + seconds
-    while not done():
-        assert time.monotonic() < end, "timed out"
-        app._process_gui_queue()
-        app.update()
-        time.sleep(0.01)
-
-
-def open_page(app, library, app_id):
-    app.repo.refresh_patches()
-    app._all_supported_games = app._build_supported_games({k: dict(v) for k, v in library.items()})
-    game = app._all_supported_games[app_id]
-    return app._open_game_page(app_id, game, game["status_info"])
-
-
-def test_the_page_names_the_archives_before_applying(app, library, root):
-    (root / "Sample VN Red").mkdir()
-    for name in ("Main.zip", "Voice.zip"):
-        (root / "Sample VN Red" / name).write_bytes(b"zip")
-    page = open_page(app, library, RED)
-    assert any("Voice.zip" in line.label.cget("text") for line in page._lines.winfo_children())
-    assert open_page(app, library, BLUE)._lines.winfo_children() == []
-
-
-@pytest.fixture
 def asked(root):
     location = root / "Sample VN Patch.zip"
     location.write_bytes(b"zip")
     return str(location)
 
 
-def test_the_window_asks_with_a_pad_and_remembers(app, library, asked):
-    page = open_page(app, library, RED)
-    assert page._strip.word.cget("text") == "Is this your patch?"
-    assert page._pose() == furoko.QUESTION
-    assert page._action_buttons[page._focused_btn_idx].cget("text") == "Choose the game"
-    app._handle_controller_action(ACTION_SELECT)
-    choice = page._confirm
-    assert choice.names == ["Sample VN Red", "Sample VN Blue", "None of these games"]
-    assert page.hints() == [("A", "Choose"), ("B", "Cancel")]
-    app._handle_controller_action(ACTION_RIGHT)  # the first one is the game of this page
-    app._handle_controller_action(ACTION_SELECT)
-    pump(app, lambda: not app._scan_running and "Your choice is saved." in app.lbl_status.cget("text"))
-
-    assert set(app.repo.available_patches) == {BLUE}
-    assert app._all_supported_games[BLUE]["status_info"]["status_word"] == "Ready"
-    assert app._game_page._pose() is None
-    # The open page is redrawn, and the answer can be changed there.
-    assert "Change patch's game" in [button.cget("text") for button in app._game_page._action_buttons]
-    assert set(scanned_again(app).available_patches) == {BLUE}
-
-
-def test_cancel_leaves_the_question_open(app, library, asked):
-    open_page(app, library, RED)
-    patch_question.ask(app, app.repo.questions[0])
-    page = app._game_page
-    place = page._scroll._parent_frame.winfo_manager  # a scrolled frame is in a canvas itself
-    assert page.confirming and not place()
-    app._handle_controller_action(ACTION_BACK)
-    assert not page.confirming and place()  # the page is as it was
-    assert page._strip.word.cget("text") == "Is this your patch?"
-    assert app.repo.questions[0]["answer"] is None
-
-
-def test_the_question_waits_while_a_scan_runs(app, library, asked):
-    open_page(app, library, RED)
-    app._scan_running = True
-    patch_question.ask(app, app.repo.questions[0])
-    assert not app._game_page.confirming
-    assert "scanning" in app.lbl_status.cget("text")
-    app._scan_running = False
-
-
-def test_many_games_scroll_and_equal_names_can_be_told_apart(app, library, asked):
-    app.deiconify()
-    app.geometry("1000x610")
-    app.update()
-    page = open_page(app, library, RED)
-    names = ["Sample VN", "Sample VN"] + [f"Tale {n}" for n in range(10)]
-    candidates = [{"app_id": str(n), "name": name} for n, name in enumerate(names)]
-    patch_question.ask(app, {"patch": "x", "name": "x.zip", "candidates": candidates, "answer": None})
-    choice = page._confirm
-    assert choice.names[:2] == ["Sample VN (App 0)", "Sample VN (App 1)"] and len(choice.cards) == len(names) + 1
-    app.update()
-    assert not is_in_view(choice.frame, choice.cards[-1])
-    for _ in range(20):
-        app._handle_controller_action(ACTION_DOWN)
-    for _ in range(3):
-        app._handle_controller_action(ACTION_RIGHT)
-    assert choice.focus_index == len(names) + 1 and is_in_view(choice.frame, choice.cards[-1])
-    for _ in range(20):
-        app._handle_controller_action(ACTION_UP)
-    app._handle_controller_action(ACTION_SELECT)  # the button in the strip: Cancel
-    assert not page.confirming and choice.closed
-
-
 # ------------------------------------------------ the answer
-
-
-def scanned_again(app):
-    """A new process: the settings are read from the file."""
-    repo = PatchRepository(ConfigManager(), bundled_db_path=app.repo.bundled_db_path)
-    repo.refresh_patches()
-    return repo
 
 
 def test_the_answer_holds_after_a_restart_and_can_be_changed(service, asked):
@@ -306,9 +190,7 @@ def test_a_damaged_answer_is_ignored(library, root):
 # ------------------------------------------------ one bad game
 
 
-@pytest.fixture
-def broken_red(library):
-    """Reading the state of one game fails."""
+def test_one_bad_game_does_not_hide_the_others(service, library, capsys):
     real = PatchExecutionEngine.get_patch_status
 
     def status(path, *args):
@@ -317,77 +199,7 @@ def broken_red(library):
         return real(path, *args)
 
     with patch.object(PatchExecutionEngine, "get_patch_status", staticmethod(status)):
-        yield
-
-
-def test_one_bad_game_does_not_hide_the_others(service, app, library, broken_red, capsys):
-    assert set(listed(service)) == {BLUE}
-    assert set(app._build_supported_games({k: dict(v) for k, v in library.items()})) == {BLUE}
-    with patch("furokuya.vndb_scanner.VNDBScanner.get_cached_vns", return_value=service.vndb_scanner.bundled_db):
-        cli.cmd_list_games(None)
+        assert set(listed(service)) == {BLUE}
+        with patch("furokuya.vndb_scanner.VNDBScanner.get_cached_vns", return_value=service.vndb_scanner.bundled_db):
+            cli.cmd_list_games(None)
     assert "Sample VN Blue" in capsys.readouterr().out
-
-
-def test_the_footer_keeps_the_note_while_the_window_changes(app, library, asked):
-    app.deiconify()
-    app.geometry("1280x800")
-    open_page(app, library, RED)
-    for size in ("1200x800", "1280x800"):
-        app.geometry(size)
-        end = time.monotonic() + 0.5
-        pump(app, lambda: time.monotonic() > end)
-    app._apply_filters_and_render()
-    assert app.lbl_status.cget("text") == "1 patch fits more than one game. Open the game to choose."
-    line = app._game_page._strip.lines[0]
-    assert line.cget("text") == "Sample VN Patch.zip fits this game and one more."
-    assert line.winfo_reqwidth() <= line.master.winfo_width()
-
-
-def test_the_footer_counts_only_patches_for_games_in_the_list(app, library, root, asked):
-    database = json.loads((root.parent / "db.json").read_text())
-    for app_id in ("900003", "900004"):
-        database[app_id] = {"vn_title": "Other Tale", "has_18plus_en_patch": True, "is_vn": True}
-    (root.parent / "db.json").write_text(json.dumps(database), encoding="utf-8")
-    (root / "Other Tale Patch.zip").write_bytes(b"zip")
-    open_page(app, library, RED)
-    assert len(app.repo.questions) == 2
-    app._apply_filters_and_render()
-    assert app.lbl_status.cget("text") == "1 patch fits more than one game. Open the game to choose."
-
-    Path(asked).unlink()
-    open_page(app, library, RED)
-    assert len(app.repo.questions) == 1
-    for show in (app._apply_filters_and_render, app._show_scan_note):
-        show()
-        assert app.lbl_status.cget("text") == ""
-
-
-@pytest.mark.parametrize(
-    "fits, line",
-    [
-        ([1], "1 patch may be for a game in your list. Open the game to answer."),
-        ([1, 2], "2 patches may be for a game in your list. Open the game to answer."),
-        ([2, 3], "2 patches fit more than one game. Open the game to choose."),
-    ],
-)
-def test_the_footer_says_more_than_one_game_only_when_it_is_so(fits, line):
-    questions = [
-        {"patch": f"p{n}", "name": f"p{n}", "answer": None,
-         "candidates": [{"app_id": f"90000{i}", "name": f"Sample VN {i}"} for i in range(count)]}
-        for n, count in enumerate(fits)
-    ]
-    repo = SimpleNamespace(scan_status=ScanStatus("complete"), questions=questions, available_patches={})
-    assert patch_question.scan_note(repo) == line
-
-
-def test_the_footer_for_a_lone_later_volume(app, library, root, asked):
-    Path(asked).unlink()
-    database = {RED: {"vn_title": "Sample VN 2", "has_18plus_en_patch": True, "is_vn": True}}
-    (root.parent / "db.json").write_text(json.dumps(database), encoding="utf-8")
-    library[RED]["name"] = "Sample VN 2"
-    (root / "Sample VN.part2.rar").write_bytes(b"rar")
-    open_page(app, library, RED)
-    (question,) = app.repo.questions
-    assert len(question["candidates"]) == 1
-    app._show_scan_note()
-    assert app.lbl_status.cget("text") == "1 patch may be for a game in your list. Open the game to answer."

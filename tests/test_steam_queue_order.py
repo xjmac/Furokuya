@@ -2,16 +2,11 @@
 
 import threading
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 import vdf
 
 from furokuya import luna, steam_files, steam_guard, steam_paths
-from furokuya.gui import app_window
-from furokuya.gui.app_window import FurokuyaApp
-from furokuya.non_steam_manager import NonSteamManager
 
 APP = "900001"
 
@@ -49,70 +44,6 @@ CLEAR = {"kind": "clear_luna"}
 
 def _queue(root: Path, change: dict) -> dict:
     return steam_guard.queue_change({"wrapper_path": str(luna.luna_wrapper_path()), **change}, steam_root=root)
-
-
-def _is_on(root: Path, account: str = "10001", app_id: str = APP) -> bool:
-    data = vdf.loads((root / "userdata" / account / "config" / "localconfig.vdf").read_text(encoding="utf-8"))
-    return "luna-launch" in data["UserLocalConfigStore"]["Software"]["Valve"]["Steam"]["apps"][app_id]["LaunchOptions"]
-
-
-def _app(root: Path) -> SimpleNamespace:
-    cover = SimpleNamespace(download_cover=lambda *a, **k: None)
-    return SimpleNamespace(
-        _mutation_in_flight=False, lbl_status=MagicMock(), progress_bar=MagicMock(), refresh_data=MagicMock(),
-        steam_scanner=SimpleNamespace(get_steam_root=lambda: root), config_manager=MagicMock(config={}),
-        non_steam_manager=NonSteamManager(root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), cover),
-        _stop_progress=lambda: None, _refresh_luna_settings=lambda: None,
-        run_on_main_thread=lambda fn: fn(), _start_mutation=lambda task: task(),
-    )
-
-
-def _start_furokuya_again(root: Path) -> None:
-    FurokuyaApp._apply_pending_steam_changes(_app(root))
-
-
-# ------------------------------------------------------------------ direct writes in the window
-
-
-@pytest.mark.parametrize("older, newer", [(True, False), (False, True)])
-def test_a_direct_switch_wins_over_an_older_waiting_one(steam, older, newer):
-    _queue(steam, _luna(older))
-    _queue(steam, _luna(True, "900002"))
-    FurokuyaApp.run_luna_steam_option(_app(steam), APP, {}, newer)
-    assert _is_on(steam) is newer
-    _start_furokuya_again(steam)
-    assert _is_on(steam) is newer
-    assert _is_on(steam, app_id="900002"), "the other waiting change was applied"
-    assert steam_guard.load_pending() == []
-
-
-def test_removing_a_shortcut_wins_over_an_older_waiting_add(steam, tmp_path):
-    game = tmp_path / "Sample"
-    game.mkdir()
-    (game / "start.exe").write_bytes(b"MZ")
-    _queue(steam, {"kind": "add_shortcut", "game_path": str(game), "app_name": "Sample VN"})
-    from furokuya.non_steam_manager import calculate_shortcut_appid
-
-    _, appid = calculate_shortcut_appid(str(game / "start.exe"), "Sample VN")
-    FurokuyaApp.run_remove_non_steam(_app(steam), str(appid), {"name": "Sample VN"})
-    _start_furokuya_again(steam)
-    shortcuts = vdf.binary_loads((steam / "userdata" / "10001" / "config" / "shortcuts.vdf").read_bytes())
-    assert shortcuts == {"shortcuts": {}}
-
-
-def test_removing_luna_wins_over_an_older_waiting_switch_of_another_account(steam):
-    _queue(steam, _luna(True))
-    _log_in(steam, "10002")
-    FurokuyaApp.run_luna_remove(_app(steam), wipe_userconfig=True)
-    assert steam_guard.load_pending() == []
-
-
-def test_an_older_change_that_fails_is_shown_and_does_not_stop_the_new_one(steam, monkeypatch):
-    shown = []
-    monkeypatch.setattr(app_window.dialogs, "notify", lambda app, title, body, **kw: shown.append(body))
-    _queue(steam, _luna(True, "999999"))
-    FurokuyaApp.run_luna_steam_option(_app(steam), APP, {}, True)
-    assert _is_on(steam) and len(shown) == 1 and "999999" in shown[0]
 
 
 # ------------------------------------------------------------------ dropping what is superseded
