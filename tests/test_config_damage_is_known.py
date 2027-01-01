@@ -13,7 +13,6 @@ import pytest
 
 from furokuya import config_manager
 from furokuya.config_manager import ConfigManager
-from furokuya.ipc_service import FurokuyaService
 
 GOOD = {"mode": "local", "local_path": "/home/user/patches"}
 
@@ -38,9 +37,9 @@ def _aside(cfg_file):
 
 def test_a_window_that_starts_after_the_daemon_found_the_damage_knows_it(cfg_file):
     _damage(cfg_file)
-    daemon = FurokuyaService(config_manager=ConfigManager())
-    assert "default settings are in use" in daemon.get_status()["config_warning"]
-    assert daemon.dismiss_config_warning() == {"dismissed": True}  # does not hide it from the window
+    daemon = ConfigManager()
+    assert "default settings are in use" in daemon.load_warning
+    daemon.dismiss_load_warning()  # does not hide it from the window
 
     window = ConfigManager()
     assert _aside(cfg_file)[0].name in window.load_warning and "default settings are in use" in window.load_warning
@@ -117,12 +116,12 @@ def test_the_message_about_the_backup_is_shown_until_someone_dismissed_it(cfg_fi
     cfg_file.write_text(json.dumps(GOOD))
     ConfigManager().save_config()
     _damage(cfg_file)
-    daemon = FurokuyaService(config_manager=ConfigManager())
+    daemon = ConfigManager()
     window = ConfigManager()
     assert "loaded from the backup config.json.bak" in window.load_warning
-    assert daemon.get_status()["config_warning"] == window.load_warning
+    assert daemon.load_warning == window.load_warning
     if dismissed_by == "daemon":
-        daemon.dismiss_config_warning()
+        daemon.dismiss_load_warning()
     else:
         window.dismiss_load_warning()
     assert ConfigManager().load_warning is None

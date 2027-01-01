@@ -13,7 +13,7 @@ from PIL import Image
 from tests.fake_steam import APP_ID, STEAM, Debugger, debugger, game, manager, steam  # noqa: F401
 from furokuya import exe_icon, steam_connection, steam_guard, steam_live
 from furokuya.exceptions import SteamLiveError
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.qt.steam_adding import add_while_it_runs, new_shortcut
 from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 

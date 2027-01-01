@@ -113,14 +113,11 @@ def test_without_the_connection_the_removal_waits_as_before(app, steam, game, mo
     assert [change["kind"] for change in steam_guard.load_pending()] == ["remove_shortcut"] and len(steam.entries()) == 1
 
 
-@pytest.mark.parametrize("plugin", [True, False])
-def test_what_waits_in_game_mode_names_who_applies_it(app, steam, monkeypatch, plugin):
+def test_a_change_waits_in_game_mode_and_says_so(app, steam, monkeypatch):
     monkeypatch.setattr(steam_guard, "is_game_mode", lambda: True)
     monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: True)
-    if plugin:
-        steam_guard.record_plugin_hello(["luna_option"])
     applied = []
     change = {"kind": "luna_option", "app_id": "900001", "enabled": True, "wrapper_path": "/home/deck/luna-launch"}
     outcome = steam_gate.gate_steam_write(app, change, lambda: applied.append(True), action="Changing this game's launch option")
     assert outcome == steam_gate.QUEUED and applied == []
-    assert ("Decky plugin" in app.status.message) is plugin and app.status.message
+    assert "until Steam is closed" in app.status.message

@@ -15,6 +15,8 @@
 - "Advanced settings" shows the .exe a game starts with. When you picked the wrong one for a game that is not from Steam, "Change" there picks another, and you don't have to remove the game and add it again: its artwork, Proton version, launch options and saves stay. With the Steam debugger on, Steam takes it while it runs. Otherwise Steam has to be closed for it, as for a new title. For games from Steam, Steam chooses the file.
 - "Hide in Steam" works for games from Steam too, not only for those you added yourself. The button is now at the top of a game's page, beside "Hide from library".
 - On the page of a novel with several games, the buttons for its games no longer cover the ones at the top when the window is small.
+- The parts of Furokuya that were only there for a plugin for the Quick Access menu are gone: `furokuya --daemon` no longer listens on a socket, and it cannot patch or restore games any more. The plugin was never published, and everything it did is in the window. The background service `furokuya.service` stays and now does one thing: it applies changes that wait for Steam to be closed, so the window does not have to stay open.
+- `fix_codecs`, what was left of "Fix video", is gone with them. "Microsoft's video files" in "Advanced settings" does the real thing.
 
 ## 0.6.0 (2027-01-01)
 

@@ -107,8 +107,8 @@ installer changes outside that folder, such as the registry, stays.
 
 ## Mistakes
 
-Furokuya names a `patch.json` with a mistake and says what is wrong: in the window, in
-`--list` and in `get_status` of the daemon. The other patches are found all the same.
+Furokuya names a `patch.json` with a mistake and says what is wrong: in the window and in
+`--list`. The other patches are found all the same.
 
 - **The game is not clear:** the file is not valid JSON, is too large, or has no usable
   `steam_app_id`. Furokuya treats the folder as if there were no `patch.json`, and may still

@@ -3,7 +3,7 @@
 import errno
 import socket
 from dataclasses import dataclass
-from typing import Any, Dict, Tuple
+from typing import Tuple
 
 from .exceptions import PatchSourceError
 
@@ -29,15 +29,6 @@ class ScanStatus:
     @property
     def failed(self) -> bool:
         return self.state == FAILED
-
-    def as_dict(self) -> Dict[str, Any]:
-        return {
-            "state": self.state,
-            "reason": self.reason,
-            "message": self.message,
-            "folder": self.folder,
-            "warnings": list(self.warnings),
-        }
 
 
 def folder_problem(exc: OSError, folder: str) -> Problem:

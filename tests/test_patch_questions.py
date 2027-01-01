@@ -7,8 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
+from tests._library import listed
 from furokuya import ConfigManager, cli
-from furokuya.ipc_service import IPCServer, FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 from furokuya.patch_repository import PatchRepository
 
@@ -67,43 +68,26 @@ def test_no_question_when_only_one_of_them_is_installed(library, root):
     assert repo.questions == []
 
 
-# ------------------------------------------------ the daemon
+# ------------------------------------------------ the service
 
 
 @pytest.fixture
 def service(library, root, tmp_path, temp_config_dir):
-    """The daemon's service on the library above; applying a patch only notes its source."""
+    """The service on the library above."""
     manager = ConfigManager()
     manager.update_and_save({"mode": "local", "local_path": str(root)})
-    daemon = FurokuyaService(manager)
-    daemon.repo = PatchRepository(manager, bundled_db_path=root.parent / "db.json")
-    daemon.steam_scanner = SimpleNamespace(
+    made = FurokuyaService(manager)
+    made.repo = PatchRepository(manager, bundled_db_path=root.parent / "db.json")
+    made.steam_scanner = SimpleNamespace(
         get_installed_games=lambda: {k: dict(v) for k, v in library.items()},
         get_owned_games=lambda: {k: dict(v) for k, v in library.items()},
         get_steam_root=lambda: None,
     )
-    daemon.vndb_scanner.bundled_db = json.loads((root.parent / "db.json").read_text())
-    daemon.vndb_scanner.cache = {}
+    made.vndb_scanner.bundled_db = json.loads((root.parent / "db.json").read_text())
+    made.vndb_scanner.cache = {}
     for game in library.values():
         Path(game["path"]).mkdir()
-    daemon.applied = []
-
-    def apply(game, data, _config, log_callback, backup):
-        daemon.applied.append((game["path"], data["actions"][0]["source"]))
-        return True
-
-    with patch.object(PatchExecutionEngine, "apply_patch", staticmethod(apply)):
-        yield daemon
-
-
-def test_the_daemon_names_the_archives_it_did_not_install(service, root):
-    (root / "Sample VN Red").mkdir()
-    for name in ("Main.zip", "Voice.zip"):
-        (root / "Sample VN Red" / name).write_bytes(b"zip")
-    result = service.apply_patch(RED, backup="full")
-    assert result["success"] is True
-    assert [source for _path, source in service.applied] == ["Main.zip"]
-    assert len(result["notes"]) == 1 and "Voice.zip" in result["notes"][0]
+    return made
 
 
 # ------------------------------------------------ the window
@@ -203,36 +187,6 @@ def test_a_damaged_answer_is_ignored(library, root):
     assert scanned(root, patch_choices="broken").available_patches == {}
 
 
-# ------------------------------------------------ the question over the socket
-
-
-def test_the_daemon_marks_refuses_and_stores(service, asked):
-    listed = service.scan_games()
-    for app_id in (RED, BLUE):
-        assert listed[app_id]["has_local_patch"] is False
-        assert listed[app_id]["patch_questions"][0]["patch"] == asked
-    refused = service.apply_patch(RED)
-    assert refused["success"] is False and refused["error_code"] == "patch_ambiguous"
-    assert [c["app_id"] for c in refused["patch_questions"][0]["candidates"]] == [RED, BLUE]
-    assert service.applied == []
-
-    server = IPCServer(service, socket_path=Path("unused"))
-
-    def call(**params):
-        return server._dispatch_rpc(json.dumps({"id": 1, "method": "choose_patch_game", "params": params}))
-
-    assert call(patch=asked, app_id=int(RED))["result"] == {"patch": asked, "app_id": RED, "saved": True}
-    assert service.apply_patch(RED, backup="full")["success"] is True
-    assert service.apply_patch(BLUE).get("error_code") is None  # answered: no patch for this one
-    assert call(patch=asked, app_id=None)["result"]["app_id"] == ""
-    for wrong in ({}, {"patch": "elsewhere", "app_id": RED}, {"patch": asked, "app_id": "5"}, {"patch": asked, "app_id": []}):
-        assert "error" in call(**wrong)
-
-
-def test_a_game_without_a_question_has_no_such_field(service):
-    assert "patch_questions" not in service.scan_games()[RED]
-
-
 # ------------------------------------------------ one bad game
 
 
@@ -245,7 +199,7 @@ def test_one_bad_game_does_not_hide_the_others(service, library, capsys):
         return real(path, *args)
 
     with patch.object(PatchExecutionEngine, "get_patch_status", staticmethod(status)):
-        assert set(service.scan_games()) == {BLUE}
+        assert set(listed(service)) == {BLUE}
         with patch("furokuya.vndb_scanner.VNDBScanner.get_cached_vns", return_value=service.vndb_scanner.bundled_db):
             cli.cmd_list_games(None)
     assert "Sample VN Blue" in capsys.readouterr().out

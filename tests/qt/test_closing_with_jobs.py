@@ -8,7 +8,7 @@ import pytest
 from furokuya import luna, steam_guard, steam_launch_options, video_files
 from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
-from furokuya.ipc_service import GAME_RUNNING_ERROR_CODE
+from furokuya.service import GAME_RUNNING_ERROR_CODE
 from furokuya.qt import closing, jobs, steam_gate
 from furokuya.qt.proton_choice import Place
 from furokuya.qt.video_job import VideoJob

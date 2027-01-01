@@ -1,4 +1,4 @@
-"""Notices what another Furokuya (the daemon) changed while the window is open.
+"""Notices what another Furokuya (a second window, or the one in the background) changed while the window is open.
 
 When the window gets the focus, and every half minute, a worker thread
 looks at two small things: whether Steam changes that waited are gone from the

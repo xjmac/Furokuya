@@ -324,26 +324,6 @@ def test_shortcuts_write_does_not_use_another_writers_temp_file_and_keeps_mode(t
     assert other.read_bytes() == b"another writer"
 
 
-def test_codec_registry_write_does_not_use_a_fixed_temp_name(tmp_path, monkeypatch):
-    from furokuya.codec_fixer import CodecFixer
-    from furokuya.steam_scanner import SteamScanner
-
-    steam_root = tmp_path / "Steam"
-    prefix = steam_root / "steamapps" / "compatdata" / APP_ID / "pfx"
-    prefix.mkdir(parents=True)
-    user_reg = prefix / "user.reg"
-    user_reg.write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
-    other = prefix / "user.reg.tmp"
-    other.write_text("another writer", encoding="utf-8")
-    monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(lambda: steam_root))
-
-    ok, _message = CodecFixer.apply_video_fixes(APP_ID)
-
-    assert ok is True
-    assert '"mfplay"' in user_reg.read_text(encoding="utf-8")
-    assert other.read_text(encoding="utf-8") == "another writer"
-
-
 def test_atomic_write_failure_leaves_original_and_no_temp(tmp_path, monkeypatch):
     target = tmp_path / "file.bin"
     target.write_bytes(b"original")

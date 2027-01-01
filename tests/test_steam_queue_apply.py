@@ -11,7 +11,6 @@ import pytest
 import vdf
 
 from furokuya import steam_files, steam_guard
-from furokuya.ipc_service import IPCServer, FurokuyaClient, FurokuyaService
 from furokuya.non_steam_manager import NonSteamManager
 
 REPO = Path(__file__).resolve().parent.parent
@@ -160,25 +159,3 @@ def test_repeating_a_change_after_a_crash_is_harmless(steam, tmp_path, monkeypat
 # ------------------------------------------------------------------ failures reach the user
 
 
-def test_the_plugin_can_dismiss_a_failure_it_has_shown(steam, tmp_path):
-    steam_guard.queue_change(_luna("1"))
-    _apply(lambda change: (False, "No such app"))
-    server = IPCServer(service=MagicMock(), socket_path=tmp_path / "s.sock")
-    server.start(background=True)
-    try:
-        client = FurokuyaClient(socket_path=tmp_path / "s.sock")
-        failed = client.steam_changes_status()["failed"]
-        assert client.steam_failures_dismiss([failed[0]["id"], "unknown"]) == {"dismissed": 1}
-        assert client.steam_changes_status()["failed"] == []
-        with pytest.raises(RuntimeError, match="ids"):
-            client.call("steam_failures_dismiss", {"ids": "all"})
-    finally:
-        server.stop()
-
-
-def test_the_log_of_the_daemon_names_what_was_done_and_what_failed(monkeypatch, tmp_path):
-    summary = {"applied": [{"change": "one"}], "failed": [{"change": "two", "error": "no"}], "waiting": [{"change": "three", "reason": "later"}]}
-    monkeypatch.setattr(steam_guard, "apply_pending_changes", lambda **_kw: summary)
-    lines = []
-    FurokuyaService().apply_pending_steam_changes(log_callback=lines.append)
-    assert lines == ["Applied: one", "Failed: two: no", "Still waiting: three: later"]

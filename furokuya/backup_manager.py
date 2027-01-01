@@ -169,7 +169,7 @@ class BackupManager:
     def require_game_closed(install_dir: Union[str, Path]) -> None:
         """Raise ``GameRunningError`` when a program uses the install.
 
-        Another Furokuya window or daemon may be reading Furokuya's own files in there.
+        Another Furokuya window may be reading Furokuya's own files in there.
         """
         require_not_running(BackupManager.real_install_dir(install_dir), BackupManager.is_furokuya_entry)
 

@@ -1,7 +1,6 @@
 """When Furokuya may add the LunaTranslator option to Steam, by every route.
 
-Routes: a change queued in Game Mode and applied later,
-and the text the daemon computes for the Decky plugin.
+Route: a change queued in Game Mode and applied later.
 """
 
 import shutil
@@ -13,7 +12,6 @@ import vdf
 
 from furokuya import luna, steam_guard, steam_paths
 from furokuya import steam_launch_options as slo
-from furokuya.ipc_service import IPCServer
 
 APP = "900001"
 
@@ -63,14 +61,6 @@ def _queue(enabled: bool = True, wrapper=None) -> dict:
     })
 
 
-def _compute(root, enabled: bool, current: str = "") -> dict:
-    server = IPCServer(service=SimpleNamespace(steam_scanner=SimpleNamespace(get_steam_root=lambda: root)))
-    return server._steam_client_rpc(
-        "steam_launch_options_compute",
-        {"current": current, "wrapper_path": str(luna.luna_wrapper_path()), "enabled": enabled},
-    )
-
-
 # ------------------------------------------------------------------ Flatpak Steam
 
 
@@ -83,11 +73,6 @@ def test_queued_enable_is_refused_on_flatpak_steam(furokuya_isolation, share, st
     assert _options(root) == ""
 
 
-def test_daemon_does_not_compute_an_enabled_option_for_flatpak_steam(furokuya_isolation, share, steam_state):
-    root = _flatpak_root(furokuya_isolation.home)
-    with pytest.raises(luna.LunaError, match="Flatpak"):
-        _compute(root, True)
-    assert _compute(root, False, f'"{luna.luna_wrapper_path()}" %command% -a') == {"launch_options": "%command% -a"}
 
 
 def test_flatpak_root_is_recognised_through_a_link(tmp_path):
@@ -139,8 +124,6 @@ def test_a_queued_enable_is_refused_after_luna_is_gone(tmp_path, share, steam_st
     failed = steam_guard.apply_pending_changes(steam_root=root)["failed"]
     assert len(failed) == 1 and "not installed" in failed[0]["error"]
     assert _options(root) == ""
-    with pytest.raises(luna.LunaError, match="not installed"):
-        _compute(root, True)
 
 
 # ------------------------------------------------------------------ which profiles

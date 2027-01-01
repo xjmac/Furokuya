@@ -1,60 +1,78 @@
-"""What the service does, also over its socket, and the lock that lets one process change a game at a time."""
+"""What the window does to a game: one action at a time, each with the settings it began with. And which games are listed."""
 
 import hashlib
-import json
-import logging
 import os
-import socket
 import threading
-import time
+from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 import pytest
 
-from furokuya.codec_fixer import CodecFixer
+from tests._games import APP_ID, make_patch, make_steam_game
+from tests._library import listed
 from furokuya import install_lock as install_lock_module
+from furokuya import service as service_module
+from furokuya.config_manager import ConfigManager
 from furokuya.install_lock import install_lock
-from furokuya.ipc_service import _LOCK_WAIT_MESSAGE, FurokuyaService, IPCServer, FurokuyaClient
 from furokuya.patch_execution import PatchExecutionEngine
+from furokuya.service import _LOCK_WAIT_MESSAGE, FurokuyaService
 
 
-def test_ipc_service_methods(tmp_path):
-    """Tests FurokuyaService headless methods."""
-    cm = MagicMock()
-    cm.config = {"mode": "local", "local_path": str(tmp_path)}
+@contextmanager
+def _busy(folder):
+    """Another Furokuya works on the game until ``release`` is set."""
+    holding, release = threading.Event(), threading.Event()
 
-    service = FurokuyaService(config_manager=cm)
+    def hold():
+        with install_lock(folder):
+            holding.set()
+            release.wait(10)
 
-    status = service.get_status()
-    assert status["status"] == "running"
-    assert status["mode"] == "local"
-
-    with patch.object(service.steam_scanner, "get_installed_games", return_value={}), \
-         patch.object(service.steam_scanner, "get_owned_games", return_value={}):
-        games = service.scan_games()
-        assert isinstance(games, dict)
-
-    # Test apply_patch on missing app
-    res = service.apply_patch("999999")
-    assert res["success"] is False
-    assert "No patch available" in res["error"]
-
-    # Test restore_backup on missing app
-    res_b = service.restore_backup("999999")
-    assert res_b["success"] is False
-
-    # Test restore_via_steam on missing app
-    res_s = service.restore_via_steam("999999")
-    assert res_s["success"] is False
-
-    # Test fix_codecs on missing app
-    with patch.object(CodecFixer, "apply_video_fixes") as mock_fix:
-        res_c = service.fix_codecs("999999")
-        assert res_c["success"] is False
-        mock_fix.assert_not_called()
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert holding.wait(5)
+        yield release
+    finally:
+        release.set()
+        holder.join(5)
 
 
-def test_scan_games_lists_visual_novels_not_the_steam_cache(tmp_path):
+def test_an_action_gives_up_on_a_game_that_stays_busy(tmp_path, monkeypatch):
+    monkeypatch.setattr(service_module, "_LOCK_WAIT_SECONDS", 0.3)
+    with _busy(tmp_path):
+        result = FurokuyaService()._run_mutation(
+            str(tmp_path), None, lambda _log: pytest.fail("the engine ran without the lock")
+        )
+    assert result["success"] is False
+    assert result["error_code"] == "install_busy"
+    assert any("Waiting" in line for line in result["logs"])
+
+
+def test_settings_changed_while_an_action_waits_do_not_reach_it(tmp_path):
+    """The patch was then copied as from another source."""
+    game = make_steam_game(tmp_path)
+    service = FurokuyaService()
+    service.config_manager.config["mode"] = "local"
+
+    with _busy(game) as release:
+        def change_settings(message):
+            if message == service_module._LOCK_WAIT_MESSAGE:
+                ConfigManager().update_and_save({"mode": "smb", "smb_server": "nas.example", "smb_share": "VNShare"})
+                service.config_manager.load_config()
+                assert service.config_manager.config["mode"] == "smb"
+                release.set()
+
+        result = service.apply_patch(
+            APP_ID, {"name": "Sample VN", "path": str(game), "steam_app_id": APP_ID, "library_path": str(tmp_path / "Steam")},
+            make_patch(tmp_path, {"game.exe": b"PATCHED"}), backup="full", log_callback=change_settings,
+        )
+    assert result["success"] is True, result
+    assert (game / "game.exe").read_bytes() == b"PATCHED"
+
+
+def test_the_library_lists_visual_novels_not_the_steam_cache(tmp_path):
     """Ordinary Steam games and non-Steam shortcuts are not the visual novel library."""
     cm = MagicMock()
     cm.config = {"mode": "local", "local_path": str(tmp_path)}
@@ -96,12 +114,12 @@ def test_scan_games_lists_visual_novels_not_the_steam_cache(tmp_path):
     }
     service.vndb_scanner.cache = {}
 
-    games = service.scan_games()
+    games = listed(service)
 
     assert set(games) == {"77", "100"}
     assert "42" not in games
     assert games["77"]["name"] == "Catalog VN"
-    assert games["77"]["has_vndb_18_patch"] is True
+    assert games["77"]["status_info"]["has_vndb_18_patch"] is True
     assert games["100"]["name"] == "Catalog VN"
 
 
@@ -135,7 +153,6 @@ def _service_for_games(tmp_path, app_id, games, patch_data):
     service.repo.available_patches = {str(app_id): patch_data}
     service.steam_scanner.get_installed_games = MagicMock(return_value=games)
     service.steam_scanner.get_owned_games = MagicMock(return_value={})
-    # Apply and codec fixes resolve the install through the short catalog.
     service.vndb_scanner.bundled_db = {
         str(app_id): {
             "is_vn": True,
@@ -160,31 +177,13 @@ def test_apply_patch_uses_scanner_library_root(tmp_path):
         return True
 
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=_record):
-        result = service.apply_patch(app_id, backup="full")
+        result = service.apply_patch(app_id, games[app_id], patch_data, backup="full")
 
     assert result["success"] is True
     assert result["logs"] == ["staged"]
     assert Path(recorded["library_path"]) == steam_root
     assert Path(recorded["library_path"]) != steam_root / "steamapps"
     assert Path(recorded["library_path"]) != install.parent.parent
-
-
-def test_fix_codecs_calls_apply_video_fixes(tmp_path):
-    """fix_codecs uses CodecFixer.apply_video_fixes and no removed helpers."""
-    _steam_root, _install, app_id, games, patch_data = _steam_library_game(tmp_path, app_id="222")
-    service = _service_for_games(tmp_path, app_id, games, patch_data)
-    service.steam_scanner.get_steam_root = MagicMock(return_value=tmp_path / "Steam")
-
-    assert not hasattr(CodecFixer, "get_compat_data_path")
-    assert not hasattr(CodecFixer, "apply_all_fixes")
-
-    with patch.object(CodecFixer, "apply_video_fixes", return_value=(True, "fixed")) as mock_fix:
-        result = service.fix_codecs(app_id)
-
-    assert result["success"] is True
-    assert result["message"] == "fixed"
-    assert result["error"] is None
-    mock_fix.assert_called_once_with(str(app_id))
 
 
 def test_install_lock_blocks_second_caller(tmp_path, furokuya_isolation):
@@ -215,7 +214,7 @@ def test_install_lock_blocks_second_caller(tmp_path, furokuya_isolation):
             second_waits.set()
 
     def _run(service, log_callback=None):
-        results.append(service.apply_patch(app_id, backup="full", log_callback=log_callback))
+        results.append(service.apply_patch(app_id, games[app_id], patch_data, backup="full", log_callback=log_callback))
 
     with patch.object(PatchExecutionEngine, "apply_patch", side_effect=_engine):
         holder = threading.Thread(target=_run, args=(first,))
@@ -288,7 +287,7 @@ def test_install_lock_released_when_engine_raises(tmp_path):
             second_waits.set()
 
     def _run(name, service, log_callback=None):
-        results[name] = service.apply_patch(app_id, backup="full", log_callback=log_callback)
+        results[name] = service.apply_patch(app_id, games[app_id], patch_data, backup="full", log_callback=log_callback)
         if name == "second":
             second_finished.set()
 
@@ -312,422 +311,3 @@ def test_install_lock_released_when_engine_raises(tmp_path):
     assert results["first"]["success"] is False
     assert results["first"]["error"] == "engine blew up"
     assert results["second"]["success"] is True
-
-
-def test_fix_codecs_reports_failed_fix(tmp_path):
-    """A failed codec fix is success false with the fixer's message."""
-    _steam_root, _install, app_id, games, patch_data = _steam_library_game(tmp_path, app_id="223")
-    service = _service_for_games(tmp_path, app_id, games, patch_data)
-    service.steam_scanner.get_steam_root = MagicMock(return_value=tmp_path / "Steam")
-
-    with patch.object(CodecFixer, "apply_video_fixes", return_value=(False, "prefix missing")) as mock_fix:
-        result = service.fix_codecs(app_id)
-
-    assert result["success"] is False
-    assert result["message"] == "prefix missing"
-    assert result["error"] == "prefix missing"
-    mock_fix.assert_called_once_with(str(app_id))
-
-
-def test_ipc_client_failure_paths(tmp_path):
-    """Missing socket, RPC errors, a closed connection, and a short timeout."""
-    missing = tmp_path / "missing.sock"
-    with pytest.raises(ConnectionError, match="not found"):
-        FurokuyaClient(socket_path=missing).call("get_status")
-
-    sock_path = tmp_path / "furokuya.sock"
-    service = MagicMock()
-    service.get_status.side_effect = RuntimeError("disk failed")
-    server = IPCServer(service=service, socket_path=sock_path)
-    server.start(background=True)
-    try:
-        client = FurokuyaClient(socket_path=sock_path)
-        with pytest.raises(RuntimeError, match="Method 'nope' not found"):
-            client.call("nope")
-        with pytest.raises(RuntimeError, match="disk failed"):
-            client.get_status()
-    finally:
-        server.stop()
-
-    close_path = tmp_path / "close.sock"
-    closer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    closer.bind(str(close_path))
-    closer.listen(1)
-
-    def _accept_and_close():
-        conn, _ = closer.accept()
-        conn.recv(4096)
-        conn.close()
-
-    close_thread = threading.Thread(target=_accept_and_close)
-    close_thread.start()
-    try:
-        with pytest.raises(RuntimeError, match="Connection closed without response"):
-            FurokuyaClient(socket_path=close_path).call("get_status")
-    finally:
-        close_thread.join(timeout=3)
-        closer.close()
-
-    hang_path = tmp_path / "hang.sock"
-    hanger = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    hanger.bind(str(hang_path))
-    hanger.listen(1)
-    held = []
-
-    def _accept_and_hold():
-        conn, _ = hanger.accept()
-        held.append(conn)
-        time.sleep(2)
-
-    hang_thread = threading.Thread(target=_accept_and_hold, daemon=True)
-    hang_thread.start()
-    try:
-        with pytest.raises(socket.timeout):
-            FurokuyaClient(socket_path=hang_path).call("get_status", timeout=0.2)
-    finally:
-        hanger.close()
-        for conn in held:
-            conn.close()
-        hang_thread.join(timeout=3)
-
-
-def test_ipc_server_client_roundtrip(tmp_path):
-    """Tests full JSON-RPC 2.0 communication over UNIX domain socket."""
-    sock_path = tmp_path / "test_furokuya.sock"
-
-    service = MagicMock()
-    service.get_status.return_value = {"status": "ok", "version": "0.2.0"}
-    service.scan_games.return_value = {"123": {"name": "Game 123"}}
-    service.restore_via_steam.return_value = {"success": True, "logs": []}
-
-    server = IPCServer(service=service, socket_path=sock_path)
-    server.start(background=True)
-
-    try:
-        assert sock_path.exists()
-
-        client = FurokuyaClient(socket_path=sock_path)
-        status_res = client.get_status()
-        assert status_res["status"] == "ok"
-        assert status_res["version"] == "0.2.0"
-
-        scan_ticket = client.scan_games()
-        assert scan_ticket["status"] == "queued"
-        assert scan_ticket["method"] == "scan_games"
-        scan_job = client.wait_job(scan_ticket["job_id"], timeout=3)
-        assert scan_job["status"] == "succeeded"
-        games_res = scan_job["result"]
-        assert "123" in games_res
-        assert games_res["123"]["name"] == "Game 123"
-
-        steam_ticket = client.restore_via_steam("123")
-        assert steam_ticket["status"] == "queued"
-        steam_job = client.wait_job(steam_ticket["job_id"], timeout=3)
-        assert steam_job["status"] == "succeeded"
-        assert steam_job["result"]["success"] is True
-    finally:
-        server.stop()
-        assert not sock_path.exists()
-
-
-def _job_server(tmp_path, service, name="jobs.sock"):
-    sock_path = tmp_path / name
-    server = IPCServer(service=service, socket_path=sock_path)
-    server.start(background=True)
-    deadline = time.monotonic() + 2
-    while not sock_path.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    return server, FurokuyaClient(socket_path=sock_path)
-
-
-def test_ipc_job_returns_before_the_service_call(tmp_path):
-    """A queued apply returns a job id while the service method is still blocked."""
-    started = threading.Event()
-    release = threading.Event()
-
-    def block(app_id, log_callback=None):
-        started.set()
-        release.wait()  # set at the end of the test in any case
-        if log_callback is not None:
-            log_callback("copied files")
-        return {"success": True, "logs": ["copied files"]}
-
-    service = MagicMock()
-    service.get_status.return_value = {"status": "ok"}
-    service.apply_patch.side_effect = block
-    server, client = _job_server(tmp_path, service)
-    try:
-        ticket = client.apply_patch("42")
-        assert ticket["method"] == "apply_patch"
-        assert ticket["status"] == "queued"
-        assert ticket["job_id"]
-        assert started.wait(timeout=3)
-
-        mid = client.get_job(ticket["job_id"])
-        assert mid["status"] in ("queued", "running")
-
-        started_at = time.monotonic()
-        status = client.get_status()
-        assert status["status"] == "ok"
-        assert time.monotonic() - started_at < 1
-
-        release.set()
-        done = client.wait_job(ticket["job_id"], timeout=3)
-        assert done["status"] == "succeeded"
-        assert done["result"]["success"] is True
-        assert "copied files" in done["logs"]
-    finally:
-        release.set()
-        server.stop()
-
-
-def test_ipc_jobs_run_one_at_a_time(tmp_path):
-    """The second mutation stays queued until the first service call returns."""
-    entered = threading.Event()
-    release = threading.Event()
-    calls = []
-
-    def apply(app_id, log_callback=None):
-        calls.append(str(app_id))
-        if len(calls) == 1:
-            entered.set()
-            release.wait()  # set at the end of the test in any case
-        return {"success": True}
-
-    service = MagicMock()
-    service.apply_patch.side_effect = apply
-    server, client = _job_server(tmp_path, service, name="serial.sock")
-    try:
-        first = client.apply_patch("1")
-        assert entered.wait(timeout=3)
-        second = client.apply_patch("2")
-        assert client.get_job(second["job_id"])["status"] == "queued"
-        listed = client.list_jobs()
-        assert [job["job_id"] for job in listed[:2]] == [second["job_id"], first["job_id"]]
-
-        release.set()
-        done = client.wait_job(second["job_id"], timeout=3)
-        assert done["status"] == "succeeded"
-        assert calls == ["1", "2"]
-    finally:
-        release.set()
-        server.stop()
-
-
-def test_ipc_job_keeps_service_failure_and_exception_apart(tmp_path):
-    """A success-false dict is a finished job. An exception is status failed."""
-    service = MagicMock()
-    service.apply_patch.return_value = {"success": False, "error": "no patch"}
-    service.restore_backup.side_effect = RuntimeError("disk failed")
-    server, client = _job_server(tmp_path, service, name="fail.sock")
-    try:
-        quiet = client.apply_patch("9")
-        assert quiet["status"] == "queued"
-        done = client.wait_job(quiet["job_id"], timeout=3)
-        assert done["status"] == "succeeded"
-        assert done["result"]["success"] is False
-        assert done["result"]["error"] == "no patch"
-
-        blown = client.restore_backup("9")
-        assert blown["status"] == "queued"
-        failed = client.wait_job(blown["job_id"], timeout=3)
-        assert failed["status"] == "failed"
-        assert failed["error"] == "disk failed"
-
-        missing = client.get_job("missing-job")
-        assert missing == {"job_id": "missing-job", "status": "missing"}
-    finally:
-        server.stop()
-
-
-def test_ipc_finished_jobs_drop_the_oldest(tmp_path):
-    """Finished jobs stay in memory up to the cap, oldest first."""
-    service = MagicMock()
-    service.scan_games.return_value = {"library": True}
-    server, client = _job_server(tmp_path, service, name="cap.sock")
-    try:
-        ids = [client.scan_games()["job_id"] for _ in range(70)]
-        # CI (esp. Python 3.13) can be slow under load; wait long enough for
-        # the single worker to drain all 70 jobs before asserting the cap.
-        last = client.wait_job(ids[-1], timeout=30)
-        assert last["status"] == "succeeded"
-        listed = client.list_jobs()
-        kept = {job["job_id"] for job in listed}
-        assert len(listed) == 64
-        assert ids[-1] in kept
-        assert ids[0] not in kept
-    finally:
-        server.stop()
-
-
-def test_ipc_incoming_queue_stops_at_64(tmp_path):
-    """One running job plus 64 queued jobs is the limit. The next call is refused."""
-    started = threading.Event()
-    release = threading.Event()
-
-    def block(app_id, log_callback=None):
-        started.set()
-        release.wait()  # however long the calls below take; the end of the test sets it in any case
-        return {"success": True}
-
-    service = MagicMock()
-    service.apply_patch.side_effect = block
-    server, client = _job_server(tmp_path, service, name="incoming.sock")
-    try:
-        first = client.apply_patch("running")
-        assert started.wait(timeout=3)
-        ids = []
-        for index in range(64):
-            ticket = client.apply_patch(str(index))
-            assert ticket["status"] == "queued"
-            ids.append(ticket["job_id"])
-
-        listed = client.list_jobs()
-        assert len(listed) == 65
-        assert client.get_job(first["job_id"])["status"] == "running"
-        with pytest.raises(RuntimeError, match="job queue is full"):
-            client.apply_patch("overflow")
-        assert client.get_job("not-a-real-job") == {"job_id": "not-a-real-job", "status": "missing"}
-        assert len(client.list_jobs()) == 65
-
-        release.set()
-        last = client.wait_job(ids[-1], timeout=30)
-        assert last["status"] == "succeeded"
-        kept = {job["job_id"] for job in client.list_jobs()}
-        assert ids[-1] in kept
-        assert len(kept) == 64
-
-        again = client.apply_patch("after")
-        assert again["status"] == "queued"
-        assert client.wait_job(again["job_id"], timeout=5)["status"] == "succeeded"
-    finally:
-        release.set()
-        server.stop()
-
-
-def test_ipc_cache_dir_is_private(tmp_path):
-    """A socket parent named furokuya becomes mode 0700. Its parent does not."""
-    outer = tmp_path / "outer"
-    outer.mkdir()
-    outer.chmod(0o755)
-    cache = outer / "furokuya"
-    cache.mkdir()
-    cache.chmod(0o755)
-    outer_mode = tmp_path.stat().st_mode & 0o777
-    sock_path = cache / "furokuya.sock"
-    service = MagicMock()
-    service.get_status.return_value = {"status": "ok"}
-    server = IPCServer(service=service, socket_path=sock_path)
-    server.start(background=True)
-    deadline = time.monotonic() + 2
-    while not sock_path.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    try:
-        assert cache.stat().st_mode & 0o777 == 0o700
-        assert sock_path.stat().st_mode & 0o777 == 0o600
-        assert outer.stat().st_mode & 0o777 == 0o755
-        assert (tmp_path.stat().st_mode & 0o777) == outer_mode
-        assert FurokuyaClient(socket_path=sock_path).get_status()["status"] == "ok"
-    finally:
-        server.stop()
-
-
-def test_ipc_logs_socket_chmod_failure(tmp_path, caplog):
-    """A failed socket chmod is logged and the server still answers."""
-    cache = tmp_path / "furokuya"
-    cache.mkdir()
-    cache.chmod(0o755)
-    sock_path = cache / "furokuya.sock"
-    service = MagicMock()
-    service.get_status.return_value = {"status": "ok"}
-    server = IPCServer(service=service, socket_path=sock_path)
-    real_chmod = os.chmod
-
-    def flaky(path, mode):
-        if Path(path).parent == cache:  # it gets its name after this
-            raise OSError("chmod denied")
-        return real_chmod(path, mode)
-
-    with caplog.at_level(logging.WARNING, logger="furokuya.ipc_service"):
-        with patch("furokuya.ipc_service.os.chmod", side_effect=flaky):
-            server.start(background=True)
-        deadline = time.monotonic() + 2
-        while not sock_path.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        try:
-            assert FurokuyaClient(socket_path=sock_path).get_status()["status"] == "ok"
-        finally:
-            server.stop()
-    assert cache.stat().st_mode & 0o777 == 0o700
-    assert any(
-        "0600" in record.message and str(sock_path) in record.message
-        for record in caplog.records
-    )
-
-
-def test_scan_games_reloads_local_path(temp_config_dir, tmp_path):
-    """A daemon that started before the folder was chosen sees the new config."""
-    from furokuya import CONFIG_FILE
-    from furokuya.config_manager import ConfigManager
-
-    folder = tmp_path / "patches"
-    folder.mkdir()
-    (folder / "patch.json").write_text(json.dumps({"steam_app_id": 42, "title": "Reloaded"}))
-    cm = ConfigManager()
-    cm.config["mode"] = "local"
-    cm.config["local_path"] = ""
-    cm.save_config()
-    service = FurokuyaService(config_manager=cm)
-    CONFIG_FILE.write_text(json.dumps({
-        "mode": "local",
-        "local_path": str(folder),
-        "smb_server": "keep",
-    }))
-    with patch.object(service.steam_scanner, "get_installed_games", return_value={}), \
-         patch.object(service.steam_scanner, "get_owned_games", return_value={}):
-        service.scan_games()
-    assert "42" in service.repo.available_patches
-    assert service.get_status()["local_path"] == str(folder)
-
-
-def test_wait_job_times_out_while_the_job_is_still_running(tmp_path):
-    client = FurokuyaClient(socket_path=tmp_path / "missing.sock")
-    clock = iter((0.0, 0.0, 5.0))
-    with patch.object(client, "get_job", return_value={"job_id": "job-1", "status": "running"}), \
-         patch("furokuya.ipc_service.time.monotonic", side_effect=lambda: next(clock)), \
-         patch("furokuya.ipc_service.time.sleep") as slept:
-        with pytest.raises(TimeoutError, match="still running"):
-            client.wait_job("job-1", timeout=1.0, poll_interval=0.25)
-    slept.assert_called_once_with(0.25)
-
-
-def test_ipc_server_stop_ignores_close_and_unlink_errors(tmp_path):
-    sock = tmp_path / "furokuya.sock"
-    sock.write_text("")
-    server = IPCServer(service=MagicMock(), socket_path=sock)
-    server._server_sock = MagicMock()
-    server._server_sock.close.side_effect = OSError("already closed")
-    with patch.object(Path, "unlink", side_effect=OSError("busy")):
-        server.stop()
-    assert server.running is False
-    assert sock.exists()
-
-    # The same with a server that was started: it ends all the same, and says what it left behind.
-    started = IPCServer(service=MagicMock(), socket_path=tmp_path / "started.sock")
-    started.start(background=True)
-    real = started._server_sock
-    started._server_sock = MagicMock(wraps=real)
-    started._server_sock.close.side_effect = OSError("already closed")
-    with patch.object(Path, "unlink", side_effect=OSError("busy")) as unlink:
-        started.stop()
-    unlink.assert_called_once()
-    started._server_sock.close.assert_called_once()
-    assert started.running is False and started._stopped.is_set()
-    assert started.socket_path.exists()
-    started._thread.join(5)
-    real.close()
-    # What is left is no obstacle for the next one.
-    following = IPCServer(service=MagicMock(), socket_path=started.socket_path)
-    following.start(background=True)
-    following.stop()
-    assert not started.socket_path.exists()

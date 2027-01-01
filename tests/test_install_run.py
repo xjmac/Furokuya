@@ -208,7 +208,7 @@ def test_the_units_daemon_is_stopped_before_the_swap_and_started_after_it(comput
     computer.systemctl("active", on=f'echo "  with $(cat "{which}")" >> "{computer.calls_file}"')
     computer.calls_file.write_text("", encoding="utf-8")
     result = computer.install(computer.source("new", app=True))
-    assert result.returncode == 0 and "waits for a running patch job" in result.stdout, result.stdout
+    assert result.returncode == 0 and "it finishes what it is doing first" in result.stdout, result.stdout
     seen = [line for line in computer.calls() if line.startswith(("systemctl", "  with")) and "is-active" not in line]
     assert seen == [
         "systemctl --user stop furokuya.service", "  with old",
@@ -248,7 +248,7 @@ def test_a_daemon_started_by_hand_finishes_its_job_first(computer, systemd):
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     shown = ""
-    while "waits for a running patch job" not in shown:
+    while "it finishes what it is doing first" not in shown:
         line = installer.stdout.readline()
         assert line, shown
         shown += line

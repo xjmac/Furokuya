@@ -1,4 +1,4 @@
-"""Exclusive per-install lock shared by the desktop window and the daemon."""
+"""Exclusive per-install lock, for two windows of Furokuya that are open at once."""
 
 import hashlib
 import logging
@@ -25,15 +25,10 @@ class InstallLockTimeout(TimeoutError):
     """Another holder kept the install lock past the caller's time limit."""
 
 
-class InstallLockCancelled(Exception):
-    """The caller gave up while waiting for the install lock."""
-
-
 def _acquire(
     fd: int,
     deadline: Optional[float],
     on_wait: Optional[Callable[[], None]],
-    should_cancel: Optional[Callable[[], bool]],
     poll_interval: float,
 ) -> None:
     try:
@@ -43,24 +38,19 @@ def _acquire(
         pass
     if on_wait is not None:
         on_wait()
-    if deadline is None and should_cancel is None:
+    if deadline is None:
         fcntl.flock(fd, fcntl.LOCK_EX)
         return
     while True:
-        if should_cancel is not None and should_cancel():
-            raise InstallLockCancelled("gave up waiting for the install lock")
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return
         except BlockingIOError:
             pass
-        wait = poll_interval
-        if deadline is not None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise InstallLockTimeout("install lock still held after the time limit")
-            wait = min(wait, remaining)
-        time.sleep(wait)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise InstallLockTimeout("install lock still held after the time limit")
+        time.sleep(min(poll_interval, remaining))
 
 
 def _names_this_file(lock_path: Path, fd: int) -> bool:
@@ -74,7 +64,6 @@ def _locked_file(
     lock_path: Path,
     timeout: Optional[float],
     on_wait: Optional[Callable[[], None]],
-    should_cancel: Optional[Callable[[], bool]],
     poll_interval: float,
 ) -> int:
     """Open and lock ``lock_path``; returns the file descriptor.
@@ -101,7 +90,7 @@ def _locked_file(
             continue  # the folder went as well
         try:
             os.fchmod(fd, 0o600)
-            _acquire(fd, deadline, waiting, should_cancel, poll_interval)
+            _acquire(fd, deadline, waiting, poll_interval)
             if _names_this_file(lock_path, fd):
                 return fd
             if attempt == _MAX_REOPENS:
@@ -120,7 +109,6 @@ def install_lock(
     install_path: Path,
     timeout: Optional[float] = None,
     on_wait: Optional[Callable[[], None]] = None,
-    should_cancel: Optional[Callable[[], bool]] = None,
     poll_interval: float = 0.1,
 ):
     """Exclusive fcntl.flock on ~/.cache/furokuya/locks/<sha256>.lock.
@@ -128,15 +116,14 @@ def install_lock(
     The hash is of Path(install_path).resolve(). Linux only, which is the
     supported platform.
 
-    With no ``timeout`` and no ``should_cancel`` the caller blocks until the
-    holder exits. Otherwise the lock is polled without blocking:
-    ``InstallLockTimeout`` after ``timeout`` seconds, ``InstallLockCancelled``
-    as soon as ``should_cancel()`` is true. ``on_wait`` runs once when the lock
+    With no ``timeout`` the caller blocks until the holder exits. Otherwise the
+    lock is polled without blocking, and ends with ``InstallLockTimeout`` after
+    ``timeout`` seconds. ``on_wait`` runs once when the lock
     is busy at the first try, so the caller can say it is waiting.
     """
     # A file name that is not valid UTF-8 is hashed by its bytes.
     digest = hashlib.sha256(os.fsencode(Path(install_path).resolve())).hexdigest()
-    fd = _locked_file(LOCK_DIR / f"{digest}.lock", timeout, on_wait, should_cancel, poll_interval)
+    fd = _locked_file(LOCK_DIR / f"{digest}.lock", timeout, on_wait, poll_interval)
     try:
         yield
     finally:

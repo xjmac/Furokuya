@@ -16,7 +16,6 @@ from .patch_execution import PatchExecutionEngine
 from .steamos_helper import SteamOSHelper
 from .controller_manager import GamepadControllerManager
 from .non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from .codec_fixer import CodecFixer
 from .version import get_version, APP_NAME
 from .cli import main
 from .exceptions import (
@@ -31,7 +30,7 @@ from .exceptions import (
     ShortcutsVdfError,
     LunaError,
 )
-from .types import GameData, PatchAction, PatchData, ScanGameSummary, VNInfo
+from .types import GameData, PatchAction, PatchData, VNInfo
 
 if TYPE_CHECKING:  # see __getattr__: the window is loaded only when it is asked for
     from .gui import FurokuyaApp
@@ -50,7 +49,6 @@ __all__ = [
     "GamepadControllerManager",
     "NonSteamManager",
     "calculate_shortcut_appid",
-    "CodecFixer",
     "FurokuyaApp",
     "APP_NAME",
     "APP_VERSION",
@@ -70,7 +68,6 @@ __all__ = [
     "GameData",
     "PatchAction",
     "PatchData",
-    "ScanGameSummary",
     "VNInfo",
 ]
 
