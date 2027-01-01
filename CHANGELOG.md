@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- "Save error log" records until the game has ended. Before, it offered the log as soon as the game had started, and saving it then kept only the start and deleted the rest. While the game runs, "Save it so far" saves what there is and leaves the log alone.
+- "Doesn't run right?" also tries the older graphics mode for slow games. ExHibit and Flash Player games get it first, all others last, because it makes most games slower.
+
 ## 0.6.0 (2027-01-01)
 
 - Furokuya has a new window, made with Qt Quick instead of Tk. It looks and works as before, and it is much smoother: the graphics card draws it, lists and pages glide instead of jumping, and it hardly ever stands still while it reads covers or looks for games. With 1,000 games the library was complete three times as fast in our measurement. It takes a little longer until the window appears.

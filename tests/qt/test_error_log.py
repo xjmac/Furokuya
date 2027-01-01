@@ -1,5 +1,6 @@
 """The pages that save the error log of a game."""
 
+import contextlib
 import subprocess
 import threading
 import time
@@ -32,6 +33,17 @@ def write_log(text="Proton: sample\n"):
     return path
 
 
+@contextlib.contextmanager
+def running_game(*command):
+    """A game that the starter started, as Steam does it. It runs until the block ends."""
+    game = subprocess.Popen([str(game_starter.path()), *(command or ("sleep", "60"))], env={"PATH": "/usr/bin:/bin", "SteamAppId": APP_ID})
+    try:
+        yield game
+    finally:
+        game.kill()
+        game.wait()
+
+
 def open_log(host):  # noqa: F811
     press(look(host), advanced_page.ERROR_LOG)
     log = top(host)
@@ -57,9 +69,13 @@ def test_record_play_read_and_save(host, tmp_path, steam, downloads, monkeypatch
     assert options(steam) == with_starter() and buttons(page) == ["play", "stop", "done"] and error_log_page.RECORDING in says(page)
     page._play()
     assert host.played == [APP_ID]
-    subprocess.run([str(game_starter.path()), "true"], env={"PATH": "/usr/bin:/bin", "SteamAppId": APP_ID}, check=True)
-    log = write_log(f'Loaded L"Z:\\\\{str(steam).strip("/")}/private" ok\n')
-    wait_until(lambda: page.found.log is not None)  # it looks for the log by itself
+    with running_game():
+        wait_until(lambda: page.found.running)
+        log = write_log("Proton: the start\n")
+        wait_until(lambda: buttons(page) == ["done", "save"])
+        assert error_log_page.RUNNING in says(page) and "Being recorded until the game ends" in says(page) and not page.items
+        log.write_text(f'Loaded L"Z:\\\\{str(steam).strip("/")}/private" ok\n')
+    wait_until(lambda: not page.found.running)  # it sees by itself that the game has ended
     assert buttons(page) == ["save", "read", "cancel"] and error_log_page.READ_IT in says(page) and "Recorded today at" in says(page)
     assert [item.name for item in page.items] == ["Record a new one"]
     reader = read_it(host, page)
@@ -74,6 +90,38 @@ def test_record_play_read_and_save(host, tmp_path, steam, downloads, monkeypatch
     saved, = downloads.iterdir()
     assert 'Loaded L"removed" ok' in saved.read_text() and not log.exists() and not open_overlays(host)
     assert options(steam) == "gamemoderun %command%"  # the starter has nothing left to do
+
+
+def test_a_running_game_keeps_its_log_when_a_part_is_saved(host, tmp_path, steam, downloads):  # noqa: F811
+    game_starter.ensure()
+    game_starter.record(APP_ID, True)
+    open_game(host, tmp_path, steam)
+    with running_game():
+        wait_until(lambda: game_starter.being_recorded(APP_ID))
+        log = write_log("the first part\n")
+        page = look(host)
+        assert "The game is being recorded. Close it, then save the log" in says(page)
+        page.close()
+        page = open_log(host)
+        assert buttons(page) == ["done", "save"]
+        page.save()
+        wait_until(lambda: "Saved in Downloads" in footer(host) and not jobs.running(host))
+        saved, = downloads.iterdir()
+        assert "the first part" in saved.read_text() and "while the game still ran" in saved.read_text() and log.exists()
+    assert buttons(open_log(host)) == ["save", "read", "cancel"]
+
+
+def test_a_start_without_a_log_is_said(host, tmp_path, steam, monkeypatch):  # noqa: F811
+    """Such as a game for Linux. The page does not wait for ever."""
+    monkeypatch.setattr(error_log_page, "_LOOK_MS", 20)
+    game_starter.ensure()
+    game_starter.record(APP_ID, True)
+    open_game(host, tmp_path, steam)
+    page = open_log(host)
+    with running_game("true") as game:
+        game.wait()
+    wait_until(lambda: not page.found.recording)
+    assert page.view.value("note") == error_log_page.NO_LOG and buttons(page) == ["record", "save", "cancel"]
 
 
 NOT_SET = game_starter.State(frozenset(), frozenset(), None, "", False)
@@ -274,6 +322,15 @@ def test_a_long_file_is_read_to_its_end(host):  # noqa: F811
     assert [does for _button, does in page._hints()] == ["Save the file", "Read on", "Back"]
     page.save()
     assert page.closed and saved == [text]
+
+
+@pytest.mark.parametrize("width, height", [(1280, 800), (1000, 610)])
+def test_what_to_do_while_it_runs_fits(host, tmp_path, steam, width, height):  # noqa: F811
+    resize(host.box, width, height)
+    open_game(host, tmp_path, steam)
+    page = open_log(host)
+    page._take(error_log_page.Found(error_log.Recorded(tmp_path, time.time(), True), False, NOT_SET, True, True))
+    assert error_log_page.RUNNING in says(page) and page.view.value("contentHeight") <= page.view.value("viewHeight")
 
 
 @pytest.mark.parametrize("width, height", [(1280, 800), (1000, 610)])

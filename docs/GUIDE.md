@@ -277,7 +277,7 @@ What the risk is: the connection has no password. While it is on, any program on
   - The first time needs Steam, in the same way as the Proton version. After that a change counts from the next start of the game, also while Steam runs. Turning it off works at once too. The starter then leaves the launch options, when Steam runs perhaps only after it closes.
   - When your own launch options set a Japanese language already (`HOST_LC_ALL`, `LC_ALL` or `LANG`), the page says "Set by you" and Furokuya leaves it alone.
   - It is not possible with the Flatpak version of Steam, which cannot see Furokuya's folder.
-- "Older graphics mode" uses the same starter and gives Proton `PROTON_USE_WINED3D=1`: the game is drawn with WineD3D and OpenGL instead of DXVK and Vulkan. It helps against DirectX errors at the start, flicker and crashes in some games, and can be much slower.
+- "Older graphics mode" uses the same starter and gives Proton `PROTON_USE_WINED3D=1`: the game is drawn with WineD3D and OpenGL instead of DXVK and Vulkan. It helps against DirectX errors at the start, flicker and crashes in some games. Most games get slower with it, some much slower, but a few slow ones only run well like this, above all games made with ExHibit.
 - The bottom bar shows the keys, the buttons of an Xbox pad or Steam Deck, or the signs of a DualSense, whichever was used last. In Game Mode it always shows those of the pad.
 - Seamless operation in Steam Deck Desktop Mode, or launched via Game Mode as a non-Steam shortcut.
 
@@ -326,9 +326,9 @@ You can leave the page while you play. It then has a line that asks whether the 
 | It doesn't start | Japanese language and time (a box that says "Syntax error" is a sign for it), unless VNDB says the novel was not written in Japanese; the older graphics mode; GE-Proton 11 |
 | The picture flickers or is broken | The older graphics mode, then GE-Proton 11 |
 | It crashes or freezes | The older graphics mode, Japanese language and time, GE-Proton 11. FVP games get the language first |
-| It is slow | The older graphics mode off, when Furokuya had turned it on; GE-Proton 11; Valve's own Proton |
+| It is slow | The older graphics mode off, when Furokuya had turned it on; GE-Proton 11; Valve's own Proton; the older graphics mode on. ExHibit and Flash Player games get that mode before the Proton versions |
 
-- The order comes from player reports on [ProtonDB](https://www.protondb.com) up to November 2026, matched with the engines on VNDB. It says what is likely, not what is sure to work.
+- The order comes from player reports on [ProtonDB](https://www.protondb.com) up to November 2026, matched with the engines on VNDB, and for slow games also from our own tests. It says what is likely, not what is sure to work.
 - What is on already is not suggested, also when you set it yourself, and neither is a Proton version that would take back a fix that helped. "Skip" leaves out what you tried before.
 - Furokuya does not download Proton versions. When the likeliest one is missing, it leads you to ProtonPlus, which installs it.
 - When nothing is left to try, "ProtonDB" opens what other players wrote about the game, "Save error log" makes [a file](#an-error-log-to-share) for someone who may know more, and "Start over" tries everything again.
@@ -340,7 +340,7 @@ You can leave the page while you play. It then has a line that asks whether the 
 When you ask someone for help with a game, "Save error log" gives you a file for them. It is in "Advanced settings", and in "Doesn't run right?" when no fix is left. Furokuya sends nothing: the file is saved in your downloads, and you decide who gets it.
 
 - **What is in it:** the game's title, engine and patch, how the game is set and what you tried, your system, graphics card, processor and Proton version, and Proton's own log. Of a long log the first 1 MB and the last 4 MB are kept.
-- **Proton's log** has to be recorded first, because Proton writes one only when it is asked to. Press "Record a log", play until it goes wrong, and come back. Furokuya turns the log on for that one start (`PROTON_LOG=1`), with the same starter in the launch options as the Japanese language. The game can be slower that time. "Save without it" makes the file without a log.
+- **Proton's log** has to be recorded first, because Proton writes one only when it is asked to. Press "Record a log", play until it goes wrong, close the game and come back. Proton writes the log until the game has ended, so the page waits for that before it offers the whole log. When a game can't be closed, "Save it so far" saves what there is, and the log goes on. Furokuya turns the log on for that one start (`PROTON_LOG=1`), with the same starter in the launch options as the Japanese language. The game can be slower that time. "Save without it" makes the file without a log.
 - **What is taken out:** your user name and your full name, the name of the computer, the names and numbers of your Steam accounts, email addresses, and the way to your folders. Of a path only the part inside the game, its Proton folder or Proton itself stays. The file says "removed" in those places.
 - A name of up to three letters is only found as a whole word, and names that say nothing about you, such as "deck", stay. A log can also hold things that nobody expects. So press "Read it first", which shows the whole file, before you share it.
 - A log you turned on yourself with `PROTON_LOG=1` in the launch options is used too, when it is newer. Furokuya does not delete that one. Its own, in `~/.local/share/furokuya/logs/`, is deleted once the file is saved.

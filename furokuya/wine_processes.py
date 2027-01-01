@@ -91,7 +91,12 @@ def _all() -> Iterator[Process]:
 
 def with_marker(marker: str) -> List[Process]:
     """The programs of the run that got ``marker``."""
-    return [process for process in _all() if process.variables.get(MARKER) == marker]
+    return with_variable(MARKER, marker)
+
+
+def with_variable(name: str, value: str) -> List[Process]:
+    """The programs that were started with this variable, or inherited it."""
+    return [process for process in _all() if process.variables.get(name) == value]
 
 
 def others_in_prefix(compatdata: Path, marker: str = "") -> List[Process]:
