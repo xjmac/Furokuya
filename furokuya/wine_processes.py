@@ -13,7 +13,7 @@ import signal
 import time
 import uuid
 from pathlib import Path
-from typing import Dict, Iterator, List, NamedTuple, Optional, Set
+from typing import Dict, Iterator, List, NamedTuple, Optional, Set, Tuple
 
 from . import running_game
 
@@ -58,7 +58,7 @@ def _end_runs() -> None:
         kill_marked(marker)
 
 
-def _read(pid: str) -> Optional[Process]:
+def _read(pid: str, having: Tuple[str, ...] = ()) -> Optional[Process]:
     folder = running_game.PROC_ROOT / pid
     try:
         # "pid (name) state parent group ...": the name can hold spaces and brackets.
@@ -67,6 +67,8 @@ def _read(pid: str) -> Optional[Process]:
         if fields[0] in ("Z", "X"):
             return None  # it has ended
         raw = (folder / "environ").read_bytes()
+        if having and not any(b"%s=" % os.fsencode(name) in raw for name in having):
+            return None
         group = int(fields[2])
     except (OSError, IndexError, ValueError):
         return None  # it has just ended, or belongs to somebody else
@@ -78,13 +80,13 @@ def _read(pid: str) -> Optional[Process]:
     return Process(int(pid), head.partition("(")[2], group, variables)
 
 
-def _all() -> Iterator[Process]:
+def _all(having: Tuple[str, ...] = ()) -> Iterator[Process]:
     try:
         pids = [name for name in os.listdir(running_game.PROC_ROOT) if name.isdigit()]
     except OSError:
         return
     for pid in pids:
-        process = _read(pid) if int(pid) != os.getpid() else None
+        process = _read(pid, having) if int(pid) != os.getpid() else None
         if process is not None:
             yield process
 
@@ -99,10 +101,20 @@ def with_variable(name: str, value: str) -> List[Process]:
     return [process for process in _all() if process.variables.get(name) == value]
 
 
+def having(*names_: str) -> Iterator[Process]:
+    """The programs that have one of these variables. Much quicker than a look at the variables of all."""
+    return _all(names_)
+
+
+def is_wine_service(process: Process) -> bool:
+    """Whether Wine started it itself. It ends by itself after the last program."""
+    return process.name.lower() in _WINE_SERVICES
+
+
 def others_in_prefix(compatdata: Path, marker: str = "") -> List[Process]:
     """Programs that use the prefix in ``compatdata`` and are not of the run ``marker``."""
     folder = os.path.realpath(compatdata)
-    own = _own_ancestors()
+    own = with_ancestors(os.getpid())
     found = []
     for process in _all():
         if process.pid in own or (marker and process.variables.get(MARKER) == marker):
@@ -116,10 +128,9 @@ def others_in_prefix(compatdata: Path, marker: str = "") -> List[Process]:
     return found
 
 
-def _own_ancestors() -> Set[int]:
-    """Furokuya may itself have been started from a shell that has these variables."""
-    found = set()
-    pid = os.getpid()
+def with_ancestors(pid: int) -> Set[int]:
+    """This program and all that led to it. Furokuya may itself have been started from a shell or a game with such variables."""
+    found: Set[int] = set()
     while pid > 1 and pid not in found:
         found.add(pid)
         try:

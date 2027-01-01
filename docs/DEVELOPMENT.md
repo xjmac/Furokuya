@@ -66,6 +66,7 @@ Furokuya/
 │   ├── license_export.py     # --export-licenses and scripts/convert_offline.py
 │   ├── luna.py               # Optional LunaTranslator download, wrapper, and launch
 │   ├── steam_play.py         # Asks Steam to start a game
+│   ├── started_games.py      # Which games run right now, and how one is ended
 │   ├── steam_compat.py       # Changes the Proton version of a game in Steam, with undo
 │   ├── game_starter.py       # The starter in the launch options, and what each game is started with
 │   ├── launch_parts.py       # What each part of the launch options does, in plain words
@@ -198,6 +199,7 @@ Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, susp
 - Detecting that the game exited so Luna can be closed automatically (and a better game-exit signal under real Proton).
 - How Steam fills `loginusers.vdf` `MostRecent` and `Timestamp`, and whether its modified time changes on each login (the Steam root and active-account choice depend on it).
 - "Play" in Game Mode: Steam starts the game beside Furokuya and shows it, also for a non-Steam game.
+- "Stop" with a real game: a native one, one with Proton, one from another shop and one with a launcher. "Play" comes back, and Steam no longer shows the game as running.
 - In Game Mode, X on a game that is ready to patch opens its page with the confirm, and X on a patched one starts it.
 - What "Exit game" in the Steam menu sends to Furokuya while a job runs, and how long Steam waits before it ends the program.
 - X, Y, the triggers and the D-pad on PlayStation, Nintendo and Bluetooth pads, and on the Deck's own controls without Steam Input.

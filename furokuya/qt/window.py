@@ -16,7 +16,7 @@ from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 from ..controller_manager import ACTION_BACK
 from ..scan_status import ScanStatus
 from ..types import LibraryGame, Progress
-from . import closing, jobs, novel_choice, title_choice
+from . import closing, jobs, novel_choice, playing, title_choice
 from .action_state import game_action_blocked
 from .add_page import add_game
 from .artwork_page import ArtworkPage
@@ -86,6 +86,8 @@ class Host(QObject, GameJobs, SteamChanges, SettingsJobs, LunaJobs):
         self._job: Optional[Any] = None
         self._job_text = ""
         self._game_starting = False
+        self.playing = playing.Playing()
+        self._follows_games = self._looking_for_games = False
         self._mutation_in_flight = False
         self._side_jobs: list = []
         self._rescan_pending = False
@@ -433,6 +435,11 @@ class Host(QObject, GameJobs, SteamChanges, SettingsJobs, LunaJobs):
         if self._game_page is not None:
             self._game_page.confirm_primary()
 
+    def confirm_stop(self) -> None:
+        """The same before "Stop" in the library ends the game."""
+        if self._game_page is not None:
+            self._game_page.ask_to_stop()
+
     # -- what the page of a game starts
 
     def change_novel(self, app_id: str, game_data: LibraryGame) -> None:
@@ -499,6 +506,7 @@ class Host(QObject, GameJobs, SteamChanges, SettingsJobs, LunaJobs):
         self.after(20, self.refresh_data)  # the picture for the start is drawn first, in a thread of its own
         self.after(800, self._apply_pending_steam_changes)
         outside.start(self)
+        playing.start(self)
         self.updates.start()
         self.remember_protontricks()
 
