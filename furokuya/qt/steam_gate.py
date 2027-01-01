@@ -6,9 +6,8 @@
   keyboard or mouse) offers "Exit Steam and apply". That runs
   ``steam -shutdown``, shows "Waiting for Steam to exit" with a Stop waiting
   button, and writes once Steam has exited.
-- Game Mode (Steam always runs): the change is queued. The Decky plugin applies
-  it through SteamClient when it is connected and can; otherwise it stays
-  pending until Steam is closed. The daemon and an open window then apply it within seconds.
+- Game Mode (Steam always runs): the change is queued. It stays pending until
+  Steam is closed. An open window, or Furokuya in the background, then applies it within seconds.
 
 While the dialog asks or waits, every other Steam change and game action is
 refused with a footer note (one Steam shutdown at a time).
@@ -88,10 +87,7 @@ def show_waiting(app: Any, on_stop: Callable[[], None]) -> Any:
 
 
 def queued_message(change: Mapping[str, Any]) -> str:
-    what = steam_guard.describe_change(change)
-    if steam_guard.plugin_can_apply(str(change.get("kind"))):
-        return f"{what}: sent to Steam through the Decky plugin (until it confirms, it is {steam_guard.PENDING_LABEL})."
-    return f"{what}: {steam_guard.PENDING_LABEL}."
+    return f"{steam_guard.describe_change(change)}: {steam_guard.PENDING_LABEL}."
 
 
 def write_in_order(app: Any, change: Mapping[str, Any], write: Callable[[], bool]) -> None:

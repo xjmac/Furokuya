@@ -13,7 +13,6 @@ import vdf
 from furokuya import luna, steam_guard, steam_paths
 from furokuya.gui import steam_gate
 from furokuya.gui.app_window import FurokuyaApp
-from furokuya.ipc_service import IPCServer
 from furokuya.non_steam_manager import NonSteamManager
 
 APP = "900001"
@@ -146,7 +145,6 @@ def _strip_account() -> None:
 def test_a_change_from_an_older_version_is_not_guessed_but_reported(steam, tmp_path, kind):
     steam_guard.queue_change(_change(kind, tmp_path), steam_root=steam.root)
     _strip_account()
-    assert steam_guard.changes_for_plugin(steam_root=steam.root) == []
     summary = _apply(steam)
     assert summary["applied"] == [] and "Make the change again" in summary["failed"][0]["error"]
     assert steam_guard.load_pending() == [] and len(steam_guard.load_failures()) == 1
@@ -201,21 +199,6 @@ def test_a_change_replaces_only_one_of_the_same_account(steam, tmp_path):
     assert waiting() == [("luna_option", False, None), ("luna_option", True, SECOND)]
     assert len(_apply(steam)["applied"]) == 2
     assert _state(steam, FIRST)[0] is False and _state(steam, SECOND)[0] is True
-
-
-def test_the_plugin_is_offered_only_changes_of_the_account_in_use(steam, tmp_path):
-    first = steam_guard.queue_change(_change("remove", tmp_path), steam_root=steam.root)
-    steam_guard.queue_change(_change("disable", tmp_path), steam_root=steam.root)
-    _log_in(steam.root, SECOND)
-    second = steam_guard.queue_change(_change("remove", tmp_path), steam_root=steam.root)
-    server = IPCServer(service=SimpleNamespace(steam_scanner=SimpleNamespace(get_steam_root=lambda: steam.root)))
-    server._steam_client_rpc("steam_client_hello", {"capabilities": list(steam_guard.CHANGE_KINDS)})
-    offered = server._steam_client_rpc("steam_changes_list", {})["changes"]
-    assert [change["kind"] for change in offered] == ["luna_option", "remove_shortcut"]
-    assert offered[1]["id"] == second["id"]
-    status = server._steam_client_rpc("steam_changes_status", {})["changes"]
-    assert "'First Player'" in status[0]["waiting_for"] and status[0]["id"] == first["id"]
-    assert [change["waiting_for"] for change in status[1:]] == [None, None]
 
 
 def test_the_game_page_does_not_show_another_accounts_change(steam, tmp_path):

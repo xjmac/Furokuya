@@ -10,7 +10,7 @@ import pytest
 from tests._games import APP_ID, apply, game_record, make_game, make_patch
 from tests._window import footer, only_dialog, open_window, pump
 from furokuya.backup_manager import BackupManager
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.types import UserNote
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME

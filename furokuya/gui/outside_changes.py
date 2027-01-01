@@ -1,4 +1,4 @@
-"""Notices what another Furokuya (the daemon) changed while the window is open.
+"""Notices what another Furokuya (a second window, or the one in the background) changed while the window is open.
 
 When the window gets the focus, and every half minute, a worker thread looks at
 two small things: whether Steam changes that waited are gone from the queue, and
@@ -6,7 +6,7 @@ the change times of the files a patch or restore leaves in a game folder. Only
 when one of them differs is the library, or the status of those games, read again.
 
 While Steam changes wait, a thread also looks every other second whether Steam is
-closed, and the window then applies them itself. The daemon does the same; whoever
+closed, and the window then applies them itself. Furokuya in the background does the same; whoever
 comes first does it, and the other finds nothing left.
 """
 
@@ -138,7 +138,7 @@ def _read_again(app: Any, applied: bool, changed: List[str]) -> None:
         return
     message: Optional[str] = None
     if applied:
-        # The daemon may also have dropped one that failed; that has a dialog of its own.
+        # The one in the background may also have dropped one that failed; that has a dialog of its own.
         message = None if show_steam_failures(app) else APPLIED_MESSAGE
     elif len(changed) == 1:
         message = f"{app._all_supported_games[changed[0]].get('name', 'A game')} was changed in the background."

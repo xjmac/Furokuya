@@ -17,7 +17,7 @@ from furokuya.backup_manager import BackupManager
 from furokuya.disk_space import CACHE_DRIVE, GAME_DRIVE, SpaceCheck, can_hardlink
 from furokuya.exceptions import NotEnoughSpaceError, PatchExtractionError
 from furokuya.gui import dialogs, jobs
-from furokuya.ipc_service import NOT_ENOUGH_SPACE_ERROR_CODE, FurokuyaClient, IPCServer, FurokuyaService
+from furokuya.service import NOT_ENOUGH_SPACE_ERROR_CODE, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 
 Usage = namedtuple("Usage", "total used free")
@@ -208,23 +208,6 @@ def test_an_older_backup_that_was_confirmed_stays_confirmed(tmp_path, drives, se
     drives.game = 1
     result = service.restore_backup(APP_ID, game_data=game_record(game), allow_build_mismatch=True)
     assert result["actions"][0]["params"] == {"app_id": APP_ID, "allow_build_mismatch": True, "ignore_space": True}
-
-
-@pytest.mark.parametrize("method", ["apply_patch", "restore_backup", "restore_via_steam"])
-def test_the_daemon_passes_the_confirmation_on(tmp_path, method):
-    fake = MagicMock()
-    server = IPCServer(service=fake, socket_path=tmp_path / "furokuya.sock")
-    client = FurokuyaClient(socket_path=tmp_path / "furokuya.sock")
-    sent = []
-    client.submit = lambda name, params=None, **_kwargs: sent.append((name, params))
-    getattr(client, method)(APP_ID)
-    getattr(client, method)(APP_ID, ignore_space=True)
-    sent.append((method, {"app_id": APP_ID, "ignore_space": "yes"}))
-    assert [name for name, _params in sent] == [method] * 3
-    for name, params in sent:
-        server._call_service(name, params, print)
-    given = [call.kwargs.get("ignore_space") for call in getattr(fake, method).call_args_list]
-    assert given == [None, True, None]
 
 
 @pytest.mark.parametrize("go_on", [True, False])

@@ -288,7 +288,7 @@ def tool_bin_dir() -> Path:
     """Directory that holds ``7z`` and ``innoextract`` beside the furokuya launcher.
 
     ``FUROKUYA_TOOL_BIN`` overrides the install path for tests. The launcher does
-    not change ``PATH``, so a daemon started from Decky only sees these tools
+    not change ``PATH``, so Furokuya only sees these tools
     when lookup checks this directory first.
     """
     override = os.environ.get("FUROKUYA_TOOL_BIN")

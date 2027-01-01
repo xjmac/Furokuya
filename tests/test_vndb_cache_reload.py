@@ -1,18 +1,16 @@
-"""The daemon sees what the window learned from VNDB, without a restart and without the network."""
+"""One Furokuya process sees what another one learned from VNDB, without a restart and without the network."""
 
 import fcntl
 import json
 import os
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-from furokuya.ipc_service import FurokuyaService
 from furokuya.vndb_scanner import VNDBScanner
-
-GAME = {"900001": {"name": "Sample VN", "path": "", "is_installed": False}}
 
 
 def _entry(rating=8.0):
@@ -29,19 +27,21 @@ def window():
 
 @pytest.fixture
 def service(window):
-    service = FurokuyaService()
-    service.steam_scanner = MagicMock()
-    service.steam_scanner.get_installed_games.return_value = GAME
-    service.steam_scanner.get_owned_games.return_value = {}
-    service.vndb_scanner.bundled_db = {}
-    return service
+    """Another process, which looks at the file again before it lists the novels."""
+    scanner = VNDBScanner()
+
+    def novels():
+        scanner.reload_if_changed()
+        return {app_id: novel for app_id, novel in scanner.cache.items() if app_id == "900001"}
+
+    return SimpleNamespace(vndb_scanner=scanner, novels=novels)
 
 
-def test_the_daemon_lists_a_game_the_window_learned_about(service, window):
-    assert service.scan_games() == {}
+def test_a_novel_the_window_learned_about_is_known(service, window):
+    assert service.novels() == {}
     window.cache["900001"] = _entry()
     window._save_cache()
-    assert list(service.scan_games()) == ["900001"]
+    assert list(service.novels()) == ["900001"]
 
 
 def test_two_changes_within_a_second_are_both_seen(service, window):
@@ -51,28 +51,28 @@ def test_two_changes_within_a_second_are_both_seen(service, window):
         window.cache["900001"] = _entry(rating)
         path.write_text(json.dumps(window.cache))
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1000))
-        assert service.scan_games()["900001"]["vndb_rating"] == rating
+        assert service.novels()["900001"]["rating"] == rating
 
 
 def test_an_unchanged_file_is_not_read_again(service, monkeypatch):
     monkeypatch.setattr(VNDBScanner, "_read_cache_file", lambda self: pytest.fail("read again"))
-    service.scan_games()
+    service.novels()
 
 
 def test_a_damaged_or_missing_file_keeps_what_is_known(service, window, caplog):
     window.cache["900001"] = _entry()
     window._save_cache()
-    assert list(service.scan_games()) == ["900001"]
+    assert list(service.novels()) == ["900001"]
     for damaged in ("{", "[]", '{"_schema_version": 1}'):
         window.cache_file.write_text(damaged)
-        assert list(service.scan_games()) == ["900001"]
+        assert list(service.novels()) == ["900001"]
     window.cache_file.write_text('{"broken')
     caplog.clear()
-    service.scan_games()
-    service.scan_games()
+    service.novels()
+    service.novels()
     assert caplog.text.count("Failed to load cache") == 1
     window.cache_file.unlink()
-    assert list(service.scan_games()) == ["900001"]
+    assert list(service.novels()) == ["900001"]
 
 
 def test_a_reader_of_the_old_data_is_not_disturbed(service, window):
@@ -81,7 +81,7 @@ def test_a_reader_of_the_old_data_is_not_disturbed(service, window):
     next(reading)
     window.cache["900001"] = _entry()
     window._save_cache()
-    service.scan_games()
+    service.novels()
     assert "900001" in service.vndb_scanner.cache and "900001" not in old
     list(reading)
 

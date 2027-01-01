@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The parts of Furokuya that were only there for a plugin for the Quick Access menu are gone: `furokuya --daemon` no longer listens on a socket, and it cannot patch or restore games any more. The plugin was never published, and everything it did is in the window. The background service `furokuya.service` stays and now does one thing: it applies changes that wait for Steam to be closed, so the window does not have to stay open.
+- `fix_codecs`, what was left of "Fix video", is gone with them. "Microsoft's video files" in "Advanced settings" does the real thing.
+
 ## 0.6.0 (2027-01-01)
 
 - Furokuya has a new window, made with Qt Quick instead of Tk. It looks and works as before, and it is much smoother: the graphics card draws it, lists and pages glide instead of jumping, and it hardly ever stands still while it reads covers or looks for games. With 1,000 games the library was complete three times as fast in our measurement. It takes a little longer until the window appears.

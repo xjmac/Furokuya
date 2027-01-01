@@ -22,7 +22,7 @@ def test_the_file_tree_names_every_module_and_nothing_else():
     assert {path.name for path in package.glob("*.py")} - named <= {"__init__.py", "__main__.py"}
     assert [name for name in named if not (package / name).exists()] == []
     top = [name for line in re.findall(r"^[├└]── (.+?)  ", tree, re.M) for name in line.split(", ")]
-    assert "docs/IPC.md" in top and "install.sh" in top
+    assert "docs/COMMANDS.md" in top and "install.sh" in top
     assert [name for name in top if not (ROOT / name).exists()] == []
 
 

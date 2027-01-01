@@ -7,6 +7,7 @@ import customtkinter as ctk
 from furokuya import FurokuyaApp, PatchExecutionEngine, BackupManager
 from furokuya.gui import dialogs, jobs, theme
 
+from tests._library import listed
 from tests._window import pump
 
 
@@ -206,7 +207,7 @@ def test_refresh_data_filtering(app_instance, mock_steam_structure, mock_patch_r
     assert "905555" in hero_ids
 
 
-def test_refresh_data_matches_scan_games(app_instance, tmp_path):
+def test_refresh_data_lists_the_same_games_as_the_new_window(app_instance, tmp_path):
     """The desktop window and the daemon accept and reject the same app ids."""
     games = {
         "0": {"name": "Steam App #0", "path": "", "is_installed": False},
@@ -262,8 +263,8 @@ def test_refresh_data_matches_scan_games(app_instance, tmp_path):
     run_refresh(app_instance)
 
     desktop_ids = {str(aid) for aid in app_instance._all_supported_games}
-    daemon_ids = set(app_instance.service.scan_games())
-    assert desktop_ids == daemon_ids == {"900020", "900077", "900100"}
+    new_window_ids = set(listed(app_instance.service))
+    assert desktop_ids == new_window_ids == {"900020", "900077", "900100"}
 
 
 def test_refresh_data_lists_novels_without_a_patch_but_no_other_games(app_instance, tmp_path):

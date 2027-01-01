@@ -15,10 +15,10 @@ from .version import get_version
 
 # Exit code of ``--list`` when the patch folder could not be read, at least not all of
 # it. The list was printed, but patches can be missing in it. 1 is any other failure
-# and 2 a mistyped command line; the daemon has codes of its own (``ipc_service``).
+# and 2 a mistyped command line; ``--daemon`` has codes of its own (``background``).
 EXIT_PATCH_FOLDER_UNREADABLE = 3
-# Furokuya's own folder in the home folder cannot be made or used. The daemon ends with
-# the same number then (``ipc_service.EXIT_NO_SOCKET``).
+# Furokuya's own folder in the home folder cannot be made or used. ``--daemon`` ends with
+# the same number then (``background.EXIT_NO_USER_FOLDER``).
 EXIT_NO_USER_FOLDER = 12
 
 
@@ -273,7 +273,7 @@ def main(argv: Optional[List[str]] = None):
     parser.add_argument("--tk", action="store_true", help="Open the window as it was up to 0.5.0")
     modes = parser.add_argument_group("without a window (one at a time)").add_mutually_exclusive_group()
     modes.add_argument("--list", "-l", action="store_true", help="List detected visual novels and patch statuses; exit code 3 when the patch folder could not be read completely")
-    modes.add_argument("--daemon", "--service", action="store_true", help="Run headless background JSON-RPC IPC daemon (for Decky Loader / SteamOS Game Mode)")
+    modes.add_argument("--daemon", "--service", action="store_true", help="Run in the background and apply waiting changes as soon as Steam is closed (install.sh sets this up)")
     modes.add_argument("--sync-vndb", action="store_true", help="Force-sync the VNDB online database snapshot")
     modes.add_argument("--export-licenses", nargs="?", const="raw_licenses.txt", metavar="FILE", help="Extract AppIDs from raw_licenses.txt and export names")
     parser.add_argument("--output-file", "-o", metavar="FILE", help="Output file for --export-licenses (default: my_steam_games.txt)")
@@ -291,9 +291,9 @@ def main(argv: Optional[List[str]] = None):
 
     code = 0
     if args.daemon:
-        from .ipc_service import run_ipc_server
+        from .background import run
         _refresh_wrappers()
-        code = run_ipc_server()
+        code = run()
     elif args.list:
         code = cmd_list_games(args)
     elif args.sync_vndb:

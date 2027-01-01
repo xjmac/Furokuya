@@ -1,18 +1,17 @@
-"""What Furokuya did with the user's files is told in the window and by the daemon, and only when it is true."""
+"""What Furokuya did with the user's files is told, and only when it is true."""
 
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from tests._games import APP_ID, apply, game_record, make_game, make_patch, make_steam_game, snapshot
+from tests._games import APP_ID, apply, game_record, make_game, make_patch, snapshot
 from tests._window import body, open_window, pump
 from furokuya.backup_manager import BackupManager
 from furokuya.exceptions import GameRunningError
 from furokuya.gui import dialogs, jobs
-from furokuya.ipc_service import BACKUP_DAMAGED_ERROR_CODE, GAME_RUNNING_ERROR_CODE, IPCServer, FurokuyaClient, FurokuyaService
+from furokuya.service import BACKUP_DAMAGED_ERROR_CODE, GAME_RUNNING_ERROR_CODE, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
-from furokuya.steam_scanner import SteamScanner
 from furokuya.types import UserNote
 
 
@@ -53,22 +52,12 @@ def test_nothing_is_said_about_files_that_were_not_moved(tmp_path, action, start
     assert "notes" not in result and not [line for line in lines if isinstance(line, UserNote)]
 
 
-def test_the_daemon_result_names_the_files_and_where_they_are(tmp_path):
-    game = _patched(make_steam_game(tmp_path), tmp_path)
-    service = FurokuyaService()
-    server = IPCServer(service=service, socket_path=tmp_path / "furokuya.sock")
-    with patch.object(SteamScanner, "get_steam_root", return_value=tmp_path / "Steam"), \
-         patch.object(service, "_include_in_library", return_value=True), \
-         patch.object(service.repo, "refresh_patches"):
-        server.start(background=True)
-        try:
-            client = FurokuyaClient(socket_path=tmp_path / "furokuya.sock")
-            job = client.wait_job(client.restore_backup(APP_ID)["job_id"], timeout=20)
-        finally:
-            server.stop()
-    assert job["status"] == "succeeded", job
+def test_the_result_names_the_files_and_where_they_are(tmp_path):
+    game = _patched(make_game(tmp_path), tmp_path)
+    result = FurokuyaService().restore_backup(APP_ID, _record(game))
+    assert result["success"] is True, result
     (aside,) = (game / BackupManager.MOVED_ASIDE_DIR_NAME).iterdir()
-    changed, moved = job["result"]["notes"]
+    changed, moved = result["notes"]
     assert "1 original file(s)" in changed and "config.ini" in changed and aside.name in changed
     assert "Moved 1 file(s)" in moved and aside.name in moved
 

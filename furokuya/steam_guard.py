@@ -10,10 +10,7 @@ undone. This module:
 - asks a running Steam to exit (``steam -shutdown``) and waits for it;
 - keeps a queue of Steam changes that are pending until Steam is closed
   (Game Mode, where Steam always runs), applied the next time Furokuya runs with
-  Steam closed;
-- holds the daemon side of the Decky plugin contract: the plugin reports which
-  change kinds it can apply through ``SteamClient``, lists matching pending
-  changes, and reports each one done or failed. A failed change stays pending.
+  Steam closed.
 
 Grid artwork files are not covered: Steam does not rewrite them on exit.
 """
@@ -45,9 +42,6 @@ PROC_ROOT = Path("/proc")
 STEAM_PROCESS_NAMES = frozenset({"steam", "steam.sh"})
 
 PENDING_FILE_NAME = "steam-pending.json"
-PLUGIN_STATE_FILE_NAME = "steam-client.json"
-PLUGIN_FRESH_SECONDS = 120.0
-PLUGIN_PROTOCOL = 1
 
 KIND_LUNA_OPTION = "luna_option"
 KIND_CLEAR_LUNA = "clear_luna"
@@ -336,10 +330,6 @@ def pending_file(share_dir: Optional[Path] = None) -> Path:
     return _share_dir(share_dir) / PENDING_FILE_NAME
 
 
-def plugin_state_file(share_dir: Optional[Path] = None) -> Path:
-    return _share_dir(share_dir) / PLUGIN_STATE_FILE_NAME
-
-
 @contextmanager
 def _file_lock(path: Path, *, blocking: bool = True) -> Iterator[bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -357,21 +347,6 @@ def _file_lock(path: Path, *, blocking: bool = True) -> Iterator[bool]:
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
-
-
-def _read_json(path: Path, default: Any) -> Any:
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return default
-    except OSError as exc:
-        logger.error("Could not read %s: %s", path, exc)
-        return default
-    try:
-        return json.loads(raw)
-    except ValueError as exc:
-        logger.error("Ignoring damaged %s: %s", path, exc)
-        return default
 
 
 def _write_json(path: Path, data: Any) -> None:
@@ -396,15 +371,12 @@ def _stored_change(item: Any) -> Change:
     if not isinstance(item, dict):
         raise ValueError("not an object")
     entry = validate_change(item)
-    entry_id, queued_at, error = item.get("id"), item.get("queued_at"), item.get("plugin_error")
+    entry_id, queued_at = item.get("id"), item.get("queued_at")
     entry["id"] = entry_id if isinstance(entry_id, str) and entry_id else uuid.uuid4().hex
     entry["queued_at"] = queued_at if isinstance(queued_at, (int, float)) else 0
-    entry["plugin_failed"] = bool(item.get("plugin_failed"))
     if entry["kind"] == KIND_ADD_SHORTCUT and "replace_exe" not in item:
         # An older version did not note which shortcut the user agreed to replace. No guess: ask again.
         entry["replace_same_name"] = False
-    if error is not None:
-        entry["plugin_error"] = str(error)
     return entry
 
 
@@ -663,23 +635,6 @@ def drop_replaced(change: Mapping[str, Any], share_dir: Optional[Path] = None) -
     return _drop_where(lambda item: _replaces(entry, item), share_dir)
 
 
-def _must_stay_in_order(a: Change, b: Change) -> bool:
-    """True when applying two changes the other way round could end differently."""
-    if KIND_PROTON in (a["kind"], b["kind"]):
-        return a["kind"] == b["kind"] and a["app_id"] == b["app_id"]
-    if not _account_overlaps(a, b):
-        return False
-    luna = [item for item in (a, b) if item["kind"] in (*_OPTIONS, KIND_CLEAR_LUNA)]
-    if not luna:
-        return _same_shortcut(a, b)
-    if len(luna) == 2:
-        return KIND_CLEAR_LUNA in (a["kind"], b["kind"]) or a["app_id"] == b["app_id"]
-    option, other = (a, b) if luna[0] is a else (b, a)
-    if not option.get("is_non_steam"):
-        return False
-    return other["kind"] == KIND_ADD_SHORTCUT or other["appid_32"] in (None, int(option["app_id"]))
-
-
 def _profile_count(steam_root: Optional[Path]) -> int:
     return len(steam_paths.userdata_dirs(steam_root, all_roots=True))
 
@@ -731,7 +686,6 @@ def queue_change(
             raise ValueError(QUEUE_NO_ACCOUNT_MESSAGE)
     entry["id"] = uuid.uuid4().hex
     entry["queued_at"] = clock()
-    entry["plugin_failed"] = False
     path = pending_file(share_dir)
     with _file_lock(path):
         queue = _load_unlocked(share_dir)
@@ -1081,146 +1035,3 @@ def write_in_order(
         if write():
             _drop_where(lambda item: item["id"] in older and _supersedes(entry, item), share_dir)
     return summary
-
-
-# ---------------------------------------------------------------- Decky plugin contract
-
-
-def record_plugin_hello(
-    capabilities: Sequence[Any],
-    *,
-    plugin_version: Optional[str] = None,
-    share_dir: Optional[Path] = None,
-    clock: Callable[[], float] = time.time,
-) -> Dict[str, Any]:
-    accepted = sorted({str(item) for item in capabilities if str(item) in CHANGE_KINDS})
-    state = {"capabilities": accepted, "plugin_version": plugin_version, "last_seen": clock()}
-    path = plugin_state_file(share_dir)
-    with _file_lock(path):
-        _write_json(path, state)
-    return {
-        "protocol": PLUGIN_PROTOCOL,
-        "accepted": accepted,
-        "pending": len(load_pending(share_dir)),
-    }
-
-
-def _touch_plugin(share_dir: Optional[Path], clock: Callable[[], float]) -> None:
-    path = plugin_state_file(share_dir)
-    with _file_lock(path):
-        state = _read_json(path, None)
-        if isinstance(state, dict):
-            state["last_seen"] = clock()
-            _write_json(path, state)
-
-
-def plugin_capabilities(
-    *,
-    share_dir: Optional[Path] = None,
-    clock: Callable[[], float] = time.time,
-    max_age: float = PLUGIN_FRESH_SECONDS,
-) -> List[str]:
-    """Change kinds a recently connected plugin said it can apply. Empty when stale."""
-    state = _read_json(plugin_state_file(share_dir), None)
-    if not isinstance(state, dict):
-        return []
-    try:
-        age = clock() - float(state.get("last_seen") or 0)
-    except (TypeError, ValueError):
-        return []
-    if age < 0 or age > max_age:
-        return []
-    return [item for item in state.get("capabilities") or [] if item in CHANGE_KINDS]
-
-
-def plugin_can_apply(kind: str, **kwargs: Any) -> bool:
-    return kind in plugin_capabilities(**kwargs)
-
-
-def changes_for_plugin(
-    *,
-    steam_root: Optional[Path] = None,
-    share_dir: Optional[Path] = None,
-    clock: Callable[[], float] = time.time,
-) -> List[Change]:
-    """Pending changes for the account in use that the plugin said it can apply and has not failed yet.
-
-    A change is held back while an older one it could conflict with has to
-    wait for Steam to be closed: that one would undo it later.
-    """
-    _touch_plugin(share_dir, clock)
-    kinds = set(plugin_capabilities(share_dir=share_dir, clock=clock))
-    offered: List[Change] = []
-    held: List[Change] = []
-    for item in load_pending(share_dir):
-        possible = (
-            item["kind"] in kinds and not item["plugin_failed"] and _account_status(item, steam_root)[0] == READY
-            and not any(_must_stay_in_order(old, item) for old in held)
-        )
-        (offered if possible else held).append(item)
-    return offered
-
-
-def finish_plugin_change(
-    change_id: str,
-    ok: bool,
-    *,
-    error: Optional[str] = None,
-    share_dir: Optional[Path] = None,
-) -> Dict[str, Any]:
-    """The plugin reports one change. Done: off the queue. Failed: stays pending for Steam closed."""
-    if not isinstance(change_id, str) or not change_id:
-        return {"id": change_id, "status": "missing"}
-    if ok:
-        applied = _done(change_id, share_dir)
-        return {"id": change_id, "status": "applied" if applied is not None else "missing"}
-    path = pending_file(share_dir)
-    with _file_lock(path):
-        queue = _load_unlocked(share_dir)
-        for item in queue.changes:
-            if item.get("id") == change_id:
-                item["plugin_failed"] = True
-                item["plugin_error"] = str(error or "plugin reported a failure")
-                _save_unlocked(queue, share_dir)
-                return {"id": change_id, "status": "pending", "label": PENDING_LABEL}
-    return {"id": change_id, "status": "missing"}
-
-
-def check_luna_enable(wrapper_path: str, steam_root: Optional[Path] = None) -> None:
-    """Raise LunaError when the plugin must not add the LunaTranslator option."""
-    from .exceptions import LunaError
-    from .luna import ensure_wrapper_for_option, luna_wrapper_path
-    from .steam_launch_options import luna_unsupported_reason
-
-    reason = luna_unsupported_reason(steam_root)
-    if reason:
-        raise LunaError(reason)
-    if Path(wrapper_path) == luna_wrapper_path():
-        ensure_wrapper_for_option(Path(wrapper_path))
-
-
-def compute_launch_options(current: str, wrapper_path: str, enabled: bool) -> str:
-    """The launch-option text Furokuya would write, for the plugin to hand to SteamClient."""
-    from .steam_launch_options import insert_wrapper, strip_wrapper
-
-    wrapper = Path(wrapper_path)
-    return insert_wrapper(current or "", wrapper) if enabled else strip_wrapper(current or "", wrapper)
-
-
-def pending_status(
-    *,
-    steam_root: Optional[Path] = None,
-    share_dir: Optional[Path] = None,
-    clock: Callable[[], float] = time.time,
-) -> Dict[str, Any]:
-    changes = load_pending(share_dir)
-    return {
-        "steam_running": is_steam_running(steam_root=steam_root),
-        "plugin_capabilities": plugin_capabilities(share_dir=share_dir, clock=clock),
-        "label": PENDING_LABEL,
-        "changes": [
-            dict(item, description=describe_change(item), waiting_for=_account_status(item, steam_root)[1] or None)
-            for item in changes
-        ],
-        "failed": load_failures(share_dir),
-    }

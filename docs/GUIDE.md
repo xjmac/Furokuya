@@ -38,7 +38,7 @@ Good to know:
 - Run it again to get the newest commit, or use the [updates from the window](#updates-from-the-window). The new version is made complete beside the installed one, and only then takes its place. Without internet, or when something fails before that, the installed version stays as it was. An installation that is cut off while it swaps is finished the next time Furokuya starts. A 7-Zip and Python packages that are up to date are not downloaded again.
 - The first installation downloads about 100 MB of Python packages and needs 700 MB of free space while it works. Most of that is Qt, which draws the window. An update downloads Qt again only when Furokuya needs a newer one.
 - It needs a Linux with glibc 2.34 or newer, such as a current SteamOS, Ubuntu 22.04, Debian 12 or Fedora 35. When the system lacks something else that the window needs, the installer names it and changes nothing.
-- Close Furokuya's window first; the installer waits for that, or stops when it has no terminal to ask in. It stops the daemon, which finishes its running job (that can take as long as the job), and starts it again.
+- Close Furokuya's window first; the installer waits for that, or stops when it has no terminal to ask in. It stops the background service, which finishes what it is doing first, and starts it again.
 - If something fails after the new version is in place, such as the Steam shortcut, the rest is still done, the script lists it and exits with status 1.
 
 ### Updates from the window
@@ -47,7 +47,7 @@ Settings has a section **Updates**. When a newer release of Furokuya is on GitHu
 
 - Only numbered releases count, never the newest commit on `main`. If you ran the installer after the newest release, you may have a newer Furokuya than that, and then no update is offered.
 - Furokuya downloads the installer of that release from GitHub and runs it. While the window is open, the new version is made complete beside the installed one. Until then you can cancel, and nothing is changed. Then the window closes, the new version is put in place, and Furokuya opens again.
-- No game can be patched or restored meanwhile. A patch the daemon is working on is finished first.
+- No game can be patched or restored meanwhile.
 - Furokuya asks GitHub at each start. You can turn that off there and look for an update yourself.
 - What the installer said is in `~/.local/share/furokuya/update.log`.
 - Steam keeps running, so new Steam pictures of Furokuya itself only come with the installer, run while Steam is closed.
@@ -67,7 +67,7 @@ curl -sSL https://raw.githubusercontent.com/xjmac/Furokuya/main/uninstall.sh | b
 
 Close Furokuya's window and exit Steam first (from Game Mode, switch to Desktop Mode). The uninstaller waits for an open window as the installer does. While Steam runs the uninstaller deletes nothing: run in a terminal it asks you to close Steam and checks again, and piped as above it stops and says so.
 
-It stops the daemon (and starts it again if it has to give up before deleting anything), removes Furokuya's own shortcut from every Steam profile, clears the launch options of LunaTranslator and of Furokuya's own starter, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
+It stops the background service (and starts it again if it has to give up before deleting anything), removes Furokuya's own shortcut from every Steam profile, clears the launch options of LunaTranslator and of Furokuya's own starter, and then deletes the app. If the shortcut cannot be removed, nothing is deleted. If something else cannot be deleted, the rest is still done, the script exits with status 1 and lists what is left; run it again once that is fixed.
 
 It also turns off [the connection to the running Steam](#changing-steam-while-it-runs) if Furokuya turned it on.
 
@@ -84,8 +84,8 @@ Left in place on purpose, and listed at the end:
 - Full support for both native Linux Steam and Flatpak Steam installations. One library that is damaged or not mounted does not hide the others.
 - A game whose manifest is still there but whose folder is gone is shown as not installed.
 - Automatically identifies installed Visual Novels using `appmanifest` files and internal database matching.
-- The desktop window and Quick Access use one list. It also has every installed game Furokuya patched or backed up, so that it can be restored when VNDB no longer lists it. Every Steam game with a page on VNDB appears, installed or not, with or without a known patch; one without says "No patch known". A DLC that only patches a game is left out. So is every other DLC whose game is in the list: Steam keeps its files in the folder of the game, so the game's patch, backup and Play button cover it. A non-Steam shortcut of the Steam account in use appears when Furokuya added it, whatever its title, or when its title is that of a visual novel VNDB knows on Steam. A patch file alone does not add a Steam game.
-- In the window, games that share a page on VNDB have one cover, for example the chapters of one novel or two editions of it. Its page has a button for each. Each is still a game of its own, with its own patch, backup and folder. The filters count covers. `scan_games` lists every one of them.
+- The library also has every installed game Furokuya patched or backed up, so that it can be restored when VNDB no longer lists it. Every Steam game with a page on VNDB appears, installed or not, with or without a known patch; one without says "No patch known". A DLC that only patches a game is left out. So is every other DLC whose game is in the list: Steam keeps its files in the folder of the game, so the game's patch, backup and Play button cover it. A non-Steam shortcut of the Steam account in use appears when Furokuya added it, whatever its title, or when its title is that of a visual novel VNDB knows on Steam. A patch file alone does not add a Steam game.
+- In the window, games that share a page on VNDB have one cover, for example the chapters of one novel or two editions of it. Its page has a button for each. Each is still a game of its own, with its own patch, backup and folder. The filters count covers.
 - "Hide from library", at the top right of a game's page (Up with the pad), takes the game out of the library, also out of its searches and counts. While a game is hidden there is one more filter, "Hidden", at the end of the row. A cover for several games goes with all of them. "Show in library" puts a game back: on its page, with the button at the top of that filter, or with X. Hiding changes nothing in Steam, in the game or its patch, and Quick Access and `furokuya --list` still have the game. A non-Steam game you add again is shown again.
 - Settings > Library has "All together", "Only Japanese", "Only Western" and "Separate libraries". Furokuya goes by the language a visual novel was written in, as VNDB knows it, not by its looks: an English one drawn like an anime is Western. Western means English and the other languages of Europe.
 - The search in the library finds a game by its name, and its visual novel by its titles in every language, its aliases ("Funbag Fantasy" finds Kyonyuu Fantasy) and its number on VNDB.
@@ -181,7 +181,6 @@ Left in place on purpose, and listed at the end:
 - When a patch is still in the game but its backup is missing or from before a Steam update, a fresh backup (with the setting "Full backup") may include patched files. Furokuya warns, does not call that backup the original game, keeps the older backup in `.furokuya-moved-aside`, and does not offer "Restore backup" for it.
 - Restore via Steam takes out what the patch added and moves other files that are not part of the game aside. After a Steam update it leaves files alone that the backup does not know. When Furokuya has no record of a patch, it moves files only if there is a clear sign of one; otherwise it names files that may be left. A backup without the original files stays in place until Steam has started, and is then moved aside.
 - A game that Steam updates or checks right now is refused. When an update was cut off or paused, Furokuya asks first. An update that only waits stops nothing, and neither does a Steam manifest that cannot be read. After Restore via Steam, Furokuya waits until Steam has written that the game is ready, but no longer than two minutes, because Steam may not say that it is still checking.
-- Daemon/IPC `restore_via_steam` and `fix_codecs` do not confirm. The Decky plugin must ask the user first. `fix_codecs` does not trigger a rescan because it does not change the game's library status.
 - Clearing launch options in an unparseable file is a no-op: nothing is written, so no backup is made.
 - After a Proton installer, or when it takes too long, Furokuya stops what is left of it. It stops the whole prefix only when no other program uses it. Without a `wineserver` next to Proton, only the installer and the programs it started are stopped, and this is logged.
 - An installer that finishes without changing a file in the game folder counts as applied, because it may have changed only the registry. Furokuya says so; check in the game whether the patch works.
@@ -224,7 +223,7 @@ Left in place on purpose, and listed at the end:
 - A game that Steam does not have yet can be added while Steam runs, in Game Mode too: Furokuya hands Steam the game's file through Steam's own "Add to Steam" link, and Steam makes the shortcut. That link takes no title. With [the connection to the running Steam](#changing-steam-while-it-runs), Furokuya sets the title and the pictures at once. Without it, Steam calls the game after its file ("Game.exe") until Steam has been closed once, and shows the pictures after its next start; the library shows your title right away.
 - With that connection, another title for a game and removing one work at once too. Steam still has to be closed for everything else, such as replacing a shortcut or a launch option, for adding a game to the Flatpak version of Steam, and for a game that Steam did not take.
 - When a game is removed while Steam runs, Furokuya has Steam remove the shortcut, and deletes its art once it is gone from Steam's file. Without the connection, or when another shortcut has the same id, the removal waits until Steam is closed, as before.
-- A change queued while Steam runs (Game Mode) is applied once Steam is closed: by the daemon or an open window, which both look every two seconds. So restart Steam to apply it: close it, wait a few seconds, and start it again. On SteamOS do that from Desktop Mode, because Game Mode starts Steam again at once. Furokuya does not have to be open for it, unless its daemon does not run. An open window notices within half a minute what the daemon applied. It waits for the Steam account that was in use when you made it, except for switching LunaTranslator off or removing it, which covers every account.
+- A change queued while Steam runs (Game Mode) is applied once Steam is closed: by the background service `furokuya.service` or an open window, which both look every two seconds. So restart Steam to apply it: close it, wait a few seconds, and start it again. On SteamOS do that from Desktop Mode, because Game Mode starts Steam again at once. Furokuya does not have to be open for it, unless that service does not run. An open window notices within half a minute what the service applied. It waits for the Steam account that was in use when you made it, except for switching LunaTranslator off or removing it, which covers every account.
 - It stays queued until it worked. If it fails for good, it is dropped and the window says why the next time it is open; do the action again from Furokuya.
 - Furokuya checks that Steam is closed and that the file has not changed right before it replaces a Steam file. If Steam starts in the instant after that check, a change can still be lost.
 - A Steam file that Furokuya could not write back without losing something (text that is not UTF-8, the same entry twice) is left alone, and the message says so.
@@ -299,7 +298,7 @@ What the risk is: the connection has no password. While it is on, any program on
 - When the settings of a network share are incomplete, Settings says below the folder what is missing.
 - A picture may have up to 50 million pixels, and a download 25 MiB and one minute. Larger ones are refused.
 - Animated SteamGridDB art has a video as its preview, which Furokuya cannot show. Its card has a placeholder until it has the focus.
-- Two windows, or a window and the daemon, can save settings side by side: each save changes only what was changed in that process. When both change the same setting, the last one counts. A process that hangs with the settings locked is waited for three seconds.
+- Two windows can save settings side by side: each save changes only what was changed in that process. When both change the same setting, the last one counts. A process that hangs with the settings locked is waited for three seconds.
 - While a patch with a Windows installer runs, the bar on the page only shows that something happens: the installer does not say how far it is.
 - Down past the last game, or Right past Settings, reaches "Dismiss" on the notice about a damaged settings file.
 - The bottom bar names the keys or the buttons of the pad, whichever was used last. In Game Mode it always names those of the pad, and touching the screen does not change that.
@@ -358,10 +357,6 @@ Some games play their videos only with Microsoft's own files, whatever Proton ve
 - **Undo** brings the copy back. Everything on the game's drive C that was written since the files were installed comes along, apart from the folders `windows` and `temp`. Settings that a game keeps in the Windows registry go back to how they were before.
 - The folder from before the undo is kept, in case a save is missing. "Microsoft's video files" in "Advanced settings" then offers to bring it back or to delete it. Before you bring it back, choose another version than GE-Proton 11.
 - It takes back nothing the user installed with Protontricks or winetricks.
-
-## Video overrides
-
-- `fix_codecs` of the background service sets which video files Proton prefers. The window no longer offers this: going by Wine's code, it changes nothing without Microsoft's files. The prefix in the Steam library that holds the game is used first; the message says so when only another library has one. The first run keeps a copy of the registry as `user.reg.furokuya_bak` in the prefix.
 
 ## LunaTranslator
 

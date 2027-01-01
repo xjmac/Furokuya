@@ -8,10 +8,11 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
+from tests._library import listed
 from tests._window import add_page, open_window, pump
 from furokuya import steam_guard
 from furokuya.config_manager import ConfigManager
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.non_steam_manager import NonSteamManager
 from furokuya.steam_scanner import SteamScanner
 
@@ -43,7 +44,7 @@ def _service():
 
 
 def _listed(service=None):
-    return [game["name"] for game in (service or _service()).scan_games().values()]
+    return [game["name"] for game in listed(service or _service()).values()]
 
 
 def _manager(steam):
@@ -69,7 +70,7 @@ def test_a_shortcut_the_user_made_in_steam_is_listed_once_it_is_added_here(steam
     assert (ok, appid) == (True, 5), message
     (entry,) = vdf.binary_loads(steam.file.read_bytes())["shortcuts"].values()
     assert entry["tags"] == {"0": "Mine"}
-    assert _listed(service) == [TITLE]  # a daemon that was running already sees it too
+    assert _listed(service) == [TITLE]  # a service that was made before sees it too
 
 
 def test_a_game_furokuya_added_is_listed_by_its_tag(steam):
@@ -96,7 +97,7 @@ def test_a_game_on_a_network_folder_that_does_not_answer_stays_listed(steam, mon
         return real_stat(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "stat", stat)
-    (game,) = _service().scan_games().values()
+    (game,) = listed(_service()).values()
     assert (game["name"], game["is_installed"]) == (TITLE, False)
     with open_window() as app:
         (shown,) = app._build_supported_games(SteamScanner.get_installed_games()).values()

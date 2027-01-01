@@ -38,7 +38,7 @@ from ..controller_manager import (
     GamepadControllerManager,
 )
 from ..cover_art_manager import DOWNLOAD_POOL_SIZE, CoverArtManager
-from ..ipc_service import BUILD_MISMATCH_ERROR_CODE, FurokuyaService
+from ..service import BUILD_MISMATCH_ERROR_CODE, FurokuyaService
 from ..non_steam_manager import NonSteamManager
 from ..novel_parts import Novel, fold_addons
 from ..scan_status import ScanStatus
@@ -1890,8 +1890,8 @@ class FurokuyaApp(
                 return
         wrapper = luna_wrapper_path()
         if enabled:
-            # Before anything is written or queued: a queued change can be
-            # applied by the Decky plugin without this window.
+            # Before anything is written or queued: a queued change is
+            # applied without this window when that is closed by then.
             try:
                 ensure_wrapper_for_option(wrapper)
             except LunaError as exc:
@@ -2187,7 +2187,7 @@ class FurokuyaApp(
     def _apply_pending_steam_changes(self) -> None:
         """Apply Steam changes queued in Game Mode, once Furokuya runs with Steam closed.
 
-        Also shows what failed since the window was last open, for example in the daemon.
+        Also shows what failed since the window was last open, for example in the background.
         """
 
         try:

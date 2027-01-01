@@ -7,7 +7,7 @@ import pytest
 import vdf
 
 from furokuya import places, steam_paths
-from furokuya.codec_fixer import CodecFixer
+from furokuya.luna import find_game_prefix
 from furokuya.patch_execution import PatchExecutionEngine
 from furokuya.steam_scanner import SteamScanner
 
@@ -89,7 +89,7 @@ def test_the_root_is_always_a_library(home, content):
     if content is not None:
         (home.root / "steamapps" / "libraryfolders.vdf").write_text(content, encoding="utf-8")
     assert steam_paths.library_folders(home.root) == [home.root]
-    assert CodecFixer.find_game_prefix("900001") == prefix
+    assert find_game_prefix("900001") == prefix
     assert places.steam_folders(home.root) == [home.root]
 
 
@@ -113,7 +113,7 @@ def test_the_flatpaks_own_folder_is_never_the_native_one(flatpak, recorded):
     game, prefix = _game(flatpak.root), _prefix(flatpak.root)
     _list(flatpak.root, {"0": {"path": str(flatpak.home / recorded)}})
     assert _paths() == [game]
-    assert CodecFixer.find_game_prefix("900001") == prefix
+    assert find_game_prefix("900001") == prefix
     assert places.steam_folders(flatpak.root) == [flatpak.root / "steamapps" / "common"]
     assert PatchExecutionEngine._find_proton_executable() is None
 
@@ -121,7 +121,7 @@ def test_the_flatpaks_own_folder_is_never_the_native_one(flatpak, recorded):
 def test_a_flatpak_game_that_was_never_started_does_not_get_the_native_prefix(flatpak):
     _game(flatpak.root)
     _list(flatpak.root, {"0": {"path": str(flatpak.home / OWN)}})
-    assert CodecFixer.find_game_prefix("900001") is None
+    assert find_game_prefix("900001") is None
 
 
 def test_other_flatpak_libraries_are_found_in_its_home_or_outside(flatpak, tmp_path):

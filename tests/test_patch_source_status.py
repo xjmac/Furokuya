@@ -12,7 +12,7 @@ from furokuya import cli
 from furokuya.config_manager import ConfigManager
 from furokuya.exceptions import PatchSourceError
 from furokuya.gui import patch_question
-from furokuya.ipc_service import IPCServer, FurokuyaClient, FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.patch_repository import PatchRepository
 from furokuya.scan_status import ScanStatus
 
@@ -253,35 +253,16 @@ def service(temp_config_dir, root):
     manager = ConfigManager()
     manager.config["local_path"] = str(root)
     manager.save_config()
-    daemon = FurokuyaService()
-    daemon.steam_scanner = MagicMock()
-    daemon.steam_scanner.get_steam_root.return_value = None
-    daemon.steam_scanner.get_owned_games.return_value = {}
-    daemon.steam_scanner.get_installed_games.return_value = {}
-    return daemon
-
-
-def test_the_daemon_tells_the_state(service, root):
-    assert service.get_status()["patch_source"]["state"] == "not_scanned"
-    service.scan_games()
-    assert service.get_status()["patch_source"] == {
-        "state": "complete", "reason": "", "message": "", "folder": str(root), "warnings": [],
-    }
-
-
-@pytest.mark.parametrize("scanned_before", [True, False])
-def test_the_daemon_says_why_there_is_no_patch(service, root, scanned_before):
-    if scanned_before:
-        service.scan_games()
-    root.rename(root.with_name("Away"))
-    result = service.apply_patch("900001")
-    assert result["success"] is False
-    assert result["error_code"] == "patch_source_unavailable"
-    assert result["error"] == f"The patch folder {root} was not found."
+    made = FurokuyaService()
+    made.steam_scanner = MagicMock()
+    made.steam_scanner.get_steam_root.return_value = None
+    made.steam_scanner.get_owned_games.return_value = {}
+    made.steam_scanner.get_installed_games.return_value = {}
+    return made
 
 
 def test_no_patch_in_a_folder_that_was_read(service):
-    result = service.apply_patch("900009")
+    result = service.apply_patch("900009", {"name": "Sample VN"}, None)
     assert "error_code" not in result and "No patch available" in result["error"]
 
 
@@ -291,19 +272,6 @@ def test_a_share_that_goes_away_during_the_copy(service, tmp_path):
 
     result = service._run_mutation(str(tmp_path), None, gone)
     assert result["error_code"] == "patch_source_unavailable" and result["error"] == "The SMB share did not answer."
-
-
-def test_the_scan_job_carries_the_state(service, root, tmp_path):
-    server = IPCServer(service, socket_path=tmp_path / "s.sock")
-    root.rename(root.with_name("Away"))
-    server.start(background=True)
-    try:
-        client = FurokuyaClient(tmp_path / "s.sock")
-        record = client.wait_job(client.submit("scan_games")["job_id"], timeout=20)
-    finally:
-        server.stop()
-    assert record["result"] == {}
-    assert record["patch_source"]["reason"] == "folder_missing"
 
 
 def test_the_list_command_says_it(service, root, capsys):

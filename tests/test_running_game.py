@@ -22,7 +22,7 @@ from tests._games import (
 from furokuya import running_game
 from furokuya.backup_manager import BackupManager
 from furokuya.exceptions import GameRunningError, PatchExtractionError
-from furokuya.ipc_service import GAME_RUNNING_ERROR_CODE, FurokuyaService
+from furokuya.service import GAME_RUNNING_ERROR_CODE, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 
 

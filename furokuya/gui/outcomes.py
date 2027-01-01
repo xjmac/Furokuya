@@ -8,7 +8,7 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from .. import install_folder
-from ..ipc_service import (
+from ..service import (
     BACKUP_CHOICE_ERROR_CODE,
     FOLDER_REFUSED_ERROR_CODE,
     FOLDER_UNCONFIRMED_ERROR_CODE,

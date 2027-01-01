@@ -167,7 +167,7 @@ def test_patches_on_this_computer_are_never_being_checked(host, monkeypatch):
 # -- which games
 
 
-def test_the_window_lists_the_same_games_as_the_daemon(host, monkeypatch, tmp_path):
+def test_only_visual_novels_are_listed(host, monkeypatch, tmp_path):
     found = {
         "0": {"name": "Steam App #0", "path": "", "is_installed": False},
         "900010": {"name": "Ordinary Game", "path": "", "is_installed": False},
@@ -190,7 +190,7 @@ def test_the_window_lists_the_same_games_as_the_daemon(host, monkeypatch, tmp_pa
     monkeypatch.setattr(host.vndb_scanner, "novel_named", type(host.vndb_scanner).novel_named.__get__(host.vndb_scanner))
     host.refresh_data()
     idle(host)
-    assert set(host._all_supported_games) == set(host.service.scan_games()) == {"900020", "900077", "900100"}
+    assert set(host._all_supported_games) == {"900020", "900077", "900100"}
 
 
 @pytest.mark.parametrize("state, listed", [("patched", True), ("backup", True), ("untouched", False)])

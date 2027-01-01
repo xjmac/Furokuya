@@ -18,7 +18,7 @@ from furokuya.exceptions import SteamLiveError
 from furokuya.gui import add_page as module
 from furokuya.gui import app_window, jobs
 from furokuya.gui.steam_adding import add_while_it_runs, new_shortcut
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 
 pytestmark = pytest.mark.usefixtures("steam_question_answered")

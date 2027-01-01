@@ -1,142 +1,29 @@
-"""Daemon lifecycle on a Steam Deck: user service, root refusal, socket path
-rule shared by the daemon and a plugin, warnings for IPC clients, and SMB
-connection reset after a failure or a long gap.
+"""Furokuya on a Steam Deck: the background service as a user service, what a
+refused restore offers, and SMB connection reset after a failure or a long gap.
 
 Everything runs under tmp_path. The service install/remove functions are cut
 out of install.sh/uninstall.sh by their markers and run with a stub systemctl;
 the scripts themselves are never run.
 """
 
-import json
-import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from furokuya import ipc_service, patch_repository
+from furokuya import patch_repository, steam_guard
 from furokuya.backup_manager import BackupManager
 from furokuya.config_manager import ConfigManager
-from furokuya.ipc_service import (
-    BUILD_MISMATCH_ERROR_CODE,
-    DEFAULT_JOB_TIMEOUTS,
-    DEFAULT_STOP_GRACE_SECONDS,
-    EXIT_REFUSED_ROOT,
-    STEAM_RESTORE_LEFTOVERS_WARNING,
-    IPCServer,
-    FurokuyaClient,
-    FurokuyaService,
-    default_socket_path,
-    run_ipc_server,
-)
+from furokuya.service import BUILD_MISMATCH_ERROR_CODE, STEAM_RESTORE_LEFTOVERS_WARNING, FurokuyaService
 from furokuya.patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
 from furokuya.patch_repository import PatchRepository
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = (ROOT / "install.sh").read_text(encoding="utf-8")
 UNINSTALL = (ROOT / "uninstall.sh").read_text(encoding="utf-8")
-UID = os.geteuid()
-
-
-# ------------------------------------------------------------ socket path rule
-
-
-def _runtime_root(tmp_path, *uids):
-    root = tmp_path / "run-user"
-    for uid in uids:
-        (root / str(uid)).mkdir(parents=True)
-    return root
-
-
-def test_socket_lives_in_xdg_runtime_dir(tmp_path):
-    runtime = tmp_path / "xdg"
-    runtime.mkdir()
-    path = default_socket_path(
-        environ={"XDG_RUNTIME_DIR": str(runtime)},
-        euid=UID,
-        home=tmp_path / "home",
-        run_user_root=tmp_path / "none",
-    )
-    assert path == runtime / "furokuya" / "furokuya.sock"
-
-
-def test_socket_uses_run_user_when_xdg_runtime_dir_is_unset_or_bad(tmp_path):
-    root = _runtime_root(tmp_path, UID)
-    for env in ({}, {"XDG_RUNTIME_DIR": "relative/dir"}, {"XDG_RUNTIME_DIR": str(tmp_path / "missing")}):
-        path = default_socket_path(environ=env, euid=UID, home=tmp_path / "home", run_user_root=root)
-        assert path == root / str(UID) / "furokuya" / "furokuya.sock"
-
-
-def test_socket_ignores_a_runtime_dir_owned_by_someone_else(tmp_path):
-    runtime = tmp_path / "xdg"
-    runtime.mkdir()
-    path = default_socket_path(
-        environ={"XDG_RUNTIME_DIR": str(runtime)},
-        euid=UID + 1,  # the directory belongs to another user than the caller
-        home=tmp_path / "home",
-        run_user_root=tmp_path / "none",
-    )
-    assert path == tmp_path / "home" / ".cache" / "furokuya" / "furokuya.sock"
-
-
-def test_daemon_and_root_plugin_agree_on_the_socket(tmp_path):
-    """The daemon (user service) and a Decky backend running as root pick the same path."""
-    root = _runtime_root(tmp_path, UID)
-    deck_home = tmp_path / "home-deck"
-    deck_home.mkdir()
-
-    daemon_side = default_socket_path(
-        environ={"XDG_RUNTIME_DIR": str(root / str(UID))}, euid=UID, home=deck_home, run_user_root=root
-    )
-    plugin_side = default_socket_path(
-        environ={"DECKY_USER_HOME": str(deck_home)},
-        euid=UID + 1,  # stands in for root: not the owner of DECKY_USER_HOME
-        home=tmp_path / "root-home",
-        run_user_root=root,
-    )
-    assert plugin_side == daemon_side == root / str(UID) / "furokuya" / "furokuya.sock"
-
-
-def test_root_plugin_falls_back_to_decky_user_home_cache(tmp_path):
-    deck_home = tmp_path / "home-deck"
-    deck_home.mkdir()
-    path = default_socket_path(
-        environ={"DECKY_USER_HOME": str(deck_home)},
-        euid=UID + 1,
-        home=tmp_path / "root-home",
-        run_user_root=tmp_path / "no-run-user",
-    )
-    assert path == deck_home / ".cache" / "furokuya" / "furokuya.sock"
-
-
-def test_decky_user_home_of_the_caller_follows_the_normal_rule(tmp_path):
-    root = _runtime_root(tmp_path, UID)
-    deck_home = tmp_path / "home-deck"
-    deck_home.mkdir()
-    path = default_socket_path(
-        environ={"DECKY_USER_HOME": str(deck_home)}, euid=UID, home=deck_home, run_user_root=root
-    )
-    assert path == root / str(UID) / "furokuya" / "furokuya.sock"
-
-
-# ------------------------------------------------------------ root refusal
-
-
-def test_daemon_refuses_to_run_as_root(monkeypatch, caplog):
-    built = []
-    monkeypatch.setattr(ipc_service, "IPCServer", lambda *a, **k: built.append(1))
-    assert run_ipc_server(euid=0) == EXIT_REFUSED_ROOT
-    assert built == []  # no settings read, no socket created
-    assert "root" in caplog.text
-
-
-def test_daemon_refuses_root_even_with_a_server_given():
-    server = MagicMock(spec=IPCServer)
-    assert run_ipc_server(server=server, euid=0) == EXIT_REFUSED_ROOT
-    server.start.assert_not_called()
 
 
 # ------------------------------------------------------------ user service
@@ -274,14 +161,9 @@ def test_install_stops_the_hand_started_daemon_before_restarting_the_unit():
     assert body.index("stop_hand_started_daemon") < body.index("systemctl --user daemon-reload")
 
 
-def test_unit_stop_timeout_covers_the_longest_job_and_the_stop_grace():
+def test_systemd_waits_longer_for_it_than_a_change_waits_for_another_one():
     func = _section(INSTALL, "# --- furokuya_user_service ---", "# --- end furokuya_user_service ---")
-    longest = max(v for v in DEFAULT_JOB_TIMEOUTS.values() if v is not None)
-    assert longest >= 4 * 3600
-    needed = longest + DEFAULT_STOP_GRACE_SECONDS
-    assert _timeout_stop_sec(func) >= needed
-    documented = re.search(r"TimeoutStopSec=(\d+)", (ROOT / "docs" / "IPC.md").read_text(encoding="utf-8"))
-    assert documented and int(documented.group(1)) == _timeout_stop_sec(func)
+    assert _timeout_stop_sec(func) >= 2 * steam_guard.WRITER_WAIT_SECONDS
 
 
 def test_install_without_systemctl_keeps_going(tmp_path):
@@ -311,45 +193,6 @@ def test_uninstall_stops_disables_and_removes_the_unit(tmp_path):
 def test_uninstall_runs_service_removal_before_deleting_files():
     call = UNINSTALL.index("\nremove_furokuya_service\n")
     assert call < UNINSTALL.index('rm -rf "${INSTALL_DIR}"')
-
-
-# ------------------------------------------------------------ config warning over IPC
-
-
-def test_daemon_reports_a_config_damaged_while_it_runs(temp_config_dir):
-    cfg_dir, cfg_file = temp_config_dir
-    cfg_dir.mkdir(parents=True, exist_ok=True)
-    cfg_file.write_text(json.dumps({"mode": "local", "local_path": "/home/user/patches"}), encoding="utf-8")
-    service = FurokuyaService(config_manager=ConfigManager())
-    assert service.get_status()["config_warning"] is None
-
-    cfg_file.write_text('{"mode": "local", "local_pa', encoding="utf-8")
-    status = service.get_status()
-
-    assert status["config_warning"] and "damaged" in status["config_warning"]
-    # It stays until a client has shown it.
-    assert service.get_status()["config_warning"] == status["config_warning"]
-    assert service.dismiss_config_warning() == {"dismissed": True}
-    assert service.get_status()["config_warning"] is None
-    assert service.dismiss_config_warning() == {"dismissed": False}
-
-
-def test_dismiss_config_warning_over_the_socket(tmp_path):
-    cm = MagicMock()
-    cm.config = {"mode": "local", "local_path": ""}
-    cm.load_warning = "settings file damaged"
-    service = FurokuyaService(config_manager=cm)
-    service.steam_scanner.get_steam_root = MagicMock(return_value=None)
-    sock = tmp_path / "w.sock"
-    server = IPCServer(service=service, socket_path=sock)
-    server.start(background=True)
-    try:
-        client = FurokuyaClient(socket_path=sock)
-        assert client.get_status()["config_warning"] == "settings file damaged"
-        assert client.dismiss_config_warning() == {"dismissed": True}
-        assert client.get_status()["config_warning"] is None
-    finally:
-        server.stop()
 
 
 # ------------------------------------------------------------ build mismatch actions
@@ -387,7 +230,6 @@ def test_build_mismatch_result_offers_both_restores_with_a_confirm(tmp_path):
     assert anyway["params"] == {"app_id": "900001", "allow_build_mismatch": True}
     assert anyway["recommended"] is False
     assert all(a["confirm"] for a in actions.values())
-    json.dumps(result)  # travels over JSON-RPC as is
     assert (game / "game.exe").read_bytes() == b"EXE-222"
 
 

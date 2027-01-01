@@ -24,7 +24,7 @@ from furokuya import steam_app_state, steam_guard
 from furokuya.backup_manager import BackupManager
 from furokuya.exceptions import SteamBusyError, SteamUpdateUnfinishedError
 from furokuya.gui import dialogs, jobs
-from furokuya.ipc_service import (
+from furokuya.service import (
     STEAM_UPDATE_UNFINISHED_ERROR_CODE,
     STEAM_UPDATING_ERROR_CODE,
     FurokuyaService,

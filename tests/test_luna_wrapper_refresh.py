@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from furokuya import cli, ipc_service, luna
+from furokuya import background, cli, luna
 
 OLDER = luna.WRAPPER_SCRIPT.split("set -u")[0] + 'set -u\n"$@"\n'
 
@@ -66,7 +66,7 @@ def test_the_window_and_the_daemon_refresh_it_when_they_start(wrapper, monkeypat
     monkeypatch.setattr("furokuya.qt.app.run", lambda: note() or 0)
     monkeypatch.setattr("furokuya.gui.FurokuyaApp", lambda: MagicMock(mainloop=note))
     monkeypatch.setattr("furokuya.gui.closing.close_on_signals", lambda _app: lambda: None)
-    monkeypatch.setattr(ipc_service, "run_ipc_server", lambda: note() or 0)
+    monkeypatch.setattr(background, "run", lambda: note() or 0)
     monkeypatch.setattr(cli, "cmd_list_games", lambda _args: note() or 0)
     cli.main({"window": [], "old window": ["--tk"], "daemon": ["--daemon"], "list": ["--list"]}[mode])
     assert seen == [mode != "list"]

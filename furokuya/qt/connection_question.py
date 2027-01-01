@@ -1,12 +1,11 @@
 """Whether Furokuya may change Steam while it runs: the question, asked once, and the switch for it in Settings."""
 
 import logging
-import socket
 import threading
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .. import ipc_service, steam_connection, steam_guard
+from .. import background, steam_connection, steam_guard
 from ..steamos_helper import SteamOSHelper
 from . import dialogs, jobs, links
 
@@ -28,22 +27,11 @@ _STATES = {
 }
 
 
-def _service_runs() -> bool:
-    """Whether the background service is there. It applies what waits when no window is open."""
-    try:
-        with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(1)
-            client.connect(str(ipc_service._current_socket_path()))
-        return True
-    except OSError:
-        return False
-
-
 def without_it() -> str:
     """What the user has to do for a change when the connection is off."""
     # Game Mode starts Steam again at once, and a restart by Steam itself may never look closed.
     desktop = " On SteamOS, you do that from Desktop Mode." if SteamOSHelper.is_steam_deck() or SteamOSHelper.is_game_mode() else ""
-    keep = "" if _service_runs() else " Keep Furokuya open while you do."
+    keep = "" if background.is_running() else " Keep Furokuya open while you do."
     return f"close Steam, wait a few seconds and open it again before your changes show up.{desktop}{keep}"
 
 

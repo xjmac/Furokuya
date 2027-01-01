@@ -147,7 +147,7 @@ class Popen(real):
 
 subprocess.Popen = Popen
 import furokuya, furokuya.__main__, furokuya.gui
-from furokuya import cli, codec_fixer, ipc_service, license_export, luna, version, vndb_scanner
+from furokuya import background, cli, license_export, luna, service, version, vndb_scanner
 
 # Also true without a checkout, where there is no git to run.
 if version._get_default_version.cache_info().currsize:

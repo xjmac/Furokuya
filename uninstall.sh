@@ -185,7 +185,7 @@ wait_for_furokuya_to_close() {
 }
 
 # Ends the daemons of this install that no user unit manages, and waits for them:
-# a running patch job is finished first. Sets HAND_STARTED_DAEMON when there was one.
+# what one is doing is finished first. Sets HAND_STARTED_DAEMON when there was one.
 stop_own_daemons() {
     local install="$1" pid asked=" "
     while :; do
@@ -197,7 +197,7 @@ stop_own_daemons() {
             esac
             HAND_STARTED_DAEMON=true
             asked="${asked}${pid} "
-            echo "Stopping the Furokuya daemon that was started by hand (process ${pid}; waits for a running patch job to finish)..."
+            echo "Stopping the Furokuya daemon that was started by hand (process ${pid}; it finishes what it is doing first)..."
             kill -TERM "${pid}" 2>/dev/null || true
         done
         sleep 0.5
@@ -213,7 +213,7 @@ furokuya_unit() {
 
 # While the daemon runs it can apply a waiting Steam change, which would put a
 # shortcut or LunaTranslator's wrapper back right after they were removed.
-# Stopping waits for a running patch or restore job of the daemon to finish.
+# Stopping waits until the daemon has finished what it is doing.
 pause_furokuya_daemon() {
     trap resume_furokuya_daemon EXIT  # also when the uninstall is interrupted
     pause_furokuya_unit
@@ -224,7 +224,7 @@ pause_furokuya_unit() {
     [ -f "$(furokuya_unit)" ] && command -v systemctl >/dev/null 2>&1 || return 0
     if systemctl --user is-active --quiet furokuya.service >/dev/null 2>&1; then
         DAEMON_PAUSED=true
-        echo "Stopping the Furokuya daemon (waits for a running patch job to finish)..."
+        echo "Stopping the Furokuya daemon (it finishes what it is doing first)..."
     fi
     systemctl --user stop furokuya.service >/dev/null 2>&1 || true
 }

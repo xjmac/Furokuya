@@ -39,7 +39,6 @@ def test_coverage_gate_covers_steam_and_config_writers():
         "shortcuts_vdf",
         "non_steam_manager",
         "cover_art_manager",
-        "codec_fixer",
         "luna",
     ):
         assert f"furokuya/{name}.py" in REQUIRED
@@ -63,7 +62,7 @@ def test_coverage_gate_passes_at_each_floor(tmp_path):
 
 def test_coverage_gate_fails_when_a_file_is_missing(tmp_path, capsys):
     percents = {name: FLOOR for name in REQUIRED}
-    del percents["furokuya/ipc_service.py"]
+    del percents["furokuya/service.py"]
     path = tmp_path / "coverage.json"
     path.write_text(json.dumps(_report(percents)), encoding="utf-8")
     assert main(["check_coverage.py", str(path)]) == 1

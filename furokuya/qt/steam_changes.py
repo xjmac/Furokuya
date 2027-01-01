@@ -63,8 +63,8 @@ class SteamChanges(MixinHost):
                 return
         wrapper = luna_wrapper_path()
         if enabled:
-            # Before anything is written or queued: a queued change can be
-            # applied by the Decky plugin without this window.
+            # Before anything is written or queued: a queued change is
+            # applied without this window when that is closed by then.
             try:
                 ensure_wrapper_for_option(wrapper)
             except LunaError as exc:

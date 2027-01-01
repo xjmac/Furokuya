@@ -7,16 +7,12 @@ import os
 import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
-from tests.test_daemon_lifecycle import _blocking_service, _wait_for
 from tests.test_proton_staging import _kill_quietly, _wait_gone
-from furokuya.ipc_service import IPCServer, FurokuyaClient, run_ipc_server
 from furokuya.patch_execution import PatchExecutionEngine
 
 SETUP = """
@@ -27,6 +23,13 @@ tool, folder = sys.argv[1], Path(sys.argv[2])
 def proton():
     return Engine._run_proton([tool], {**os.environ, "STEAM_COMPAT_DATA_PATH": str(folder / "none")}, folder, Path(tool))
 """
+
+
+def _wait_for(predicate, timeout=30.0) -> bool:
+    end = time.monotonic() + timeout
+    while not predicate() and time.monotonic() < end:
+        time.sleep(0.02)
+    return bool(predicate())
 
 
 @pytest.fixture
@@ -91,58 +94,3 @@ def test_a_tool_that_runs_too_long_is_ended_with_its_children(tmp_path):
         assert _wait_gone(child)
     finally:
         _kill_quietly(child)
-
-
-def test_closing_the_terminal_lets_the_daemon_finish_its_job(tmp_path):
-    service, entered, release, finished = _blocking_service()[:4]
-    socket_path = tmp_path / "d.sock"
-    server = IPCServer(service=service, socket_path=socket_path)
-    seen: dict = {}
-
-    def close_the_terminal() -> None:
-        try:
-            _wait_for(socket_path.exists)
-            FurokuyaClient(socket_path=socket_path).submit("apply_patch", {"app_id": "900001"})
-            seen["running"] = entered.wait(5)
-            os.kill(os.getpid(), signal.SIGHUP)
-            time.sleep(0.1)
-            seen["still there"] = socket_path.exists()
-        finally:
-            release.set()
-
-    missed: list = []
-
-    def fallback(signum, _frame):  # the default would end the tests; a mock would count as SIG_IGN
-        missed.append(signum)
-
-    previous = signal.signal(signal.SIGHUP, fallback)
-    thread = threading.Thread(target=close_the_terminal, daemon=True)
-    stopper = threading.Timer(3, server.stop)  # ends the test when the daemon missed the signal
-    try:
-        thread.start()
-        stopper.start()
-        assert run_ipc_server(server, euid=1000) == 0
-        assert signal.getsignal(signal.SIGHUP) is fallback
-    finally:
-        stopper.cancel()
-        signal.signal(signal.SIGHUP, previous)
-        thread.join(5)
-    assert missed == []
-    assert seen == {"running": True, "still there": True}
-    assert finished.is_set()
-    assert not socket_path.exists()
-
-
-def test_a_daemon_started_with_nohup_goes_on_ignoring_the_terminal(tmp_path):
-    seen: list = []
-
-    class Server(IPCServer):
-        def start(self, background=True):
-            seen.append(signal.getsignal(signal.SIGHUP))
-
-    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    try:
-        run_ipc_server(Server(service=MagicMock(), socket_path=tmp_path / "d.sock"), euid=1000)
-    finally:
-        signal.signal(signal.SIGHUP, previous)
-    assert seen == [signal.SIG_IGN]

@@ -1,7 +1,6 @@
-"""An older waiting change never undoes a newer one: not after a direct write, and not through the plugin."""
+"""An older waiting change never undoes a newer one: not after a direct write either."""
 
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -187,55 +186,3 @@ def test_a_new_change_waits_for_a_furokuya_that_is_working_through_the_queue(ste
     steam_guard.write_in_order(_luna(False), lambda: order.append("newer") is None, steam_root=steam)
     daemon.join(10)
     assert order == ["older", "newer"]
-
-
-# ------------------------------------------------------------------ the plugin
-
-
-def _offered(root: Path, *kinds: str) -> list:
-    steam_guard.record_plugin_hello(kinds or steam_guard.CHANGE_KINDS)
-    return [change["id"] for change in steam_guard.changes_for_plugin(steam_root=root)]
-
-
-def test_the_plugin_gets_no_change_that_an_older_one_would_undo_later(steam):
-    off = _queue(steam, _luna(False))
-    on = _queue(steam, _luna(True))
-    other = _queue(steam, _luna(True, "900002"))
-    assert _offered(steam) == [off["id"], on["id"], other["id"]]
-    steam_guard.finish_plugin_change(off["id"], False)
-    assert _offered(steam) == [other["id"]]
-
-
-@pytest.mark.parametrize("held, later, offered", [
-    ({"kind": "add_shortcut", "game_path": "/g/a", "app_name": "A"},
-     {"kind": "remove_shortcut", "app_name": "A", "appid_32": 5}, False),
-    ({"kind": "add_shortcut", "game_path": "/g/a", "app_name": "A"},
-     {"kind": "remove_shortcut", "app_name": "Renamed", "exe_path": "/g/a/start.exe"}, False),
-    ({"kind": "add_shortcut", "game_path": "/g/a", "app_name": "A"},
-     {"kind": "remove_shortcut", "app_name": "B", "appid_32": 5}, True),
-    ({"kind": "add_shortcut", "game_path": "/g/a", "app_name": "A"}, {**_luna(True, "5"), "is_non_steam": True}, False),
-    ({"kind": "add_shortcut", "game_path": "/g/a", "app_name": "A"}, _luna(True), True),
-    (CLEAR, _luna(True), False),
-    (CLEAR, {"kind": "remove_shortcut", "app_name": "A", "appid_32": 5}, True),
-])
-def test_what_the_plugin_cannot_do_holds_back_only_what_belongs_to_it(steam, held, later, offered):
-    _queue(steam, held)
-    entry = _queue(steam, later)
-    kinds = [kind for kind in steam_guard.CHANGE_KINDS if kind != held["kind"]]
-    assert _offered(steam, *kinds) == ([entry["id"]] if offered else [])
-
-
-def test_a_change_the_plugin_applied_drops_what_it_supersedes(steam):
-    _queue(steam, _luna(True))
-    _log_in(steam, "10002")
-    clear = _queue(steam, CLEAR)
-    assert steam_guard.finish_plugin_change(clear["id"], True)["status"] == "applied"
-    assert steam_guard.load_pending() == []
-
-
-def test_the_order_check_is_quick_for_a_long_queue(steam):
-    for number in range(60):
-        _queue(steam, _luna(True, str(number)))
-    started = time.monotonic()
-    assert len(_offered(steam)) == 60
-    assert time.monotonic() - started < 5

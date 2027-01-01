@@ -43,7 +43,7 @@ def _wait(done):
 
 
 def test_the_answer_to_a_refused_restore_may_start_the_next_job(app, tmp_path):
-    from furokuya.ipc_service import BUILD_MISMATCH_ERROR_CODE
+    from furokuya.service import BUILD_MISMATCH_ERROR_CODE
 
     game = make_game(tmp_path, word="Patched")
     app.service.restore_backup = MagicMock(

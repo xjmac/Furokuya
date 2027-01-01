@@ -15,7 +15,7 @@ from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
 from furokuya.gui import dialogs, jobs
 from furokuya.gui.patch_run import PatchRun
-from furokuya.ipc_service import BACKUP_CHOICE_ERROR_CODE, FurokuyaService, IPCServer
+from furokuya.service import BACKUP_CHOICE_ERROR_CODE, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 from furokuya.types import BACKUP_FULL, BACKUP_KINDS, BACKUP_LIGHT, BACKUP_NONE, PATCH_BACK_UP, PATCH_PUT_IN_PLACE, Progress
 
@@ -184,19 +184,6 @@ def test_each_kind_of_game_has_its_own_setting(service, tmp_path, non_steam, key
 @pytest.mark.parametrize("value", [None, True, "", "yes", ["full"]])
 def test_an_unknown_setting_means_ask(value):
     assert backup_choice.chosen({STEAM_KEY: value}, False) == ASK
-
-
-def test_the_answer_reaches_the_service_over_the_socket():
-    calls = []
-
-    class Service:
-        def apply_patch(self, app_id, log_callback=None, **options):
-            calls.append(options)
-
-    server = IPCServer(Service(), socket_path=None)
-    for value in ("none", "light", "full", "yes", True, ["full"], None):
-        server._call_service("apply_patch", {"app_id": APP_ID, "backup": value}, print)
-    assert calls == [{"backup": "none"}, {"backup": "light"}, {"backup": "full"}, {}, {}, {}, {}]
 
 
 # ------------------------------------------------------------ the steps on the page

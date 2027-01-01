@@ -11,7 +11,7 @@ from furokuya import install_folder
 from furokuya.config_manager import ConfigManager
 from furokuya.exceptions import NotASteamGameError
 from furokuya.gui import dialogs, jobs
-from furokuya.ipc_service import FOLDER_REFUSED_ERROR_CODE, NOT_A_STEAM_GAME_ERROR_CODE, FurokuyaService
+from furokuya.service import FOLDER_REFUSED_ERROR_CODE, NOT_A_STEAM_GAME_ERROR_CODE, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 
 

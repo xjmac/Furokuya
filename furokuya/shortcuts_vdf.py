@@ -1,7 +1,7 @@
 """Load and atomically replace Steam's binary shortcuts.vdf.
 
 Also holds the rules Furokuya follows when it edits a shortcut (shared by the
-window, the daemon and ``scripts/add_to_steam.py``):
+window, Furokuya in the background and ``scripts/add_to_steam.py``):
 
 - a shortcut is Furokuya's only when its ``Exe`` is the executable Furokuya registers.
   One that only has the same name, or the same app id, is someone else's;

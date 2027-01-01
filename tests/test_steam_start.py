@@ -9,7 +9,7 @@ import pytest
 from tests._games import APP_ID, game_record, make_steam_game
 from furokuya import steam_app_state
 from furokuya.exceptions import SteamBusyError
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 
 URL = f"steam://validate/{APP_ID}"

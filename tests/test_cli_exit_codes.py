@@ -9,9 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from furokuya import cli, patch_repository
+from furokuya import background, cli, patch_repository
 from furokuya.config_manager import ConfigManager
-from furokuya.ipc_service import EXIT_NO_SOCKET
 from furokuya.steam_scanner import SteamScanner
 from furokuya.vndb_scanner import VNDBScanner
 
@@ -46,7 +45,7 @@ def _code(*argv):
     ],
 )
 def test_a_mistake_is_said_and_starts_nothing(argv, capsys, monkeypatch):
-    monkeypatch.setattr("furokuya.ipc_service.run_ipc_server", lambda: pytest.fail("the daemon started"))
+    monkeypatch.setattr("furokuya.background.run", lambda: pytest.fail("the daemon started"))
     assert _code(*argv) == 2
     captured = capsys.readouterr()
     assert "error:" in captured.err and captured.out == ""
@@ -211,7 +210,7 @@ def test_a_home_folder_that_cannot_be_used_is_said_in_one_line(tmp_path, argv, f
         home.mkdir()
         (home / ".cache").write_text("", encoding="utf-8")
     result = _furokuya(home, *argv)
-    assert result.returncode == cli.EXIT_NO_USER_FOLDER == EXIT_NO_SOCKET, result.stderr
+    assert result.returncode == cli.EXIT_NO_USER_FOLDER == background.EXIT_NO_USER_FOLDER, result.stderr
     assert result.stdout == ""
     assert len(result.stderr.splitlines()) == 1 and str(home / ".cache" / "furokuya") in result.stderr
 

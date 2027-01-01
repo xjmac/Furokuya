@@ -53,7 +53,7 @@ def pending_handlers(app: Any, root: Optional[Path]) -> Dict[str, steam_guard.Ha
 
 
 def show_steam_failures(app: Any) -> bool:
-    """Show the waiting Steam changes that failed, here or in the daemon. True when there were any.
+    """Show the waiting Steam changes that failed, here or in the background. True when there were any.
 
     Each one is shown once: the notice is forgotten when the dialog is up.
     """
@@ -90,7 +90,7 @@ def rescan_if_applied(app: Any) -> None:
 def apply_pending(app: Any) -> None:
     """Apply Steam changes queued while Steam was open, once Steam is closed.
 
-    Also shows what failed since the window was last open, for example in the daemon.
+    Also shows what failed since the window was last open, for example in the background.
     """
     try:
         pending = steam_guard.load_pending()

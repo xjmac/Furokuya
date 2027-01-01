@@ -7,8 +7,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from furokuya import steam_connection, steam_guard, steam_live
+from furokuya import background, steam_connection, steam_guard, steam_live
 from furokuya.controller_manager import ACTION_BACK
+from furokuya.file_lock import file_lock
 from furokuya.gui import connection_question, dialogs, links, outside_changes
 from furokuya.steamos_helper import SteamOSHelper
 from tests._window import body, only_dialog, open_window, pump, setting, texts
@@ -120,11 +121,8 @@ def test_it_asks_once_and_goes_on_whatever_the_answer_is(app, root, answer):
 
 def test_the_text_fits_the_device_and_the_service(app, monkeypatch):
     monkeypatch.setattr(SteamOSHelper, "is_steam_deck", staticmethod(lambda: False))
-    path = connection_question.ipc_service._current_socket_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with socket.socket(socket.AF_UNIX) as service:
-        service.bind(str(path))
-        service.listen()
+    background.LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(background.LOCK_FILE, 0):  # the background service runs
         text = connection_question.without_it()
     assert "Desktop Mode" not in text and "Keep Furokuya open" not in text
 

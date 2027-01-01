@@ -176,30 +176,6 @@ class GameData(_GameFolder, total=False):
     vn_info: Optional[VNInfo]
 
 
-class ScanGameSummary(TypedDict, total=False):
-    """One entry from FurokuyaService.scan_games. This is not a GameData record."""
-
-    app_id: str
-    name: str
-    is_non_steam: bool
-    is_installed: bool
-    path: str
-    library_path: str
-    has_local_patch: bool
-    patch_questions: List[PatchQuestion]  # only when a patch may be for this game
-    has_vndb_18_patch: bool
-    is_patched: bool
-    has_backup: bool
-    has_clean_backup: bool
-    backup_unreadable: bool  # only when it cannot be told whether there is a backup
-    no_patch_needed: bool  # only when the user said so
-    vndb_rating: Optional[float]
-    developer: Optional[str]
-    released: Optional[str]
-    installed_addons: List[str]  # only when there are any: the app ids of the DLC in the game's folder
-    addons: List[str]  # and what those are called beside the title
-
-
 class LibraryStatusInfo(TypedDict, total=False):
     """Card and game-page status computed by the desktop window."""
 
@@ -223,7 +199,7 @@ class LibraryStatusInfo(TypedDict, total=False):
 
 
 class LibraryGame(TypedDict, total=False):
-    """One desktop-library row. This is not a ScanGameSummary record."""
+    """One row of the library. This is not a GameData record."""
 
     name: str
     path: Union[str, Path]

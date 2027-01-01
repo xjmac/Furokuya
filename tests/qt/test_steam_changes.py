@@ -1,18 +1,19 @@
 """What the page of a game changes in Steam, on the files of a small Steam folder."""
 
 import os
-import socket
 import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import vdf
 
-from furokuya import game_starter, luna, steam_connection, steam_guard, steam_live
+from furokuya import background, game_starter, luna, steam_connection, steam_guard, steam_live
 from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK
 from furokuya.exceptions import LunaError, SteamFileError, SteamLiveError
+from furokuya.file_lock import file_lock
 from furokuya.qt import closing, connection_question, how_it_runs, jobs, links, luna_state, outside, steam_gate
 from furokuya.qt.action_state import RESCAN_BUSY_MESSAGE, WAITING_FOR_STEAM_MESSAGE, game_action_blocked
 from furokuya.qt.how_it_runs import Running
@@ -803,12 +804,8 @@ def test_what_was_removed_stays_said_after_the_scan(host, steam, monkeypatch):
 def test_what_to_do_without_the_connection_fits_the_device_and_the_service(host, monkeypatch, deck, service, desktop, keep):
     monkeypatch.setattr(connection_question.SteamOSHelper, "is_steam_deck", staticmethod(lambda: deck))
     monkeypatch.setattr(connection_question.SteamOSHelper, "is_game_mode", staticmethod(lambda: False))
-    path = connection_question.ipc_service._current_socket_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with socket.socket(socket.AF_UNIX) as listening:
-        if service:
-            listening.bind(str(path))
-            listening.listen()
+    background.LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(background.LOCK_FILE, 0) if service else nullcontext():
         text = connection_question.without_it()
     assert ("Desktop Mode" in text) is desktop and ("Keep Furokuya open" in text) is keep
 

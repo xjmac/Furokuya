@@ -109,14 +109,10 @@ class PatchRepository:
         # Patches of the last scan; those in a folder that is not read this time stay.
         self._keepable: List[FoundPatch] = []
         self._refresh_lock = threading.Lock()
-        # Completed scans; a joining caller compares it before and after it waits.
-        self._scan_generation = 0
         self._manual_scan = False
         self._titles: Optional[TitleIndex] = None
         self._blank_local_logged = False
         self._scan_config: Optional[Dict[str, object]] = None
-        # The settings the last scan read the patches with.
-        self.last_scan_config: Optional[Dict[str, Any]] = None
         # True when the last scan could not read the SMB share (``scan_status``
         # says why). ``_smb_offline_mark`` remembers (time, login) so scans in
         # the next SMB_OFFLINE_RETRY_SECONDS skip the connect wait.
@@ -171,23 +167,18 @@ class PatchRepository:
         """The patches that may be for this game, also when the user has said which game they are for."""
         return [q for q in self.questions if any(c["app_id"] == str(app_id) for c in q["candidates"])]
 
-    def refresh_patches(self, join_running: bool = False, manual: bool = False):
+    def refresh_patches(self, manual: bool = False):
         """Scans the repository (Local or SMB) recursively and builds a map of available patches.
 
-        ``join_running`` makes the call single-flight: when another scan is
-        running, wait for it and use its map instead of walking the tree again.
         ``manual`` is a scan the user asked for: it ignores the recent-offline
         window and tries to connect at once (see ``_scan_smb``).
         """
-        arrived = self._scan_generation
         # Build the new map on the side and swap it in whole, so readers never
         # see an empty or half-built map while a scan runs.
         with self._refresh_lock:
-            if join_running and self._scan_generation != arrived:
-                return
             self._manual_scan = manual
             # The title map reads the Steam library and the bundled database.
-            # Rebuild it per scan so a long-lived daemon does not match against
+            # Rebuild it per scan so a window that stays open does not match against
             # a stale library.
             self._titles = None
             self.smb_offline = False
@@ -217,7 +208,6 @@ class PatchRepository:
                 raise
             finally:
                 self._building_patches = None
-                self.last_scan_config = self._scan_config
                 self._scan_config = None
                 self._manual_scan = False
             outcome = self._outcome
@@ -232,7 +222,6 @@ class PatchRepository:
                 outcome = replace(outcome, reason="no_patches", message=f"No patches found in {outcome.folder}.")
             self.scan_warnings = self._building_warnings
             self.scan_status = replace(outcome, warnings=tuple(self._building_warnings))
-            self._scan_generation += 1
 
     @staticmethod
     def _folder_of(config: Dict[str, Any]) -> str:
@@ -829,10 +818,10 @@ def smb_base_unc(config) -> str:
     return "\\".join([rf"\\{config['smb_server']}\{config['smb_share']}", *_parts(config["smb_path"])])
 
 
-# smbclient keeps its connections in a process-wide pool. In the long-lived
-# daemon (and a window left open on a Deck) a pooled connection can be dead
-# after Wi-Fi drops or a suspend, and every later call fails on it. The pool is
-# dropped before the next session when the last use failed or was long ago.
+# smbclient keeps its connections in a process-wide pool. In a window that is
+# left open on a Deck a pooled connection can be dead after Wi-Fi drops or a
+# suspend, and every later call fails on it. The pool is dropped before the
+# next session when the last use failed or was long ago.
 SMB_IDLE_RESET_SECONDS = 300.0
 _smb_state_lock = threading.Lock()
 _smb_last_used: Dict[str, float] = {}

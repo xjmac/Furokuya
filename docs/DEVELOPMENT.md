@@ -21,22 +21,15 @@ cd Furokuya
 
 The installed launcher (`~/.local/share/furokuya/bin/furokuya`) checks a stamp file instead of importing the packages on every start. When the stamp is stale (for example after a SteamOS update removed the Python the environment was built on) it builds a new environment next to the old one and swaps only once the new one works. On SteamOS it always uses Furokuya's own Python runtime in `~/.local/share/furokuya/python-<release>`. Only one Furokuya repairs at a time; the others wait for it. Repair output goes to `~/.local/share/furokuya/furokuya.log`; if the repair cannot download what it needs (offline) and no working environment is left, a window says so. The daemon and commands such as `furokuya --list` open no window; they print the reason. The daemon of the user unit then tries again, first after 10 seconds and later every 10 minutes.
 
-## IPC
+## The background service
 
-`furokuya --daemon` lets a plugin for the Quick Access menu scan, patch and restore without the window.
+Steam keeps its settings in memory and writes them when it closes, so Furokuya does not change Steam's files while it runs. Such a change waits in a queue (`steam_guard.py`). `furokuya --daemon` (also `--service`, `background.py`) applies it once Steam is closed, so the window does not have to stay open for that. That is all it does: it cannot patch or restore games, and other programs cannot give it orders. `install.sh` sets it up as the user service `furokuya.service`.
 
-`furokuya --daemon` (also `--service`) serves JSON-RPC 2.0 on a UNIX socket that only you can use: `$XDG_RUNTIME_DIR/furokuya/furokuya.sock`, or `~/.cache/furokuya/furokuya.sock` without a runtime folder. `install.sh` sets it up as a user service. [docs/IPC.md](IPC.md) is the whole contract: the socket, every method, result and error.
-
-The Quick Access plugin that uses it lives in the standalone local project `decky-vnpm`, which is not published as a GitHub repository.
-
-### Jobs and the daemon
-
-- Cancel works until a job begins to change its game. After that it runs to the end.
-- Time limits are fixed defaults in code: 4 hours for apply and restore, 15 minutes for a scan, 5 minutes for `fix_codecs`, 10 minutes for applying Steam changes. They are not settings.
-- After a timeout no new job starts until the timed-out thread has finished.
-- The user unit's `TimeoutStopSec` is a fixed number kept in step with the job limits by a test. Raise it if a job limit is raised.
-- A joined IPC caller may receive a scan that began just before it arrived. The offline window is a fixed 120 s (a manual Scan bypasses it). Luna, non-Steam add/remove and `fix_codecs` still use the full scan afterwards. `restore_backup` and `restore_via_steam` refresh patches once per job.
-- The Decky plugin is a separate project and still has to use the newer parts of the contract. [docs/IPC.md](IPC.md) lists them under "Job methods".
+- It looks every two seconds, and only for Steam while something waits.
+- It holds a lock on `~/.cache/furokuya/background.lock`. One is enough, so a second one ends with exit code 10. The window looks at the lock to tell whether you have to keep it open.
+- It refuses to run as root, because files in Steam's folders would belong to root then.
+- A change that has begun is finished before SIGTERM, SIGINT or SIGHUP ends it. The unit's `TimeoutStopSec` leaves ten minutes for that.
+- What it did and what failed is in the journal: `journalctl --user -u furokuya.service`. The window shows a failure, too.
 
 ## Project structure
 
@@ -47,7 +40,8 @@ Furokuya/
 │   ├── gui/                  # The old window, made with CustomTkinter (furokuya --tk)
 │   ├── controller_manager.py # Gamepad listener and button layouts
 │   ├── cli.py                # furokuya entry: GUI, --list, --daemon, VNDB, licenses
-│   ├── ipc_service.py        # JSON-RPC daemon and job queue
+│   ├── service.py            # What the window does to a game: patch it, restore it, list it
+│   ├── background.py         # furokuya --daemon: applies what waits for Steam to be closed
 │   ├── patch_execution.py    # Staging apply, confinement, Proton, Steam verify
 │   ├── backup_manager.py     # Save-safe restore and interrupted-swap recovery
 │   ├── backup_choice.py      # Which backup a patch saves first, and what to ask
@@ -61,7 +55,6 @@ Furokuya/
 │   ├── running_game.py       # Programs that use a game folder right now
 │   ├── install_folder.py     # Shared or confirmed folders of non-Steam games
 │   ├── non_steam_manager.py  # shortcuts.vdf registration
-│   ├── codec_fixer.py        # Proton video codec fixes
 │   ├── video_files.py        # Microsoft's video files through protontricks, with undo that keeps saves
 │   ├── license_export.py     # --export-licenses and scripts/convert_offline.py
 │   ├── luna.py               # Optional LunaTranslator download, wrapper, and launch
@@ -122,7 +115,6 @@ Furokuya/
 │   └── requirements-lock.txt # Pinned runtime packages for install.sh and start.sh
 ├── scripts/                  # add_to_steam.py, make_vndb_list.py, refresh_vndb_list.py and license helpers
 ├── tests/                    # Automated unit and integration tests
-├── docs/IPC.md               # JSON-RPC socket contract for furokuya --daemon
 ├── docs/PATCH_JSON.md        # How to write a patch.json
 ├── docs/INNOEXTRACT.md       # Where innoextract comes from and how it was checked
 ├── docs/GUIDE.md             # User guide: every feature and limit

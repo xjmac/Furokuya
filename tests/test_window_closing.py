@@ -30,7 +30,7 @@ from furokuya.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
 from furokuya.gui import closing, dialogs, jobs, steam_gate
 from furokuya.gui.proton_choice import Place
 from furokuya.gui.video_job import VideoJob
-from furokuya.ipc_service import GAME_RUNNING_ERROR_CODE
+from furokuya.service import GAME_RUNNING_ERROR_CODE
 
 DONE = {"success": True, "logs": [], "message": "Done."}
 

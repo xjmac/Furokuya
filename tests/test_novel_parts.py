@@ -14,11 +14,12 @@ from furokuya.controller_manager import ACTION_NEXT_TAB, ACTION_SELECT, ACTION_U
 from furokuya.gui import hidden_games
 from furokuya.gui.constants import SHOW_AGAIN
 from furokuya.gui.patch_question import ask_lines, scan_note
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.novel_parts import find_novels, fold_addons, includes, part_name, shared_title
 from furokuya.steam_addons import Addon, find_addons
 from furokuya.steam_scanner import SteamScanner
 
+from ._library import listed
 from ._window import footer, make_game, open_window, show_library
 
 GAME, SECOND, THIRD, OTHER = "900001", "900002", "900003", "900004"
@@ -156,7 +157,7 @@ def test_only_games_with_one_vndb_page_are_one_novel():
 
 @pytest.fixture
 def steam(tmp_path, monkeypatch):
-    """Season 1 installed with Season 2, and Season 3 in the library. The daemon's service on top."""
+    """Season 1 installed with Season 2, and Season 3 in the library. The service on top."""
     root, patches = tmp_path / "Steam", tmp_path / "patches"
     game = root / "steamapps" / "common" / "Sample" / "game"
     game.mkdir(parents=True)
@@ -191,26 +192,27 @@ def steam(tmp_path, monkeypatch):
     return service
 
 
-def test_the_daemon_lists_one_game_for_all_seasons(steam):
-    (entry,) = steam.scan_games().values()
-    assert (entry["app_id"], entry["name"], entry["addons"]) == (GAME, "Sample VN", ["Season 2"])
+def test_one_game_is_listed_for_all_seasons(steam):
+    ((app_id, entry),) = listed(steam).items()
+    assert (app_id, entry["name"], entry["addons"]) == (GAME, "Sample VN", ["Season 2"])
 
 
 @pytest.mark.parametrize("manifest", [{}, {"steam_app_id": SECOND}])
 def test_a_patch_for_a_season_goes_into_the_game_that_holds_it(steam, manifest):
     steam.add_patch("Sample VN Season 2", **manifest)
-    assert steam.scan_games()[GAME]["has_local_patch"]
+    game = listed(steam)[GAME]
+    assert game["status_info"]["has_local_patch"]
     assert steam.repo.available_patches[GAME]["steam_app_id"] == GAME
-    assert steam.apply_patch(GAME, backup="none")["success"]
+    assert steam.apply_patch(GAME, game, steam.repo.available_patches[GAME], backup="none")["success"]
     assert steam.script.read_text() == "Sample VN Season 2"
 
 
 def test_with_a_patch_for_two_seasons_the_user_chooses_and_can_change_it(steam):
     second, third = steam.add_patch("Sample VN Season 2"), steam.add_patch("Sample VN Season 3")
-    entry = steam.scan_games()[GAME]
-    assert not entry["has_local_patch"]
-    assert [question["answer"] for question in entry["patch_questions"]] == [None, None]
-    assert "one of 2 patches" in ask_lines(entry["patch_questions"][0])[0]
+    assert not listed(steam)[GAME]["status_info"]["has_local_patch"]
+    questions = steam.repo.questions_for(GAME)
+    assert [question["answer"] for question in questions] == [None, None]
+    assert "one of 2 patches" in ask_lines(questions[0])[0]
 
     for chosen, other in ((third, second), (second, third)):
         assert steam.repo.choose_patch_game(chosen, GAME)
@@ -218,13 +220,13 @@ def test_with_a_patch_for_two_seasons_the_user_chooses_and_can_change_it(steam):
             assert steam.repo.available_patches[GAME]["patch_source_dir"] == chosen
             assert {q["patch"]: q["answer"] for q in steam.repo.questions} == {chosen: GAME, other: ""}
             assert scan_note(steam.repo) == ""
-            steam.scan_games()
+            steam.repo.refresh_patches()
 
 
 def test_a_patch_json_for_the_game_settles_it(steam):
     steam.add_patch("Sample VN Season 2")
     named = steam.add_patch("Sample VN Season 3", steam_app_id=GAME)
-    steam.scan_games()
+    steam.repo.refresh_patches()
     assert steam.repo.available_patches[GAME]["patch_source_dir"] == named
     assert steam.repo.questions == []
 

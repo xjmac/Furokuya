@@ -1,8 +1,7 @@
 """Steam config files are never written while Steam runs (H4: A2-H1, A5-M1).
 
 Owner decision D3: Desktop Mode refuses with an "Exit Steam and apply" choice;
-Game Mode queues the change (applied by the Decky plugin through SteamClient, or
-pending until Steam is closed); installer scripts print advice and skip.
+Game Mode queues the change, pending until Steam is closed; installer scripts print advice and skip.
 
 The running Steam client is faked with a ``steam.pid`` in the test HOME and a
 process tree under tmp_path (``steam_guard.PROC_ROOT``). Ported from the audit
@@ -25,7 +24,6 @@ import vdf
 
 from furokuya import luna, steam_guard
 from furokuya import steam_launch_options as slo
-from furokuya.ipc_service import IPCServer, FurokuyaClient
 from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
 from furokuya.shortcuts_vdf import load_shortcuts_vdf, write_shortcuts_vdf
 
@@ -569,142 +567,3 @@ def test_gui_start_applies_pending_changes_with_steam_closed(fake_proc, luna_sha
     FurokuyaApp._apply_pending_steam_changes(fake)
     assert _options(cfg) == ""
     assert _status_text(fake) == "Applied 1 pending Steam change(s)."
-
-
-# ------------------------------------------------------------------ Decky plugin contract
-
-
-def _start_server(tmp_path, service):
-    sock_path = tmp_path / "plugin.sock"
-    server = IPCServer(service=service, socket_path=sock_path)
-    server.start(background=True)
-    deadline = time.monotonic() + 2
-    while not sock_path.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    return server, FurokuyaClient(socket_path=sock_path)
-
-
-class FakePlugin:
-    """Stands in for the Decky plugin: a SteamClient that records calls."""
-
-    def __init__(self, client: FurokuyaClient, capabilities, *, fail: bool = False):
-        self.client = client
-        self.capabilities = capabilities
-        self.fail = fail
-        self.launch_options = {"900001": "-windowed"}
-        self.calls: list = []
-
-    def sync(self) -> list:
-        self.client.steam_client_hello(self.capabilities, plugin_version="test")
-        results = []
-        for change in self.client.steam_changes_list()["changes"]:
-            if self.fail:
-                results.append(self.client.steam_change_done(change["id"], False, "SteamClient unavailable"))
-                continue
-            if change["kind"] == "luna_option":
-                computed = self.client.steam_launch_options_compute(
-                    self.launch_options.get(change["app_id"], ""), change["wrapper_path"], change["enabled"]
-                )["launch_options"]
-                self.calls.append(("SetAppLaunchOptions", change["app_id"], computed))
-                self.launch_options[change["app_id"]] = computed
-            results.append(self.client.steam_change_done(change["id"], True))
-        return results
-
-
-def test_plugin_applies_queued_change_through_steam_client(luna_share, tmp_path):
-    service = MagicMock()
-    service.steam_scanner.get_steam_root.return_value = None
-    entry = steam_guard.queue_change(
-        {"kind": "luna_option", "app_id": "900001", "enabled": True, "wrapper_path": "/home/user/luna-launch"}
-    )
-    steam_guard.queue_change({"kind": "clear_luna", "wrapper_path": "/home/user/luna-launch"})
-    server, client = _start_server(tmp_path, service)
-    try:
-        assert steam_guard.plugin_can_apply("luna_option") is False
-        plugin = FakePlugin(client, ["luna_option", "unknown_kind"])
-        results = plugin.sync()
-        assert results == [{"id": entry["id"], "status": "applied"}]
-        assert plugin.calls == [("SetAppLaunchOptions", "900001", '"/home/user/luna-launch" %command% -windowed')]
-        assert steam_guard.plugin_capabilities() == ["luna_option"]
-        # The kind the plugin cannot do stays pending for the Steam-closed path.
-        status = client.steam_changes_status()
-        assert [c["kind"] for c in status["changes"]] == ["clear_luna"]
-        assert status["label"] == "pending until Steam is closed"
-    finally:
-        server.stop()
-
-
-def test_plugin_failure_falls_back_to_pending_queue(luna_share, tmp_path):
-    service = MagicMock()
-    entry = steam_guard.queue_change(
-        {"kind": "luna_option", "app_id": "900001", "enabled": False, "wrapper_path": "/home/user/luna-launch"}
-    )
-    server, client = _start_server(tmp_path, service)
-    try:
-        results = FakePlugin(client, ["luna_option"], fail=True).sync()
-        assert results == [{"id": entry["id"], "status": "pending", "label": "pending until Steam is closed"}]
-        assert client.steam_changes_list()["changes"] == [], "a failed change is not offered again"
-        pending = steam_guard.load_pending()
-        assert pending[0]["plugin_failed"] is True
-        assert pending[0]["plugin_error"] == "SteamClient unavailable"
-        assert client.steam_change_done("missing-id", True) == {"id": "missing-id", "status": "missing"}
-    finally:
-        server.stop()
-
-
-def test_plugin_hello_rules(luna_share, tmp_path):
-    server, client = _start_server(tmp_path, MagicMock())
-    try:
-        with pytest.raises(RuntimeError, match="capabilities"):
-            client.call("steam_client_hello", {"capabilities": "luna_option"})
-        with pytest.raises(RuntimeError, match="wrapper_path"):
-            client.call("steam_launch_options_compute", {"current": ""})
-        hello = client.steam_client_hello(["remove_shortcut"])
-        assert hello == {"protocol": 1, "accepted": ["remove_shortcut"], "pending": 0}
-    finally:
-        server.stop()
-    assert steam_guard.plugin_can_apply("remove_shortcut") is True
-    later = time.time() + steam_guard.PLUGIN_FRESH_SECONDS + 1
-    assert steam_guard.plugin_capabilities(clock=lambda: later) == [], "a silent plugin counts as gone"
-
-
-def test_game_mode_message_names_plugin_when_connected(fake_proc, game_mode, luna_share, tmp_path, monkeypatch):
-    from furokuya.gui import steam_gate
-
-    _start_steam(fake_proc)
-    steam_guard.record_plugin_hello(["luna_option"])
-    fake = _fake_app(tmp_path / "Steam")
-    applied = []
-    outcome = steam_gate.gate_steam_write(
-        fake,
-        {"kind": "luna_option", "app_id": "900001", "enabled": True, "wrapper_path": "/home/user/luna-launch"},
-        lambda: applied.append(True),
-        action="Changing this game's launch option",
-    )
-    assert outcome == steam_gate.QUEUED
-    assert applied == []
-    assert "Decky plugin" in _status_text(fake)
-
-
-def test_daemon_start_applies_pending_changes_with_steam_closed(fake_proc, luna_share, tmp_path):
-    from furokuya.ipc_service import FurokuyaService
-
-    steam_root = tmp_path / "Steam"
-    wrapper = "/home/user/luna-launch"
-    cfg = _localconfig(steam_root / "userdata" / "10001", f'"{wrapper}" %command%')
-    steam_guard.queue_change({"kind": "clear_luna", "wrapper_path": wrapper})
-    cm = MagicMock()
-    cm.config = {"mode": "local", "local_path": str(tmp_path / "patches")}
-    service = FurokuyaService(config_manager=cm)
-    service.steam_scanner = SimpleNamespace(get_steam_root=lambda: steam_root)
-
-    server, client = _start_server(tmp_path, service)
-    try:
-        jobs = client.list_jobs()
-        assert [job["method"] for job in jobs] == ["steam_changes_apply"]
-        done = client.wait_job(jobs[0]["job_id"], timeout=5)
-        assert done["status"] == "succeeded"
-        assert len(done["result"]["applied"]) == 1
-        assert _options(cfg) == ""
-    finally:
-        server.stop()

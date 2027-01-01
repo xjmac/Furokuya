@@ -129,7 +129,7 @@ def start_side_job(app: Any, text: str) -> Callable[[], None]:
 
 
 def close_on_signals(app: Any) -> Callable[[], None]:
-    """SIGTERM, SIGHUP and SIGINT let the running job finish, as in the daemon.
+    """SIGTERM, SIGHUP and SIGINT let the running job finish.
 
     A second SIGTERM or SIGINT ends Furokuya at once while a close is planned. It must come
     ``SECOND_SIGNAL_AFTER_S`` after the first: a logout sends several signals together.

@@ -9,10 +9,9 @@ import vdf
 from tests._games import apply, make_patch, snapshot
 from furokuya import install_folder
 from furokuya.config_manager import ConfigManager
-from furokuya.ipc_service import (
+from furokuya.service import (
     FOLDER_REFUSED_ERROR_CODE,
     FOLDER_UNCONFIRMED_ERROR_CODE,
-    NOT_A_STEAM_GAME_ERROR_CODE,
     FurokuyaService,
 )
 from furokuya.steam_scanner import SteamScanner
@@ -164,37 +163,26 @@ def library(tmp_path):
 
     with patch.object(SteamScanner, "get_steam_root", return_value=steam):
         service = FurokuyaService()
-        with patch.object(service, "_include_in_library", return_value=True), \
-             patch.object(service.repo, "refresh_patches"):
-            yield service, add_game
+        yield service, add_game
 
 
-def daemon_calls(service, app_id, patch_data):
-    service.repo.available_patches = {app_id: patch_data}
+def calls(service, app_id, patch_data):
+    (game,) = SteamScanner.get_installed_games().values()
     return [
-        service.apply_patch(app_id),
-        service.restore_backup(app_id),
-        service.restore_via_steam(app_id),
+        service.apply_patch(app_id, game, patch_data),
+        service.restore_backup(app_id, game),
     ]
 
 
-def assert_not_a_steam_game(result):
-    """Restore via Steam never works for such a game, so it does not ask about the folder first."""
-    assert result["success"] is False
-    assert result["error_code"] == NOT_A_STEAM_GAME_ERROR_CODE
-    assert result["validate_started"] is False
-    assert "is not a Steam game" in result["error"] and "folder" not in result
-
-
-def test_the_daemon_refuses_a_game_in_downloads(library, furokuya_isolation, tmp_path):
+def test_the_service_refuses_a_game_in_downloads(library, furokuya_isolation, tmp_path):
     service, add_game = library
     downloads = furokuya_isolation.home / "Downloads"
     app_id = add_game(downloads)
     (downloads / "taxes.pdf").write_bytes(b"not a game file")
     before = snapshot(downloads)
 
-    *results, via_steam = daemon_calls(service, app_id, make_patch(tmp_path, {"game.exe": b"PATCHED"}))
-    assert_not_a_steam_game(via_steam)
+    patch_data = make_patch(tmp_path, {"game.exe": b"PATCHED"})
+    results = calls(service, app_id, patch_data)
     for result in results:
         assert result["success"] is False
         assert result["error_code"] == FOLDER_REFUSED_ERROR_CODE
@@ -203,30 +191,30 @@ def test_the_daemon_refuses_a_game_in_downloads(library, furokuya_isolation, tmp
 
     # A confirmation does not open a shared folder either.
     install_folder.remember_confirmed(service.config_manager, downloads)
-    assert service.apply_patch(app_id)["error_code"] == FOLDER_REFUSED_ERROR_CODE
+    refused, _restore = calls(service, app_id, patch_data)
+    assert refused["error_code"] == FOLDER_REFUSED_ERROR_CODE
     assert snapshot(downloads) == before
 
 
-def test_the_daemon_refuses_a_folder_until_the_window_confirmed_it(library, tmp_path):
+def test_the_service_refuses_a_folder_until_it_is_confirmed(library, tmp_path):
     service, add_game = library
     folder = tmp_path / "vns" / "Sample VN"
     app_id = add_game(folder)
     patch_data = make_patch(tmp_path, {"game.exe": b"PATCHED"})
     before = snapshot(folder)
 
-    *results, via_steam = daemon_calls(service, app_id, patch_data)
-    assert_not_a_steam_game(via_steam)
+    results = calls(service, app_id, patch_data)
     for result in results:
         assert result["success"] is False
         assert result["error_code"] == FOLDER_UNCONFIRMED_ERROR_CODE
         assert result["folder"] == str(folder)
     assert snapshot(folder) == before
 
-    # The window is another process with its own settings object.
-    install_folder.remember_confirmed(ConfigManager(), folder)
-    assert service.apply_patch(app_id, backup="full")["success"] is True
+    install_folder.remember_confirmed(service.config_manager, folder)
+    (game,) = SteamScanner.get_installed_games().values()
+    assert service.apply_patch(app_id, game, patch_data, backup="full")["success"] is True
     assert (folder / "game.exe").read_bytes() == b"PATCHED"
-    assert service.restore_backup(app_id)["success"] is True
+    assert service.restore_backup(app_id, game)["success"] is True
     assert (folder / "game.exe").read_bytes() == b"ORIGINAL-EXE"
 
 

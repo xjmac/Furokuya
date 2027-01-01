@@ -14,7 +14,6 @@ from furokuya import steam_guard
 from furokuya.controller_manager import ACTION_DOWN
 from furokuya.gui import dialogs
 from furokuya.gui.views import game_detail_view
-from furokuya.ipc_service import FurokuyaService
 from furokuya.vndb_details import plain_text, read_details, usual_engine
 from furokuya.vndb_scanner import VNDBScanner
 
@@ -233,26 +232,6 @@ def test_another_process_that_knows_another_novel_does_not_get_them(make):
 def test_stored_details_of_the_wrong_kind_are_left_out(make):
     scanner = make({APP_ID: record(developer=5, released=[], description={}, length_str=1, details_at="x")})
     assert scanner.stored_details("v1") == {} and scanner.details_outdated("v1")
-
-
-# ------------------------------------------------------------ the daemon
-
-
-def test_scan_games_has_them_and_asks_nothing(monkeypatch):
-    game = {"name": "Sample VN", "path": "", "is_installed": False}
-    service = FurokuyaService()
-    service.steam_scanner = MagicMock()
-    service.steam_scanner.get_installed_games.return_value = {APP_ID: game}
-    service.steam_scanner.get_owned_games.return_value = {}
-    service.vndb_scanner.bundled_db = {}
-    service.vndb_scanner.cache[APP_ID] = record()
-    service.vndb_scanner.cache["_last_snapshot_sync"] = time.time()
-    monkeypatch.setattr(VNDBScanner, "load_details", lambda *_a: pytest.fail("asked"))
-    found = service.scan_games()[APP_ID]
-    assert found["developer"] is None and found["released"] is None
-    service.vndb_scanner.cache[APP_ID].update(DETAILS)
-    found = service.scan_games()[APP_ID]
-    assert (found["developer"], found["released"]) == (DETAILS["developer"], DETAILS["released"])
 
 
 # ------------------------------------------------------------ the page

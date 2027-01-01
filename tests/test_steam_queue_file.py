@@ -69,12 +69,12 @@ BAD_ENTRIES = [
 
 
 def test_a_bad_entry_does_not_cost_the_others(share, queue_file):
-    good = [{**CLEAR, "id": "one", "queued_at": 5}, {**LUNA, "id": "two", "plugin_failed": True, "plugin_error": "no"}]
+    good = [{**CLEAR, "id": "one", "queued_at": 5}, {**LUNA, "id": "two"}]
     queue_file.write_text(json.dumps({"version": 1, "changes": [good[0], *BAD_ENTRIES, good[1]]}), encoding="utf-8")
 
     first, second = steam_guard.load_pending(share)
     assert (first["id"], first["kind"], first["queued_at"]) == ("one", "clear_luna", 5)
-    assert (second["id"], second["plugin_failed"], second["plugin_error"]) == ("two", True, "no")
+    assert (second["id"], second["kind"]) == ("two", "luna_option")
     failures = steam_guard.load_failures(share)
     assert len(failures) == len(BAD_ENTRIES)
     assert failures[2]["change"] == "Remove the non-Steam shortcut '['list']'"

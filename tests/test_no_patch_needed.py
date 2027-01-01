@@ -96,11 +96,9 @@ def test_the_scan_reads_the_mark(app, tmp_path):
     record = {"name": "Sample VN", "path": str(folder), "is_non_steam": True, "shortcut_app_id": A, "exe_path": str(folder / "a.exe")}
     game = app._build_supported_games({A: dict(record)})[A]
     assert game["status_info"]["status_word"] == "Patched" and game["status_info"]["no_patch_needed"]
-    summary = app.service._game_summary(A, dict(record))
-    assert summary["is_patched"] and summary["no_patch_needed"]
     app.config_manager.note_no_patch_needed(int(A), False)
-    summary = app.service._game_summary(A, dict(record))
-    assert not summary["is_patched"] and "no_patch_needed" not in summary
+    game = app._build_supported_games({A: dict(record)})[A]
+    assert not game["status_info"]["is_patched"] and not game["status_info"]["no_patch_needed"]
 
 
 @pytest.mark.parametrize("geometry", ["1280x800", "1000x610", "800x520"])

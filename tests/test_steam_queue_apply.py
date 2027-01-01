@@ -10,10 +10,9 @@ from unittest.mock import MagicMock
 import pytest
 import vdf
 
-from furokuya import steam_files, steam_guard
+from furokuya import background, steam_files, steam_guard
 from furokuya.gui import steam_gate
 from furokuya.gui.app_window import FurokuyaApp
-from furokuya.ipc_service import IPCServer, FurokuyaClient, FurokuyaService
 from furokuya.non_steam_manager import NonSteamManager
 
 REPO = Path(__file__).resolve().parent.parent
@@ -180,20 +179,10 @@ def _status(app) -> str:
     return app.lbl_status.configure.call_args.kwargs["text"]
 
 
-def test_a_failure_in_the_daemon_at_start_is_shown_by_the_window_once(steam, tmp_path, notes):
+def test_a_failure_in_the_background_is_shown_by_the_window_once(steam, tmp_path, notes):
     steam_guard.queue_change(_luna("900001"))
-    service = FurokuyaService(config_manager=MagicMock(config={"mode": "local", "local_path": str(tmp_path)}))
-    service.steam_scanner = SimpleNamespace(get_steam_root=lambda: tmp_path / "Steam")
-    server = IPCServer(service=service, socket_path=tmp_path / "s.sock")
-    server.start(background=True)
-    try:
-        client = FurokuyaClient(socket_path=tmp_path / "s.sock")
-        job = client.wait_job(client.list_jobs()[0]["job_id"], timeout=5)
-        assert len(job["result"]["failed"]) == 1
-        status = client.steam_changes_status()
-        assert status["changes"] == [] and [item["error"] for item in status["failed"]] == ["No Steam profile was found."]
-    finally:
-        server.stop()
+    background.apply_waiting_changes(tmp_path / "Steam")
+    assert _queued() == [] and [item["error"] for item in steam_guard.load_failures()] == ["No Steam profile was found."]
 
     app = _app(None)
     FurokuyaApp._apply_pending_steam_changes(app)
@@ -201,22 +190,6 @@ def test_a_failure_in_the_daemon_at_start_is_shown_by_the_window_once(steam, tmp
     assert "1 pending Steam change(s) failed" in _status(app)
     FurokuyaApp._apply_pending_steam_changes(app)
     assert len(notes) == 1
-
-
-def test_the_plugin_can_dismiss_a_failure_it_has_shown(steam, tmp_path):
-    steam_guard.queue_change(_luna("1"))
-    _apply(lambda change: (False, "No such app"))
-    server = IPCServer(service=MagicMock(), socket_path=tmp_path / "s.sock")
-    server.start(background=True)
-    try:
-        client = FurokuyaClient(socket_path=tmp_path / "s.sock")
-        failed = client.steam_changes_status()["failed"]
-        assert client.steam_failures_dismiss([failed[0]["id"], "unknown"]) == {"dismissed": 1}
-        assert client.steam_changes_status()["failed"] == []
-        with pytest.raises(RuntimeError, match="ids"):
-            client.call("steam_failures_dismiss", {"ids": "all"})
-    finally:
-        server.stop()
 
 
 def test_the_window_shows_failures_also_while_steam_runs(steam, notes):

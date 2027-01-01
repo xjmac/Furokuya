@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from furokuya import install_lock as module
-from furokuya.install_lock import InstallLockCancelled, InstallLockTimeout, install_lock
+from furokuya.install_lock import InstallLockTimeout, install_lock
 
 
 class _Holder:
@@ -49,7 +49,7 @@ def _lock_file() -> Path:
     return path
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"timeout": 10}, {"should_cancel": lambda: False}])
+@pytest.mark.parametrize("kwargs", [{}, {"timeout": 10}])
 @pytest.mark.parametrize("what", ["file", "folder"])
 def test_the_lock_of_a_deleted_file_does_not_count(tmp_path, holders, kwargs, what):
     first = holders()
@@ -69,7 +69,7 @@ def test_the_lock_of_a_deleted_file_does_not_count(tmp_path, holders, kwargs, wh
     assert waiting.inside.wait(5)
 
 
-def test_the_time_limit_and_the_cancel_hold_after_a_retry(tmp_path, holders):
+def test_the_time_limit_holds_after_a_retry(tmp_path, holders):
     first = holders()
     assert first.inside.wait(5)
     newcomers, waits = [], []
@@ -87,9 +87,6 @@ def test_the_time_limit_and_the_cancel_hold_after_a_retry(tmp_path, holders):
             pytest.fail("two holders")
     assert 0.3 < time.monotonic() - start < 3
     assert waits == [1]
-    with pytest.raises(InstallLockCancelled):
-        with install_lock(tmp_path / "Sample VN", timeout=5, should_cancel=lambda: True):
-            pytest.fail("two holders")
 
 
 def test_a_name_that_is_not_utf8_can_be_locked(tmp_path):

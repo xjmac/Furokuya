@@ -19,10 +19,11 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import requests
 
 from . import running_game, steam_guard
-from .codec_fixer import CodecFixer
 from .exceptions import LunaError, PatchSecurityError
 from .patch_execution import PatchExecutionEngine
 from .safe_write import atomic_write_text
+from .steam_paths import library_folders
+from .steam_scanner import SteamScanner
 from .version import get_version
 
 logger = logging.getLogger(__name__)
@@ -549,6 +550,23 @@ def _steam_app_id(app_id: str, game_data: Optional[Mapping[str, Any]]) -> str:
     return str((game_data or {}).get("shortcut_app_id") or app_id)
 
 
+def find_game_prefix(app_id: str) -> Optional[Path]:
+    """The Proton prefix (``pfx``) Steam made for this game, or None.
+
+    The one in the library that holds the game comes first: a game that was
+    moved can leave an old prefix behind in another library.
+    """
+    steam_root = SteamScanner.get_steam_root()
+    libraries = library_folders(steam_root) if steam_root else []
+    manifest = Path("steamapps", f"appmanifest_{app_id}.acf")
+    home = next((library for library in libraries if (library / manifest).is_file()), None)
+    for library in ([home] if home is not None else []) + libraries:
+        prefix = library / "steamapps" / "compatdata" / str(app_id) / "pfx"
+        if prefix.exists() and (prefix / "user.reg").exists():
+            return prefix
+    return None
+
+
 def find_compatdata_path(
     app_id: str,
     game_data: Optional[Mapping[str, Any]] = None,
@@ -563,7 +581,7 @@ def find_compatdata_path(
         if library:
             candidates.append(Path(library) / "steamapps" / "compatdata" / str(app_id))
     try:
-        pfx = CodecFixer.find_game_prefix(str(app_id))
+        pfx = find_game_prefix(str(app_id))
     except Exception as exc:
         logger.debug("Proton prefix lookup failed for %s: %s", app_id, exc)
         pfx = None
