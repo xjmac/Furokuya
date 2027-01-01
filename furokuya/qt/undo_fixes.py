@@ -1,0 +1,178 @@
+"""Takes back everything Furokuya changed about how one game starts, after showing what that is."""
+
+from __future__ import annotations
+
+import functools
+import logging
+from typing import Any, Callable, List, NamedTuple, Optional, Tuple
+
+from .. import game_fixes, game_starter, steam_compat, steam_guard, video_files
+from ..proton_builds import shown_name
+from ..steam_compat import Place
+from ..types import LibraryGame
+from . import jobs, proton_choice
+from .action_state import game_action_blocked
+from .column_page import OUTLINE, STRIP, ColumnPage, Hint, StripButton, Work
+from .fix_words import VIDEO_FILES
+from .game_status import STEAMS_CHOICE
+from .how_it_runs import place_of
+from .page_look import CARD, ONE_LINE, RING_SPACE, row
+from .start_settings import NAMES, SYMBOLS, Change
+from .steam_gate import CANCELLED, FAILED
+from .theme import COLOR_ERROR, COLOR_SUCCESS, COLOR_TEXT_SECONDARY, STRIP_PATCHED
+from .video_job import VideoJob
+
+logger = logging.getLogger(__name__)
+
+_MOMENT_MS = 20
+TITLE = "Undo all fixes"
+STAYS = "Your saves, your own settings and your patch stay. To take out the patch too, use Restore backup on the game's page."
+NOTHING = "Furokuya has changed nothing about how this game starts."
+
+
+class Changes(NamedTuple):
+    """What Furokuya changed, as far as it still is that way."""
+
+    proton: str
+    proton_before: Optional[str]  # None: nothing to undo
+    waiting: Optional[str]  # a Proton version that is set once Steam is closed
+    settings: List[str]  # of game_starter.SETS
+    files: bool = False  # Microsoft's video files
+
+
+def read(place: Place) -> Changes:
+    """Not for the thread of the window."""
+    setting = steam_compat.setting(place.steam_root, place.app_id)
+    on = game_starter.turned_on(place.app_id)
+    return Changes(setting.tool, setting.undo, steam_guard.pending_proton(place.app_id), [what for what in NAMES if what in on],
+                   video_files.status(place.compatdata).ours)
+
+
+def how_many(place: Place) -> int:
+    """Not for the thread of the window."""
+    found = read(place)
+    return (found.proton_before is not None or found.waiting is not None) + len(found.settings) + found.files
+
+
+def show(app: Any, app_id: str, game_data: LibraryGame) -> None:
+    place = place_of(app, app_id, game_data)
+    if place is None:
+        app.lbl_status.configure(text="Furokuya does not know where Steam keeps this game's settings.", text_color=COLOR_ERROR)
+        return
+    UndoPage(app, game_data, place)
+
+
+class UndoPage(ColumnPage):
+    is_page = True
+    head = 0
+
+    def __init__(self, app: Any, game_data: LibraryGame, place: Place) -> None:
+        super().__init__(app, TITLE)
+        self.place, self.name = place, str(game_data.get("name") or place.app_id)
+        self.non_steam = bool(game_data.get("is_non_steam"))
+        self.found: Optional[Changes] = None
+        self.open()
+        self._focus(STRIP, 0)
+
+        def work(mine: Work) -> None:
+            try:
+                mine.results.put(read(place))
+            except Exception as exc:
+                logger.warning("Could not read what was changed: %s", exc, exc_info=True)
+                mine.results.put(Changes("", None, None, []))
+
+        self._start(work, self._take)
+
+    def _take(self, found: Changes) -> bool:
+        self.found = found
+        self._build()
+        self._draw()
+        self._focus(STRIP, 0)  # nobody undoes everything with a press that was meant for the page before
+        return False
+
+    def _lay_out(self, column: Tuple[int, int] = (0, 0)) -> None:
+        super()._lay_out(column)
+
+    def _anything(self) -> bool:
+        found = self.found
+        return found is not None and (found.proton_before is not None or found.waiting is not None or bool(found.settings) or found.files)
+
+    def _build(self) -> None:
+        buttons = [StripButton("cancel", "Cancel", self.go_back, OUTLINE)]
+        if self._anything():
+            buttons.append(StripButton("undo", TITLE, self.undo))
+        self._show_strip(STRIP_PATCHED, f"{TITLE}?", (self.name, "It goes back to how it was before the first fix."), *buttons)
+
+    def _draw(self) -> None:
+        self._begin()
+        found = self.found
+        if found is not None:
+            if found.proton_before is not None or found.waiting is not None:
+                now = shown_name(found.proton) or STEAMS_CHOICE
+                if found.waiting is not None:
+                    now = f"{shown_name(found.waiting) or STEAMS_CHOICE} once Steam is closed"
+                before = found.proton if found.proton_before is None else found.proton_before
+                self._row("play", proton_choice.TITLE, now, shown_name(before) or STEAMS_CHOICE)
+            for what in found.settings:
+                self._row(SYMBOLS[what], NAMES[what], "On", "Off")
+            if found.files:
+                self._row("play", VIDEO_FILES, "Installed", "Gone, newer saves kept")
+        text = STAYS if self._anything() else NOTHING if found is not None else "Looking at the settings…"
+        self._put_text(text, size=self.layout.sized(16, 15), color=COLOR_TEXT_SECONDARY, above=12, width=self.width - 20, least=ONE_LINE)
+        self._end()
+
+    def _row(self, symbol: str, name: str, now: str, then: str) -> None:
+        sized = self.layout.sized
+        self._put("row", sized(76, 66) + 2 * RING_SPACE, functools.partial(
+            row, symbol, name, width=self.width, size=sized(19, 17), look=CARD, below=f"Now: {now}", note=f"Afterwards: {then}",
+        ))
+
+    def undo(self) -> None:
+        found, app, place = self.found, self.app, self.place
+        if self.closed or found is None or game_action_blocked(app):
+            return
+        self.close()
+        ways: List[Callable[[Callable[[str], None]], None]] = []
+        if found.waiting is not None:
+            steam_guard.drop_pending_proton(place.app_id)
+        if found.proton_before is not None:  # first, because it may need Steam to close, and that can be declined
+            ways.append(functools.partial(proton_choice.set_tool, app, place, self.name, found.proton_before))
+        for what in found.settings:
+            ways.append(functools.partial(self._set_back, what))
+        if found.files:
+            ways.append(lambda after: VideoJob(app, place, self.name, after).undo())
+        self._go_through(ways)
+
+    def _set_back(self, what: str, after: Callable[[str], None]) -> None:
+        Change(self.app, self.place, self.name, self.non_steam, what, False, after).begin()
+
+    def _go_through(self, ways: List[Callable[[Callable[[str], None]], None]]) -> None:
+        app = self.app
+        if not ways:
+            try:
+                game_fixes.forget(self.place.app_id)
+            except OSError as exc:
+                logger.warning("Could not forget the fixes of %s: %s", self.place.app_id, exc)
+            app.lbl_status.configure(text=f"✅ {self.name} starts as it did before the first fix.", text_color=COLOR_SUCCESS)
+            app._remount_game_page()
+            return
+
+        def after(how: str) -> None:
+            if how in (CANCELLED, FAILED):
+                app._remount_game_page()
+            else:
+                self._go_through(ways[1:])
+
+        def begin() -> None:
+            if jobs.busy(app):  # the one before has shown its result, and ends in a moment
+                app.after(_MOMENT_MS, begin)
+            else:
+                ways[0](after)
+
+        begin()
+
+    def go_back(self) -> None:
+        self.close()
+
+    def _hints(self) -> List[Hint]:
+        return self._common_hints("Cancel")

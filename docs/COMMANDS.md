@@ -1,11 +1,12 @@
 # Command line
 
-With the package installed, `furokuya` opens the CustomTkinter window. `python furokuya.py` does the same. `pyproject.toml` registers the `furokuya` console script as `furokuya:main`.
+With the package installed, `furokuya` opens the window. `python furokuya.py` does the same. `pyproject.toml` registers the `furokuya` console script as `furokuya:main`.
 
 | Flag | Behavior |
 |---|---|
 | `--version`, `-V` | Print the version and exit |
 | `--debug`, `-d` | Enable verbose debug logging |
+| `--tk` | Open the old window, as it was up to 0.5.0. It stays until the new one has proven itself |
 | `--list`, `-l` | List detected visual novels and patch statuses without opening the window. Exit code 3: the patch folder could not be read, or not all of it, so patches can be missing in the list |
 | `--daemon`, `--service` | Run the headless JSON-RPC daemon for the Quick Access plugin |
 | `--sync-vndb` | Fetch the newest list of visual novels now |

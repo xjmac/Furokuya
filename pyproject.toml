@@ -23,6 +23,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
 ]
 dependencies = [
+    "PySide6_Essentials>=6.12.1",
     "customtkinter>=5.2.0",
     "vdf>=3.4",
     "smbprotocol>=1.15.0",
@@ -49,7 +50,10 @@ include = ["furokuya*"]
 
 # The other files a wheel needs are outside the package; setup.py adds them.
 [tool.setuptools.package-data]
-furokuya = ["requirements-lock.txt", "VNDB-LICENSE.md", "gui/fonts/*", "gui/pictures/*", "gui/pictures/furoko/*"]
+furokuya = [
+    "requirements-lock.txt", "VNDB-LICENSE.md", "gui/fonts/*", "gui/pictures/*", "gui/pictures/furoko/*",
+    "qt/qml/**/*.qml", "qt/qml/**/qmldir",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

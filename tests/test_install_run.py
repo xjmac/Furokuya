@@ -72,6 +72,47 @@ def test_new_packages_that_cannot_be_downloaded_leave_the_old_version(computer):
     assert computer.installed() == before and computer.started_version() == "old" and computer.leftovers() == []
 
 
+@pytest.mark.parametrize("wrong", ["library", "check"])
+def test_a_version_that_could_not_open_its_window_does_not_replace_one_that_works(computer, wrong):
+    computer.install(computer.source("old", app=True))
+    new = computer.source("new", app=True)
+    says = "return 'The system library libsample.so.0 is missing.'" if wrong == "library" else "raise RuntimeError('broken')"
+    (new / "furokuya/qt/display.py").write_text(f"def qt_problem():\n    {says}\n", encoding="utf-8")
+    before = computer.installed()
+    result = computer.install(new)
+    assert result.returncode == 1 and DONE not in result.stdout
+    (said,) = [line for line in result.stdout.splitlines() if "❌" in line]
+    assert ("libsample.so.0 is missing" if wrong == "library" else "could not be checked") in said
+    assert said.endswith("Nothing was changed.")
+    assert computer.installed() == before and computer.started_version() == "old" and computer.leftovers() == []
+
+
+@pytest.mark.parametrize("glibc, free, said", [
+    ("glibc 2.31", 9000, "glibc 2.31, and Furokuya needs 2.34 or newer"),
+    ("glibc 2.9", 9000, "glibc 2.9, and Furokuya needs 2.34 or newer"),
+    ("glibc 2.39", 650, "needs 700 MB of free space in your home folder to install, and only 650 MB are free"),
+    ("glibc 2.34", 700, ""),
+    ("", 9000, ""),  # a system that does not say
+])
+def test_what_the_computer_needs_is_looked_at_first(computer, glibc, free, said):
+    write_script(computer.tools / "getconf", f"#!/bin/sh\necho '{glibc}'\n" if glibc else "#!/bin/sh\nexit 1\n")
+    write_script(computer.tools / "df", f"#!/bin/sh\nprintf 'Filesystem 1M Used Available\\n/dev/sample 9999 1 {free} 1%% /\\n'\n")
+    result = computer.install(computer.source(app=True))
+    if not said:
+        assert result.returncode == 0 and DONE in result.stdout, result.stdout
+        return
+    assert result.returncode == 1 and said in result.stdout and "Nothing was changed." in result.stdout
+    assert computer.calls() == [] and {path.name for path in computer.install_dir.iterdir()} <= {".furokuya-install.lock"}
+
+
+def test_an_environment_with_qt_needs_no_more_space(computer):
+    source = computer.source(app=True)
+    computer.install(source)
+    (computer.install_dir / "venv/lib/python3.11/site-packages/PySide6").mkdir(parents=True)
+    write_script(computer.tools / "df", "#!/bin/sh\nprintf 'Filesystem 1M Used Available\\n/dev/sample 9999 1 20 1%% /\\n'\n")
+    assert computer.install(source).returncode == 0
+
+
 def test_a_reinstall_repairs_a_damaged_environment(computer):
     source = computer.source()
     computer.install(source)

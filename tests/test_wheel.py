@@ -56,7 +56,9 @@ def test_the_wheel_has_every_module_and_the_files_furokuya_reads(wheels, made_fr
             "furokuya/gui/fonts/ZenKakuGothicNew-Bold.ttf",
             "furokuya/gui/fonts/OFL.txt",
             "furokuya/gui/pictures/logo.png",
-        } | {str(path.relative_to(ROOT)) for path in (ROOT / "furokuya/gui/pictures/furoko").iterdir()}
+        } | {str(path.relative_to(ROOT)) for path in (ROOT / "furokuya/gui/pictures/furoko").iterdir()} | {
+            str(path.relative_to(ROOT)) for path in (ROOT / "furokuya/qt/qml").rglob("*") if path.is_file()
+        }
         for name, original in (
             ("requirements-lock.txt", "furokuya/requirements-lock.txt"),
             ("vndb_steam_database.json", "vndb_steam_database.json"),
@@ -65,21 +67,40 @@ def test_the_wheel_has_every_module_and_the_files_furokuya_reads(wheels, made_fr
             assert wheel.read(f"furokuya/{name}") == (ROOT / original).read_bytes()
 
 
-def test_an_installed_wheel_knows_the_offline_games(wheels, tmp_path):
+def _run_installed(wheels, tmp_path, code: str, **more) -> str:
     installed = tmp_path / "site-packages"
     with zipfile.ZipFile(wheels["source archive"]) as wheel:
         wheel.extractall(installed)
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+        env={**os.environ, "PYTHONPATH": str(installed), "HOME": str(tmp_path), **more},
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_an_installed_wheel_opens_its_window(wheels, tmp_path):
+    said = _run_installed(wheels, tmp_path, (
+        "from PySide6.QtGui import QGuiApplication\n"
+        "import furokuya\n"
+        "def shown(app):\n"
+        "    window, = app.topLevelWindows()\n"
+        "    print(furokuya.__file__, window.isVisible(), window.width() > 900)\n"
+        "    return 0\n"
+        "QGuiApplication.exec = shown\n"
+        "furokuya.main([])\n"
+    ), QT_QPA_PLATFORM="offscreen")
+    assert said.split() == [str(tmp_path / "site-packages" / "furokuya" / "__init__.py"), "True", "True"]
+
+
+def test_an_installed_wheel_knows_the_offline_games(wheels, tmp_path):
+    installed = tmp_path / "site-packages"
     code = (
         "import json, furokuya\n"
         "from furokuya.vndb_scanner import VNDBScanner\n"
         "print(json.dumps([furokuya.__file__, str(VNDBScanner.find_database_file()), len(VNDBScanner().bundled_db)]))\n"
     )
-    done = subprocess.run(
-        [sys.executable, "-c", code], cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(installed), "HOME": str(tmp_path)},
-        capture_output=True, text=True, timeout=60,
-    )
-    assert done.returncode == 0, done.stderr
-    package, database, games = json.loads(done.stdout)
+    package, database, games = json.loads(_run_installed(wheels, tmp_path, code))
     assert package == str(installed / "furokuya" / "__init__.py")
     assert database == str(installed / "furokuya" / "vndb_steam_database.json")
     assert games == len(json.loads((ROOT / "vndb_steam_database.json").read_text(encoding="utf-8")))

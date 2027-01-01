@@ -1,0 +1,8 @@
+module game
+GamePage 1.0 GamePage.qml
+GameButton 1.0 GameButton.qml
+GameStrip 1.0 GameStrip.qml
+GameStory 1.0 GameStory.qml
+GameActions 1.0 GameActions.qml
+GameCovers 1.0 GameCovers.qml
+GameText 1.0 GameText.qml

@@ -12,4 +12,6 @@ Commits use the GitHub noreply author address.
 
     git config core.hooksPath .githooks
 
-`.githooks/commit-msg` checks commit messages. Copyright lines use `xjmac`.
+`.githooks/commit-msg` looks for the same things in commit messages. Names and
+email addresses cannot be found by pattern, so look for them yourself before
+you commit. Copyright lines use `xjmac`.

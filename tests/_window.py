@@ -19,8 +19,12 @@ def open_window(geometry="1280x800", opening=False):
 
     The picture for the start is gone, unless ``opening`` is set: only a scan takes it away.
     """
-    with patch.object(FurokuyaApp, "refresh_data"), patch.object(FurokuyaApp, "_ensure_game_mode_focus"):
-        # The second one takes the focus half a second after the start, which on a busy computer is in the middle of a test.
+    with (
+        patch.object(FurokuyaApp, "refresh_data"),
+        # These two come half a second and more after the start, which on a busy computer is in the middle of a test.
+        patch.object(FurokuyaApp, "_ensure_game_mode_focus"),
+        patch.object(FurokuyaApp, "_apply_pending_steam_changes"),
+    ):
         app = FurokuyaApp()
     if not opening:
         app.opening.close()

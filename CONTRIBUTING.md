@@ -30,10 +30,10 @@ mypy
 pyright
 ```
 
-- Tests that need a window are skipped without a display. With one, they open windows on it; `xvfb-run -a python -m pytest tests/` keeps them out of sight.
+- The tests of the window (`tests/qt`) need no display. Those of the old window are skipped without one. With one, they open windows on it; `xvfb-run -a python -m pytest tests/` keeps them out of sight.
 - `-n 4` runs the tests four at a time, as CI does. Each worker then opens its windows on an Xvfb of its own, if that is installed.
 - Ruff uses the rules `E`, `F` and `W` on every Python file.
-- pyright checks the whole package. mypy checks it too, except the window (`furokuya/gui/`).
+- pyright checks the whole package. mypy checks it too, except the old window (`furokuya/gui/`).
 - To see the coverage as CI does, run `python -m pytest -n 4 --cov=furokuya --cov-report=json --cov-fail-under=80 tests/` with a display, then `python scripts/check_coverage.py coverage.json`.
 - LunaTranslator tests mock the GitHub releases API and never download the real zip. Those of innoextract never download it either.
 

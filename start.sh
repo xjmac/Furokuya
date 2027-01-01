@@ -58,7 +58,7 @@ pick_base_python() {
 }
 
 works() {
-    [ -x "$1/bin/python" ] && "$1/bin/python" -I -c "import tkinter, customtkinter, vdf, smbprotocol, PIL, requests" &>/dev/null
+    [ -x "$1/bin/python" ] && "$1/bin/python" -I -c "import tkinter, customtkinter, vdf, smbprotocol, PIL, requests, PySide6" &>/dev/null
 }
 
 # The real Python behind an environment, and the package list it was built from.

@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+# What Qt needs from the system for the new window. On a desktop these are there already.
+env:
+  QT_LIBRARIES: >-
+    libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3 libfontconfig1 libwayland-cursor0 libwayland-egl1
+    libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0
+    libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xkb1
+
 # The actions are pinned by commit. The comment is the version that commit belongs to.
 jobs:
   test:
@@ -54,11 +61,11 @@ jobs:
     - name: Typecheck with pyright
       run: pyright
 
-    # The virtual display is for the window tests; without one they are skipped.
+    # The virtual display is for the tests of the old window; without one they are skipped. The new one is tested without.
     - name: Run tests with coverage
       run: |
         sudo apt-get update
-        sudo apt-get install -y xvfb
+        sudo apt-get install -y xvfb ${QT_LIBRARIES}
         python -m pytest --version
         xvfb-run -a python -m pytest -n 4 --cov=furokuya --cov-report=term-missing --cov-report=json --cov-fail-under=80 tests/
         python scripts/check_coverage.py coverage.json
@@ -74,7 +81,7 @@ jobs:
         for script in install.sh uninstall.sh start.sh .githooks/*; do bash -n "$script" || exit 1; done
         shellcheck --severity=warning install.sh uninstall.sh start.sh .githooks/*
 
-  # The suite must pass on a computer without any display. The window tests are skipped there.
+  # The suite must pass on a computer without any display. The tests of the old window are skipped there.
   no-display:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -96,7 +103,10 @@ jobs:
         python -m pip install -e . --no-deps
 
     - name: Run tests without a display
-      run: env -u DISPLAY -u WAYLAND_DISPLAY python -m pytest -n 4 tests/
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ${QT_LIBRARIES}
+        env -u DISPLAY -u WAYLAND_DISPLAY python -m pytest -n 4 tests/
 
   # The oldest Python and the oldest versions of the dependencies that pyproject.toml allows.
   minimum-versions:
@@ -125,5 +135,5 @@ jobs:
     - name: Run tests
       run: |
         sudo apt-get update
-        sudo apt-get install -y xvfb
+        sudo apt-get install -y xvfb ${QT_LIBRARIES}
         xvfb-run -a python -m pytest -n 4 tests/

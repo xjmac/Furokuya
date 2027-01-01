@@ -19,7 +19,8 @@ OWNED = {"900001": {"name": "Sample VN", "path": "", "is_installed": False}}
 
 
 def _code(*argv):
-    with patch("furokuya.gui.FurokuyaApp", side_effect=AssertionError("the window opened")):
+    opened = AssertionError("the window opened")
+    with patch("furokuya.gui.FurokuyaApp", side_effect=opened), patch("furokuya.cli._open_window", side_effect=opened):
         try:
             cli.main(list(argv))
         except SystemExit as ended:
@@ -111,17 +112,53 @@ def test_list_without_steam(capsys):
     assert "Steam was not found" in capsys.readouterr().err
 
 
-def test_the_window_still_opens_without_a_mode():
+@pytest.fixture
+def qt_works(monkeypatch):
+    """As far as the start can tell. What is said in a window of its own is noted."""
+    monkeypatch.setattr("furokuya.qt.display.display_problem", lambda: None)
+    monkeypatch.setattr("furokuya.qt.display.qt_problem", lambda: None)
+    shown = []
+    monkeypatch.setattr("furokuya.launch_notice.show", lambda text: shown.append(text) or 0)
+    return shown
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_the_window_still_opens_without_a_mode(qt_works, code):
+    with patch("furokuya.qt.app.run", return_value=code) as run:
+        if code:
+            with pytest.raises(SystemExit) as ended:
+                cli.main(["--debug"])
+            assert ended.value.code == code
+        else:
+            cli.main(["--debug"])
+    run.assert_called_once_with()
+    assert qt_works == []
+
+
+def test_the_old_window_opens_when_it_is_asked_for():
     with patch("furokuya.gui.FurokuyaApp") as window, \
             patch("customtkinter.set_appearance_mode"), patch("customtkinter.set_default_color_theme"):
-        cli.main(["--debug"])
+        cli.main(["--debug", "--tk"])
     window.return_value.mainloop.assert_called_once()
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_what_is_wrong_with_qt_is_said_where_it_is_seen(qt_works, monkeypatch, capsys, terminal):
+    """Game Mode has no terminal, so there it stands in a small window."""
+    monkeypatch.setattr("furokuya.qt.display.qt_problem", lambda: "The system library libEGL.so.1 is missing.")
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: terminal)
+    with patch("furokuya.qt.app.run") as run, pytest.raises(SystemExit) as ended:
+        cli.main([])
+    assert ended.value.code == 1 and not run.called
+    captured = capsys.readouterr()
+    assert captured.err == "Error: The system library libEGL.so.1 is missing.\n" and captured.out == ""
+    assert qt_works == ([] if terminal else ["The system library libEGL.so.1 is missing."])
 
 
 def test_errors_go_to_the_error_stream(capsys):
     with patch.dict("sys.modules", {"customtkinter": None}):
         with pytest.raises(SystemExit) as ended:
-            cli.main([])
+            cli.main(["--tk"])
     assert ended.value.code == 1
     captured = capsys.readouterr()
     assert "Could not launch GUI" in captured.err and captured.out == ""
@@ -130,13 +167,14 @@ def test_errors_go_to_the_error_stream(capsys):
 # ------------------------------------------------------------ no display
 
 
+@pytest.mark.parametrize("window", [[], ["--tk"]], ids=["new", "old"])
 @pytest.mark.parametrize("display", [None, ":987"])
-def test_the_window_without_a_display_says_so_in_one_line(tmp_path, display):
-    env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
+def test_the_window_without_a_display_says_so_in_one_line(display, window):
+    env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")}
     if display:
         env["DISPLAY"] = display  # there is none with that number
     done = subprocess.run(
-        [sys.executable, "-m", "furokuya"], env=env, cwd=Path(__file__).parents[1],
+        [sys.executable, "-m", "furokuya", *window], env=env, cwd=Path(__file__).parents[1],
         capture_output=True, text=True, timeout=60,
     )
     said = [line for line in done.stderr.splitlines() if " [INFO] " not in line]
@@ -144,10 +182,13 @@ def test_the_window_without_a_display_says_so_in_one_line(tmp_path, display):
     assert len(said) == 1 and "no display" in said[0] and "--daemon" in said[0] and "--list" in said[0]
 
 
-def test_another_fault_of_the_window_is_not_blamed_on_the_display():
+def test_another_fault_of_the_window_is_not_blamed_on_the_display(qt_works):
+    with patch("furokuya.qt.app.run", side_effect=RuntimeError("the window itself failed")):
+        with pytest.raises(RuntimeError, match="the window itself failed"):
+            cli.main([])
     with patch("furokuya.gui.FurokuyaApp", side_effect=tkinter.TclError("bad option")):
         with pytest.raises(tkinter.TclError, match="bad option"):
-            cli.main([])
+            cli.main(["--tk"])
 
 
 # ------------------------------------------------------------------ a home folder that cannot be used

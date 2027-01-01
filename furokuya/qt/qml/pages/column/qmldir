@@ -1,0 +1,8 @@
+module column
+ColumnPage 1.0 ColumnPage.qml
+PageStrip 1.0 PageStrip.qml
+PagePart 1.0 PagePart.qml
+PageText 1.0 PageText.qml
+PageButton 1.0 PageButton.qml
+PageField 1.0 PageField.qml
+PageSwitch 1.0 PageSwitch.qml

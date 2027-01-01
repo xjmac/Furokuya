@@ -528,6 +528,27 @@ if command -v flock >/dev/null 2>&1; then
         exit 1
     fi
 fi
+# --- furokuya_needs ---
+# Looked at before anything is downloaded, because pip would only say that it found no package.
+GLIBC_NEEDED="2.34"     # of PySide6
+SPACE_NEEDED_MB=700     # with everything that is there only while it installs
+check_needs() {
+    local glibc free
+    glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null)" || glibc=""
+    glibc="${glibc#glibc }"
+    if [ -n "${glibc}" ] && [ "$(printf '%s\n' "${GLIBC_NEEDED}" "${glibc}" | sort -V | head -n 1)" != "${GLIBC_NEEDED}" ]; then
+        echo "❌ Error: This Linux is too old for Furokuya's window. It has glibc ${glibc}, and Furokuya needs ${GLIBC_NEEDED} or newer. Nothing was changed."
+        return 1
+    fi
+    compgen -G "${INSTALL_DIR}/venv/lib/python3*/site-packages/PySide6" >/dev/null && return 0
+    free="$(df -Pm "${INSTALL_DIR}" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+    if [[ "${free}" =~ ^[0-9]+$ ]] && [ "${free}" -lt "${SPACE_NEEDED_MB}" ]; then
+        echo "❌ Error: Furokuya needs ${SPACE_NEEDED_MB} MB of free space in your home folder to install, and only ${free} MB are free. Nothing was changed."
+        return 1
+    fi
+}
+# --- end furokuya_needs ---
+check_needs || exit 1
 trap finish_or_undo EXIT  # also when it is interrupted
 step "Downloading Furokuya ${RELEASE#v}"
 
@@ -662,7 +683,7 @@ MODE=window
 [ "${SETUP_ONLY}" = 1 ] && MODE=print
 for arg in "$@"; do
     case "${arg}" in
-        -d|--de*) ;;
+        -d|--de*|--t*) ;;
         --da*|--se*) MODE=daemon ;;
         *) MODE=print; break ;;
     esac
@@ -710,7 +731,7 @@ venv_is_current() {
 }
 
 venv_imports() {
-    "$1/bin/python3" -c "import tkinter, customtkinter, vdf, smbprotocol, PIL, requests" >/dev/null 2>&1
+    "$1/bin/python3" -c "import tkinter, customtkinter, vdf, smbprotocol, PIL, requests, PySide6" >/dev/null 2>&1
 }
 
 fetch_runtime() {
@@ -1055,7 +1076,7 @@ fi
 
 # The virtual environment is built by the launcher from the pinned
 # furokuya/requirements-lock.txt, so install and repair share one code path.
-echo "📦 Setting up the isolated Python environment (pinned packages)..."
+echo "📦 Setting up the isolated Python environment (pinned packages, about 100 MB the first time)..."
 step "Preparing the new version"
 if ! "${STAGE}/bin/furokuya" --furokuya-prepare; then
     echo "❌ Error: The Python environment could not be set up. Nothing was changed. See ${INSTALL_DIR}/furokuya.log"
@@ -1092,6 +1113,14 @@ move_from_vnpm() {
 # --- end furokuya_move ---
 PREPARED="${INSTALL_DIR}/venv.new"  # made above, unless the environment in use is up to date
 [ -x "${PREPARED}/bin/python3" ] || PREPARED="${INSTALL_DIR}/venv"
+# The window needs a few libraries of the system. Where one is missing, the version that works stays.
+QT_PROBLEM="$(cd / && PYTHONPATH="${STAGE}${PYTHONPATH:+:${PYTHONPATH}}" "${PREPARED}/bin/python3" -c \
+    'from furokuya.qt.display import qt_problem; print(qt_problem() or "")' 2>> "${INSTALL_DIR}/furokuya.log")" \
+    || QT_PROBLEM="Furokuya's window could not be checked. See ${INSTALL_DIR}/furokuya.log."
+if [ -n "${QT_PROBLEM}" ]; then
+    echo "❌ Error: ${QT_PROBLEM} Nothing was changed."
+    exit 1
+fi
 if ! move_from_vnpm --check "${PREPARED}/bin/python3" "${STAGE}"; then
     echo ""
     echo "This installation moves VNPM to its new name, Furokuya. Nothing was changed yet. Run the installer again after that."

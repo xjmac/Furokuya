@@ -19,7 +19,7 @@ from pathlib import Path
 import logging
 from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Set, Tuple, Union
 
-from . import inno_setup, proton_builds, steam_app_state, tool_output, wine_processes
+from . import inno_setup, patch_layout, proton_builds, steam_app_state, tool_output, wine_processes
 from .archive_types import ARCHIVE_SUFFIXES, TAR_SUFFIXES
 from .steam_scanner import SteamScanner
 from .backup_manager import BackupManager
@@ -732,7 +732,12 @@ class PatchExecutionEngine:
 
     @staticmethod
     def _record_is_directory(record: Dict[str, str]) -> bool:
-        """True when a 7z record is a directory and should not count toward the file cap."""
+        """True when a 7z record is a directory and should not count toward the file cap.
+
+        A .7z made on Windows has neither a ``Folder`` line nor a Unix mode:
+        only the ``D`` of its Windows attributes (``D``, ``DA``) marks a folder.
+        A record with contents is a file whatever its attributes say.
+        """
         if record.get("Folder", "") == "+":
             return True
         path = record.get("Path", "")
@@ -741,6 +746,9 @@ class PatchExecutionEngine:
         for token in record.get("Attributes", "").split():
             if len(token) == 10 and token[0] == "d" and set(token[1:]) <= set("rwxstST-"):
                 return True
+        windows = record.get("Attributes", "").split(" ", 1)[0]
+        if re.fullmatch(r"[A-Za-z_]*D[A-Za-z_]*", windows) and record.get("Size", "") in ("", "0"):
+            return True
         return False
 
     @staticmethod
@@ -2674,6 +2682,28 @@ class PatchExecutionEngine:
             source_files = PatchExecutionEngine._hash_source_files(working_source)
 
             supplied: Set[str] = set()  # every file the steps brought, changed or not
+            misplaced: Set[str] = set()  # files an earlier Furokuya put one folder too deep, gone now
+            record = BackupManager.read_file_record(install_dir)
+            earlier: Set[str] = record["added"] if record is not None else set()
+
+            def copy_unpacked(unpacked: Path, dest_path: Path, archive_name: str) -> List[Path]:
+                """Put what Furokuya itself unpacked from an archive where it belongs in the game."""
+                contents = patch_layout.contents_for_game(unpacked, dest_path, stage_root, earlier)
+                if contents != unpacked:
+                    log_callback(f"Leaving out the folder {contents.relative_to(unpacked)}, which only holds the patch.")
+                    moved = patch_layout.remove_misplaced(unpacked, dest_path, stage_root, earlier)
+                    misplaced.update(moved)
+                    if moved:
+                        log_callback(f"Removed {len(moved)} file(s) that were in the wrong folder of the game.")
+                else:
+                    strange = patch_layout.only_new_folders(contents, dest_path, stage_root, earlier)
+                    if strange:
+                        held(UserNote(
+                            f"Everything in {archive_name} went into folders that the game did not have: "
+                            f"{BackupManager.name_some(strange)}. Check in the game whether the patch works. "
+                            "If it does not, its files may belong somewhere else in the game folder."
+                        ))
+                return PatchExecutionEngine._merge_tree(contents, dest_path, confine_root=stage_root)
 
             def unpack_installer(exe_file: Path, dest_path: Path, recognized: bool) -> List[Path]:
                 """Put the files of an Inno Setup installer into the game, without running it."""
@@ -2841,7 +2871,10 @@ class PatchExecutionEngine:
                             if action.get("recognized") else (None, False)
                         )
                         if installer is None or others:
-                            installed = PatchExecutionEngine._merge_tree(unpacked, dest_path, confine_root=stage_root)
+                            installed = (
+                                copy_unpacked(unpacked, dest_path, arc_file.name) if action.get("recognized")
+                                else PatchExecutionEngine._merge_tree(unpacked, dest_path, confine_root=stage_root)
+                            )
                             if installer is not None:
                                 held(UserNote(
                                     f"{arc_file.name} also holds an installer, {installer.name}. "
@@ -2896,7 +2929,8 @@ class PatchExecutionEngine:
             already_there = PatchExecutionEngine._already_there(
                 install_dir, supplied, added_files | replaced_files
             )
-            lost_files = BackupManager.files_lost(stage_root, live_baseline, replaced_files)
+            misplaced = {rel for rel in misplaced if not os.path.lexists(stage_root / rel)}
+            lost_files = BackupManager.files_lost(stage_root, live_baseline, replaced_files) - misplaced
             previous = BackupManager.read_file_record(install_dir)
             user_files, aside_name = BackupManager.keep_files_missing_from_backup(
                 steam_path,
@@ -2922,7 +2956,7 @@ class PatchExecutionEngine:
                         f"bring them: {BackupManager.name_some(staying)}. If they do not go together, restore the "
                         "original files first and then apply this patch again."
                     ))
-                added_files |= previous["added"]
+                added_files |= previous["added"] - misplaced
                 replaced_files |= previous["replaced"]
                 file_list_complete = bool(previous["complete"])
             else:

@@ -36,6 +36,8 @@ Good to know:
 
 - It installs the newest commit on the `main` branch, not a numbered release. It asks GitHub which commit that is and checks that the archive it gets is of that commit. This finds a mixed-up or cut-off download. It does not prove who wrote the code: there is no signature, and the check trusts GitHub and the HTTPS connection. The Python runtime and 7-Zip are different: their SHA-256 is written in the script, and any other file is refused.
 - Run it again to get the newest commit, or use the [updates from the window](#updates-from-the-window). The new version is made complete beside the installed one, and only then takes its place. Without internet, or when something fails before that, the installed version stays as it was. An installation that is cut off while it swaps is finished the next time Furokuya starts. A 7-Zip and Python packages that are up to date are not downloaded again.
+- The first installation downloads about 100 MB of Python packages and needs 700 MB of free space while it works. Most of that is Qt, which draws the window. An update downloads Qt again only when Furokuya needs a newer one.
+- It needs a Linux with glibc 2.34 or newer, such as a current SteamOS, Ubuntu 22.04, Debian 12 or Fedora 35. When the system lacks something else that the window needs, the installer names it and changes nothing.
 - Close Furokuya's window first; the installer waits for that, or stops when it has no terminal to ask in. It stops the daemon, which finishes its running job (that can take as long as the job), and starts it again.
 - If something fails after the new version is in place, such as the Steam shortcut, the rest is still done, the script lists it and exits with status 1.
 
@@ -107,6 +109,7 @@ Left in place on purpose, and listed at the end:
 ### How a patch is installed
 
 - Direct file extraction & replacement for data/archive patches.
+- An archive that packs the whole patch into a folder of its own, such as `Sample VN Patch 1.02/`, is installed without that folder when what is in it fits the game: a file or folder the game has too, or a data archive of the type that lies in the game folder. A readme beside that folder is left out. Otherwise everything is copied as it is packed, and Furokuya says so when all of it went into folders the game did not have. If an earlier version put such a patch one folder too deep, apply it again: the files move to the right place and the extra folder goes. For a step in a `patch.json` none of this happens.
 - Wine/Proton execution support for Windows `.exe` patch installers. Proton runs only when the game record has an absolute Steam library path, and the prefix is `<library>/steamapps/compatdata/<app id>`. For a non-Steam game it is `compatdata/<id of the shortcut>` in Steam's own folder. When the Steam folder is not found, the installer does not run.
 - The installer runs with the Proton build Steam uses for the game: the one picked in the game's Properties, else the one that made its prefix, else Steam's default for all games, else the newest one installed. Furokuya waits for every program the installer starts, 15 minutes in all.
 
@@ -260,7 +263,8 @@ What the risk is: the connection has no password. While it is on, any program on
 
 ## The window and the Steam Deck
 
-- Modern, responsive dark UI built with CustomTkinter, including gamepad navigation in the desktop window.
+- A dark window drawn with Qt Quick on the graphics card, which works as well with a gamepad as with a mouse, a keyboard or a finger. Without a working graphics card the processor draws it, which is slower.
+- `furokuya --tk` opens the old window, as it was up to 0.5.0. Both use the same settings. Open one at a time.
 - The library shows what can be patched now first. The selected game fills the top of the window with its picture, its status and the button for the next step. X does the same as that button. A press on the cover opens the game's page, where you also find "Re-apply" for a patched game.
 - "Play" on a game's page, or in the library when there is nothing to patch, starts it through Steam, as Steam's own button does, so Proton, launch options, cloud saves and play time work as always. Steam is started first when it is closed. Games that are not installed have no Play button. While Furokuya patches or restores a game, scans after that or waits for Steam to exit, it starts no game.
 - Below the developer and the length, the page of a game says which engine the game is made with and which Proton it runs with. "Set by you" is a version you chose for this game in Steam. Without one it is the Proton the game ran with last, so a game that was never started shows none. The engine is the one VNDB names for the Steam release, else the one the game's files show, else the one all Windows releases share. For a game that is not from Steam the files come first. What Furokuya does not know is left out.
@@ -279,7 +283,6 @@ What the risk is: the connection has no password. While it is on, any program on
 
 ### Limits
 
-- The GUI queue polls every 50 ms. A 500 ms poll broke GUI tests timed at 100 ms.
 - Closing the window while a job runs asks first: "Keep open" or "Close when finished". The window then closes by itself, unless the job failed or Furokuya has a question or a note for you. There is no button that cuts a job off. SIGTERM, SIGINT (Ctrl-C) and SIGHUP also wait for the job. While Furokuya waits, a second SIGTERM or SIGINT ends it at once, if it comes at least a second after the first: a logout sends several signals together. SIGHUP never ends it at once.
 - Settings > Backups has "Ask every time", "No backup", "Light backup" and "Full backup", separately for Steam games and for other games.
 - Every change in Settings is saved at once. The SteamGridDB key is saved when its field is left, also by closing the window. When a change cannot be saved, the window stays open and says so; the change counts until Furokuya closes.
@@ -302,7 +305,7 @@ What the risk is: the connection has no password. While it is on, any program on
 - The bottom bar names the keys or the buttons of the pad, whichever was used last. In Game Mode it always names those of the pad, and touching the screen does not change that.
 - The meaning of a pad's buttons is read from the kernel. X and Y go by the letter on the pad, but by the place of the button on Sony and Nintendo pads: the left one is X. A pad that the kernel does not describe as a gamepad gets the numbers of an Xbox pad.
 - Deck limits: View/Select is unmapped (no pad quit), and drag scrolling covers the library lists, long dialog texts and the pages with a column only.
-- Still on the Tk thread: image decode and resize, finding Steam and checking whether it runs, when the window starts and before a change of Steam's files, and protontricks lookup for the Settings Luna status. The localconfig read cache keeps one entry per file for the session. Hidden cards are destroyed, not parked, so widening a filter builds them again. List rows are not geometry-cached. The search debounce stays at 60 ms.
+- Pictures are read and drawn beside the window, so it keeps moving meanwhile. What the window still waits for itself is short: finding Steam and checking whether it runs, when it starts and before a change of Steam's files, and looking for protontricks in the settings of LunaTranslator. The localconfig read cache keeps one entry per file for the session. The search starts 60 ms after the last letter.
 - When every source says that it has no hero or no portrait cover for a game, Furokuya does not look again for 7 days. A new SteamGridDB key, a changed art setting or new Steam art is picked up only then, or when the marker (`*.hero-miss`, `*.header-only` in `~/.cache/furokuya/covers`) is deleted. A source that could not be reached or refused the key leaves no marker. A server that fails twice in a row is left alone for two minutes or until the next scan. The game page's own Steam hero search still runs.
 - The Luna result file is plain on disk by design, readable only by its owner.
 
@@ -380,10 +383,16 @@ Versions up to and including 0.4.1 were released under the MIT License and stay 
 These parts have licenses of their own:
 
 The window's font, Zen Kaku Gothic New, is under the
-[SIL Open Font License 1.1](../furokuya/gui/fonts/OFL.txt). Furokuya copies it to `~/.fonts`,
-and the uninstaller removes it from there. What Furoko says on the covers is drawn with parts of
+[SIL Open Font License 1.1](../furokuya/gui/fonts/OFL.txt). The old window (`furokuya --tk`) copies it
+to `~/.fonts`, and the uninstaller removes it from there. What Furoko says on the covers is drawn with parts of
 Mochiy Pop One and Zen Maru Gothic, under the
 [same license](../furokuya/gui/pictures/furoko/OFL.txt).
+
+The window is made with [Qt](https://www.qt.io) and Qt for Python (PySide6), copyright (C) The Qt Company Ltd. and
+other contributors, under the
+[GNU Lesser General Public License, version 3](https://www.gnu.org/licenses/lgpl-3.0.html). The installer downloads them
+unchanged from PyPI as the packages `PySide6_Essentials` and `shiboken6`, and you may put another version in their place
+in `~/.local/share/furokuya/venv`. Their source code is at [code.qt.io](https://code.qt.io/cgit/pyside/pyside-setup.git/).
 
 `innoextract` is a separate program by Daniel Scharrer that Furokuya downloads when a patch needs it.
 Its license is put beside it. [More about innoextract](INNOEXTRACT.md).

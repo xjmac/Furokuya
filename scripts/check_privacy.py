@@ -5,7 +5,6 @@ Usage: check_privacy.py            # scan all tracked files (CI)
        check_privacy.py --message F  # check a commit message (commit-msg hook)
        check_privacy.py --staged   # scan staged files (pre-commit hook)
 """
-import hashlib
 import re
 import subprocess
 import sys
@@ -65,16 +64,15 @@ CONTENT_RES = [
     ),
 ]
 
-# Words and email addresses to look for, as SHA-256 of their lowercase form.
-IDENTITY_HASHES = set()
-WORD_RE = re.compile(r"[A-Za-z]+")
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+")
 
-
-def identity_hits(text):
-    for tok in set(WORD_RE.findall(text)) | set(EMAIL_RE.findall(text)):
-        if hashlib.sha256(tok.lower().encode()).hexdigest() in IDENTITY_HASHES:
-            yield tok
+def problems_in(line):
+    """What is private in a line, one reason each."""
+    for m in HOME_RE.finditer(line):
+        if m.group(1).lower() not in ALLOWED_HOMES:
+            yield f"real home path {m.group(0)!r}"
+    for rx, why in CONTENT_RES:
+        if rx.search(line):
+            yield why
 
 
 def git(*args):
@@ -84,10 +82,10 @@ def git(*args):
 def main():
     if "--message" in sys.argv:
         msg = open(sys.argv[sys.argv.index("--message") + 1], encoding="utf-8", errors="replace").read()
-        if any(identity_hits(msg)):
-            print("Privacy check failed: commit message contains a private name or email.", file=sys.stderr)
-            return 1
-        return 0
+        found = sorted({why for line in msg.splitlines() for why in problems_in(line)})
+        if found:
+            print(f"Privacy check failed: the commit message has a {', a '.join(found)}.", file=sys.stderr)
+        return int(bool(found))
     staged = "--staged" in sys.argv
     if staged:
         files = git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
@@ -103,20 +101,11 @@ def main():
             data = git("show", f":{name}") if staged else open(name, "rb").read()
         except (OSError, subprocess.CalledProcessError):
             continue
-        if b"\0" in data[:8192]:
+        if b"\0" in data[:8192] or p.name == "check_privacy.py":  # its own patterns look private
             continue
         text = data.decode("utf-8", "replace")
         for n, line in enumerate(text.splitlines(), 1):
-            if p.name == "check_privacy.py" and not any(identity_hits(line)):
-                continue
-            for m in HOME_RE.finditer(line):
-                if m.group(1).lower() not in ALLOWED_HOMES:
-                    problems.append(f"{name}:{n}: real home path {m.group(0)!r}")
-            if any(identity_hits(line)):
-                problems.append(f"{name}:{n}: private name or email")
-            for rx, why in CONTENT_RES:
-                if rx.search(line):
-                    problems.append(f"{name}:{n}: {why}")
+            problems += [f"{name}:{n}: {why}" for why in problems_in(line)]
     if problems:
         print("Privacy check failed (see PRIVACY.md):", file=sys.stderr)
         print("\n".join("  " + x for x in problems), file=sys.stderr)

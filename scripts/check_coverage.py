@@ -76,7 +76,20 @@ FLOORS = {
     "furokuya/gui/touch.py": 86.0,
     "furokuya/gui/views/game_detail_view.py": FLOOR,
     "furokuya/gui/views/poster_card.py": FLOOR,
+    # Qt asks for these pictures in threads of its own, where nothing is counted.
+    "furokuya/qt/covers.py": 86.0,
+    "furokuya/qt/provider.py": 86.0,
+    "furokuya/qt/action_state.py": 89.0,
+    "furokuya/qt/dialogs.py": 89.0,
+    "furokuya/qt/how_it_runs.py": 89.0,
+    "furokuya/qt/icons.py": 89.0,
+    "furokuya/qt/progress.py": 89.0,
+    "furokuya/qt/rows.py": 88.0,
+    "furokuya/qt/scan_note.py": 89.0,
 }
+# Every other module of the new window, also one that is added later.
+_WINDOW = Path(__file__).resolve().parents[1] / "furokuya" / "qt"
+FLOORS.update({name: FLOOR for name in sorted(f"furokuya/qt/{path.name}" for path in _WINDOW.glob("*.py")) if name not in FLOORS})
 REQUIRED = tuple(FLOORS)
 
 

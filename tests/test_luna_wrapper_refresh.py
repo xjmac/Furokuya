@@ -58,13 +58,15 @@ def test_a_wrapper_that_cannot_be_written_does_not_stop_furokuya(wrapper):
     assert wrapper.read_text(encoding="utf-8") == OLDER
 
 
-@pytest.mark.parametrize("mode", ["window", "daemon", "list"])
+@pytest.mark.parametrize("mode", ["window", "old window", "daemon", "list"])
 def test_the_window_and_the_daemon_refresh_it_when_they_start(wrapper, monkeypatch, mode):
     seen = []
     note = MagicMock(side_effect=lambda *_a: seen.append(luna.wrapper_is_full()))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setattr("furokuya.qt.app.run", lambda: note() or 0)
     monkeypatch.setattr("furokuya.gui.FurokuyaApp", lambda: MagicMock(mainloop=note))
     monkeypatch.setattr("furokuya.gui.closing.close_on_signals", lambda _app: lambda: None)
     monkeypatch.setattr(ipc_service, "run_ipc_server", lambda: note() or 0)
     monkeypatch.setattr(cli, "cmd_list_games", lambda _args: note() or 0)
-    cli.main({"window": [], "daemon": ["--daemon"], "list": ["--list"]}[mode])
+    cli.main({"window": [], "old window": ["--tk"], "daemon": ["--daemon"], "list": ["--list"]}[mode])
     assert seen == [mode != "list"]

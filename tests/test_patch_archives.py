@@ -1,5 +1,6 @@
 """Patch archives, unpacked with the real 7z where it is installed."""
 
+import base64
 import os
 import shutil
 import subprocess
@@ -21,6 +22,16 @@ needs_7z = pytest.mark.skipif(shutil.which("7z") is None, reason="7z is not inst
 
 # What 7-Zip prints for an ordinary file in a RAR5 archive.
 RAR5_FILE = "Path = data/script.dat\nFolder = -\nSize = 4\nAttributes =  -rw-r--r--\nSymbolic Link = \nHard Link = \n"
+
+
+# A .7z with Windows attributes and no Unix modes, as 7-Zip on Windows writes it: the folders
+# Extra, Extra/Archive and Extra/Empty, the file Extra/Archive/script.dat and the empty file
+# Extra/marker.txt.
+WINDOWS_7Z = base64.b64decode(
+    "N3q8ryccAAS6gp4spAAAAAAAAAAWAAAAAAAAAFbMnWABAAluZXcgc2NyaXB0AOABFQCOXQAAgTMHrg/Ox1yBCQqQD15xueAptWQd"
+    "vKDlwAdSAyqtUv20pTn9LdW/DqJLgizpuOSRnEgO764mbJBRCtk6OP7d1tex+S+5Eb7B8XRQxEz4YHN+/m4vko41PeJLS5omKcDK"
+    "jfmwKNB1mq7tnUIPkPOBID+DAt1B0d+IUnEvPDalPTIwfD54L1z5Q/S0bdTgABcGDgEJgJYABwsBAAEhIQEYDIEWAAA="
+)
 
 
 def archive_patch(tmp_path: Path, name: str, **more) -> dict:
@@ -216,6 +227,52 @@ def test_a_listed_file_that_was_not_unpacked_stops_the_patch(tmp_path, tools):
     with pytest.raises(PatchExtractionError, match=r"did not unpack every file of patch\.7z\. Missing: b\.txt"):
         apply(tmp_path, game, data)
     assert snapshot(game) == before
+
+
+@needs_7z
+def test_folders_of_a_7z_made_on_windows_are_not_missing_files(tmp_path):
+    game = make_game(tmp_path)
+    data = archive_patch(tmp_path, "patch.7z")
+    in_patch(data, "patch.7z").write_bytes(WINDOWS_7Z)
+
+    apply(tmp_path, game, data)
+    assert (game / "Extra" / "Archive" / "script.dat").read_bytes() == b"new script"
+    assert (game / "Extra" / "marker.txt").read_bytes() == b""
+
+
+@needs_7z
+@pytest.mark.parametrize("left_out", ["Extra/Archive/script.dat", "Extra/marker.txt"])
+def test_a_file_missing_from_a_7z_made_on_windows_is_refused(tmp_path, tools, left_out):
+    real = shutil.which("7z")
+    game = make_game(tmp_path)
+    before = snapshot(game)
+    data = archive_patch(tmp_path, "patch.7z")
+    in_patch(data, "patch.7z").write_bytes(WINDOWS_7Z)
+    tools("7z", f'case "$1" in x) exec "{real}" "$@" "-x!{left_out}";; *) exec "{real}" "$@";; esac')
+
+    with pytest.raises(PatchExtractionError, match=rf"Missing: {left_out}\.") as error:
+        apply(tmp_path, game, data)
+    assert "Missing: Extra," not in str(error.value)
+    assert snapshot(game) == before
+
+
+@pytest.mark.parametrize(
+    "attributes, size, folder",
+    [
+        ("D", "0", True),
+        ("DA", "0", True),
+        ("RHD", "", True),
+        ("D_ drwxr-xr-x", "0", True),
+        ("A", "0", False),
+        ("A -rw-r--r--", "0", False),
+        ("00D00000", "0", False),  # unknown attributes, as a number
+        ("D", "5", False),  # a folder has no contents
+        ("", "0", False),
+    ],
+)
+def test_windows_attributes_tell_a_folder_from_a_file(attributes, size, folder):
+    record = {"Path": "Extra", "Size": size, "Attributes": attributes}
+    assert PatchExecutionEngine._record_is_directory(record) is folder
 
 
 def test_extra_streams_of_ntfs_files_are_not_expected_on_disk(tmp_path):

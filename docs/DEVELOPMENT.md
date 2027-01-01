@@ -43,7 +43,8 @@ The Quick Access plugin that uses it lives in the standalone local project `deck
 ```text
 Furokuya/
 ├── furokuya/           # Core application package
-│   ├── gui/                  # CustomTkinter window, gamepad navigation, pages and dialogs
+│   ├── qt/                   # The window: Python for what it knows and does, qml/ for what it shows
+│   ├── gui/                  # The old window, made with CustomTkinter (furokuya --tk)
 │   ├── controller_manager.py # Gamepad listener and button layouts
 │   ├── cli.py                # furokuya entry: GUI, --list, --daemon, VNDB, licenses
 │   ├── ipc_service.py        # JSON-RPC daemon and job queue
@@ -93,6 +94,7 @@ Furokuya/
 │   ├── steamgriddb_client.py # SteamGridDB, and why it did not answer
 │   ├── cover_art_manager.py  # Local caching and fetching of game cover art
 │   ├── archive_types.py      # The archive types Furokuya unpacks
+│   ├── patch_layout.py       # Where the files of an archive belong in the game
 │   ├── inno_setup.py         # Recognises Inno Setup installers and downloads innoextract
 │   ├── installed_names.py    # Finds a game's file without regard to case
 │   ├── proton_builds.py      # Which Proton build an installer runs with
@@ -134,13 +136,28 @@ Furokuya/
 ├── setup.py, MANIFEST.in     # Put the offline VNDB list and the window icon into a wheel
 ├── vndb_steam_database.json  # Offline list of visual novels from VNDB
 ├── assets/                   # Icon and Steam art of Furokuya itself
-├── typings/                  # Types of CustomTkinter for the type checks
+├── typings/                  # Types of CustomTkinter, for the old window
 ├── uv.lock                   # Pinned runtime and dev dependencies
 ├── requirements.txt          # Runtime dependencies as ranges, for pip users
 ├── furokuya.py         # Main entry point script
 ├── LICENSE                   # GNU General Public License, version 3
 └── README.md                 # The short start page
 ```
+
+## The window
+
+`furokuya/qt/app.py` starts Qt and loads `qml/Main.qml`. `Host` in `window.py` is the window for the rest of the code: it has the pages, the jobs and the status line. These rules keep it smooth:
+
+- QML shows and moves things, Python decides. A page in Python has a list of parts, and QML draws those that are in sight.
+- A list changes row by row (`rows.py`), so what stays on the screen is not built again.
+- Everything slow runs in a thread of its own. Such a thread reaches the window only through `Host.run_on_main_thread` or `Host.to_window.send`.
+- A method that is connected to a signal needs `@Slot`. Python's garbage collector runs only in the window's thread, and while nothing moves (`collector.py`).
+- Lists are moved with `Glide`, never by setting `contentY`. In QML, `asynchronous: true` is only for pictures with a `file:` address.
+- A warning from QML is an error in the tests.
+- `furokuya/qt` uses nothing from `furokuya/gui`, which can go without it.
+- `launch_notice.py` and `update_window.py` are small Tk windows on purpose. They appear when the packages are broken or being replaced.
+
+In Game Mode the window uses X11, which gamescope expects. On a desktop Qt chooses between Wayland and X11, and `QT_QPA_PLATFORM` overrides both.
 
 ## Tests
 
@@ -153,7 +170,7 @@ python -m pip install -e ".[dev]"
 python -m pytest tests/
 ```
 
-The tests never touch your real home, Steam folders, Furokuya settings or network. Tests that need a window are skipped when there is no display. With one, they open windows on it, which can take the focus while you work. `xvfb-run` keeps them out of sight:
+The tests never touch your real home, Steam folders, Furokuya settings or network. The tests of the window in `tests/qt` need no display: Qt draws into memory there. Those of the old window are skipped when there is no display. With one, they open windows on it, which can take the focus while you work. `xvfb-run` keeps them out of sight:
 
 ```bash
 xvfb-run -a python -m pytest tests/
@@ -169,7 +186,7 @@ mypy
 pyright
 ```
 
-Ruff uses the rules `E`, `F` and `W` on every Python file. pyright checks the whole package. mypy checks it too, except the window (`furokuya/gui/`).
+Ruff uses the rules `E`, `F` and `W` on every Python file. pyright checks the whole package. mypy checks it too, except the old window (`furokuya/gui/`).
 
 CI on Ubuntu 24.04 runs all of this for Python 3.10 through 3.14 with the locked packages of `uv.lock`. More jobs run the suite without any display, run it on Python 3.10 with the oldest packages `pyproject.toml` allows, and check the shell scripts. The whole package needs 80% line coverage, and `scripts/check_coverage.py` has a higher floor for most modules. Raise a floor when the coverage gets better; never lower one.
 
@@ -177,8 +194,10 @@ CI on Ubuntu 24.04 runs all of this for Python 3.10 through 3.14 with the locked
 
 ### Checks on a real Deck
 
-Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, suspend. Check by hand:
+Not testable here: Steam Input, gamescope, the Steam OSK, Game Mode `PATH`, suspend, a graphics chip. Check by hand:
 
+- The window in Game Mode: it opens, fills the screen, and the library scrolls without stutter, also with many games and after a suspend.
+- The same on the desktop, with Wayland and with a second screen that has another scale.
 - Detecting a running LunaTranslator against a real process.
 - Detecting that the game exited so Luna can be closed automatically (and a better game-exit signal under real Proton).
 - How Steam fills `loginusers.vdf` `MostRecent` and `Timestamp`, and whether its modified time changes on each login (the Steam root and active-account choice depend on it).

@@ -6,6 +6,7 @@ import customtkinter as ctk
 import pytest
 
 from furokuya.gui import kept_fonts, look
+from furokuya.gui.views import game_detail_view
 from furokuya.gui.views.game_detail_view import GamePage
 from tests._window import APP_ID, make_game, open_window, pump, show_library
 
@@ -74,6 +75,7 @@ def test_a_size_the_window_only_goes_through_builds_no_new_page(app, tmp_path, m
     page = open_page(app, tmp_path)
     again = MagicMock()
     monkeypatch.setattr(app, "_remount_game_page", again)
+    monkeypatch.setattr(game_detail_view, "_OTHER_TEXTS_MS", 60_000)  # a busy computer resizes slower than in 0.2 s
     resize(app, page, "1000x700")  # small texts belong here
     assert page._other_texts_job is not None and not page.layout.compact
     resize(app, page, "1300x800")

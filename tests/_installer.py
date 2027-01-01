@@ -110,7 +110,7 @@ with open({str(self.calls_file)!r}, "a") as calls:
     calls.write("pip " + " ".join(sys.argv[1:]) + "\\n")
 sys.exit(os.path.exists({str(self.offline)!r}))
 """)
-        for name in ("customtkinter", "vdf", "smbprotocol", "PIL", "requests"):
+        for name in ("PySide6", "customtkinter", "vdf", "smbprotocol", "PIL", "requests"):
             write_script(tmp_path / "modules" / "stand-ins" / f"{name}.py", "")
         self.packages = [str(tmp_path / "modules"), *(path for path in sys.path if path.endswith("site-packages"))]
         self.serve_7zip()
@@ -147,6 +147,7 @@ sys.exit(os.path.exists({str(self.offline)!r}))
             self.packages = [str(self.tmp / "modules"), str(self.tmp / "modules" / "stand-ins")]
             (path / "furokuya" / "__init__.py").write_text("", encoding="utf-8")
             (path / "furokuya" / "__main__.py").write_text(f"VERSION = {name!r}\n{APP}", encoding="utf-8")
+            (path / "furokuya" / "qt" / "display.py").write_text("def qt_problem():\n    return None\n", encoding="utf-8")
             (path / "scripts" / "add_to_steam.py").write_text(
                 "import sys\nsys.exit('--steam-running' in sys.argv)\n", encoding="utf-8"  # 1: Steam does not run
             )

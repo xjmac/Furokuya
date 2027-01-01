@@ -2,7 +2,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 import pytest
 
 from furokuya.cli import main as cli_main
@@ -100,21 +100,27 @@ def test_package_main_delegates_to_cli():
 
 def test_package_main_entrypoint():
     # With no arguments (the installed launcher and the Steam shortcut) the
-    # GUI is still started through the CLI router, so it gets logging and the
-    # Dark theme. The app class is the only stub.
+    # window is still started through the CLI router, so it gets logging. What
+    # runs the window is the only stub.
     import furokuya.__main__
 
     with patch.object(sys, "argv", ["furokuya"]), \
          patch("furokuya.__main__.cli_main", wraps=cli_main) as routed, \
-         patch("customtkinter.set_appearance_mode"), \
-         patch("customtkinter.set_default_color_theme"), \
-         patch("furokuya.gui.FurokuyaApp") as mock_app_class:
-        mock_instance = MagicMock()
-        mock_app_class.return_value = mock_instance
+         patch("furokuya.qt.display.display_problem", return_value=None), \
+         patch("furokuya.qt.display.qt_problem", return_value=None), \
+         patch("furokuya.qt.app.run", return_value=0) as run:
         furokuya.__main__.main()
         routed.assert_called_once_with([])
-        mock_app_class.assert_called_once()
-        mock_instance.mainloop.assert_called_once()
+        run.assert_called_once_with()
+
+
+def test_the_old_window_is_still_there():
+    with patch("customtkinter.set_appearance_mode"), patch("customtkinter.set_default_color_theme"), \
+         patch("furokuya.qt.app.run") as run, patch("furokuya.gui.FurokuyaApp") as window:
+        window.return_value.after_closing = None
+        cli_main(["--tk"])
+    window.return_value.mainloop.assert_called_once()
+    run.assert_not_called()
 
 
 def test_headless_import_safety():
@@ -124,7 +130,8 @@ def test_headless_import_safety():
     # In a new process: this one has imported the window long ago.
     code = (
         "import pkgutil, sys, furokuya\n"
-        "assert 'tkinter' not in sys.modules and 'customtkinter' not in sys.modules, 'the window is loaded too early'\n"
+        "early = {'tkinter', 'customtkinter', 'PySide6', 'furokuya.qt', 'furokuya.gui'} & set(sys.modules)\n"
+        "assert not early, f'the window is loaded too early: {early}'\n"
         "for module in pkgutil.walk_packages(furokuya.__path__, 'furokuya.'):\n"
         "    if not module.name.endswith('__main__'): __import__(module.name)\n"
         "print(furokuya.FurokuyaApp.__name__, furokuya.SteamScanner.__name__)\n"

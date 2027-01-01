@@ -4,7 +4,6 @@ The private-looking values are invented and put together here, so that neither
 the check nor the hooks find one in this file.
 """
 
-import hashlib
 import importlib.util
 import os
 import subprocess
@@ -14,7 +13,6 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_privacy.py"
-OWNER = "Exemplar" + "ius"
 HOME = "/" + "Users" + "/"
 SHARE = "/" + "mnt" + "/sampledisk"
 
@@ -27,7 +25,6 @@ def check(tmp_path, monkeypatch, capsys):
     spec = importlib.util.spec_from_file_location("check_privacy_here", SCRIPT)
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
-    monkeypatch.setattr(script, "IDENTITY_HASHES", {hashlib.sha256(OWNER.lower().encode()).hexdigest()})
     monkeypatch.chdir(tmp_path)
     subprocess.run(["git", "init", "-q"], check=True)
 
@@ -58,8 +55,6 @@ def test_a_clean_tree_passes_in_every_mode(check):
     [
         (f"path = {HOME}sampleperson/games", f"real home path '{HOME}sampleperson'"),
         (f"path = {SHARE}/games", "real mount path"),
-        (f"by {OWNER}", "private name or email"),
-        (f"by {OWNER.upper()}.", "private name or email"),
     ],
 )
 def test_a_private_line_is_named_with_its_place(check, mode, line, why):
@@ -103,10 +98,10 @@ def test_a_binary_file_is_not_read(check):
     assert check() == check("--staged") == (0, "")
 
 
-def test_the_name_of_the_owner_in_a_commit_message(check):
-    Path("message").write_text(f"Fix the scan\n\nReported by {OWNER}\n", encoding="utf-8")
+def test_a_private_path_in_a_commit_message(check):
+    Path("message").write_text(f"Fix the scan\n\nIt failed in {SHARE}/games and {HOME}sampleperson\n", encoding="utf-8")
     code, said = check("--message", "message")
-    assert code == 1 and "commit message" in said and OWNER not in said
+    assert code == 1 and "commit message" in said and "real mount path" in said and "real home path" in said
 
 
 def test_the_exit_code_reaches_the_hook(check):

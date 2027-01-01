@@ -36,7 +36,7 @@ def __getattr__(name: str):
 
 
 def _no_display(error: Exception) -> bool:
-    """True when Tk could not open the window at all, and not for a fault of the window itself."""
+    """For the old window: true when Tk could not open the window at all, and not for a fault of the window itself."""
     import tkinter
 
     return isinstance(error, tkinter.TclError) and any(
@@ -175,8 +175,8 @@ def cmd_sync_vndb(args) -> int:
 def _favor_the_window() -> None:
     """Keep the window quick while a scan works in another thread.
 
-    Tk lets the other threads run at each of its calls, thousands for one screen, and then waits this long
-    until it goes on. The standard is 5 ms. The list of all visual novels, which stays in memory anyway, is
+    Python lets the other threads run whenever the window calls Qt, often for one screen, and it then waits this
+    long until it goes on. The standard is 5 ms. The list of all visual novels, which stays in memory anyway, is
     kept from the garbage collector: a look through it stops everything for a tenth of a second on a Deck.
     """
     sys.setswitchinterval(0.0005)
@@ -191,6 +191,77 @@ def _refresh_wrappers() -> None:
     game_starter.refresh()
 
 
+_NO_DISPLAY = (
+    "Error: Furokuya cannot open its window because there is no display ({}). "
+    "\"furokuya --list\" and \"furokuya --daemon\" work without one."
+)
+
+
+def _say_in_a_window(message: str) -> None:
+    """Game Mode has no terminal. This small window needs nothing that is not in Python itself."""
+    if not sys.stderr.isatty():
+        from .launch_notice import build_text, show
+
+        show(build_text(message))
+
+
+def _open_window() -> int:
+    """The window, until it is closed. Returns the exit code."""
+    from .qt import display
+
+    _require_cache_folder(covers=True)
+    no_display = display.display_problem()
+    problem = None if no_display else display.qt_problem()
+    if problem:
+        _error(f"Error: {problem}")
+        _say_in_a_window(problem)
+        return 1
+    logging.getLogger(__name__).info("Furokuya %s starting the GUI", get_version())
+    _refresh_wrappers()
+    if no_display:
+        _error(_NO_DISPLAY.format(no_display))
+        return 1
+    from .qt.app import run
+
+    return run()
+
+
+def _open_old_window() -> None:
+    """The window made with Tk, as it was up to 0.5.0."""
+    try:
+        _require_cache_folder(covers=True)  # first: customtkinter has lines of its own about such a home folder
+        import customtkinter as ctk
+        ctk.set_appearance_mode("Dark")
+        ctk.set_default_color_theme("blue")
+    except ImportError as e:
+        _error(f"Error: Could not launch GUI ({e}).")
+        if "_tkinter" in str(e) or "tkinter" in str(e):
+            _error("Notice: System Tkinter support is missing. Make sure python-tk / tk is installed.")
+        else:
+            _error("Make sure dependencies are installed: pip install -r requirements.txt")
+        sys.exit(1)
+
+    logging.getLogger(__name__).info("Furokuya %s starting the old GUI", get_version())
+    from .gui import FurokuyaApp
+    from .gui.closing import close_on_signals
+    _refresh_wrappers()
+    try:
+        app = FurokuyaApp()
+    except Exception as exc:
+        if not _no_display(exc):
+            raise
+        _error(_NO_DISPLAY.format(exc))
+        sys.exit(1)
+    restore_signals = close_on_signals(app)
+    _favor_the_window()
+    try:
+        app.mainloop()
+    finally:
+        restore_signals()
+    if app.after_closing is not None:
+        app.after_closing()  # an update goes on, and this program does not
+
+
 def main(argv: Optional[List[str]] = None):
     VERSION = get_version()
     parser = argparse.ArgumentParser(
@@ -199,6 +270,7 @@ def main(argv: Optional[List[str]] = None):
     )
     parser.add_argument("--version", "-V", action="version", version=f"%(prog)s {VERSION}")
     parser.add_argument("--debug", "-d", action="store_true", help="Enable verbose debug logging")
+    parser.add_argument("--tk", action="store_true", help="Open the window as it was up to 0.5.0")
     modes = parser.add_argument_group("without a window (one at a time)").add_mutually_exclusive_group()
     modes.add_argument("--list", "-l", action="store_true", help="List detected visual novels and patch statuses; exit code 3 when the patch folder could not be read completely")
     modes.add_argument("--daemon", "--service", action="store_true", help="Run headless background JSON-RPC IPC daemon (for Decky Loader / SteamOS Game Mode)")
@@ -228,43 +300,10 @@ def main(argv: Optional[List[str]] = None):
         code = cmd_sync_vndb(args)
     elif args.export_licenses is not None:
         code = cmd_export_licenses(args)
+    elif args.tk:
+        _open_old_window()
     else:
-        # Default mode: launch GUI
-        try:
-            _require_cache_folder(covers=True)  # first: customtkinter has lines of its own about such a home folder
-            import customtkinter as ctk
-            ctk.set_appearance_mode("Dark")
-            ctk.set_default_color_theme("blue")
-        except ImportError as e:
-            _error(f"Error: Could not launch GUI ({e}).")
-            if "_tkinter" in str(e) or "tkinter" in str(e):
-                _error("Notice: System Tkinter support is missing. Make sure python-tk / tk is installed.")
-            else:
-                _error("Make sure dependencies are installed: pip install -r requirements.txt")
-            sys.exit(1)
-
-        logging.getLogger(__name__).info("Furokuya %s starting the GUI", VERSION)
-        from .gui import FurokuyaApp
-        from .gui.closing import close_on_signals
-        _refresh_wrappers()
-        try:
-            app = FurokuyaApp()
-        except Exception as exc:
-            if not _no_display(exc):
-                raise
-            _error(
-                f"Error: Furokuya cannot open its window because there is no display ({exc}). "
-                "\"furokuya --list\" and \"furokuya --daemon\" work without one."
-            )
-            sys.exit(1)
-        restore_signals = close_on_signals(app)
-        _favor_the_window()
-        try:
-            app.mainloop()
-        finally:
-            restore_signals()
-        if app.after_closing is not None:
-            app.after_closing()  # an update goes on, and this program does not
+        code = _open_window()
     if code:
         sys.exit(code)
 

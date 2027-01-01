@@ -15,9 +15,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+
+from furokuya.version import APP_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = (ROOT / "install.sh").read_text(encoding="utf-8")
@@ -525,10 +527,10 @@ def test_requirements_txt_is_the_runtime_list_of_pyproject():
     assert sorted(str(Requirement(text)) for text in listed) == sorted(str(Requirement(text)) for text in declared)
 
 
-# --- start-up path: logging and theme ----------------------------------------
+# --- start-up path: logging ---------------------------------------------------
 
 
-def test_no_argument_start_sets_up_logging_and_dark_theme_before_the_app(monkeypatch):
+def test_no_argument_start_sets_up_logging_before_the_window(monkeypatch):
     import furokuya.__main__ as entry
 
     root = logging.getLogger()
@@ -538,23 +540,21 @@ def test_no_argument_start_sets_up_logging_and_dark_theme_before_the_app(monkeyp
         root.removeHandler(handler)
     try:
         monkeypatch.setattr(sys, "argv", ["furokuya"])
-        app = MagicMock()
 
-        def build_app():
-            order.append("app")
-            return app
+        def run():
+            order.append([h for h in root.handlers if h not in saved_handlers])
+            return 0
 
-        with patch("customtkinter.set_appearance_mode", side_effect=lambda mode: order.append(f"mode:{mode}")), \
-             patch("customtkinter.set_default_color_theme"), \
-             patch("furokuya.gui.FurokuyaApp", side_effect=build_app):
+        with patch("furokuya.qt.display.display_problem", return_value=None), \
+             patch("furokuya.qt.display.qt_problem", return_value=None), \
+             patch("furokuya.qt.app.run", side_effect=run):
             entry.main()
         added = [h for h in root.handlers if h not in saved_handlers]
         assert added, "no log handler was set up"
         assert root.level == logging.INFO
         fmt = added[0].formatter
         assert fmt is not None and "%(asctime)s" in fmt._fmt and fmt.datefmt.startswith("%Y-%m-%d")
-        assert order == ["mode:Dark", "app"]
-        app.mainloop.assert_called_once()
+        assert order == [added], "the window came first"
     finally:
         for handler in root.handlers[:]:
             if handler not in saved_handlers:
@@ -564,13 +564,13 @@ def test_no_argument_start_sets_up_logging_and_dark_theme_before_the_app(monkeyp
         root.setLevel(saved_level)
 
 
-def test_desktop_entry_window_class_matches_the_tk_class():
+def test_desktop_entry_window_class_matches_the_window():
     wm_class = re.search(r"^StartupWMClass=(.*)$", INSTALL, re.M)
     assert wm_class
     window = (ROOT / "furokuya" / "gui" / "app_window.py").read_text(encoding="utf-8")
     tk_class = re.search(r'className="([^"]+)"', window)
     assert tk_class
-    assert wm_class.group(1) == tk_class.group(1)
+    assert wm_class.group(1) == tk_class.group(1) == APP_NAME  # Qt's class is the name of the program
 
 
 # --- protontricks-launch: PATH, ~/.local/bin, Flatpak -------------------------

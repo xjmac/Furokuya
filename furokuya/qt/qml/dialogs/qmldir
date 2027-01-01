@@ -1,0 +1,3 @@
+module dialogs
+DialogLayer 1.0 DialogLayer.qml
+PageLayer 1.0 PageLayer.qml

@@ -1,0 +1,11 @@
+module shell
+BareButton 1.0 BareButton.qml
+HintPills 1.0 HintPills.qml
+HeaderBar 1.0 HeaderBar.qml
+SearchRow 1.0 SearchRow.qml
+NoticeStrip 1.0 NoticeStrip.qml
+FooterBar 1.0 FooterBar.qml
+SortMenu 1.0 SortMenu.qml
+PageStack 1.0 PageStack.qml
+SettingsPage 1.0 SettingsPage.qml
+PlaceButton 1.0 PlaceButton.qml
