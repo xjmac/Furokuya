@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 # What the path of a place begins at. It is stored this way, so that a backup still fits after the game moved to
 # another drive or was added to Steam again and has a new Proton folder.
 GAME, PREFIX, HOME, STEAM, ANYWHERE = "game", "prefix", "home", "steam", "anywhere"
+GONE = "gone"  # it was in a folder of the game that nobody can follow any more
 OWN_FILES = ".furokuya-"  # what Furokuya puts there for a moment begins like this
 
 _DEEP_IN_GAME, _DEEP_IN_PREFIX = 4, 4
@@ -81,6 +82,9 @@ class Place(NamedTuple):
     base: str
     path: str  # from there, or the whole path for ``ANYWHERE``
     named: bool = False  # other things are in it too: only files count that are directly in it and named like a save
+    # For ``GAME``: the folder the path begins at when that is not the game's folder now. The folder of a game that is
+    # not from Steam is the one of its .exe, so it changes when the user chooses another .exe.
+    at: str = ""
 
 
 class Roots(NamedTuple):
@@ -130,6 +134,8 @@ def folder_of(place: Place, roots: Roots) -> Optional[Path]:
     """The folder now, also when it is not there yet. None when its beginning is not known."""
     if place.base == ANYWHERE:
         return Path(place.path)
+    if place.base == GAME and place.at:
+        return Path(place.at) / place.path if roots.game is not None else None
     base = {GAME: roots.game, PREFIX: roots.prefix, STEAM: roots.steam, HOME: roots.home}.get(place.base)
     return base / place.path if base is not None else None
 
@@ -145,6 +151,23 @@ def place_at(folder: Path, roots: Roots) -> Place:
                 below = path.relative_to(begin).as_posix()
                 return Place(base, "" if below == "." else below, named=base == GAME and below == ".")
     return Place(ANYWHERE, str(folder))
+
+
+def folder_since(place: str, old: str, new: str) -> str:
+    """Where the folder ``place`` is now that the game's folder is ``new`` and no longer ``old``. "" when nobody knows.
+
+    When one of the two is inside the other and both are there, the game starts with another .exe, and no file moved.
+    Else the game was moved, and ``place`` went along with it.
+    """
+    was, now, folder = Path(old), Path(new), Path(place)
+    if (was in now.parents or now in was.parents) and was.is_dir() or folder != was and folder in now.parents:
+        return place
+    shared = Path(os.path.commonpath([folder, was]))
+    above = was.relative_to(shared).parts
+    # Above the game's folder is something else when not all of the game was moved, so the names have to be the same.
+    if above and now.parts[-len(above) - 1:] != (shared.name, *above):
+        return ""
+    return str(Path(*now.parts[:len(now.parts) - len(above)]) / folder.relative_to(shared))
 
 
 def shown(place: Place) -> Tuple[str, str]:

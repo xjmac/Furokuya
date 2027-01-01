@@ -10,7 +10,7 @@ from typing import Any, Callable, List, NamedTuple, Optional, Sequence, Tuple
 
 from ..disk_space import format_bytes
 from ..save_places import Candidate, Place, place_at, refusal, shown
-from ..saves import BEFORE, BY_USER, Backup, SavesError, present
+from ..saves import BEFORE, BY_USER, Backup, SavesError, present, together
 from ..types import LibraryGame
 from . import dialogs, save_jobs
 from .action_state import game_action_blocked
@@ -197,7 +197,7 @@ class SavesPage(_SavesPage):
                 toggle, AUTO, found.auto, width=self.width, size=sized(19, 17), below=AUTO_TELLS, symbol="clock"), key="row auto")
             self.items.append(Item(key, AUTO, self._switch, "Turn off" if found.auto else "Turn on"))
             below = places_text(found.places) if found.places else "Not known"
-            if found.places and not found.clear:
+            if found.places and not found.clear and found.candidates:
                 below += ". There are saves in another folder now too"
             self._row("folder", "Save folder" if len(found.places) < 2 else "Save folders", below, "Change", self._other_folder)
             if found.backups:
@@ -298,7 +298,7 @@ class RestorePage(_SavesPage):
         def work(mine: Work) -> None:
             try:
                 roots = game.roots()
-                every = (*backup.places, *(place for place in places if place not in backup.places))
+                every = together(backup.places, places, roots)
                 files = present(roots, every)
                 gone = [key for key in files if key[0] < len(backup.places) and key not in backup.files]
                 mine.results.put(_Now(len(files), max((file.mtime for file in files.values()), default=0) / 1e9, len(gone)))

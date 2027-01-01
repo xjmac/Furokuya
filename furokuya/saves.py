@@ -30,7 +30,7 @@ from .file_lock import file_lock
 from .install_lock import InstallLockTimeout, install_lock
 from .luna import furokuya_share_dir
 from .safe_write import atomic_write_text, fsync_dir
-from .save_places import GAME, OWN_FILES, File, Looked, Place, Roots, files_in, folder_of, too_much
+from .save_places import ANYWHERE, GAME, GONE, OWN_FILES, File, Looked, Place, Roots, files_in, folder_of, folder_since, too_much
 from .tree_files import flush_tree, remove_tree
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,7 @@ class About(NamedTuple):
     path: str = ""
     chosen: Tuple[Place, ...] = ()  # by the user. Empty: Furokuya finds them
     auto: bool = True
+    folders: Tuple[Tuple[str, str], ...] = ()  # the folders the game had before, and where each is now. "": nobody knows
 
 
 def saves_dir(share_dir: Optional[Path] = None) -> Path:
@@ -116,10 +117,32 @@ def _object(path: Path) -> Optional[Dict[str, Any]]:
 
 def _places(stored: Any) -> Tuple[Place, ...]:
     """Raises ValueError or TypeError for something else."""
-    found = tuple(Place(str(base), str(path), bool(named)) for base, path, named in stored)
-    if any(place.base != "anywhere" and not _inside(place.path, True) for place in found):
+    found = tuple(Place(str(base), str(path), bool(named), str(at)) for base, path, named, at in stored)
+    if any(place.base != ANYWHERE and not _inside(place.path, True) or place.at and not os.path.isabs(place.at) for place in found):
         raise ValueError("a place leads somewhere else")
     return found
+
+
+def _stamped(places: Sequence[Place], game: str) -> Tuple[Place, ...]:
+    """To store them: each says which folder of the game it begins at, because that can be another one later."""
+    return tuple(place._replace(at=game) if place.base == GAME and not place.at else place for place in places)
+
+
+def _since(places: Sequence[Place], about: About) -> Tuple[Place, ...]:
+    """Stored places as they are now. ``about`` has the game's folder now."""
+    return tuple(_place_since(place, about) if place.base == GAME and place.at else place for place in places)
+
+
+def _place_since(place: Place, about: About) -> Place:
+    if not about.path or place.at == about.path:
+        return place._replace(at="")
+    folders = dict(about.folders)
+    at = folders[place.at] if place.at in folders else folder_since(place.at, place.at, about.path)
+    if not at:
+        return place._replace(base=GONE, at="")
+    if at == about.path or not (Path(at) / place.path).exists() and (Path(about.path) / place.path).exists():
+        return place._replace(at="")
+    return place._replace(at=at)
 
 
 def _inside(path: str, empty: bool = False) -> bool:
@@ -136,19 +159,41 @@ class Store:
         self.folder = saves_dir(share_dir) / app_id
 
     def about(self) -> About:
+        stored = self._about()
+        return stored._replace(chosen=_since(stored.chosen, stored))
+
+    def _about(self) -> About:
+        """With the chosen places as they are stored."""
         try:
             stored = _object(self.folder / _ABOUT) or {}
-            return About(str(stored.get("name", "")), str(stored.get("path", "")), _places(stored.get("chosen") or ()), stored.get("auto") is not False)
+            return About(
+                str(stored.get("name", "")), str(stored.get("path", "")), _places(stored.get("chosen") or ()), stored.get("auto") is not False,
+                tuple((str(old), str(now)) for old, now in stored.get("folders") or ()))
         except (OSError, ValueError, TypeError) as exc:
             logger.warning("Could not read what is noted about the saves of %s: %s", self.folder.name, exc)
             return About()
 
     def note(self, **changes: Any) -> About:
-        """Raises OSError."""
-        about = self.about()._replace(**changes)
+        """With another ``path``, it also notes where the folders from before are. Raises OSError."""
         self._make()
-        atomic_write_text(self.folder / _ABOUT, json.dumps(about._asdict(), indent=1), mode=0o600)
-        return about
+        with file_lock(self.folder / ".noting", _LOCK_SECONDS):
+            before = self._about()
+            about = before._replace(**changes)
+            if before.path and about.path != before.path:
+                folders = dict(before.folders)
+                folders.update({now: now for now in (*folders.values(), before.path) if now})  # backups were made there too
+                since = {old: now and folder_since(now, before.path, about.path) for old, now in folders.items() if old != about.path}
+                about = about._replace(folders=tuple(since.items()))
+            if "chosen" in changes:
+                about = about._replace(chosen=_stamped(about.chosen, about.path))
+            atomic_write_text(self.folder / _ABOUT, json.dumps(about._asdict(), indent=1), mode=0o600)
+        return self.about()
+
+    def is_in(self, path: str) -> None:
+        """The game's folder now, before anything is read. Another one is noted right away, while the folder from before can tell why."""
+        noted = self._about().path
+        if noted and path and noted != path:
+            self.note(path=path)
 
     def _make(self) -> None:
         self.folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -158,10 +203,10 @@ class Store:
 
     def backups(self) -> List[Backup]:
         """The newest first. One that can't be read is left out and left alone."""
-        found = []
+        found, about = [], self._about()
         for folder in self._backup_folders():
             try:
-                found.append(_read(folder))
+                found.append(_read(folder, about))
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 logger.warning("The backup %s can't be used: %s", folder, exc)
         return sorted(found, key=lambda backup: backup.number, reverse=True)
@@ -176,7 +221,7 @@ class Store:
         """When the newest backup was made, 0 without one. Reads only that one."""
         for folder in sorted(self._backup_folders(), key=lambda each: int(each.name.split("-")[0]), reverse=True):
             with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
-                return _read(folder).made
+                return _read(folder, About()).made
         return 0.0
 
     @contextlib.contextmanager
@@ -246,7 +291,7 @@ class Store:
             numbers = [int(folder.name.split("-")[0]) for folder in self._backup_folders()]
             number = max(numbers, default=0) + 1
             stored = {
-                "version": 1, "made": made, "why": why, "seconds": seconds, "places": places,
+                "version": 1, "made": made, "why": why, "seconds": seconds, "places": _stamped(places, str(roots.game or "")),
                 "files": [[place, path, *file] for (place, path), file in copied.items()],
             }
             (new / _LIST).write_text(json.dumps(stored), encoding="utf-8")
@@ -313,10 +358,10 @@ class Store:
         if not _NAME.fullmatch(name):
             raise ValueError(name)
         try:
-            backup = _read(folder)
+            backup = _read(folder, self._about())
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise SavesError("This backup can't be read. Your saves are as they were.") from exc
-        every = (*backup.places, *(place for place in places if place not in backup.places))
+        every = together(backup.places, places, roots)
         with self._alone(roots, every):
             require_closed()
             self._sweep()
@@ -396,7 +441,7 @@ class Store:
             stored = {}
         by_name = {backup.name: backup for backup in self.backups()}
         backup, now = by_name.get(str(stored.get("to"))), by_name.get(str(stored.get("before")))
-        if backup is None or stored.get("before") and now is None:
+        if backup is None or stored.get("before") and now is None or any(place.base == GONE for place in backup.places):
             note.unlink(missing_ok=True)
             return False
         known = [each for each in (now, backup) if each is not None]
@@ -557,6 +602,12 @@ def present(roots: Roots, places: Sequence[Place]) -> Dict[Key, File]:
     return _present(roots, places)
 
 
+def together(places: Sequence[Place], others: Sequence[Place], roots: Roots) -> Tuple[Place, ...]:
+    """The places and those of the others that are not the same folder by another name."""
+    known = {(folder_of(place, roots), place.named) for place in places}
+    return (*places, *(place for place in others if place not in places and (folder_of(place, roots), place.named) not in known))
+
+
 def _at(roots: Roots, places: Sequence[Place], key: Key) -> Path:
     folder = folder_of(places[key[0]], roots)
     assert folder is not None  # _present found the file there
@@ -567,12 +618,12 @@ def _same(one: Mapping[Key, Saved], other: Mapping[Key, Saved]) -> bool:
     return {key: file.sha256 for key, file in one.items()} == {key: file.sha256 for key, file in other.items()}
 
 
-def _read(folder: Path) -> Backup:
+def _read(folder: Path, about: About) -> Backup:
     stored = _object(folder / _LIST)
     if stored is None or stored["version"] != 1:
         raise ValueError("there is no list of its files that this Furokuya knows")
     files = {(int(place), str(path)): Saved(int(size), int(mtime), str(digest)) for place, path, size, mtime, digest in stored["files"]}
-    places = _places(stored["places"])
+    places = _since(_places(stored["places"]), about)
     if not all(0 <= index < len(places) and _inside(path) for index, path in files):
         raise ValueError("a file leads somewhere else")
     seconds = stored.get("seconds")
@@ -609,10 +660,11 @@ def _reason(exc: BaseException) -> str:
 
 def places_now(store: Store, look: Callable[[], Looked]) -> Tuple[Tuple[Place, ...], bool]:
     """Where the saves are, and whether that is clear. When it no longer is, the places of the last backup go on."""
-    chosen = store.about().chosen or look().sure
+    chosen = tuple(place for place in store.about().chosen if place.base != GONE) or look().sure
     if chosen:
         return chosen, True
-    return next((backup.places for backup in store.backups() if backup.why != BEFORE), ()), False
+    last = next((backup.places for backup in store.backups() if backup.why != BEFORE), ())
+    return tuple(place for place in last if place.base != GONE), False
 
 
 # ---------------------------------------------------------------- games that were added to Steam again
