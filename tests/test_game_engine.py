@@ -1,13 +1,11 @@
-"""The engine of a game and the Proton it runs with, as its page shows them. Both are only read."""
+"""The engine of a game and the Proton it runs with. Both are only read."""
 
 import pytest
 import vdf
 
-from tests._window import APP_ID, make_game, open_window, pump, texts
+from tests._games import APP_ID
 from furokuya import game_engine
 from furokuya.game_engine import engine_in
-from furokuya.gui.status import how_it_runs
-from furokuya.gui.views.game_detail_view import Running
 from furokuya.proton_builds import ProtonUse, configured_tool, shown_name, used_by
 
 
@@ -140,84 +138,3 @@ def test_a_game_set_to_run_without_proton_has_none(steam):
     (prefix / "config_info").write_text(INFO)
     configure(_900001="steamlinuxruntime_sniper")
     assert used_by(configured_tool(root, APP_ID), prefix) is None
-
-
-@pytest.mark.parametrize("engine, proton, text", [
-    ("KiriKiri", ProtonUse("Proton 9.0", False), "KiriKiri engine. Last ran with Proton 9.0."),
-    ("SiglusEngine", None, "SiglusEngine."),
-    ("", ProtonUse("GE-Proton 10-34", True), "Runs with GE-Proton 10-34, set by you."),
-    ("", None, ""),
-])
-def test_what_is_not_known_is_left_out(engine, proton, text):
-    assert how_it_runs(engine, proton) == text
-
-
-# ------------------------------------------------------------ the page
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with open_window() as window:
-        yield window
-
-
-def open_page(app, tmp_path, vn_info=None, **more):
-    game = {**make_game(tmp_path, vn_info=vn_info or {}), **more}
-    put(tmp_path / f"game_{APP_ID}", "data.xp3")
-    page = app._open_game_page(APP_ID, game, game["status_info"])
-    pump(app, page.running_looked_up.is_set)
-    return page
-
-
-def test_the_page_shows_both(app, tmp_path, steam):
-    root, _prefix, configure = steam
-    configure(_900001="GE-Proton10-34")
-    app.steam_scanner.get_steam_root = lambda: root
-    before = sorted((path, path.stat().st_mtime_ns) for path in root.rglob("*"))
-    page = open_page(app, tmp_path, library_path=str(root))
-    assert "KiriKiri engine. Runs with GE-Proton 10-34, set by you." in texts(page)
-    page._toggle_details()
-    assert {"Engine", "KiriKiri", "Proton", "GE-Proton 10-34, set by you"} <= set(texts(page))
-    assert sorted((path, path.stat().st_mtime_ns) for path in root.rglob("*")) == before
-
-
-def test_a_non_steam_game_has_the_prefix_of_its_shortcut(app, tmp_path, steam):
-    root, prefix, _configure = steam
-    (prefix / "config_info").write_text(INFO)
-    app.steam_scanner.get_steam_root = lambda: root
-    # Its files are those of this copy; the release on Steam may be another edition.
-    page = open_page(app, tmp_path, {"engine": "Unity"}, is_non_steam=True, shortcut_app_id=APP_ID)
-    assert "KiriKiri engine. Last ran with GE-Proton 10-34." in texts(page)
-
-
-@pytest.mark.parametrize("vn_info, engine", [
-    ({"engine": "Unity"}, "Unity"),
-    ({"engine": None, "usual_engine": "Unity"}, "KiriKiri"),
-])
-def test_the_steam_release_goes_before_the_files_and_other_releases_after_them(app, tmp_path, vn_info, engine):
-    assert f"{engine} engine." in texts(open_page(app, tmp_path, vn_info))
-
-
-def test_a_game_that_is_not_installed_shows_what_vndb_knows(app, tmp_path):
-    game = make_game(tmp_path, vn_info={"engine": "Unity"}, is_installed=False)
-    page = app._open_game_page(APP_ID, game, game["status_info"])
-    assert "Unity engine." in texts(page)
-
-
-def test_nothing_known_shows_nothing(app, tmp_path):
-    game = make_game(tmp_path)
-    page = app._open_game_page(APP_ID, game, game["status_info"])
-    pump(app, page.running_looked_up.is_set)
-    assert not any(word in text for text in texts(page) for word in ("engine", "Runs with", "Last ran"))
-
-
-def test_an_open_question_is_not_disturbed(app, tmp_path):
-    game = make_game(tmp_path, word="Patched", has_clean_backup=True)
-    page = app._open_game_page(APP_ID, game, game["status_info"])
-    pump(app, page.running_looked_up.is_set)
-    page._ask_restore()
-    page._show_how_it_runs(Running("KiriKiri"))
-    assert "KiriKiri engine." not in texts(page)
-    page._confirm.close()
-    page._confirm_closed()
-    pump(app, lambda: "KiriKiri engine." in texts(page))

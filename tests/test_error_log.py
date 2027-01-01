@@ -1,21 +1,15 @@
-"""The error log of a game: what is recorded, what is taken out, and the pages that save it."""
+"""The error log of a game: what is recorded, and what is taken out."""
 
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from tests._window import APP_ID, footer, only_dialog, body, pump, texts
-from tests.test_game_fixes import answer, begin, open_game, shown  # noqa: F401
-from tests.test_game_starter import app, open_page, options, start, steam, with_starter, write_options  # noqa: F401
+from tests._games import APP_ID
+from tests.test_game_starter import start, steam  # noqa: F401
 from tests.test_proton_change import root  # noqa: F401
-from furokuya import error_log, game_fixes, game_starter, steam_guard
-from furokuya.controller_manager import ACTION_BACK, ACTION_SCROLL_DOWN
+from furokuya import error_log, game_starter
 from furokuya.error_log import Cleaner
-from furokuya.game_fixes import NO, SKIPPED, TEXT, VIDEO, Try
-from furokuya.gui import advanced_page, error_log_page, fix_panel, jobs
-from furokuya.gui.dialogs import open_overlays
 
 HOME = "/home/" + "sakura"  # invented, which the privacy check cannot know
 OTHER = "/home/" + "another"
@@ -122,127 +116,3 @@ def test_the_start_and_the_end_of_a_long_log_are_kept(monkeypatch):
     lines = kept.splitlines()
     assert lines[0] == "line 00000" and lines[-1] == "line 00999" and len(kept) < 400
     assert any("left out" in line for line in lines) and all(len(line) == 10 for line in lines if line.startswith("line"))
-
-
-# ------------------------------------------------------------ the pages
-
-
-@pytest.fixture
-def downloads(tmp_path, monkeypatch):
-    monkeypatch.setattr(error_log, "desktop_folder", lambda *_args: tmp_path / "Downloads")
-    return tmp_path / "Downloads"
-
-
-def open_log(app, page):  # noqa: F811
-    next(item for item in page.items if item.name == advanced_page.ERROR_LOG).press()
-    log = open_overlays(app)[-1]
-    pump(app, lambda: log.found is not None)
-    return log
-
-
-def names(page):
-    return [item.name for item in page.buttons]
-
-
-def test_record_play_read_and_save(app, tmp_path, steam, downloads):  # noqa: F811
-    game_fixes.note(APP_ID, Try(VIDEO, "ge-proton-11", NO, shown="GE-Proton 11-3"))
-    played = []
-    app.run_play = lambda app_id, _game: played.append(app_id)
-    page = open_log(app, open_page(app, tmp_path, steam))
-    assert names(page) == ["record", "save", "cancel"] and "Not recorded yet" in texts(page.scrim)
-    page.record()
-    pump(app, lambda: page.found.recording and not jobs.busy(app))
-    assert options(steam) == with_starter() and names(page) == ["play", "stop", "done"]
-    page._play()
-    assert played == [APP_ID]
-    subprocess.run([str(game_starter.path()), "true"], env={"PATH": "/usr/bin:/bin", "SteamAppId": APP_ID}, check=True)
-    log = write_log(f'Loaded L"Z:\\\\{str(steam).strip("/")}/private" ok\n')
-    page._look_for_log()
-    pump(app, lambda: page.found.log is not None)
-    assert names(page) == ["save", "read", "cancel"] and error_log_page.READ_IT in texts(page.scrim)
-    page.read()
-    pump(app, lambda: len(open_overlays(app)) == 2)
-    reader = open_overlays(app)[-1]
-    for said in ("Title: ", "GE-Proton 11-3, did not help", "gamemoderun", 'Loaded L"removed" ok', "Graphics card:"):
-        assert said in reader.text
-    assert str(tmp_path) not in reader.text
-    app.update()
-    reader.on_action(ACTION_SCROLL_DOWN)
-    assert reader.box.yview()[0] > 0
-    reader.on_action(ACTION_BACK)
-    assert open_overlays(app) == [page]
-    page.save()
-    pump(app, lambda: "Saved in Downloads" in footer(app) and not jobs.busy(app))
-    saved, = downloads.iterdir()
-    assert 'Loaded L"removed" ok' in saved.read_text() and not log.exists()
-    assert options(steam) == "gamemoderun %command%"  # the starter has nothing left to do
-
-
-def test_the_starter_stays_for_other_settings(app, tmp_path, steam, downloads):  # noqa: F811
-    write_options(steam, with_starter())
-    game_starter.ensure()
-    game_starter.change(APP_ID, game_starter.JAPANESE)
-    write_log()
-    page = open_page(app, tmp_path, steam)
-    assert "Recorded, and ready to save" in texts(page.scrim)
-    page = open_log(app, page)
-    page.save()
-    pump(app, lambda: "Saved" in footer(app))
-    assert options(steam) == with_starter() and game_starter.turned_on(APP_ID)
-
-
-def test_recording_can_be_called_off(app, tmp_path, steam):  # noqa: F811
-    page = open_log(app, open_page(app, tmp_path, steam))
-    page.record()
-    pump(app, lambda: page.found.recording and not jobs.busy(app))
-    page._stop()
-    pump(app, lambda: not page.found.recording and not jobs.busy(app))
-    assert options(steam) == "gamemoderun %command%" and names(page)[0] == "record"
-
-
-def test_turning_the_language_off_keeps_a_recording(app, tmp_path, steam):  # noqa: F811
-    write_options(steam, with_starter())
-    game_starter.ensure()
-    game_starter.change(APP_ID, game_starter.JAPANESE)
-    game_starter.record(APP_ID, True)
-    page = open_page(app, tmp_path, steam)
-    page.items[1].press()
-    pump(app, lambda: not game_starter.turned_on(APP_ID) and not jobs.busy(app))
-    assert options(steam) == with_starter() and steam_guard.pending_starter(APP_ID) is None
-
-
-def test_without_a_starter_the_file_comes_without_the_log(app, tmp_path, steam, downloads, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(error_log_page, "unsupported_reason", lambda _root: "Flatpak")
-    page = open_log(app, open_page(app, tmp_path, steam))
-    assert names(page) == ["save", "read", "cancel"] and "Flatpak" in "\n".join(texts(page.scrim))
-    page.save()
-    pump(app, lambda: "Saved" in footer(app))
-    page = open_log(app, open_page(app, tmp_path, steam))
-    page.save()
-    pump(app, lambda: "(2)" in footer(app))
-    assert all("None was recorded." in path.read_text() for path in downloads.iterdir()) and len(list(downloads.iterdir())) == 2
-
-
-def test_a_full_disk_is_said_and_the_log_is_kept(app, tmp_path, steam, monkeypatch):  # noqa: F811
-    def full(*_args):
-        raise OSError("no space")
-
-    log = write_log()
-    monkeypatch.setattr(error_log, "save", full)
-    page = open_log(app, open_page(app, tmp_path, steam))
-    page.save()
-    pump(app, lambda: len(open_overlays(app)) == 2)
-    assert "no space" in body(only_dialog(app)) and log.exists() and not page.closed
-
-
-def test_it_is_offered_when_no_fix_is_left(app, tmp_path, steam, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(fix_panel, "PAUSE_SECONDS", 0)
-    game_fixes.note(APP_ID, Try(TEXT, game_starter.LANGUAGE, SKIPPED, shown="Japanese language and time"))
-    open_game(app, tmp_path, steam)
-    begin(app)
-    answer(app, TEXT, "No fix left")
-    app._game_page._confirm.choose("log")
-    page = open_overlays(app)[-1]
-    assert isinstance(page, error_log_page.ErrorLogPage)
-    page.go_back()
-    assert "What you can still do" in shown(app)

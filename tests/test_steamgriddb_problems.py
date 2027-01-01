@@ -1,17 +1,11 @@
 """SteamGridDB that does not answer is something else than SteamGridDB without art, and the key stays out of the log."""
 
-import io
 import json
 import logging
-import tkinter
-from unittest.mock import patch
 
 import pytest
 import requests
-from PIL import Image
 
-from tests._window import artwork_page, searched, texts
-from furokuya import FurokuyaApp
 from furokuya.cover_art_manager import CoverArtManager
 from furokuya.steamgriddb_client import SteamGridDBClient
 
@@ -132,36 +126,3 @@ def test_a_new_key_is_tried_at_once(tmp_path):
     manager.steamgriddb_client.set_api_key("placeholder-key-2")
     _scan(manager)
     assert session.asked == 2
-
-
-# ------------------------------------------------------------ the artwork browser
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    tkinter._default_root = instance
-    yield instance
-    instance.destroy()
-
-
-@pytest.mark.parametrize("fallbacks", [1, 0])
-def test_the_browser_says_what_is_wrong_and_shows_the_other_pictures(app, fallbacks):
-    picture = io.BytesIO()
-    Image.new("RGB", (60, 90)).save(picture, format="PNG")
-    client = app.steamgriddb_client
-    client.set_api_key(KEY)
-    client._session = Session(Response(401))
-    asset = {"url": "https://art.invalid/1.png", "source": "Steam CDN", "author": "Steam"}
-    with patch.object(client, "get_fallback_assets", side_effect=lambda **_k: [dict(asset)] * fallbacks), \
-         patch.object(client, "download_image_bytes", return_value=picture.getvalue()):
-        page = artwork_page(app)
-        for asked in (1, 2):  # an answer with a problem is not kept for the next look at the same kind
-            page.search()
-            assert len(searched(app, page)) == fallbacks
-            assert any("SteamGridDB refused the API key. Check it in Settings." in text for text in texts(page.strip))
-            assert ("Open Settings" in texts(page.list)) is not fallbacks
-            assert client._session.asked == asked
-        page.close()

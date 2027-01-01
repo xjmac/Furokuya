@@ -2,12 +2,10 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 import vdf
 
-from tests._window import add_page
 from furokuya import steam_guard
 from furokuya.non_steam_manager import NonSteamManager
 from furokuya.shortcuts_vdf import ShortcutRef
@@ -108,56 +106,3 @@ def test_a_replace_queued_by_an_older_version_is_not_guessed(steam):
     failed = _apply(steam)["failed"]
     assert len(failed) == 1 and "already exists" in failed[0]["error"]
     assert _read(steam) == [OTHER]
-
-
-# ------------------------------------------------------------------ the window
-
-
-@pytest.fixture
-def modal(steam, temp_config_dir):
-    from furokuya.gui import FurokuyaApp
-
-    with patch.object(FurokuyaApp, "refresh_data"):
-        app = FurokuyaApp()
-        app.withdraw()
-        app.non_steam_manager = steam.manager
-        app._start_mutation = lambda task: task()
-        modal = add_page(app, steam.game)
-        yield SimpleNamespace(app=app, modal=modal)
-        app.destroy()
-
-
-def _ask(modal):
-    from furokuya.gui import dialogs
-
-    modal.modal.add()
-    return dialogs.open_dialogs(modal.app)[-1]
-
-
-def test_the_question_shows_the_one_that_is_replaced(steam, modal):
-    _write(steam, SHOWN, OTHER)
-    asked = _ask(modal)
-    body = asked.text.cget("text")
-    assert SHOWN[2] in body and OTHER[2] not in body and "Other shortcuts with this name stay" in body
-    asked.press("Replace")
-    assert _read(steam) == [_replaced(steam), OTHER]
-
-
-def test_a_shortcut_that_appeared_after_the_question_is_not_replaced(steam, modal):
-    _write(steam, SHOWN)
-    asked = _ask(modal)
-    _write(steam, OTHER)
-    asked.press("Replace")
-    assert _read(steam) == [OTHER]
-    assert CHANGED in modal.modal.problem
-
-
-@pytest.mark.usefixtures("steam_question_answered")
-def test_game_mode_queues_the_one_that_was_shown(steam, modal, monkeypatch):
-    _write(steam, SHOWN)
-    asked = _ask(modal)
-    monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: True)
-    monkeypatch.setattr(steam_guard, "is_game_mode", lambda: True)
-    asked.press("Replace")
-    waiting = steam_guard.load_pending()
-    assert [(item["replace_exe"], item["replace_appid_32"]) for item in waiting] == [(SHOWN[2], 5)]

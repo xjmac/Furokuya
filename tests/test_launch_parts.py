@@ -1,12 +1,8 @@
-"""What each part of the launch options does, in plain words, and the page that says it."""
+"""What each part of the launch options does, in plain words."""
 
 import pytest
 
-from tests._window import APP_ID, texts
-from tests.test_game_starter import app, open_page, steam, with_starter, write_options  # noqa: F401
-from tests.test_proton_change import root  # noqa: F401
 from furokuya import game_starter, launch_parts
-from furokuya.gui.dialogs import open_overlays
 from furokuya.launch_parts import FOR_THE_GAME, OTHERS, UNKNOWN, UNREADABLE
 from furokuya.luna import luna_wrapper_path
 
@@ -39,18 +35,3 @@ def test_furokuyas_own_parts(tmp_path):
     pieces = launch_parts.marked(options)
     assert "".join(text for text, _ours in pieces) == options
     assert [text for text, ours in pieces if ours] == [f'"{luna_wrapper_path()}"', f'"{game_starter.path()}"']
-
-
-def test_the_page_explains_and_copies(app, tmp_path, steam):  # noqa: F811
-    write_options(steam, with_starter())
-    game_starter.change(APP_ID, game_starter.JAPANESE)
-    page = open_page(app, tmp_path, steam)
-    assert game_starter.turned_on(APP_ID)
-    page.items[-1].press()
-    explained = open_overlays(app)[-1]
-    shown = texts(explained.scrim)
-    assert "Turns on Japanese language and time" in shown and "Added by Furokuya" in shown and "Set by you" in shown
-    explained.copy()
-    assert app.clipboard_get() == with_starter()
-    explained.go_back()
-    assert open_overlays(app) == [page]

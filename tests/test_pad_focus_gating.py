@@ -9,9 +9,8 @@ import glob as glob_module
 import os
 import select as select_module
 import struct
-import threading
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -282,91 +281,3 @@ def test_stop_wakes_a_sleeping_listener_at_once(pad, listener):
 
 
 # --- window: pad actions only while Furokuya has focus ---------------------------
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    from furokuya import FurokuyaApp
-
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    yield instance
-    try:
-        instance.destroy()
-    except Exception:
-        pass
-
-
-def _set_window_focus(app, monkeypatch, focused):
-    """Stand-in for the window manager moving keyboard focus (Xvfb has none)."""
-    monkeypatch.setattr(app, "_app_has_focus", lambda: focused)
-    if focused:
-        app._on_app_focus_in()
-    else:
-        app._on_app_focus_out()
-
-
-def _settle(app):
-    """Run Tk until the scheduled focus sync has fired (real Xvfb focus events
-    may re-arm it; the stubbed focus query decides the outcome either way)."""
-    deadline = time.time() + 3
-    while time.time() < deadline:
-        time.sleep(app._PAD_FOCUS_SETTLE_MS / 1000 + 0.02)
-        app.update()
-        if app._pad_focus_job is None:
-            return
-    raise AssertionError("focus sync never ran")
-
-
-def test_pad_actions_dropped_and_pads_closed_while_window_unfocused(app, monkeypatch):
-    app.refresh_data = MagicMock()
-    pad_callback = app.controller_manager.action_callback
-
-    _set_window_focus(app, monkeypatch, False)
-    pad_callback(ACTION_SCAN)
-    app.refresh_data.assert_not_called()
-    _settle(app)
-    assert app.controller_manager.active is False
-    pad_callback(ACTION_SCAN)
-    app.refresh_data.assert_not_called()
-
-    _set_window_focus(app, monkeypatch, True)
-    _settle(app)
-    assert app.controller_manager.active is True
-    pad_callback(ACTION_SCAN)
-    app.refresh_data.assert_called_once()
-
-
-def test_pad_action_queued_before_focus_loss_is_dropped(app, monkeypatch):
-    app.refresh_data = MagicMock()
-    pad_callback = app.controller_manager.action_callback
-
-    worker = threading.Thread(target=pad_callback, args=(ACTION_SCAN,))
-    worker.start()
-    worker.join()
-    _set_window_focus(app, monkeypatch, False)
-    app._process_gui_queue()
-
-    app.refresh_data.assert_not_called()
-
-
-def test_focus_moving_between_furokuya_windows_keeps_pads_on(app, monkeypatch):
-    app.refresh_data = MagicMock()
-    monkeypatch.setattr(app, "_app_has_focus", lambda: True)
-    # e.g. a modal opening: the main window loses focus, the modal gains it.
-    app._on_app_focus_out()
-    app._on_app_focus_in()
-    _settle(app)
-
-    assert app.controller_manager.active is True
-    app.controller_manager.action_callback(ACTION_SCAN)
-    app.refresh_data.assert_called_once()
-
-
-def test_keyboard_actions_are_not_gated_by_pad_focus(app, monkeypatch):
-    app.refresh_data = MagicMock()
-    _set_window_focus(app, monkeypatch, False)
-    # Keys only arrive when the window has focus; they use the direct path.
-    app._handle_controller_action(ACTION_SCAN)
-    app.refresh_data.assert_called_once()

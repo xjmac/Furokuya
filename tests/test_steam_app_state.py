@@ -19,11 +19,9 @@ from tests._games import (
     snapshot,
     write_app_manifest,
 )
-from tests._window import body, open_window, pump
 from furokuya import steam_app_state, steam_guard
 from furokuya.backup_manager import BackupManager
 from furokuya.exceptions import SteamBusyError, SteamUpdateUnfinishedError
-from furokuya.gui import dialogs, jobs
 from furokuya.ipc_service import (
     STEAM_UPDATE_UNFINISHED_ERROR_CODE,
     STEAM_UPDATING_ERROR_CODE,
@@ -219,15 +217,3 @@ def test_the_service_names_both_cases(tmp_path, steam, game):
     result = service.restore_backup(APP_ID, game_data=game_record(game))
     assert result["actions"][0]["params"] == {"app_id": APP_ID, "ignore_update": True}
     assert service.restore_backup(APP_ID, game_data=game_record(game), ignore_update=True)["success"] is True
-
-
-def test_the_window_asks_about_an_unfinished_game(tmp_path, steam, game):
-    write_app_manifest(game, flags="2")
-    with open_window() as app:
-        app.run_rollback({**game_record(game), "is_installed": True})
-        pump(app, lambda: dialogs.open_dialogs(app) and not jobs.running(app))
-        (dialog,) = dialogs.open_dialogs(app)
-        assert "Steam has not finished" in body(dialog)
-        dialog.press("Try anyway")
-        pump(app, lambda: not jobs.running(app))
-    assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"

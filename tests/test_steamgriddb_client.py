@@ -1,5 +1,6 @@
 from unittest.mock import patch, MagicMock
 
+import pytest
 import requests
 
 from furokuya.steamgriddb_client import SteamGridDBClient
@@ -144,3 +145,13 @@ def test_steamgriddb_get_fallback_assets_default_manager_shares_client_session()
 
     session.post.assert_called_once()
     assert any(f["source"] == "VNDB" and f["url"] == "https://t.vndb.org/cv/00/1.jpg" for f in fallbacks)
+
+
+@pytest.mark.parametrize("nsfw", [True, False])
+def test_the_choice_of_the_page_about_adult_covers_reaches_vndb(nsfw):
+    cover_manager = MagicMock()
+    cover_manager.fetch_vndb_cover.return_value = None
+    SteamGridDBClient("").get_fallback_assets(
+        app_id="900001", game_name="Sample VN", asset_type="capsule", vndb_meta={"vn_id": "v123"}, cover_manager=cover_manager, nsfw=nsfw,
+    )
+    cover_manager.fetch_vndb_cover.assert_called_once_with(vn_id="v123", title="Sample VN", nsfw=nsfw)

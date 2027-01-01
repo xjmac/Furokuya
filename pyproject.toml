@@ -61,6 +61,10 @@ python_files = ["test_*.py"]
 # A test that hangs writes where it is, so that the log of a check that never ends names it. It is not stopped.
 faulthandler_timeout = 300
 
+[tool.coverage.run]
+# The old window (furokuya --tk) stays as it is and has no tests.
+omit = ["furokuya/gui/*"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py310"

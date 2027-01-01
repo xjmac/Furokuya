@@ -30,8 +30,9 @@ mypy
 pyright
 ```
 
-- The tests of the window (`tests/qt`) need no display. Those of the old window are skipped without one. With one, they open windows on it; `xvfb-run -a python -m pytest tests/` keeps them out of sight.
-- `-n 4` runs the tests four at a time, as CI does. Each worker then opens its windows on an Xvfb of its own, if that is installed.
+- The tests of the window (`tests/qt`) need no display. A few tests open a small Tk window for a moment and are skipped without one.
+- The old window (`furokuya --tk`) is no longer supported and has no tests. New things go into `furokuya/qt`.
+- `-n 4` runs the tests four at a time, as CI does.
 - Ruff uses the rules `E`, `F` and `W` on every Python file.
 - pyright checks the whole package. mypy checks it too, except the old window (`furokuya/gui/`).
 - To see the coverage as CI does, run `python -m pytest -n 4 --cov=furokuya --cov-report=json --cov-fail-under=80 tests/` with a display, then `python scripts/check_coverage.py coverage.json`.

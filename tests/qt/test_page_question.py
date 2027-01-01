@@ -303,3 +303,10 @@ def test_a_patch_that_worked_says_if_it_can_be_undone():
     assert run.result_lines(False)[1] == "There is no backup of the original game."
     run.files = 0
     assert run.result_lines(True)[0] == "The patch is in place."
+
+
+def test_the_page_names_the_archives_that_are_not_installed(real):
+    real.repo.available_patches[ONE] = {"steam_app_id": ONE, "actions": [{"type": "extract_archive", "source": "Main.zip"}]}
+    real.repo.unused_archives = {ONE: ["Voice.zip"]}
+    ((text, button),) = lines(real.opened())
+    assert text.startswith("Only Main.zip is installed.") and "Voice.zip" in text and button == ""

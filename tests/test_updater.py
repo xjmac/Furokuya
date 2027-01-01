@@ -1,20 +1,13 @@
-"""Which release counts as an update, and how the window leads to it."""
+"""Which release counts as an update, and how it is put in place."""
 
 import json
-import threading
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 import requests
 
-from furokuya import steam_guard, updater
-from furokuya.config_manager import ConfigManager
-from furokuya.controller_manager import ACTION_DOWN, ACTION_SELECT
-from furokuya.gui import dialogs, jobs
-from furokuya.gui import updates as gui_updates
-from furokuya.updater import Release, Result, UpdateCancelled, UpdateError
-from tests._window import body, footer, is_open, only_dialog, open_window, pump, texts
+from furokuya import updater
+from furokuya.updater import Release, Result, UpdateError
 
 MINE, NEW = "a" * 40, "b" * 40
 RELEASE = Release("v0.9.0", NEW, "First\n\n• one thing", "https://github.com/xjmac/Furokuya/releases/tag/v0.9.0")
@@ -153,186 +146,8 @@ def test_the_result_says_what_the_installer_said(monkeypatch):
 # ------------------------------------------------------------ the window
 
 
-class FakeInstallation:
-    """Prepares when it is told to."""
-
-    def __init__(self, release):
-        self.release, self.may_end = release, threading.Event()
-        self.cancelled, self.error, self.handed = False, None, None
-        self.stop = MagicMock()
-
-    def prepare(self, on_step):
-        on_step("Preparing the new version")
-        assert self.may_end.wait(30)
-        if self.cancelled:
-            raise UpdateCancelled("x")
-        if self.error:
-            raise self.error
-
-    def cancel(self):
-        self.cancelled = True
-        self.may_end.set()
-
-    def hand_over(self, geometry, start_again, paint=None):
-        self.handed = start_again
-        return lambda: None
-
-
-@pytest.fixture
-def app(temp_config_dir, monkeypatch):
-    monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: False)
-    monkeypatch.setattr(gui_updates, "_FIRST_LOOK_MS", 10**7)  # the tests look themselves
-    monkeypatch.setattr(updater, "can_update", lambda: True)
-    monkeypatch.setattr(updater, "newer_release", lambda: RELEASE)
-    monkeypatch.setattr(updater, "Installation", FakeInstallation)
-    with open_window() as window:
-        window._pad_in_hand = True
-        yield window
-
-
-def look(app, **kwargs):
-    app.updates.look(**kwargs)
-    pump(app, lambda: not app.updates._looking)
-
-
-def page(app):
-    app._open_settings("updates")
-    app.update()
-    return app._settings_page
-
-
-def said(app):
-    return " ".join(texts(app._settings_page._side))
-
-
-def test_the_notice_leads_to_the_page_and_is_shown_once_for_a_version(app):
-    look(app, asked=False)
-    assert app.update_banner.grid_info() and "0.9.0 is here" in app.update_banner.lead.cget("text") + app.update_banner.label.cget("text")
-    app._focused_zone = "NOTICE"
-    app._handle_controller_action(ACTION_SELECT)
-    assert app._settings_page.section == "updates" and not app.update_banner.grid_info()
-    assert ConfigManager().config["update_seen"] == "0.9.0" and "one thing" in said(app)
-    app._close_settings()
-    look(app, asked=False)
-    assert not app.update_banner.grid_info()
-
-
-def test_a_failed_look_is_only_told_when_somebody_asked(app, monkeypatch):
-    monkeypatch.setattr(updater, "newer_release", MagicMock(side_effect=UpdateError("GitHub is away.")))
-    page(app)
-    look(app, asked=False)
-    assert "GitHub is away." not in said(app)
-    app._handle_controller_action(ACTION_SELECT)  # Look for an update
-    pump(app, lambda: not app.updates._looking)
-    assert "GitHub is away." in said(app)
-    monkeypatch.setattr(updater, "newer_release", MagicMock(side_effect=RuntimeError("bug")))
-    look(app)
-    assert "furokuya.log" in said(app)
-    monkeypatch.setattr(updater, "newer_release", lambda: None)
-    look(app)
-    assert "Up to date" in said(app) and "furokuya.log" not in said(app)
-
-
-def test_the_look_at_the_start_can_be_turned_off_with_the_pad(app):
-    shown = page(app)
-    app._handle_controller_action(ACTION_DOWN)
-    assert shown.focused().name == "Look for updates at the start"
-    app._handle_controller_action(ACTION_SELECT)
-    assert ConfigManager().config["check_for_updates"] is False
-    app.updates.look = MagicMock()
-    app.after = MagicMock()
-    app.updates.start()
-    assert [call.args[0] for call in app.after.call_args_list] == [300]
-
-
-def start(app):
-    look(app)
-    page(app)
-    app._handle_controller_action(ACTION_SELECT)  # Update and restart
-    pump(app, lambda: app.updates.step == "Preparing the new version")
-    return app.updates._installation
-
-
-def test_an_update_closes_the_window_and_leaves_the_rest_to_what_comes_after(app):
-    installation = start(app)
-    assert "Preparing the new version" in said(app) and jobs.busy(app)
-    dialog = dialogs.notify(app, "Read this", "first")
-    installation.may_end.set()
-    for _ in range(100):
-        app.update()
-    assert is_open(app) and installation.handed is None
-    dialog.close()
-    pump(app, lambda: not is_open(app))
-    assert installation.handed is True and app.after_closing is not None
-
-
-def test_a_window_that_was_asked_to_close_does_not_come_back(app):
-    installation = start(app)
-    app._close_requested = True
-    installation.may_end.set()
-    pump(app, lambda: not is_open(app))
-    assert installation.handed is False
-
-
-def test_cancelling_leads_back_to_the_offer(app):
-    start(app)
-    app._handle_controller_action(ACTION_SELECT)  # Cancel
-    pump(app, lambda: not jobs.busy(app))
-    assert not app.updates.installing and "Furokuya 0.9.0 is here" in said(app) and "cancelled" in footer(app)
-    assert app.after_closing is None
-
-
-@pytest.mark.parametrize("away", [False, True])
-def test_a_failed_update_says_why_and_can_be_tried_again(app, away):
-    installation = start(app)
-    if away:
-        app._close_settings()
-    installation.error = UpdateError("The disk is full.")
-    installation.may_end.set()
-    pump(app, lambda: not jobs.busy(app))
-    if away:
-        assert "The disk is full." in body(only_dialog(app))
-    else:
-        assert "The disk is full." in said(app) and not dialogs.open_dialogs(app)
-    assert not app.updates.installing
-
-
-def test_a_handover_that_fails_keeps_the_window(app):
-    installation = start(app)
-    installation.hand_over = MagicMock(side_effect=UpdateError("It has ended."))
-    installation.may_end.set()
-    pump(app, lambda: not jobs.busy(app))
-    assert is_open(app) and "It has ended." in said(app) and installation.stop.called
-
-
-@pytest.mark.parametrize("result, told", [
-    (Result("0.9.0", False, "The disk is full."), "was not installed. The disk is full."),
-    (Result("0.9.0", True, "No icon."), "Not everything worked"),
-])
-def test_the_next_window_says_what_did_not_work(app, monkeypatch, result, told):
-    monkeypatch.setattr(updater, "take_result", lambda: result)
-    app.updates._tell_result()
-    assert told in body(only_dialog(app))
-
-
-def test_the_next_window_says_that_it_worked(app, monkeypatch):
-    monkeypatch.setattr(updater, "take_result", lambda: Result("0.9.0", True, ""))
-    app.updates._tell_result()
-    assert footer(app) == "Furokuya 0.9.0 is installed."
-    assert app._pending_success_message[0] == footer(app)
-
-
-def test_a_copy_without_the_installer_says_so(app):
-    app.updates.possible = False
-    app.after = MagicMock()
-    app.updates.start()
-    assert not app.after.called
-    page(app)
-    assert "not made by the installer" in said(app)
-
-
 def test_the_stand_in_wears_the_colours_of_the_window():
-    from furokuya.gui import theme
+    from furokuya.qt import theme
 
     text = Path(updater.__file__).with_name("update_window.py").read_text(encoding="utf-8")
     for color in (theme.COLOR_CANVAS, theme.COLOR_TEXT_PRIMARY, theme.COLOR_TEXT_SECONDARY, theme.COLOR_PRIMARY):

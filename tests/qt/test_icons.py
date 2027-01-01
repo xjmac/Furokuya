@@ -1,19 +1,10 @@
-"""Icons are the same drawing as the old window, at the size that was asked for."""
+"""Every name has an icon, drawn at the size that was asked for."""
 
 from PySide6.QtCore import QSize
 
-from furokuya.gui.icons import drawing as old_drawing
 from furokuya.qt.icons import NAMES, drawing
 from furokuya.qt.provider import IconProvider
 from furokuya.qt.theme import COLOR_TEXT_PRIMARY
-
-
-def _pixels(image):
-    image = image.convert("RGBA")
-    flattened = getattr(image, "get_flattened_data", None)
-    if flattened is not None:
-        return list(flattened())
-    return list(image.getdata())
 
 
 def test_a_drawing_is_not_the_cached_picture():
@@ -24,10 +15,11 @@ def test_a_drawing_is_not_the_cached_picture():
     assert two.getpixel((0, 0)) != (1, 2, 3, 4)
 
 
-def test_drawings_match_the_old_icons():
-    for name in NAMES:
-        assert _pixels(drawing(name, 24)) == _pixels(old_drawing(name, 24)), name
-    assert _pixels(drawing("no-such-icon", 24)) == _pixels(old_drawing("no-such-icon", 24))
+def test_every_name_has_a_drawing_of_its_own():
+    drawn = {name: drawing(name, 24) for name in NAMES}
+    assert all(image.size == (24, 24) and image.getbbox() for image in drawn.values())
+    assert len({image.tobytes() for image in drawn.values()}) == len(drawn)
+    assert drawing("no-such-icon", 24).size == (24, 24)
 
 
 def test_provider_draws_at_the_requested_size():

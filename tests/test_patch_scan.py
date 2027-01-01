@@ -11,8 +11,8 @@ import pytest
 
 from furokuya import patch_execution, patch_repository
 from furokuya.archive_types import ARCHIVE_SUFFIXES
-from furokuya.gui import patch_question
 from furokuya.patch_repository import PatchRepository
+from furokuya.qt.patch_question import ask_lines
 from furokuya.utils import user_folder
 
 SCANNER = "furokuya.steam_scanner.SteamScanner."
@@ -108,18 +108,6 @@ def test_a_piece_whose_first_one_is_missing_is_no_patch(root, files):
     assert repo.available_patches == {} and repo.questions == []
     warning, = repo.scan_warnings
     assert files[0] in warning and str(root) in warning and "first piece" in warning
-
-
-@pytest.mark.parametrize("name", ["Sample VN/patch.part2.rar", "Sample VN/Sample VN.part2.rar"])
-def test_a_piece_in_the_folder_of_a_game_is_asked_about(root, name):
-    make(root, name)
-    repo = scan(root)
-    assert repo.available_patches == {}
-    question, = repo.questions
-    assert [candidate["app_id"] for candidate in question["candidates"]] == [VN]
-    assert "first piece is missing" in patch_question.ask_lines(question)[1]
-    assert repo.choose_patch_game(question["patch"], VN)
-    assert sources(repo) == {VN: name.rpartition("/")[2]}
 
 
 @pytest.mark.parametrize("name", ["Sample VN.part2.rar", "patch.part2.rar"])
@@ -329,3 +317,15 @@ def test_a_tilde_in_the_patch_folder_is_the_home_folder(root, monkeypatch):
 def test_a_typed_folder():
     assert user_folder("  ") is None and user_folder(None) is None
     assert user_folder("~no-such-user/x") == Path("~no-such-user/x")
+
+
+@pytest.mark.parametrize("name", ["Sample VN/patch.part2.rar", "Sample VN/Sample VN.part2.rar"])
+def test_a_piece_in_the_folder_of_a_game_is_asked_about(root, name):
+    make(root, name)
+    repo = scan(root)
+    assert repo.available_patches == {}
+    question, = repo.questions
+    assert [candidate["app_id"] for candidate in question["candidates"]] == [VN]
+    assert "first piece is missing" in ask_lines(question)[1]
+    assert repo.choose_patch_game(question["patch"], VN)
+    assert sources(repo) == {VN: name.rpartition("/")[2]}

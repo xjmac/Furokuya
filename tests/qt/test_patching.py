@@ -15,7 +15,7 @@ from furokuya.backup_manager import BackupManager
 from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
 from furokuya.exceptions import SteamStartError
-from furokuya.ipc_service import BUILD_MISMATCH_ERROR_CODE, NOT_ENOUGH_SPACE_ERROR_CODE
+from furokuya.ipc_service import BUILD_MISMATCH_ERROR_CODE, GAME_RUNNING_ERROR_CODE, NOT_ENOUGH_SPACE_ERROR_CODE
 from furokuya.patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
 from furokuya.qt import how_it_runs, jobs, luna_state, patch_question
 from furokuya.qt.action_state import BUSY_MESSAGE, LAUNCHING_MESSAGE
@@ -815,3 +815,61 @@ def test_which_game_is_not_asked_during_a_job(host, tmp_path):
     jobs.begin(host)
     patch_question.ask(host, SAMPLE)
     assert not page.confirming
+
+
+def test_a_restore_that_fails_still_says_that_a_copy_was_kept(host, tmp_path):
+    folder = make_game(tmp_path)
+    host.run_patch(steam(folder), the_patch(tmp_path), backup="full")
+    ended(host)
+    (backup,) = (folder / ".backup").iterdir()
+    backup.rename(tmp_path / "gone")
+    old = folder.with_name(f".{folder.name}.furokuya-old")  # of an earlier crash, with other files
+    old.mkdir()
+    (old / "game.exe").write_bytes(b"ANOTHER")
+    host._rescan_pending = False
+    host.run_rollback(steam(folder))
+    ended(host)
+    wait_until(lambda: len(host._open_overlays) == 2)
+    told = " ".join(shown.body for shown in host._open_overlays)
+    assert "No valid backup found" in told and ".furokuya-old-kept-" in told
+
+
+def test_a_refusal_carries_the_note(host, tmp_path):
+    refused = {"success": False, "error": "Close it.", "error_code": GAME_RUNNING_ERROR_CODE, "notes": ["Kept a copy."]}
+    host.service.restore_backup = MagicMock(return_value=refused)
+    host.run_rollback(steam(make_game(tmp_path)))
+    told = dialog(host)
+    assert "Close it." in told.body and "Kept a copy." in told.body
+
+
+def test_the_reason_of_a_failure_is_not_a_note(host):
+    result = {"success": False, "logs": ["Steam said no.", "A copy is left."], "notes": ["A copy is left."]}
+    assert host._mutation_detail(result, "Failed") == "Steam said no."
+
+
+def test_the_confirmed_action_uses_the_data_of_now(host, tmp_path, monkeypatch):
+    folder = make_game(tmp_path)
+    patch_data = the_patch(tmp_path)
+    apply(tmp_path, folder, patch_data)
+    page = shown(host, folder, patch_data)
+    monkeypatch.setattr(host, "run_patch", MagicMock())
+    page._reapply()
+    assert page.confirming
+    moved = {**host._all_supported_games[APP_ID], "path": str(tmp_path / "elsewhere")}
+    host.library.show_scan_result({APP_ID: moved})
+    press(host, ACTION_RIGHT, ACTION_SELECT)
+    assert host.run_patch.call_args.args[0]["path"] == str(tmp_path / "elsewhere")
+
+
+def test_a_steam_restore_that_fails_still_says_what_was_moved(host, tmp_path):
+    folder = make_game(tmp_path)
+    host.run_patch(steam(folder), the_patch(tmp_path), backup="full")
+    ended(host)
+    (folder / "mod.txt").write_bytes(b"my mod")
+    host._rescan_pending = False
+    with patch.object(PatchExecutionEngine, "_spawn_steam_validate", return_value=False):
+        host.run_steam_restore(steam(folder), app_id=APP_ID)
+        ended(host)
+        wait_until(lambda: len(host._open_overlays) == 2)
+    told = " ".join(shown.body for shown in host._open_overlays)
+    assert "Steam could not be started" in told and "mod.txt" in told and ".furokuya-moved-aside/" in told

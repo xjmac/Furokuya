@@ -1,16 +1,13 @@
 """Restore via Steam is only for games that Steam can bring back."""
 
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from tests._games import APP_ID, apply, flushing, game_record, leftovers, make_game, make_patch, snapshot
-from tests._window import body, open_window, pump
 from furokuya import install_folder
 from furokuya.config_manager import ConfigManager
 from furokuya.exceptions import NotASteamGameError
-from furokuya.gui import dialogs, jobs
 from furokuya.ipc_service import FOLDER_REFUSED_ERROR_CODE, NOT_A_STEAM_GAME_ERROR_CODE, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 
@@ -71,15 +68,3 @@ def test_a_game_in_a_shared_folder_stays_untouched(own_game, furokuya_isolation)
     with pytest.raises(NotASteamGameError):
         PatchExecutionEngine.restore_via_steam(record, patch_data)
     assert snapshot(downloads) == before
-
-
-def test_the_window_says_why(own_game):
-    game, record, patch_data = own_game
-    install_folder.remember_confirmed(ConfigManager(), game)
-    with open_window() as app:
-        app.run_steam_restore({**record, "is_installed": True}, patch_data, APP_ID)
-        pump(app, lambda: dialogs.open_dialogs(app) and not jobs.running(app))
-        (dialog,) = dialogs.open_dialogs(app)
-        assert "Steam cannot restore its files" in body(dialog)
-        assert "nothing was changed" in app.lbl_status.cget("text")
-    assert Path(game, "game.exe").read_bytes() == b"PATCH"

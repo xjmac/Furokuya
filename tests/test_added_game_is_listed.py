@@ -1,14 +1,11 @@
 """A non-Steam game added with Furokuya is in the library, also when no catalogue knows its title."""
 
-import errno
-import os
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import vdf
 
-from tests._window import add_page, open_window, pump
 from furokuya import steam_guard
 from furokuya.config_manager import ConfigManager
 from furokuya.ipc_service import FurokuyaService
@@ -50,17 +47,6 @@ def _manager(steam):
     return NonSteamManager(steam.root, SimpleNamespace(cache={}, catalog_state=lambda: (), get_cached_vns=dict), MagicMock(), ConfigManager())
 
 
-def test_the_window_shows_the_game_it_just_added(steam):
-    with open_window() as app:
-        app.steam_scanner = app.service.steam_scanner = SteamScanner()
-        app.non_steam_manager.steam_root = steam.root
-        app.vndb_scanner.search_novels = lambda _text: []
-        add_page(app, steam.game, TITLE).add()
-        pump(app, lambda: app._all_supported_games and not app._scan_running and not app._rescan_pending)
-        assert [game["name"] for game in app._all_supported_games.values()] == [TITLE]
-    assert _listed() == [TITLE]
-
-
 def test_a_shortcut_the_user_made_in_steam_is_listed_once_it_is_added_here(steam):
     _write(steam, tags={"0": "Mine"})
     service = _service()
@@ -86,18 +72,10 @@ def test_a_removed_game_is_forgotten(steam):
     assert ConfigManager().added_shortcuts() == {}
 
 
-def test_a_game_on_a_network_folder_that_does_not_answer_stays_listed(steam, monkeypatch):
-    _write(steam, tags={"0": "Furokuya"})
-    real_stat = os.stat
-
-    def stat(path, *args, **kwargs):
-        if isinstance(path, (str, os.PathLike)) and str(path).startswith(str(steam.game)):
-            raise OSError(errno.EHOSTDOWN, "Host is down", str(path))
-        return real_stat(path, *args, **kwargs)
-
-    monkeypatch.setattr(os, "stat", stat)
+def test_the_daemon_says_which_game_needs_no_patch(steam):
+    _write(steam, tags={"0": "Visual Novel", "1": "Furokuya"})
     (game,) = _service().scan_games().values()
-    assert (game["name"], game["is_installed"]) == (TITLE, False)
-    with open_window() as app:
-        (shown,) = app._build_supported_games(SteamScanner.get_installed_games()).values()
-    assert (shown["name"], shown["is_installed"]) == (TITLE, False)
+    assert "no_patch_needed" not in game and not game["is_patched"]
+    ConfigManager().note_no_patch_needed(5, True)
+    (game,) = _service().scan_games().values()
+    assert game["no_patch_needed"] and game["is_patched"]
