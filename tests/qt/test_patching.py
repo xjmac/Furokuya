@@ -15,7 +15,7 @@ from furokuya.backup_manager import BackupManager
 from furokuya.config_manager import ConfigManager
 from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
 from furokuya.exceptions import SteamStartError
-from furokuya.ipc_service import BUILD_MISMATCH_ERROR_CODE, GAME_RUNNING_ERROR_CODE, NOT_ENOUGH_SPACE_ERROR_CODE
+from furokuya.service import BUILD_MISMATCH_ERROR_CODE, GAME_RUNNING_ERROR_CODE, NOT_ENOUGH_SPACE_ERROR_CODE
 from furokuya.patch_execution import STEAM_VALIDATE_STARTED_MESSAGE, PatchExecutionEngine
 from furokuya.qt import how_it_runs, jobs, luna_state, patch_question
 from furokuya.qt.action_state import BUSY_MESSAGE, LAUNCHING_MESSAGE

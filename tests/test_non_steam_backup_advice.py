@@ -7,7 +7,7 @@ import pytest
 from tests._games import APP_ID, apply, game_record, make_game, make_patch
 from furokuya import install_folder
 from furokuya.backup_manager import BackupManager
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 
 REINSTALL = "install a game that is not from Steam again"
 

@@ -63,9 +63,9 @@ def test_config_is_read_and_written_inside_fake_home(tmp_path_factory):
     assert _get_config_file().is_file()
 
 
-def test_cache_share_lock_and_socket_paths_are_inside_fake_home(tmp_path_factory):
+def test_cache_share_and_lock_paths_are_inside_fake_home(tmp_path_factory):
     home = _fake_home(tmp_path_factory)
-    from furokuya import install_lock, ipc_service, patch_execution
+    from furokuya import background, install_lock, patch_execution
     from furokuya.cover_art_manager import CoverArtManager
     from furokuya.luna import furokuya_share_dir
     from furokuya.vndb_scanner import VNDBScanner
@@ -77,7 +77,7 @@ def test_cache_share_lock_and_socket_paths_are_inside_fake_home(tmp_path_factory
         "patch sources": patch_execution.PATCH_SOURCE_ROOT,
         "tool bin": patch_execution.tool_bin_dir(),
         "locks": install_lock.LOCK_DIR,
-        "socket": ipc_service.DEFAULT_SOCKET_PATH,
+        "background lock": background.LOCK_FILE,
         "share dir": furokuya_share_dir(),
     }
     outside = {name: p for name, p in paths.items() if not Path(p).resolve().is_relative_to(home)}

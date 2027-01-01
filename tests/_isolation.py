@@ -1,7 +1,7 @@
 """Suite-wide isolation from the machine running the tests.
 
 Every test gets a fresh fake home outside the real one. The Furokuya config,
-caches, share dir, install locks, daemon socket and patch-source cache all
+caches, share dir, install locks, the lock of the background service and patch-source cache all
 live inside it, and ``SteamScanner.get_steam_root`` finds no Steam install, so
 grid writers and library scans never reach a real Steam root.
 
@@ -134,7 +134,7 @@ def furokuya_isolation(request, tmp_path_factory, monkeypatch) -> Iterator[Isola
     monkeypatch.delenv("FUROKUYA_TOOL_BIN", raising=False)
 
     import furokuya
-    from furokuya import config_manager, install_lock, ipc_service, patch_execution
+    from furokuya import background, config_manager, install_lock, patch_execution
     from furokuya.cover_art_manager import CoverArtManager
     from furokuya.steam_scanner import SteamScanner
     from furokuya.vndb_scanner import VNDBScanner
@@ -147,7 +147,7 @@ def furokuya_isolation(request, tmp_path_factory, monkeypatch) -> Iterator[Isola
     monkeypatch.setattr(VNDBScanner, "CACHE_FILE", cache_dir / "vndb_cache.json")
     monkeypatch.setattr(patch_execution, "PATCH_SOURCE_ROOT", cache_dir / "patch-sources")
     monkeypatch.setattr(install_lock, "LOCK_DIR", cache_dir / "locks")
-    monkeypatch.setattr(ipc_service, "DEFAULT_SOCKET_PATH", cache_dir / "furokuya.sock")
+    monkeypatch.setattr(background, "LOCK_FILE", cache_dir / "background.lock")
 
     if request.node.get_closest_marker(STEAM_ROOT_LOOKUP_MARKER) is None:
         monkeypatch.setattr(SteamScanner, "get_steam_root", staticmethod(_no_steam_root))

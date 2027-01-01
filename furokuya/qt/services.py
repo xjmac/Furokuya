@@ -8,8 +8,8 @@ from typing import Optional
 
 from furokuya.config_manager import ConfigManager
 from furokuya.cover_art_manager import CoverArtManager
-from furokuya.ipc_service import FurokuyaService
 from furokuya.non_steam_manager import NonSteamManager
+from furokuya.service import FurokuyaService
 from furokuya.steamgriddb_client import SteamGridDBClient
 
 

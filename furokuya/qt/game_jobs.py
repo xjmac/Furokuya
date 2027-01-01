@@ -12,7 +12,7 @@ import threading
 from typing import Any, Callable, Dict, Optional, cast
 
 from .. import backup_choice
-from ..ipc_service import BUILD_MISMATCH_ERROR_CODE
+from ..service import BUILD_MISMATCH_ERROR_CODE
 from ..swap_recovery import game_folder_exists
 from ..types import BACKUP_FULL, BACKUP_LIGHT, GameData, LibraryGame, PatchData, Progress
 from . import closing, dialogs, jobs, outside

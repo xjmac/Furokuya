@@ -10,9 +10,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._games import APP_ID, apply, game_record, leftovers, make_game, make_patch, snapshot
+from tests._library import listed
 from furokuya.backup_manager import BackupManager
 from furokuya.exceptions import BackupDamagedError, BackupError, BackupUnreadableError
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.types import UserNote
 
 MOVED = BackupManager.MOVED_ASIDE_DIR_NAME
@@ -267,10 +268,10 @@ def _service_with(games: dict) -> FurokuyaService:
 def test_a_backup_that_cannot_be_read_does_not_change_the_list_of_games(tmp_path, monkeypatch):
     first, games = _library(tmp_path)
     _deny(monkeypatch, first / ".backup")
-    found = _service_with(games).scan_games()
+    found = {app_id: game["status_info"] for app_id, game in listed(_service_with(games)).items()}
     assert sorted(found) == [APP_ID, "900002"]
     assert (found[APP_ID]["has_backup"], found[APP_ID]["backup_unreadable"]) == (False, True)
-    assert found["900002"]["has_clean_backup"] is True and "backup_unreadable" not in found["900002"]
+    assert found["900002"]["has_clean_backup"] is True and not found["900002"]["backup_unreadable"]
 
 
 def test_a_swap_during_a_scan_is_waited_out(tmp_path, monkeypatch):

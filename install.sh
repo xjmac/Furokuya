@@ -309,7 +309,7 @@ wait_for_furokuya_to_close() {
 }
 
 # Ends the daemons of this install that no user unit manages, and waits for them:
-# a running patch job is finished first. Sets HAND_STARTED_DAEMON when there was one.
+# what one is doing is finished first. Sets HAND_STARTED_DAEMON when there was one.
 stop_own_daemons() {
     local install="$1" pid asked=" "
     while :; do
@@ -321,7 +321,7 @@ stop_own_daemons() {
             esac
             HAND_STARTED_DAEMON=true
             asked="${asked}${pid} "
-            echo "Stopping the Furokuya daemon that was started by hand (process ${pid}; waits for a running patch job to finish)..."
+            echo "Stopping the Furokuya daemon that was started by hand (process ${pid}; it finishes what it is doing first)..."
             kill -TERM "${pid}" 2>/dev/null || true
         done
         sleep 0.5
@@ -330,14 +330,12 @@ stop_own_daemons() {
 # --- end own_processes ---
 
 # --- furokuya_user_service ---
-# The Quick Access plugin talks to `furokuya --daemon` over its socket. A systemd
-# *user* unit starts it with the session as the desktop user (the daemon
-# refuses to run as root) and restarts it after a crash. On stop or SIGTERM the
-# daemon first lets the running job finish, so TimeoutStopSec must cover the
-# longest job limit (4 hours for apply_patch, restore_backup and
-# restore_via_steam) plus the 30 second stop grace; it is 4 h 1.5 min here.
-# KillMode=mixed sends SIGTERM to the daemon only, never to a patch installer
-# it is waiting for.
+# `furokuya --daemon` applies the changes that wait for Steam to be closed, also while
+# Furokuya's window is not open. A systemd *user* unit starts it with the session as the
+# desktop user (the daemon refuses to run as root) and restarts it after a crash. On stop
+# or SIGTERM the daemon first finishes the changes it is making, which can include a
+# download of pictures, so TimeoutStopSec gives it ten minutes. KillMode=mixed sends
+# SIGTERM to the daemon only, never to a program it is waiting for.
 FUROKUYA_SERVICE_NAME="furokuya.service"
 furokuya_service_unit_path() {
     printf '%s/systemd/user/%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}" "${FUROKUYA_SERVICE_NAME}"
@@ -347,8 +345,8 @@ furokuya_service_unit_path() {
 # only the unit-managed daemon is left running. Only this user's own processes
 # whose command line is the Furokuya launcher (or `-m furokuya`) with
 # --daemon are signalled, and never one that lives in the furokuya.service cgroup.
-# One with another HOME has a socket of its own and stays. SIGTERM only: the
-# daemon lets a running job finish. FUROKUYA_PROC_DIR is a test hook for a fake /proc.
+# One with another HOME looks after another Steam and stays. SIGTERM only: the
+# daemon finishes what it is doing. FUROKUYA_PROC_DIR is a test hook for a fake /proc.
 stop_hand_started_daemon() {
     local launcher="$1" proc="${FUROKUYA_PROC_DIR:-/proc}" dir pid i arg matched has_daemon home
     local -a args
@@ -392,7 +390,7 @@ stop_hand_started_daemon() {
             sleep 0.25
         done
         if kill -0 "${pid}" 2>/dev/null; then
-            echo "  (pid ${pid} is still finishing a running job and will exit when it is done)"
+            echo "  (pid ${pid} is still finishing what it is doing and will exit when it is done)"
         fi
     done
     return 0
@@ -423,7 +421,7 @@ install_furokuya_service() {
     fi
     if ! cat > "${unit}" << UNIT
 [Unit]
-Description=Furokuya daemon (backend of the Steam Deck Quick Access plugin)
+Description=Furokuya daemon (applies waiting changes once Steam is closed)
 
 [Service]
 Type=simple
@@ -432,7 +430,7 @@ ExecStart=$(unit_command "${launcher}") --daemon
 Restart=on-failure
 RestartSec=10
 KillMode=mixed
-TimeoutStopSec=14490
+TimeoutStopSec=600
 
 [Install]
 WantedBy=default.target
@@ -446,7 +444,7 @@ UNIT
         return 0
     fi
     stop_hand_started_daemon "${launcher}"
-    # --no-block: a reinstall does not wait for a running job of the old daemon.
+    # --no-block: a reinstall does not wait for the old daemon.
     if systemctl --user daemon-reload \
         && systemctl --user enable "${FUROKUYA_SERVICE_NAME}" \
         && systemctl --user --no-block restart "${FUROKUYA_SERVICE_NAME}"; then
@@ -461,14 +459,14 @@ UNIT
 # --- end furokuya_user_service ---
 
 # --- daemon_pause ---
-# The daemon would load new modules beside old ones. It lets a running job finish
-# before it stops, which can take as long as the job.
+# The daemon would load new modules beside old ones. It finishes what it is
+# doing before it stops; that of 0.6.0 and older could be working on a patch.
 pause_daemon() {
     if [ -f "$(furokuya_service_unit_path)" ] && command -v systemctl >/dev/null 2>&1; then
         case "$(systemctl --user is-active "${FUROKUYA_SERVICE_NAME}" 2>/dev/null)" in
             active|activating|reloading|deactivating)
                 DAEMON_WAS=unit
-                echo "Stopping the Furokuya daemon (waits for a running patch job to finish)..."
+                echo "Stopping the Furokuya daemon (it finishes what it is doing first)..."
                 ;;
         esac
         systemctl --user stop "${FUROKUYA_SERVICE_NAME}" >/dev/null 2>&1 || true
@@ -1030,7 +1028,7 @@ ready_environment() {
 }
 
 # systemd starts the daemon again 10 seconds after a failure. That is right for a
-# daemon that waits for an older one to finish its job (exit code 10), but a
+# daemon that waits for an older one to end (exit code 10), but a
 # repair that fails offline would run all day. So under the user unit the launcher
 # itself waits, longer each time, and goes on as soon as the environment is ready.
 wait_for_environment() {
@@ -1225,7 +1223,7 @@ if [ -d "${DESKTOP_DIR}" ]; then
     write_desktop_entry "${DESKTOP_DIR}/furokuya.desktop" || problem "The desktop icon could not be written."
 fi
 
-# 6b. Background daemon for the Quick Access plugin (systemd user unit).
+# 6b. Background daemon for changes that wait for Steam to be closed (systemd user unit).
 echo "🔧 Installing the Furokuya daemon as a user service..."
 install_furokuya_service "${LAUNCHER}"
 
@@ -1261,7 +1259,7 @@ echo "========================================================"
 echo "  • Launch in Steam Game Mode under 'Non-Steam' games"
 echo "  • Launch from Desktop icon or Application Menu"
 echo "  • Command line: ${CLI_COMMAND}"
-echo "  • Plugin daemon: systemctl --user status furokuya.service"
+echo "  • Background service: systemctl --user status furokuya.service"
 echo "========================================================"
 echo ""
 }

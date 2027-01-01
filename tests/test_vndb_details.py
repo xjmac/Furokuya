@@ -8,7 +8,6 @@ import pytest
 import requests
 
 from tests._games import APP_ID
-from furokuya.ipc_service import FurokuyaService
 from furokuya.vndb_details import plain_text, read_details, usual_engine
 from furokuya.vndb_scanner import VNDBScanner
 
@@ -229,21 +228,3 @@ def test_stored_details_of_the_wrong_kind_are_left_out(make):
     assert scanner.stored_details("v1") == {} and scanner.details_outdated("v1")
 
 
-# ------------------------------------------------------------ the daemon
-
-
-def test_scan_games_has_them_and_asks_nothing(monkeypatch):
-    game = {"name": "Sample VN", "path": "", "is_installed": False}
-    service = FurokuyaService()
-    service.steam_scanner = MagicMock()
-    service.steam_scanner.get_installed_games.return_value = {APP_ID: game}
-    service.steam_scanner.get_owned_games.return_value = {}
-    service.vndb_scanner.bundled_db = {}
-    service.vndb_scanner.cache[APP_ID] = record()
-    service.vndb_scanner.cache["_last_snapshot_sync"] = time.time()
-    monkeypatch.setattr(VNDBScanner, "load_details", lambda *_a: pytest.fail("asked"))
-    found = service.scan_games()[APP_ID]
-    assert found["developer"] is None and found["released"] is None
-    service.vndb_scanner.cache[APP_ID].update(DETAILS)
-    found = service.scan_games()[APP_ID]
-    assert (found["developer"], found["released"]) == (DETAILS["developer"], DETAILS["released"])

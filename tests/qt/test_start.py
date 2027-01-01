@@ -49,7 +49,7 @@ def test_wrappers_then_the_window_then_the_thread_switch(monkeypatch):
 def test_list_and_daemon_do_not_open_the_window(monkeypatch):
     monkeypatch.setattr(app, "open_window", lambda **kwargs: (_ for _ in ()).throw(AssertionError("window")))
     monkeypatch.setattr(cli, "cmd_list_games", lambda args: 0)
-    monkeypatch.setattr("furokuya.ipc_service.run_ipc_server", lambda: 0)
+    monkeypatch.setattr("furokuya.background.run", lambda: 0)
     cli.main(["--list"])
     cli.main(["--daemon"])
 

@@ -3,7 +3,6 @@ from unittest.mock import MagicMock, patch
 
 import vdf
 from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from furokuya.codec_fixer import CodecFixer
 
 
 @pytest.fixture
@@ -130,60 +129,6 @@ def test_register_non_steam_game(mock_steam_userdata, tmp_path):
     # Verify artwork copied
     assert (mock_steam_userdata["grid_dir"] / f"{appid_32}p.jpg").exists()
     assert (mock_steam_userdata["grid_dir"] / f"{appid_32}.jpg").exists()
-
-
-def test_codec_fixer_apply_video_fixes(tmp_path, monkeypatch):
-    pfx_dir = tmp_path / "compatdata" / "123456" / "pfx"
-    pfx_dir.mkdir(parents=True)
-    user_reg = pfx_dir / "user.reg"
-    user_reg.write_text('WINE REGISTRY Version 2\n\n[Software\\\\Wine]\n"Version"="1.0"\n', encoding="utf-8")
-
-    monkeypatch.setattr(CodecFixer, "find_game_prefix", lambda app_id: pfx_dir)
-
-    success, msg = CodecFixer.apply_video_fixes("123456")
-    assert success is True
-    assert "Successfully applied" in msg
-
-    content = user_reg.read_text(encoding="utf-8")
-    assert "[Software\\\\Wine\\\\DllOverrides]" in content
-    assert '"mfplay"="native,builtin"' in content
-    assert '"quartz"="native,builtin"' in content
-
-    # Test backup created
-    bak = pfx_dir / "user.reg.furokuya_bak"
-    assert bak.exists()
-
-    # Test idempotency (re-applying updates existing section without duplicating)
-    success2, _ = CodecFixer.apply_video_fixes("123456")
-    assert success2 is True
-    content2 = user_reg.read_text(encoding="utf-8")
-    assert content2.count("[Software\\\\Wine\\\\DllOverrides]") == 1
-
-
-def test_codec_fixer_missing_prefix(monkeypatch):
-    monkeypatch.setattr(CodecFixer, "find_game_prefix", lambda app_id: None)
-    success, msg = CodecFixer.apply_video_fixes("999999")
-    assert success is False
-    assert "Proton prefix not found" in msg
-
-
-def test_codec_fixer_atomic_write_failure(tmp_path, monkeypatch):
-    pfx_dir = tmp_path / "compatdata" / "123456" / "pfx"
-    pfx_dir.mkdir(parents=True)
-    user_reg = pfx_dir / "user.reg"
-    original_content = 'WINE REGISTRY Version 2\n\n[Software\\\\Wine]\n"Version"="1.0"\n'
-    user_reg.write_text(original_content, encoding="utf-8")
-
-    monkeypatch.setattr(CodecFixer, "find_game_prefix", lambda app_id: pfx_dir)
-
-    with patch("os.replace", side_effect=OSError("Mock disk error")):
-        success, msg = CodecFixer.apply_video_fixes("123456")
-        assert success is False
-        assert "Failed to apply fixes" in msg
-
-    # Verify original file was preserved
-    assert user_reg.exists()
-    assert user_reg.read_text(encoding="utf-8") == original_content
 
 
 def test_cover_art_set_custom_artwork(mock_steam_userdata, tmp_path):

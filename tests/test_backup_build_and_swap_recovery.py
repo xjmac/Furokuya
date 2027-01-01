@@ -8,7 +8,7 @@ import pytest
 
 from furokuya.backup_manager import BackupManager
 from furokuya.exceptions import BackupBuildMismatchError, BackupError
-from furokuya.ipc_service import BUILD_MISMATCH_ERROR_CODE, FurokuyaClient, FurokuyaService
+from furokuya.service import BUILD_MISMATCH_ERROR_CODE, FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
 
 
@@ -222,7 +222,7 @@ def test_apply_with_same_build_reuses_the_backup(tmp_path):
     assert manifest[BackupManager.BUILD_ID_KEY] == "111"
 
 
-# ------------------------------------------------------------ service and IPC
+# ------------------------------------------------------------ service
 
 
 def test_service_reports_build_mismatch_with_an_error_code(tmp_path):
@@ -244,20 +244,6 @@ def test_service_reports_build_mismatch_with_an_error_code(tmp_path):
     confirmed = service.restore_backup("900001", game_data=game_data, allow_build_mismatch=True)
     assert confirmed["success"] is True
     assert (game / "game.exe").read_bytes() == b"EXE-v1"
-
-
-def test_ipc_passes_the_confirm_flag_only_when_true():
-    client = FurokuyaClient.__new__(FurokuyaClient)
-    sent = []
-    client.submit = lambda method, params=None: sent.append((method, params)) or {}  # type: ignore[method-assign]
-
-    client.restore_backup("900001")
-    client.restore_backup("900001", allow_build_mismatch=True)
-
-    assert sent == [
-        ("restore_backup", {"app_id": "900001"}),
-        ("restore_backup", {"app_id": "900001", "allow_build_mismatch": True}),
-    ]
 
 
 # ------------------------------------------------------------ leftovers

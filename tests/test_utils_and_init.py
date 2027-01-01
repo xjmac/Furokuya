@@ -1,10 +1,9 @@
 import pytest
 from pathlib import Path
-from typing import Dict, List, get_type_hints
+from typing import List, get_type_hints
 import furokuya
-from furokuya.ipc_service import FurokuyaService
 from furokuya.patch_execution import PatchExecutionEngine
-from furokuya.types import GameData, PatchAction, PatchData, ScanGameSummary
+from furokuya.types import GameData, PatchAction, PatchData
 from furokuya.utils import find_database_file
 from furokuya.exceptions import (
     FurokuyaError,
@@ -81,11 +80,7 @@ def test_boundary_typed_dicts():
     assert apply_hints["game_data"] is GameData
     assert apply_hints["patch_data"] is PatchData
 
-    scan_hints = get_type_hints(FurokuyaService.scan_games)
-    assert scan_hints["return"] == Dict[str, ScanGameSummary]
-
     assert get_type_hints(PatchAction)["args"] == List[str]
-    assert furokuya.ScanGameSummary is ScanGameSummary
     assert furokuya.PatchAction is PatchAction
 
 

@@ -4,7 +4,6 @@ import pytest
 
 from furokuya.config_manager import ConfigManager
 from furokuya.cover_art_manager import CoverArtManager
-from furokuya.ipc_service import FurokuyaService
 from furokuya.steamgriddb_client import SteamGridDBClient
 
 EXPLICIT = "https://t.vndb.org/explicit.jpg"
@@ -68,16 +67,14 @@ def test_an_explicit_vndb_cover_is_left_out_when_adult_art_is_off(tmp_path, ask,
     assert (EXPLICIT in manager._session.asked) is shown
 
 
-def test_a_shortcut_the_daemon_adds_follows_the_settings(temp_config_dir, tmp_path, monkeypatch):
-    from furokuya import steam_guard
+def test_a_shortcut_added_in_the_background_follows_the_settings(temp_config_dir, tmp_path, monkeypatch):
+    from furokuya import background, steam_guard
 
-    config = ConfigManager()
-    config.update_and_save({"steamgriddb_nsfw": False})
-    service = FurokuyaService(config_manager=config)
+    ConfigManager().update_and_save({"steamgriddb_nsfw": False})
     made = []
     monkeypatch.setattr(steam_guard, "default_handlers", lambda _root, manager: made.append(manager()) or {})
-    monkeypatch.setattr(steam_guard, "apply_pending_changes", lambda **_kwargs: {})
-    service.apply_pending_steam_changes()
+    monkeypatch.setattr(steam_guard, "apply_pending_changes", lambda **_kwargs: {"applied": [], "failed": [], "waiting": []})
+    background.apply_waiting_changes(None)
     covers = made[0].cover_manager
     covers._session = Session()
     assert covers.fetch_vndb_cover(vn_id="v1") is None

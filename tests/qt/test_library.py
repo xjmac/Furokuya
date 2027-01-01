@@ -115,7 +115,7 @@ def arm(window, monkeypatch, tmp_path, specs):
     monkeypatch.setattr(host.steam_scanner, "get_installed_games", lambda: {})
     monkeypatch.setattr(host.steam_scanner, "get_owned_games", lambda: {key: dict(value) for key, value in owned.items()})
     monkeypatch.setattr(SteamScanner, "get_addons", lambda games: {})
-    monkeypatch.setattr(host.repo, "refresh_patches", lambda join_running=False, manual=False: None)
+    monkeypatch.setattr(host.repo, "refresh_patches", lambda manual=False: None)
     for name in ("clear_offline", "check_app_ids", "ask_for_names"):
         monkeypatch.setattr(host.vndb_scanner, name, lambda *args, **kwargs: None)
     monkeypatch.setattr(host.vndb_scanner, "is_offline", lambda: False)
@@ -486,7 +486,7 @@ def test_the_saved_view_in_smb_says_checking(empty, monkeypatch, tmp_path):
     empty.host.config_manager.config["mode"] = "smb"
     release = threading.Event()
 
-    def refresh_patches(join_running=False, manual=False):
+    def refresh_patches(manual=False):
         release.wait(10)
 
     monkeypatch.setattr(empty.host.repo, "refresh_patches", refresh_patches)

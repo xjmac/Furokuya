@@ -151,9 +151,9 @@ class ConfigManager:
     either, defaults are used and background saves are refused until the user saves
     Settings (``save_config(user_confirmed=True)``).
 
-    ``load_warning`` holds a message for the user after such a recovery. The window
-    and the daemon are different processes, so ``config.json.recovery`` tells the
-    others: until settings are saved again when there were none to put back, and
+    ``load_warning`` holds a message for the user after such a recovery. Two windows, and
+    Furokuya in the background, are different processes, so ``config.json.recovery``
+    tells the others: until settings are saved again when there were none to put back, and
     otherwise until the user dismissed the message somewhere.
 
     They also save to the same file. A save reads it again and changes only
@@ -489,7 +489,7 @@ class ConfigManager:
     def patch_choices(self) -> Dict[str, Any]:
         """The user's answers to "which game is this patch for", by the patch's location.
 
-        The window and the daemon both store them, so they come from the file
+        Two windows may both store them, so they come from the file
         and not from what this process read when it started.
         """
         with self._lock:
@@ -508,7 +508,7 @@ class ConfigManager:
     def added_shortcuts(self) -> Dict[str, Any]:
         """The titles of the non-Steam games Furokuya added, by the app id of their shortcut.
 
-        The window and the daemon both add games, so they come from the file.
+        The window and Furokuya in the background both add games, so they come from the file.
         """
         with self._lock:
             try:

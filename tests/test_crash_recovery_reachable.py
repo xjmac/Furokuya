@@ -20,8 +20,9 @@ from tests._games import (
     snapshot,
     steam_restore,
 )
+from tests._library import listed
 from furokuya.backup_manager import BackupManager
-from furokuya.ipc_service import FurokuyaService
+from furokuya.service import FurokuyaService
 from furokuya.steam_scanner import SteamScanner
 
 
@@ -173,16 +174,16 @@ def test_an_action_puts_the_game_back_first(tmp_path, action, exe):
     assert leftovers(tmp_path) == []
 
 
-def test_the_daemon_can_restore_a_game_without_its_folder(tmp_path):
+def test_a_game_without_its_folder_is_listed_and_can_be_restored(tmp_path):
     game = make_steam_game(tmp_path)
     assert apply(tmp_path, game, make_patch(tmp_path, {"game.exe": b"PATCH"})) is True
     cut_off_between_the_renames(game)
     service = FurokuyaService()
     with patch.object(SteamScanner, "get_steam_root", return_value=tmp_path / "Steam"), \
-         patch.object(service, "_include_in_library", return_value=True), \
-         patch.object(service.repo, "refresh_patches"):
-        assert service.scan_games()[APP_ID]["is_installed"] is True
+         patch.object(service, "_include_in_library", return_value=True):
+        found = listed(service)[APP_ID]
+        assert found["status_info"]["is_installed"] is True
         cut_off_between_the_renames(game)
-        result = service.restore_backup(APP_ID)
+        result = service.restore_backup(APP_ID, found)
     assert result["success"] is True, result
     assert (game / "game.exe").read_bytes() == b"ORIGINAL-EXE"
