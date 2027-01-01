@@ -154,7 +154,7 @@ def latest(steam, compatdata):  # noqa: F811
 
 
 def test_a_version_with_another_name_is_known_as_ge_proton_11(app, tmp_path, steam, latest, protontricks):  # noqa: F811
-    open_game(app, tmp_path, steam)
+    open_game(app, tmp_path, steam, "Unity")
     press(app, look(app), "Not with GE-Proton 11")
     assert "This game runs with Proton-GE Latest, which is GE-Proton 11." in shown(app) and fix_flow.IN_THE_WAY in shown(app)
     app._game_page._confirm.choose("proton")

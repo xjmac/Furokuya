@@ -14,14 +14,14 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from .. import game_fixes, game_starter, steam_compat, steam_guard, video_files
 from ..game_engine import engine_in
-from ..game_fixes import CRASH, FILES, NO, NO_GRAPHICS, PARTLY, SKIPPED, SLOW, TEXT, VIDEO, YES, Files, Next, Now, Try
+from ..game_fixes import CRASH, FILES, GE_11, NO, NO_GRAPHICS, PARTLY, SKIPPED, SLOW, TEXT, VIDEO, YES, Files, Next, Now, Try
 from ..game_starter import GRAPHICS
 from ..proton_builds import shown_name, used_by
 from ..steam_compat import Place
 from ..steam_launch_options import unsupported_reason
 from . import advanced_page, connection_question, error_log_page, furoko, jobs, proton_choice, undo_fixes
 from .fix_panel import AHEAD, DONE, NOW, UNDONE, Answer, Card, Panel, Step
-from .fix_words import FIXES, HOW_FILES, IN_THE_WAY, PROBLEMS, VIDEO_FILES, WHILE_INSTALLING, in_words, why_text
+from .fix_words import FIXES, HOW_FILES, IN_THE_WAY, MOVIES_OFF, PROBLEMS, VIDEO_FILES, WHILE_INSTALLING, in_words, why_text
 from .game_page import FIX
 from .how_it_runs import place_of
 from .links import open_link
@@ -208,7 +208,9 @@ class FixFlow:
         """``before`` says what happened to the last one."""
         def show(now: Now) -> None:
             found = game_fixes.next_fix(self.problem, now, self._tries())
-            if found is None:
+            if found is None and game_fixes.other_proton_first(self.problem, now, self._tries()):
+                self._files_need_another(now, before)
+            elif found is None:
                 self._nothing_left(now, before)
             elif found.missing:
                 self._not_installed(found, before)
@@ -299,11 +301,33 @@ class FixFlow:
         answers: Dict[Optional[str], Callable[[], None]] = {"get": get, other.value: leave, None: back}
         self._show(panel, answers)
 
+    def _files_need_another(self, now: Now, before: str) -> None:
+        """The files are the next fix, and the game runs with GE-Proton 11."""
+        files = Next(FILES)
+        panel = Panel(
+            "Not with GE-Proton 11", (before or "Microsoft's video files are next,", "The video files need another version." if before else "but they need another version."),
+            (Answer("proton", "Change Proton version"), Answer("skip", "Skip", OUTLINE)), pose=furoko.WORRIED, head="Why another version",
+            texts=(_runs_with_11(now), IN_THE_WAY, *why_text(FILES, self.problem, now)[:1]),
+            steps=(*self._before(now), Step(NOW, "Choose another version", "Such as Proton 9.0"), Step(AHEAD, PROBLEMS[self.problem].play),
+                   Step(AHEAD, f"Press \"{FIX}\" again", "If it still goes wrong, Furokuya offers the files.")),
+        )
+
+        def change() -> None:
+            # Else it would be the next suggestion for the version the user picks.
+            self._note(Try(self.problem, GE_11, NO, shown=FIXES[GE_11].name))
+            self._leave()
+            proton_choice.change(self.app, self.page.app_id, self.page.game_data, self.app._remount_game_page)
+
+        self._show(panel, {"proton": change, "skip": lambda: self._skip(files), None: self.ask})
+
     def _nothing_left(self, now: Now, before: str) -> None:
         tried = [one for one in self._tries() if one.problem == self.problem and one.said in (NO, SKIPPED)]
         texts = ["Other players may have found something. If they name another Proton version, you can pick it under Advanced settings."]
-        if self.problem == VIDEO and game_fixes.in_the_way(now):
+        files = FILES in game_fixes.order(self.problem, now.engine, now.japanese) and FILES not in {one.fix for one in tried}
+        if files and game_fixes.in_the_way(now):
             texts.insert(0, f"{_runs_with_11(now)} {IN_THE_WAY} Pick another Proton version under Advanced settings, such as Proton 9.0, and Furokuya can try them.")
+        if self.problem == VIDEO and now.engine == "CatSystem2":
+            texts.insert(0, MOVIES_OFF)
         if self.problem == TEXT:
             texts.insert(0, "Some games let you choose another font in their own settings. That can bring back text that is missing.")
         if self.problem == SLOW and game_fixes.is_on(GRAPHICS, now):

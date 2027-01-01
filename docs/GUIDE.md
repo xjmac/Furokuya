@@ -321,19 +321,30 @@ You can leave the page while you play. It then has a line that asks whether the 
 
 | What you see | What Furokuya tries, in this order |
 |---|---|
-| Videos are black, silent or skipped | GE-Proton 11, then GE-Proton 10, the other way round for CatSystem2 games. Last, [Microsoft's video files](#microsofts-video-files) |
+| Videos are black, silent or skipped | GE-Proton 11, GE-Proton 10, [Microsoft's video files](#microsofts-video-files). Games of three engines get [an order of their own](#videos-by-engine) |
 | Text is garbled or missing | Japanese language and time |
-| It doesn't start | Japanese language and time (a box that says "Syntax error" is a sign for it), unless VNDB says the novel was not written in Japanese; the older graphics mode; GE-Proton 11 |
+| It doesn't start | Japanese language and time (a box that says "Syntax error" is a sign for it), unless VNDB says the novel was not written in Japanese; the older graphics mode; GE-Proton 11. ISM games get the older graphics mode first |
 | The picture flickers or is broken | The older graphics mode, then GE-Proton 11 |
-| It crashes or freezes | The older graphics mode, Japanese language and time, GE-Proton 11. FVP games get the language first |
+| It crashes or freezes | The older graphics mode, Japanese language and time, GE-Proton 11. FVP games get the language first, and ISM games get Microsoft's video files after the older graphics mode |
 | It is slow | The older graphics mode off, when Furokuya had turned it on; GE-Proton 11; Valve's own Proton; the older graphics mode on. ExHibit and Flash Player games get that mode before the Proton versions |
 
-- The order comes from player reports on [ProtonDB](https://www.protondb.com) up to November 2026, matched with the engines on VNDB, and for slow games also from our own tests. It says what is likely, not what is sure to work.
+- The order comes from player reports on [ProtonDB](https://www.protondb.com) up to November 2026, matched with the engines on VNDB, and for slow games and ISM also from our own tests. It says what is likely, not what is sure to work.
 - What is on already is not suggested, also when you set it yourself, and neither is a Proton version that would take back a fix that helped. "Skip" leaves out what you tried before.
 - Furokuya does not download Proton versions. When the likeliest one is missing, it leads you to ProtonPlus, which installs it.
 - When nothing is left to try, "ProtonDB" opens what other players wrote about the game, "Save error log" makes [a file](#an-error-log-to-share) for someone who may know more, and "Start over" tries everything again.
 - "Undo all fixes" lists what each setting goes back to, and then takes back everything Furokuya changed about how the game starts. Your saves, the patch and what you set yourself stay.
 - What was tried is in `~/.local/share/furokuya/fixes.json`. Nothing of it is sent anywhere.
+
+### Videos, by engine
+
+| Engine | What Furokuya tries for videos, in this order | Why |
+|---|---|---|
+| KiriKiri | GE-Proton 11, then Microsoft's video files | With GE-Proton 10 alone, most of these games crash at a video, so it is left out |
+| CatSystem2 | GE-Proton 10, then it tells you how to turn the videos off in the game | GE-Proton 11 plays the sound to a black picture |
+| ISM | Microsoft's video files, then GE-Proton 11 | It worked with Proton 9.0, these files and the older graphics mode. That is from one game only |
+
+- When Microsoft's video files are next and the game runs with GE-Proton 11, Furokuya asks you to choose another version first, because the two don't go together.
+- [video-fixes.csv](video-fixes.csv) has what the reports say, counted for each engine. It has [a license of its own](#licenses).
 
 ## An error log to share
 
@@ -348,7 +359,7 @@ When you ask someone for help with a game, "Save error log" gives you a file for
 
 ## Microsoft's video files
 
-Some games play their videos only with Microsoft's own files, whatever Proton version they run with. "Doesn't run right?" offers them last, and "Advanced settings" has them too.
+Some games play their videos only with Microsoft's own files, whatever Proton version they run with. "Doesn't run right?" offers them when the Proton versions that are [likelier for the engine](#videos-by-engine) did not help, and "Advanced settings" has them too.
 
 - [Protontricks](https://github.com/Matoking/protontricks) installs them: it runs `protontricks <app id> -q --force wmp9`, which downloads Windows Media Player 9 from the internet and installs it in the Proton folder of this game. Furokuya comes with none of these files. Protontricks has to be installed, on SteamOS from the Discover app. Its Flatpak version gets access to the Steam library of the game for that one run.
 - The game has to have been started once, and has to be closed. The files are for 32-bit games, so they are not offered when the program of the game is 64-bit.
@@ -404,6 +415,13 @@ GPL. It holds data from
 contents are under the [Database Contents License 1.0](https://opendatacommons.org/licenses/dbcl/1.0/).
 [VNDB's own page](https://vndb.org/d17#4) says so. This notice is installed with Furokuya, as
 [VNDB-LICENSE.md](../furokuya/VNDB-LICENSE.md).
+
+[video-fixes.csv](video-fixes.csv), from which the order of the fixes for videos was made, is not under the GPL either.
+It contains information from [ProtonDB](https://www.protondb.com) ([its data](https://github.com/bdefore/protondb-data),
+the export of November 1, 2026) and from [VNDB](https://vndb.org), which both make it available under the
+[Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1.0/). The file is under that license too, and any
+rights in its individual contents are under the
+[Database Contents License 1.0](https://opendatacommons.org/licenses/dbcl/1.0/). Furokuya is not part of ProtonDB or VNDB.
 
 Optional LunaTranslator support downloads the official binaries from
 [HIllya51/LunaTranslator](https://github.com/HIllya51/LunaTranslator), which is GPLv3.

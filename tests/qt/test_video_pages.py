@@ -5,7 +5,7 @@ import threading
 import pytest
 
 from furokuya import game_fixes, steam_compat, video_files
-from furokuya.game_fixes import FILES, GE_10, GE_11, NO, VIDEO, YES, Try
+from furokuya.game_fixes import FILES, GE_10, GE_11, NO, PARTLY, VIDEO, YES, Try
 from furokuya.qt import closing, fix_flow, fix_words, jobs, proton_choice, undo_fixes, video_job
 from furokuya.qt.dialogs import open_dialogs, open_overlays
 from furokuya.qt.steam_gate import CANCELLED, FAILED
@@ -201,8 +201,35 @@ def test_without_protontricks_the_page_says_where_to_get_it(host, tmp_path, stea
     assert [button.text for button in host.game_page._question.buttons] == ["Get Protontricks", "Cancel"]
 
 
-def test_ge_proton_11_is_named_as_the_reason(host, tmp_path, steam, tried):  # noqa: F811
+def test_a_kirikiri_game_with_ge_proton_11_gets_another_version_and_then_the_files(host, tmp_path, steam):  # noqa: F811
     user_sets(steam, {APP_ID: "GE-Proton11-3"})
+    open_game(host, tmp_path, steam)
+    begin(host)
+    answer(host, VIDEO, "Not with GE-Proton 11")
+    assert fix_words.IN_THE_WAY in shown(host) and "Microsoft's video files are next," in shown(host)
+    host.game_page._question.choose("proton")
+    choice = top(host)
+    assert choice.title == proton_choice.TITLE
+    wait_until(lambda: choice.choice is not None)
+    choice.go_back()
+    known(host)  # the page of the game
+    user_sets(steam, {APP_ID: "proton_9"})
+    begin(host)
+    answer(host, VIDEO, "Try video files")  # and not GE-Proton 11 again
+    assert "more than 40 such games" in shown(host)
+
+
+def test_who_skips_the_files_is_not_sent_to_another_version(host, tmp_path, steam):  # noqa: F811
+    user_sets(steam, {APP_ID: "GE-Proton11-3"})
+    open_game(host, tmp_path, steam)
+    begin(host)
+    go(host, (VIDEO, "Not with"), ("skip", "No fix left"))
+    assert fix_words.IN_THE_WAY not in shown(host) and "Microsoft's video files" in shown(host)
+
+
+def test_ge_proton_11_stays_when_it_helped(host, tmp_path, steam):  # noqa: F811
+    user_sets(steam, {APP_ID: "GE-Proton11-3"})
+    game_fixes.note(APP_ID, Try(VIDEO, GE_11, PARTLY, "GE-Proton11-3", "proton_9", "GE-Proton 11-3"))
     open_game(host, tmp_path, steam)
     begin(host)
     answer(host, VIDEO, "No fix left")
@@ -220,7 +247,7 @@ def latest(steam, compatdata):  # noqa: F811
 
 
 def test_a_version_with_another_name_is_known_as_ge_proton_11(host, tmp_path, steam, latest):  # noqa: F811
-    open_game(host, tmp_path, steam)
+    open_game(host, tmp_path, steam, "Unity")
     from_advanced(host, "Not with GE-Proton 11")
     assert "This game runs with Proton-GE Latest, which is GE-Proton 11." in shown(host) and fix_words.IN_THE_WAY in shown(host)
     host.game_page._question.choose("proton")
@@ -333,7 +360,12 @@ def test_every_panel_fits(host, tmp_path, steam, compatdata, protontricks, tried
         wait_until(lambda: panel.property("visible") and panel.height() > 1)
         assert page.view.value("panelHeight") <= panel.height() and apart(page), word(host)
 
+    user_sets(steam, {APP_ID: "GE-Proton11-3"})
     begin(host)
+    answer(host, VIDEO, "Not with")
+    fits()
+    page._question.choose(None)
+    user_sets(steam, {APP_ID: "proton_9"})
     answer(host, VIDEO, "Try")
     fits()
     answer(host, "yes", "Installing")
