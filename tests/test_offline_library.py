@@ -1,14 +1,12 @@
 """Away from the NAS or offline: saved library first, short connect waits,
 and an unreachable share or VNDB remembered instead of retried every scan."""
 
-import threading
 import time
 from unittest.mock import MagicMock, patch
 
-import pytest
 import requests
 
-from furokuya import ConfigManager, PatchRepository, FurokuyaApp
+from furokuya import ConfigManager, PatchRepository
 from furokuya.patch_repository import SMB_CONNECT_TIMEOUT
 from furokuya.vndb_scanner import VNDBScanner
 
@@ -140,95 +138,3 @@ def test_vndb_read_timeout_is_not_treated_as_offline(tmp_path):
 
 
 # --- GUI scan order ---------------------------------------------------------------
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    yield instance
-    try:
-        instance.destroy()
-    except Exception:
-        pass
-
-
-def _pump(app, predicate, timeout=30.0):
-    end = time.time() + timeout
-    while time.time() < end:
-        app.update()
-        if predicate():
-            return True
-        time.sleep(0.01)
-    return False
-
-
-def _prepare(app, tmp_path):
-    game = {"name": "Sample VN", "path": str(tmp_path / "game"), "is_installed": True}
-    app.steam_scanner.get_installed_games = MagicMock(return_value={"900001": dict(game)})
-    app.steam_scanner.get_owned_games = MagicMock(return_value={})
-    app.vndb_scanner.cache["900001"] = {
-        "is_vn": True,
-        "has_18plus_en_patch": True,
-        "vn_title": "Sample VN",
-        "cached_at": time.time(),
-    }
-    app.vndb_scanner.sync_vndb_snapshot = MagicMock(return_value=False)
-    app.vndb_scanner.check_app_ids = MagicMock(return_value={})
-    app.cover_manager.download_cover = MagicMock(return_value=False)
-    app.cover_manager.download_hero = MagicMock()
-    app._folder_missing = lambda: False
-
-
-def test_saved_library_is_shown_before_the_patch_share_answers(app, tmp_path):
-    _prepare(app, tmp_path)
-    gate = threading.Event()
-
-    def slow_refresh():
-        gate.wait(5)
-
-    app.repo.refresh_patches = slow_refresh
-    finished = MagicMock(wraps=app._rescan_finished)
-    app._rescan_finished = finished
-
-    app.refresh_data()
-    assert _pump(app, lambda: "900001" in app._all_supported_games)
-    # The scan is still waiting on the share: the saved view is up, actions not unblocked.
-    assert app._scan_running is True
-    assert app.lbl_status.cget("text") == "Checking the patch folder and VNDB"
-    assert finished.call_count == 0
-
-    gate.set()
-    assert _pump(app, lambda: finished.call_count == 1 and not app._scan_running)
-    assert "900001" in app._all_supported_games
-
-
-def test_offline_scan_says_so_and_skips_cover_downloads(app, tmp_path):
-    _prepare(app, tmp_path)
-
-    def refresh():
-        app.repo.smb_offline = True
-
-    app.repo.refresh_patches = refresh
-    app.refresh_data()
-    assert _pump(app, lambda: not app._scan_running and "900001" in app._all_supported_games)
-    assert _pump(app, lambda: "offline" in app.lbl_status.cget("text").lower())
-    # SMB down alone does not block art; VNDB being down does.
-    app.vndb_scanner._mark_offline()
-    app.cover_manager.download_cover.reset_mock()
-    app.repo.smb_offline = False
-    app.refresh_data()
-    assert _pump(app, lambda: not app._scan_running)
-    assert app.cover_manager.download_cover.call_count == 0
-
-
-def test_later_scans_do_not_redraw_a_saved_view(app, tmp_path):
-    _prepare(app, tmp_path)
-    app._all_supported_games = {"900001": {"name": "Sample VN"}}
-    app.repo.refresh_patches = lambda: None
-    shown = MagicMock()
-    app._show_saved_library = shown
-    app.refresh_data()
-    assert _pump(app, lambda: not app._scan_running)
-    assert shown.call_count == 0

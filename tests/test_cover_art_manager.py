@@ -1,13 +1,8 @@
 import io
-import os
 import zlib
 from unittest.mock import patch, MagicMock
-import pytest
 from PIL import Image
-import customtkinter as ctk
 from furokuya import CoverArtManager
-from furokuya.gui import furoko
-from furokuya.gui.look import letter_cover
 
 
 def _picture(label: str) -> bytes:
@@ -39,28 +34,6 @@ def test_cover_cache_restricts_named_parent(tmp_path):
     assert covers.is_dir()
     assert cache.stat().st_mode & 0o777 == 0o700
     assert outer.stat().st_mode & 0o777 == 0o755
-
-
-@pytest.mark.parametrize("size", [(160, 215), (132, 56)])
-def test_a_picture_that_is_not_loaded_shows_the_first_letter(size):
-    cover = letter_cover("Synthetic VN", size)
-    assert cover.size == size
-    # "The" is skipped, and so is what is no letter or digit. A title without any gives an empty cover.
-    assert letter_cover("The Synthetic VN", size).tobytes() == cover.tobytes()
-    assert letter_cover("\"synthetic\" VN", size).tobytes() == cover.tobytes()
-    assert letter_cover("Another VN", size).tobytes() != cover.tobytes()
-    assert len(letter_cover("...", size).getcolors()) == 1
-
-
-def test_a_wide_picture_from_an_upright_cover_is_cut_not_squeezed(tmp_path):
-    mgr = CoverArtManager(cache_dir=tmp_path)
-    cover = Image.new("RGB", (600, 900), "black")
-    cover.paste("white", (0, 0, 300, 900))
-    cover.save(mgr.get_cached_path("900001"), quality=95)
-    picture = mgr.get_cover_image("900001", size=(132, 56)).cget("light_image")
-    assert picture.size[0] / picture.size[1] == pytest.approx(132 / 56, abs=0.05)
-    middle = picture.size[1] // 2
-    assert picture.getpixel((5, middle))[0] > 200 and picture.getpixel((picture.size[0] - 5, middle))[0] < 50
 
 
 def test_get_cached_path(tmp_path):
@@ -129,31 +102,6 @@ def test_default_session_is_a_real_requests_session(tmp_path):
     assert isinstance(mgr._session, requests.Session)
 
 
-def test_get_cover_image_returns_ctk_image_cached_and_fallback(tmp_path):
-    mgr = CoverArtManager(cache_dir=tmp_path)
-
-    # 1. Fallback generation when no cache file exists
-    ctk_img_fallback = mgr.get_cover_image("999999", title="Synthetic VN Starlight", size=(280, 130))
-    assert isinstance(ctk_img_fallback, ctk.CTkImage)
-    assert ctk_img_fallback._size == (280, 130)
-
-    # Fallback memory caching check
-    ctk_img_fallback_again = mgr.get_cover_image("999999", title="Synthetic VN Starlight", size=(280, 130))
-    assert ctk_img_fallback_again is ctk_img_fallback
-
-    # 2. Disk cache load
-    real_img = Image.new("RGB", (300, 150), color=(100, 150, 200))
-    real_img.save(tmp_path / "900001.jpg")
-
-    ctk_img_cached = mgr.get_cover_image("900001", size=(280, 130))
-    assert isinstance(ctk_img_cached, ctk.CTkImage)
-    assert ctk_img_cached._size == (280, 130)
-
-    # 3. Memory cache check
-    ctk_img_cached_again = mgr.get_cover_image("900001", size=(280, 130))
-    assert ctk_img_cached_again is ctk_img_cached
-
-
 def test_download_cover_store_item_assets_fallback(tmp_path):
     session = MagicMock()
     mgr = CoverArtManager(cache_dir=tmp_path, session=session)
@@ -191,41 +139,6 @@ def test_download_cover_store_item_assets_fallback(tmp_path):
     result = mgr.download_cover("900099")
     assert result is True
     assert (tmp_path / "900099.jpg").read_bytes() == _picture("modern header bytes")
-
-
-def test_invalidate_memory_cache_and_corrupt_disk_image(tmp_path):
-    mgr = CoverArtManager(cache_dir=tmp_path)
-
-    # 1. Populate memory cache
-    real_img = Image.new("RGB", (300, 150), color=(100, 150, 200))
-    real_img.save(tmp_path / "900001.jpg")
-    img1 = mgr.get_cover_image("900001", size=(280, 130))
-    assert img1 is not None
-    assert ("900001", (280, 130)) in mgr._image_cache
-
-    # Invalidate specific app_id
-    mgr.invalidate_memory_cache("900001")
-    assert ("900001", (280, 130)) not in mgr._image_cache
-
-    # Repopulate and invalidate all
-    mgr.get_cover_image("900001", size=(280, 130))
-    mgr.invalidate_memory_cache(None)
-    assert len(mgr._image_cache) == 0
-
-    # 2. Corrupt disk image handling -> falls back to generator
-    (tmp_path / "900002.jpg").write_bytes(b"corrupted not an image")
-    fallback_img = mgr.get_cover_image("900002", title="Corrupt Game", size=(280, 130))
-    assert isinstance(fallback_img, ctk.CTkImage)
-
-
-def test_memory_cache_eviction_on_max_size(tmp_path):
-    mgr = CoverArtManager(cache_dir=tmp_path)
-    mgr.MAX_CACHE_SIZE = 2
-
-    real_img = Image.new("RGB", (100, 50), color=(50, 50, 50))
-    (tmp_path / "1.jpg").write_bytes(b"")
-    real_img.save(tmp_path / "1.jpg")
-    assert len(mgr._image_cache) <= 2
 
 
 def test_cover_art_check_steam_grid(tmp_path):
@@ -538,61 +451,6 @@ def test_download_hero_steamgriddb(tmp_path):
 
 # The colours of the pictures below: none of them is in the theme.
 BLUE, RED = (0, 0, 255), (255, 0, 0)
-BANNER = (1280, 382)
-
-
-@pytest.fixture
-def banners(tmp_path):
-    """A manager, and ``store(name, size, color)`` that puts a picture into its cache."""
-    manager = CoverArtManager(cache_dir=tmp_path)
-
-    def store(name, size, color):
-        Image.new("RGB", size, color).save(tmp_path / name, format="PNG")
-
-    return manager, store
-
-
-def _near(color, wanted):
-    return all(abs(one - other) < 12 for one, other in zip(color, wanted))
-
-
-def test_the_banner_is_the_wide_picture_of_the_game(banners):
-    manager, store = banners
-    store("900001_hero.jpg", (1920, 620), BLUE)
-    store("900001.jpg", (600, 900), RED)
-    picture = manager.banner_picture("900001", size=BANNER)
-    assert picture.size == BANNER
-    assert all(_near(picture.getpixel(spot), BLUE) for spot in ((0, 0), (640, 190), (1279, 381)))
-    assert manager.banner_picture("900001", size=BANNER) is picture  # a page is built again after each scan
-
-
-@pytest.mark.parametrize("name, size", [("900001.jpg", (600, 900)), ("900001_hero.jpg", (400, 130))], ids=["cover", "small"])
-def test_a_picture_that_does_not_fill_the_banner_is_shown_whole(banners, name, size):
-    manager, store = banners
-    store(name, size, RED)
-    picture = manager.banner_picture("900001", size=BANNER)
-    row = [picture.getpixel((x, 190)) for x in range(BANNER[0])]
-    whole = [x for x, color in enumerate(row) if _near(color, RED)]
-    assert whole and whole[0] > 500 and whole[-1] < 1279, "it stands at the right end, with room beside it"
-    assert not _near(row[0], RED) and row[0][0] > row[0][1]  # behind it the same picture, blurred and darker
-
-
-def test_the_banner_without_any_picture_shows_furoko(banners):
-    manager, store = banners
-    with_her, without = (furoko.backdrop("900001", BANNER, shown).tobytes() for shown in (True, False))
-    assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() == with_her
-    assert manager.banner_picture("900001", "Sample VN", BANNER, with_furoko=False).tobytes() == without
-    store("900001.jpg", (600, 900), RED)  # it was found in the meantime
-    assert manager.banner_picture("900001", "Sample VN", BANNER).tobytes() != with_her
-
-
-def test_a_new_picture_takes_the_place_of_the_last_banner(banners, tmp_path):
-    manager, store = banners
-    store("900001_hero.jpg", (1920, 620), BLUE)
-    manager.banner_picture("900001", size=BANNER)
-    store("900001_hero.jpg", (1920, 620), RED)
-    os.utime(tmp_path / "900001_hero.jpg", (1, 1))
-    assert _near(manager.banner_picture("900001", size=BANNER).getpixel((640, 190)), RED)
 
 
 def _fake_steam_grid(tmp_path):
@@ -673,10 +531,3 @@ def test_download_image_bytes_and_set_specific_asset(tmp_path):
         ) is True
         assert (tmp_path / "900002_hero.jpg").exists()
         assert sorted(p.name for p in grid.iterdir()) == ["900002_hero.jpg"]
-
-
-
-
-
-
-

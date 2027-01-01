@@ -270,7 +270,7 @@ def main(argv: Optional[List[str]] = None):
     )
     parser.add_argument("--version", "-V", action="version", version=f"%(prog)s {VERSION}")
     parser.add_argument("--debug", "-d", action="store_true", help="Enable verbose debug logging")
-    parser.add_argument("--tk", action="store_true", help="Open the window as it was up to 0.5.0")
+    parser.add_argument("--tk", action="store_true", help="Open the old window, as it was up to 0.5.0 (no longer supported)")
     modes = parser.add_argument_group("without a window (one at a time)").add_mutually_exclusive_group()
     modes.add_argument("--list", "-l", action="store_true", help="List detected visual novels and patch statuses; exit code 3 when the patch folder could not be read completely")
     modes.add_argument("--daemon", "--service", action="store_true", help="Run headless background JSON-RPC IPC daemon (for Decky Loader / SteamOS Game Mode)")

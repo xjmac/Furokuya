@@ -210,3 +210,8 @@ def test_installer_without_an_active_account_writes_nothing(furokuya_isolation, 
     assert _snapshot(root) == before
     out = capsys.readouterr().out
     assert out.count("Could not tell which Steam account is in use") == 2
+
+
+def test_without_an_account_no_shortcut_is_found(tmp_path):
+    (tmp_path / "Steam" / "userdata").mkdir(parents=True)
+    assert _manager(tmp_path / "Steam").find_same_name_shortcuts(_game(tmp_path), "Sample VN") == []

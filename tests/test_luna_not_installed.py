@@ -9,9 +9,8 @@ import pytest
 import requests
 import vdf
 
-from tests._window import APP_ID, make_game, only_dialog, open_window, pump, show_library
-from furokuya import cli, luna, steam_launch_options, steam_paths
-from furokuya.gui import dialogs
+from tests._games import APP_ID
+from furokuya import cli, luna, steam_paths
 
 USER = "100000001"
 OPTIONS = {"UserLocalConfigStore": {"Software": {"Valve": {"Steam": {"apps": {APP_ID: {"LaunchOptions": "gamemoderun %command%"}}}}}}}
@@ -46,38 +45,6 @@ def computer(tmp_path, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", refuse)
     monkeypatch.setattr(luna, "protontricks_launch_command", lambda: ("path", ["protontricks-launch"]))
     return steam, asked
-
-
-def test_using_furokuya_without_luna_downloads_nothing_and_leaves_steam_alone(computer, tmp_path, monkeypatch):
-    steam, asked = computer
-    share = luna.furokuya_share_dir()
-    share.mkdir(parents=True, exist_ok=True)
-    game = {**make_game(tmp_path), "library_path": str(steam)}
-    before = _files(steam), _files(share)
-
-    # What starting Furokuya does for the wrapper.
-    luna.refresh_wrapper()
-    with open_window() as app:
-        app.steam_scanner.get_steam_root = lambda: steam
-        show_library(app, {APP_ID: game})
-        app._refresh_luna_settings()
-        # Both ways to use it on a game, also when the button that should be off is pressed.
-        app.run_luna_launch(APP_ID, game)
-        pump(app, lambda: dialogs.open_dialogs(app))
-        assert "Install LunaTranslator in Settings first." in app.lbl_status.cget("text")
-        only_dialog(app).close()
-        app.run_luna_steam_option(APP_ID, game, True)
-        pump(app, lambda: dialogs.open_dialogs(app))
-        assert not app._game_starting
-
-    assert (_files(steam), _files(share)) == before
-    assert asked == []
-    # The same Steam folder does take the option as soon as Furokuya is asked to write it.
-    result = steam_launch_options.apply_luna_launch_option(
-        APP_ID, True, wrapper_path=luna.luna_wrapper_path(), steam_root=steam, prepare=lambda: None,
-    )
-    assert result["success"], result
-    assert _files(steam) != before[0]
 
 
 @pytest.mark.parametrize("argument", ["--list", "--help"])

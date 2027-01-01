@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from tests._games import make_game, snapshot
-from furokuya import FurokuyaApp, patch_repository
+from furokuya import patch_repository
 from furokuya.exceptions import PatchSourceError
 from furokuya.patch_execution import PatchExecutionEngine
 from furokuya.patch_repository import PatchRepository, smb_session
@@ -155,12 +155,3 @@ def test_a_server_that_takes_a_wrong_name_for_a_guest(client):
         repo.refresh_patches()
     assert repo.scan_status.reason == "login_refused"
     assert "does not know this username" in repo.scan_status.message
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        window = FurokuyaApp()
-    window.withdraw()
-    yield window
-    window.destroy()

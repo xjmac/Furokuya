@@ -3,11 +3,7 @@
 import threading
 import time
 
-import pytest
-from PIL import Image
-
 from furokuya import cover_art_manager
-from furokuya.cover_art_manager import CoverArtManager
 
 
 def test_the_memory_cache_can_be_used_by_several_threads():
@@ -41,19 +37,3 @@ def test_the_memory_cache_can_be_used_by_several_threads():
     for thread in threads:
         thread.join(5)
     assert not errors and max(most) == 1
-
-
-def test_a_picture_that_is_dropped_between_two_looks_is_loaded_again(tmp_path):
-    manager = CoverArtManager(cache_dir=tmp_path)
-    Image.new("RGB", (600, 900)).save(manager.get_cached_path("900001"))
-    manager.get_cover_image("900001", size=(60, 90))
-    present = cover_art_manager._PerSizeLRU.__contains__
-
-    def dropped(self, key):
-        found = present(self, key)
-        self.clear()  # another thread, right after this look
-        return found
-
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(cover_art_manager._PerSizeLRU, "__contains__", dropped)
-        assert manager.get_cover_image("900001", size=(60, 90)) is not None

@@ -13,7 +13,6 @@ import pytest
 
 from furokuya import config_manager
 from furokuya.config_manager import ConfigManager
-from tests.test_config_save_safety import _settings_host
 
 
 @pytest.fixture
@@ -249,15 +248,3 @@ def test_damaged_files_that_are_set_aside_are_private(cfg_file, monkeypatch):
     ConfigManager()
     aside = list(cfg_file.parent.glob("*.corrupt-*"))
     assert len(aside) == 2 and all(path.stat().st_mode & 0o777 == 0o600 for path in aside)
-
-
-# ------------------------------------------------------------ the settings page
-
-
-def test_settings_saves_only_what_the_user_changed(cfg_file, two):
-    window, other = two
-    host = _settings_host(window)
-    other.update_and_save({"steamgriddb_nsfw": False, "mode": "smb"})
-    host.save(local_path="/home/user/typed")
-    saved = _saved(cfg_file)
-    assert (saved["local_path"], saved["steamgriddb_nsfw"], saved["mode"]) == ("/home/user/typed", False, "smb")

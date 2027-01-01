@@ -61,7 +61,7 @@ jobs:
     - name: Typecheck with pyright
       run: pyright
 
-    # The virtual display is for the tests of the old window; without one they are skipped. The new one is tested without.
+    # The virtual display is for the two small Tk windows (launch_notice.py, update_window.py). The window itself is tested without.
     - name: Run tests with coverage
       run: |
         sudo apt-get update
@@ -81,7 +81,7 @@ jobs:
         for script in install.sh uninstall.sh start.sh .githooks/*; do bash -n "$script" || exit 1; done
         shellcheck --severity=warning install.sh uninstall.sh start.sh .githooks/*
 
-  # The suite must pass on a computer without any display. The tests of the old window are skipped there.
+  # The suite must pass on a computer without any display. The tests of the two small Tk windows are skipped there.
   no-display:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

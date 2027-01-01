@@ -9,19 +9,13 @@ are skipped, shortcuts.vdf is backed up first, and writes run one at a time.
 import sys
 import threading
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
-from tests._window import add_page
 from furokuya import steam_guard
 from furokuya.non_steam_manager import NonSteamManager, calculate_shortcut_appid
-from furokuya.shortcuts_vdf import (
-    ShortcutRef,
-    load_shortcuts_vdf,
-    shortcuts_write_lock,
-    write_shortcuts_vdf,
-)
+from furokuya.shortcuts_vdf import load_shortcuts_vdf, shortcuts_write_lock, write_shortcuts_vdf
 
 LUNA_OPTION = '"/home/user/.local/share/furokuya/bin/luna-launch" %command%'
 
@@ -415,114 +409,3 @@ def test_installer_remove_cli_passes_the_launcher(monkeypatch):
 def test_uninstall_removes_only_this_installs_shortcut():
     text = (Path(__file__).resolve().parent.parent / "uninstall.sh").read_text(encoding="utf-8")
     assert '"${STEAM_HELPER}" --remove "${INSTALL_DIR}/bin/furokuya"' in text
-
-
-# ------------------------------------------------------------------ GUI
-
-
-@pytest.fixture
-def gui_app(temp_config_dir):
-    from furokuya.gui import FurokuyaApp
-
-    with patch.object(FurokuyaApp, "refresh_data"):
-        app = FurokuyaApp()
-    app.withdraw()
-    yield app
-    try:
-        app.destroy()
-    except Exception:
-        pass
-
-
-def _wait_until(app, condition, timeout=30.0):
-    import time
-
-    deadline = time.monotonic() + timeout
-    while not condition() and time.monotonic() < deadline:
-        app.update()
-        time.sleep(0.02)
-
-
-def test_add_modal_asks_before_replacing_same_name_shortcut(gui_app, tmp_path):
-    from furokuya.controller_manager import ACTION_BACK, ACTION_RIGHT, ACTION_SELECT
-    from furokuya.gui import dialogs
-
-    steam_root = tmp_path / "Steam"
-    path = _shortcuts(steam_root, {"0": {
-        "appid": -100, "AppName": "Sample VN", "Exe": '"/home/user/other/start.exe"',
-    }})
-    before = path.read_bytes()
-    gui_app.non_steam_manager.steam_root = steam_root
-    game = _game(tmp_path)
-
-    modal = add_page(gui_app, game)
-    gui_app._app_has_focus = lambda: True
-    gui_app._app_focused = True
-    # The replace question is an in-window dialog over the modal, answered by the pad.
-    with patch.object(gui_app.non_steam_manager, "register_non_steam_game") as register:
-        modal.add()
-        asked = dialogs.open_dialogs(gui_app)
-        assert len(asked) == 1 and asked[0].host is modal.scrim
-        assert asked[0].title == "Replace existing shortcut?"
-        assert "/home/user/other/start.exe" in asked[0].text.cget("text")
-        gui_app._handle_pad_action(ACTION_BACK)
-        gui_app.update()
-    assert dialogs.open_dialogs(gui_app) == []
-    register.assert_not_called()
-    assert path.read_bytes() == before
-    assert "Nothing changed" in modal.problem
-    # Window focus belongs to the window manager (Xvfb has none); the app counts as focused.
-    gui_app._app_focused = True
-
-    with patch.object(gui_app.non_steam_manager, "register_non_steam_game", return_value=(True, "ok", 1)) as register, \
-         patch.object(gui_app, "refresh_data"):
-        modal.add()
-        gui_app._handle_pad_action(ACTION_RIGHT)
-        gui_app._handle_pad_action(ACTION_SELECT)  # Replace
-        _wait_until(gui_app, lambda: register.called)
-    register.assert_called_once_with(
-        game_path=game, app_name="Sample VN", replace_same_name=True,
-        replace_target=ShortcutRef("/home/user/other/start.exe", 4294967196), novel=None, no_patch=False, hide=False,
-    )
-
-
-def test_add_modal_runs_through_the_mutation_guard(gui_app, tmp_path):
-    gui_app.non_steam_manager.steam_root = tmp_path / "Steam"
-    modal = add_page(gui_app, _game(tmp_path))
-    gui_app._mutation_in_flight = True
-    try:
-        with patch.object(gui_app.non_steam_manager, "register_non_steam_game") as register:
-            modal.add()
-            gui_app.update()
-        register.assert_not_called()
-        assert "still running" in modal.problem
-    finally:
-        gui_app._mutation_in_flight = False
-
-    started = []
-    with patch.object(gui_app, "_start_mutation", side_effect=lambda task: started.append(task)), \
-         patch.object(gui_app.non_steam_manager, "register_non_steam_game") as register:
-        modal.add()
-        modal.add()
-    assert len(started) == 2  # the guard itself drops the second; each click goes through it
-    register.assert_not_called()
-
-
-def test_remove_runs_through_the_mutation_guard(gui_app):
-    game = {"name": "Sample VN", "is_installed": True, "is_non_steam": True}
-    gui_app._mutation_in_flight = True
-    try:
-        with patch("tkinter.messagebox.askyesno", return_value=True) as ask, \
-             patch.object(gui_app.non_steam_manager, "remove_non_steam_game") as remove:
-            gui_app.run_remove_non_steam("900001", game)
-            gui_app.update()
-        ask.assert_not_called()
-        remove.assert_not_called()
-    finally:
-        gui_app._mutation_in_flight = False
-
-    started = []
-    with patch("tkinter.messagebox.askyesno", return_value=True), \
-         patch.object(gui_app, "_start_mutation", side_effect=lambda task: started.append(task)):
-        gui_app.run_remove_non_steam("900001", game)
-    assert len(started) == 1

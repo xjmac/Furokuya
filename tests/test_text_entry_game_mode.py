@@ -1,13 +1,6 @@
-"""Text entry and links with only a pad (Game Mode).
+"""Text entry and links in Game Mode: Steam's on-screen keyboard, its browser, and the QR code of an address.
 
-Covers: the on-screen keyboard opens when an Add-modal field is activated (and
-not while passing it), the Add modal's path field is in the pad focus order,
-the keyboard helper debounces and only closes a keyboard it opened, Steam Deck
-detection by distribution id, and links in Game Mode (Steam's overlay browser
-plus the address and a QR code).
-
-Seams stubbed: subprocess.Popen and shutil.which (Steam / xdg-open), the
-browser (webbrowser.open), window focus and the Steam scanner.
+Seams stubbed: subprocess.Popen and shutil.which.
 """
 
 from __future__ import annotations
@@ -16,13 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests._window import add_page
-from furokuya import FurokuyaApp, qr
-from furokuya.controller_manager import (
-    ACTION_SELECT,
-    ACTION_UP,  # noqa: F401
-)
-from furokuya.gui import dialogs, links
+from furokuya import qr
 from furokuya.steamos_helper import SteamOSHelper
 
 URL = "https://www.steamgriddb.com/profile/preferences/api"
@@ -35,39 +22,6 @@ def _fresh_osk_state():
     yield
     SteamOSHelper._osk_requested = False
     SteamOSHelper._osk_last_call = 0.0
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    instance._app_has_focus = lambda: True
-    instance._app_focused = True
-    yield instance
-    for dialog in dialogs.open_dialogs(instance):
-        dialog.close()
-    try:
-        instance.destroy()
-    except Exception:
-        pass
-
-
-def _texts(widget):
-    found = []
-    for child in widget.winfo_children():
-        try:
-            found.append(child.cget("text"))
-        except Exception:
-            pass
-        found.extend(_texts(child))
-    return found
-
-
-def _only_dialog(app):
-    open_now = dialogs.open_dialogs(app)
-    assert len(open_now) == 1, [d.title for d in open_now]
-    return open_now[0]
 
 
 # ------------------------------------------------------------ keyboard helper
@@ -221,93 +175,3 @@ def test_qr_known_reed_solomon_vector():
     ecc = qr._rs_remainder(data, divisor)
     assert qr._rs_remainder(data + ecc, divisor) == [0] * 10
     assert ecc == [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]
-
-
-# ------------------------------------------------------------------- links
-
-
-def test_game_mode_link_uses_steam_and_shows_address_and_qr(app):
-    with patch.object(SteamOSHelper, "is_game_mode", return_value=True), \
-         patch.object(SteamOSHelper, "open_url_in_steam", return_value=True) as steam, \
-         patch("furokuya.gui.links.webbrowser.open") as browser:
-        assert links.open_link(app, URL) is True
-    steam.assert_called_once_with(URL)
-    browser.assert_not_called()
-    dialog = _only_dialog(app)
-    assert URL in _texts(dialog.card)
-    assert getattr(dialog, "qr_label", None) is not None
-    # A closes it.
-    app._handle_pad_action(ACTION_SELECT)
-    assert dialogs.open_dialogs(app) == []
-
-
-def test_game_mode_link_still_shows_the_address_when_steam_cannot_open_it(app):
-    with patch.object(SteamOSHelper, "is_game_mode", return_value=True), \
-         patch.object(SteamOSHelper, "open_url_in_steam", return_value=False):
-        assert links.open_link(app, URL) is False
-    assert _only_dialog(app).title == "Open this link"
-
-
-def test_desktop_link_uses_the_browser_only(app):
-    with patch.object(SteamOSHelper, "is_game_mode", return_value=False), \
-         patch.object(SteamOSHelper, "open_url_in_steam") as steam, \
-         patch("furokuya.gui.links.webbrowser.open", return_value=True) as browser:
-        assert links.open_link(app, URL) is True
-    browser.assert_called_once_with(URL)
-    steam.assert_not_called()
-    assert dialogs.open_dialogs(app) == []
-
-
-def test_qr_image_is_black_and_white_with_a_quiet_zone():
-    image = links.qr_image(URL)
-    assert image is not None
-    assert image.getpixel((0, 0)) == 255
-    assert {value for _count, value in image.getcolors()} <= {0, 255}
-    assert links.qr_image("x" * 400) is None
-
-
-# -------------------------------------------------- a tap opens the keyboard
-
-
-def _tap(app, entry):
-    entry._entry.event_generate("<Button-1>")
-    app.update()
-
-
-def test_a_tap_on_the_title_of_a_new_game_opens_the_keyboard_and_takes_the_focus_along(app, tmp_path):
-    page = add_page(app, tmp_path)
-    with patch.object(SteamOSHelper, "show_onscreen_keyboard") as show:
-        _tap(app, page.entry_title)
-    show.assert_called_once_with()
-    assert page.focused().name == "title" and app.focus_get() in (None, page.entry_title._entry)
-    page.close()
-
-
-def test_a_tap_outside_a_deck_opens_nothing(app):
-    app._open_settings("artwork")
-    with patch.object(SteamOSHelper, "is_steam_deck", return_value=False), \
-         patch.object(SteamOSHelper, "is_game_mode", return_value=False), patch("subprocess.Popen") as popen:
-        _tap(app, app._settings_page.entry_key)
-    popen.assert_not_called()
-
-
-# -------------------------------------------------- links that cannot be opened
-
-
-@pytest.mark.parametrize("browser", [{"return_value": False}, {"side_effect": OSError("no browser")}], ids=["none", "error"])
-def test_a_desktop_without_a_browser_shows_the_address(app, browser):
-    with patch.object(SteamOSHelper, "is_game_mode", return_value=False), \
-         patch("furokuya.gui.links.webbrowser.open", **browser):
-        assert links.open_link(app, URL) is False
-    dialog = _only_dialog(app)
-    assert URL in _texts(dialog.card) and dialog.qr_label is not None
-
-
-@pytest.mark.parametrize("vn_info, shown", [
-    ({}, False), ({"vn_id": "v900001"}, True), ({"vndb_url": "https://vndb.org/v900001"}, True),
-])
-def test_the_game_page_links_to_vndb_only_with_an_address(app, vn_info, shown):
-    status = {"has_vndb_18_patch": True, "is_installed": True, "vn_info": vn_info}
-    page = app._open_game_page("900001", {"name": "Sample VN"}, status)
-    texts = [button.cget("text") for button in page._action_buttons]
-    assert ("Open on VNDB" in texts) is shown and ("Get the patch" in texts) is shown

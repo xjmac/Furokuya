@@ -3,23 +3,19 @@
 import hashlib
 import json
 import struct
-from unittest.mock import patch
 
 import pytest
 import vdf
 
 from furokuya import steam_addons
 from furokuya.config_manager import ConfigManager
-from furokuya.controller_manager import ACTION_NEXT_TAB, ACTION_SELECT, ACTION_UP
-from furokuya.gui import hidden_games
-from furokuya.gui.constants import SHOW_AGAIN
-from furokuya.gui.patch_question import ask_lines, scan_note
 from furokuya.ipc_service import FurokuyaService
 from furokuya.novel_parts import find_novels, fold_addons, includes, part_name, shared_title
+from furokuya.qt.patch_question import ask_lines
+from furokuya.qt.scan_note import scan_note
 from furokuya.steam_addons import Addon, find_addons
 from furokuya.steam_scanner import SteamScanner
 
-from ._window import footer, make_game, open_window, show_library
 
 GAME, SECOND, THIRD, OTHER = "900001", "900002", "900003", "900004"
 APPS = {
@@ -205,6 +201,14 @@ def test_a_patch_for_a_season_goes_into_the_game_that_holds_it(steam, manifest):
     assert steam.script.read_text() == "Sample VN Season 2"
 
 
+def test_a_patch_json_for_the_game_settles_it(steam):
+    steam.add_patch("Sample VN Season 2")
+    named = steam.add_patch("Sample VN Season 3", steam_app_id=GAME)
+    steam.scan_games()
+    assert steam.repo.available_patches[GAME]["patch_source_dir"] == named
+    assert steam.repo.questions == []
+
+
 def test_with_a_patch_for_two_seasons_the_user_chooses_and_can_change_it(steam):
     second, third = steam.add_patch("Sample VN Season 2"), steam.add_patch("Sample VN Season 3")
     entry = steam.scan_games()[GAME]
@@ -219,155 +223,3 @@ def test_with_a_patch_for_two_seasons_the_user_chooses_and_can_change_it(steam):
             assert {q["patch"]: q["answer"] for q in steam.repo.questions} == {chosen: GAME, other: ""}
             assert scan_note(steam.repo) == ""
             steam.scan_games()
-
-
-def test_a_patch_json_for_the_game_settles_it(steam):
-    steam.add_patch("Sample VN Season 2")
-    named = steam.add_patch("Sample VN Season 3", steam_app_id=GAME)
-    steam.scan_games()
-    assert steam.repo.available_patches[GAME]["patch_source_dir"] == named
-    assert steam.repo.questions == []
-
-
-# ---------------------------------------------------------------- the window
-
-
-@pytest.fixture
-def library(tmp_path):
-    """Three chapters of one novel, the second with a patch, and another game."""
-    with open_window() as app:
-        games = {}
-        for app_id, name, word, page in (
-            ("1", "Sample VN Ch.1 Lake", "Patched", "v1"), ("2", "Sample VN Ch.2 Hill", "Ready", "v1"),
-            ("3", "Sample VN Ch.3 Town", "Missing", "v1"), ("4", "Zebra VN", "Clean", "v2"),
-        ):
-            info = {"vn_id": page, "vn_title": "Sample VN"}
-            games[app_id] = {**make_game(tmp_path, app_id, name, word, vn_info=info), "vndb": info}
-        app.geometry("1280x800")
-        show_library(app, games)
-        yield app
-
-
-def _cards(app):
-    return [str(entry["app_id"]) for entry in app._card_entries]
-
-
-def test_the_parts_share_a_cover_that_opens_the_one_with_something_to_do(library):
-    assert _cards(library) == ["2", "4"]
-    assert library._filter_counts == {"all": 2, "ready": 1, "patched": 1, "missing": 1, "backup": 0, "hidden": 0}
-    library._focus_card_of("3")
-    scene = library._scene()
-    assert (scene.app_id, scene.title, scene.facts) == ("2", "Sample VN", "Ch.2 Hill. One of 3 games.")
-    library._select_filter("patched")
-    assert _cards(library) == ["1"]
-    library.filter_var.set("all")
-    library.search_var.set("town")
-    library._apply_filters_and_render()
-    assert _cards(library) == ["3"]
-
-
-def test_the_page_leads_to_every_part_and_the_cover_follows(library):
-    page = library.open_game_detail("2", library._all_supported_games["2"])
-    library.update()
-    assert [button.cget("text") for button in page._parts_shown] == ["Ch.1 Lake", "Ch.2 Hill", "Ch.3 Town"]
-    assert page._action_buttons[page._focused_btn_idx]._action_name == "Apply patch"
-
-    library._handle_controller_action(ACTION_NEXT_TAB)
-    page = library._game_page
-    assert page.app_id == "3"
-    library._handle_controller_action(ACTION_NEXT_TAB)
-    assert library._game_page.app_id == "1", "around the end"
-
-    page = library._game_page
-    page._handle_controller_input(ACTION_UP)
-    assert page._action_buttons[page._focused_btn_idx] in page._parts_shown
-    page.focus_on("part 3")
-    page._handle_controller_input(ACTION_SELECT)
-    page = library._game_page
-    assert page.app_id == "3"
-    assert page._action_buttons[page._focused_btn_idx]._action_name == "part 3", "a second press starts nothing"
-
-    library._close_game_page()
-    library.update()
-    assert _cards(library) == ["3", "4"]
-    assert library._focused_card_app_id() == "3"
-
-
-def test_the_choice_stays_away_while_the_page_asks(library):
-    page = library.open_game_detail("1", library._all_supported_games["1"])
-    page._reapply()
-    library.update()
-    page.next_part(1)
-    assert library._game_page is page
-    page._close_confirm()
-
-
-def test_many_parts_show_the_ones_around_this(library, tmp_path):
-    info = {"vn_id": "v1", "vn_title": "Sample VN"}
-    games = {
-        str(n): {**make_game(tmp_path, str(n), f"Sample VN Ch.{n}", "Clean", vn_info=info), "vndb": info} for n in range(1, 13)
-    }
-    show_library(library, games)
-    library.open_game_detail("7", games["7"])
-    library.update()
-    page = library._game_page
-    names = [button.cget("text") for button in page._parts_shown]
-    assert "Ch.7" in names and 1 < len(names) < 12
-    right = page._parts_shown[-1]
-    assert right.winfo_x() + right.winfo_width() <= page.winfo_width()
-
-
-def test_the_list_says_how_many_games_a_row_stands_for(library):
-    from ._window import texts
-
-    library._select_view("List")
-    with patch.object(library, "_attach_mouse_wheel"):
-        library.update()
-    shown = [text for entry in library._card_entries for text in texts(entry["card"])]
-    assert "Sample VN (3 games)" in shown and "Zebra VN" in shown
-
-
-def test_the_window_lists_one_game_for_all_seasons(steam, tmp_path):
-    with open_window() as app:
-        with patch.object(app.service, "_vn_info_for", steam._vn_info_for):
-            supported = app._build_supported_games(SteamScanner.get_owned_games())
-        assert list(supported) == [GAME]
-        assert supported[GAME]["name"] == "Sample VN"
-        assert "season 2" in supported[GAME]["status_info"]["search_haystack"]
-        show_library(app, supported)
-        assert app._scene().facts == "Includes Season 2."
-
-
-def test_a_cover_is_hidden_and_comes_back_with_all_its_games(library):
-    library.open_game_detail("2", library._all_supported_games["2"])
-    hidden_games.hide(library, "2", library._all_supported_games["2"])
-    assert _cards(library) == ["4"] and "Sample VN is hidden." in footer(library)
-    assert library._filter_counts["all"] == 1 and library._filter_counts["hidden"] == 1
-    library._select_filter("hidden")
-    assert _cards(library) == ["2"]
-    page = library.open_game_detail("2", library._all_supported_games["2"])
-    library.update()
-    assert [row[0]._action_name for row in page._focus_rows()][:1] == [SHOW_AGAIN] and len(page._parts_shown) == 3
-    assert page._action_buttons[page._focused_btn_idx]._action_name == "Apply patch"
-    hidden_games.show_again(library, "2", library._all_supported_games["2"])
-    assert library.config_manager.hidden_games() == {} and _cards(library) == ["2", "4"]
-
-
-def test_a_game_bought_later_does_not_bring_the_hidden_ones_back(library):
-    for app_id in ("1", "2"):
-        library.config_manager.note_hidden_game(app_id, "Sample VN")
-    library._apply_filters_and_render()
-    assert _cards(library) == ["3", "4"] and library.novel_of("3") is None
-    assert library._filter_counts["all"] == 2 and library._filter_counts["hidden"] == 1
-
-
-def test_separate_libraries_count_covers(library):
-    for app_id, game in library._all_supported_games.items():
-        game["vndb"]["original_language"] = "en" if app_id == "4" else "ja"
-    library.config_manager.update_and_save({"libraries": "separate"})
-    library._apply_filters_and_render()
-    assert _cards(library) == ["2"]
-    assert [button.cget("text") for button in library.library_tabs.buttons[:2]] == ["Japanese 1", "Western 1"]
-    library.config_manager.update_and_save({"libraries": "only_western"})
-    library._apply_filters_and_render()
-    assert _cards(library) == ["4"] and "1 other is left out." in footer(library)

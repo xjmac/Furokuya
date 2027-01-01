@@ -1,5 +1,6 @@
 """LunaTranslator in Settings: installing, updating and removing it, and the settings a removal kept."""
 
+import subprocess
 import threading
 from unittest.mock import MagicMock
 
@@ -256,3 +257,43 @@ def test_luna_does_not_start_a_game_while_furokuya_waits_for_steam(app, install,
     app.run_luna_launch("900001", {"name": "Sample VN"})
     app._steam_gate_busy = False
     assert footer(app) == WAITING_FOR_STEAM_MESSAGE and not launch.called
+
+
+def test_a_removal_clears_shortcuts_too_and_leaves_a_wrapper_that_starts_games(app, steam, install):  # noqa: F811
+    wrapper = luna.write_wrapper()
+    wrapped(steam)
+    file = steam.config / "shortcuts.vdf"
+    data = vdf.binary_loads(file.read_bytes())
+    data["shortcuts"]["0"]["LaunchOptions"] = f'"{wrapper}" %command%'
+    file.write_bytes(vdf.binary_dumps(data))
+    app.run_luna_remove(wipe_userconfig=False)
+    still(app)
+    assert options(steam) == "gamemoderun %command%"
+    assert vdf.binary_loads(file.read_bytes())["shortcuts"]["0"]["LaunchOptions"] == ""
+    assert "2 Steam file(s)" in footer(app)
+    assert wrapper.read_text(encoding="utf-8") == luna.PASSTHROUGH_SCRIPT
+    assert [subprocess.run([str(wrapper), "sh", "-c", f"exit {code}"], timeout=30).returncode for code in (0, 3)] == [0, 3]
+
+
+def test_without_luna_the_window_downloads_nothing_and_changes_nothing(app, steam, monkeypatch):  # noqa: F811
+    asked = []
+    monkeypatch.setattr(luna, "fetch_release_asset", lambda *_a, **_kw: asked.append("asset"))
+    monkeypatch.setattr(luna, "protontricks_launch_command", lambda: ("path", ["protontricks-launch"]))
+    share = luna.furokuya_share_dir()
+    share.mkdir(parents=True, exist_ok=True)
+
+    def files():
+        return {path: (path.lstat().st_mtime_ns, path.is_file() and path.read_bytes())
+                for root in (steam.root, share) for path in root.rglob("*")}
+
+    before = files()
+    luna.refresh_wrapper()  # as every start does
+    opened(app, "luna")
+    game = {"name": "Sample Lantern", "path": str(steam.root), "library_path": str(steam.root), "steam_app_id": ONE}
+    app.run_luna_launch(ONE, game)
+    assert "Install LunaTranslator in Settings first." in top(app).body
+    top(app).close()
+    app.run_luna_steam_option(ONE, game, True)
+    still(app)
+    assert "Install LunaTranslator in Settings before" in top(app).body
+    assert files() == before and asked == [] and not app._game_starting

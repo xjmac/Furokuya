@@ -1,25 +1,19 @@
-"""Art downloads: header-only art and missing heroes are not re-fetched on every
-scan, cache writes are atomic, Steam grid reads stay on the active account,
-cover prefetch uses the bounded pool, and the artwork browser reuses the app's
-cover manager."""
+"""Art downloads: header-only art and missing heroes are not fetched again on every scan, cache writes are
+atomic, and Steam's grid folder is read for the active account only.
+"""
 
 import io
 import os
-import threading
 import time
-import tkinter
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 import vdf
 from PIL import Image
 
-from tests._window import artwork_page, searched
-from furokuya import FurokuyaApp, cover_art_manager, steam_paths
-from furokuya.cover_art_manager import DOWNLOAD_POOL_SIZE, CoverArtManager
-from furokuya.gui import artwork_page as artwork_module
+from furokuya import cover_art_manager, steam_paths
+from furokuya.cover_art_manager import CoverArtManager
 
 APP_ID = "900001"
 USER_A = "10001"
@@ -235,118 +229,3 @@ def test_grid_reads_find_nothing_when_the_active_account_is_unknown(tmp_path):
     mgr = _manager(tmp_path, FakeSession())
     assert mgr.check_steam_grid(APP_ID, steam_root=root, portrait_only=True) is False
     assert not mgr.get_cached_path(APP_ID).exists()
-
-
-# ------------------------------------------------------------ cover prefetch pool
-
-
-def _prefetch_app(cover_manager):
-    return SimpleNamespace(
-        vndb_scanner=SimpleNamespace(is_offline=lambda: False),
-        cover_manager=cover_manager,
-        run_on_main_thread=lambda fn: None,
-        _refresh_banner=lambda aid: None,
-    )
-
-
-def test_cover_prefetch_downloads_in_parallel_on_a_bounded_pool():
-    lock = threading.Lock()
-    state = {"now": 0, "max": 0}
-    barrier = threading.Barrier(DOWNLOAD_POOL_SIZE, timeout=5)
-    done = []
-
-    class SlowCovers:
-        def download_cover(self, app_id, game_data=None):
-            with lock:
-                state["now"] += 1
-                state["max"] = max(state["max"], state["now"])
-            try:
-                if not done:  # first wave: prove DOWNLOAD_POOL_SIZE run at the same time
-                    try:
-                        barrier.wait()
-                    except threading.BrokenBarrierError:
-                        pass
-                    done.append(1)
-                time.sleep(0.02)
-            finally:
-                with lock:
-                    state["now"] -= 1
-            return False
-
-        def download_hero(self, app_id, game_data=None):
-            return False
-
-    supported = {str(900001 + i): {"name": f"Sample VN {i}"} for i in range(9)}
-    FurokuyaApp._prefetch_covers(_prefetch_app(SlowCovers()), supported)
-
-    assert state["max"] == DOWNLOAD_POOL_SIZE == 3
-    assert barrier.broken is False
-
-
-def test_cover_prefetch_skips_the_rest_once_offline_and_survives_errors():
-    calls = []
-    offline = {"v": False}
-
-    class Covers:
-        def download_cover(self, app_id, game_data=None):
-            calls.append(app_id)
-            if app_id == "900001":
-                offline["v"] = True
-                raise RuntimeError("network down")
-            return True
-
-        def download_hero(self, app_id, game_data=None):
-            return True
-
-    app = _prefetch_app(Covers())
-    app.vndb_scanner = SimpleNamespace(is_offline=lambda: offline["v"])
-    supported = {str(900001 + i): {"name": f"Sample VN {i}"} for i in range(40)}
-    FurokuyaApp._prefetch_covers(app, supported)  # one failing game must not raise
-
-    assert "900001" in calls
-    assert len(calls) < len(supported)  # once offline, the rest are skipped
-
-
-# ------------------------------------------------------------ artwork browser
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    yield instance
-    try:
-        instance.destroy()
-    except Exception:
-        pass
-
-
-def test_artwork_browser_passes_the_apps_cover_manager_to_the_fallback_lookup(app):
-    tkinter._default_root = app
-    client = app.steamgriddb_client
-    seen = []
-
-    def fallback(**kwargs):
-        seen.append(kwargs)
-        return []
-
-    patches = [
-        patch.object(client, "has_api_key", return_value=False),
-        patch.object(client, "get_fallback_assets", side_effect=fallback),
-    ]
-    for p in patches:
-        p.start()
-    page = artwork_page(app)
-    try:
-        searched(app, page)
-        assert seen, "the fallback lookup never ran"
-        assert seen[0]["cover_manager"] is app.cover_manager
-    finally:
-        for p in patches:
-            p.stop()
-        page.close()
-
-
-def test_browser_and_prefetch_share_one_download_pool_size():
-    assert artwork_module.DOWNLOAD_POOL_SIZE == DOWNLOAD_POOL_SIZE == 3

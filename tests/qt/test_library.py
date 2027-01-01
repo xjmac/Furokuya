@@ -8,10 +8,9 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize
 from PIL import Image
 
-from furokuya.gui.furoko import _look_of
 from furokuya.qt.action_state import SCAN_QUEUED_MESSAGE
 from furokuya.qt.constants import APPLY, GET_PATCH, PLAY, SHOW_AGAIN
-from furokuya.qt.furoko import _saying_so, look_name
+from furokuya.qt.furoko import _saying_so
 from furokuya.qt.library import Shown
 from furokuya.qt.outside import APPLIED_MESSAGE
 from furokuya.scan_status import FAILED, ScanStatus
@@ -70,12 +69,6 @@ def test_the_list_moves_rows_and_never_resets():
     model.beginResetModel()
     model.endResetModel()
     assert model.resets == 1
-
-
-def test_a_game_keeps_the_same_stand_in():
-    assert look_name("900001") == _look_of("900001").name
-    assert look_name("900001") == look_name("900001")
-    assert look_name("900002") == _look_of("900002").name
 
 
 def _save(host):

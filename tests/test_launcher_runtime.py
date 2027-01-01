@@ -567,10 +567,7 @@ def test_no_argument_start_sets_up_logging_before_the_window(monkeypatch):
 def test_desktop_entry_window_class_matches_the_window():
     wm_class = re.search(r"^StartupWMClass=(.*)$", INSTALL, re.M)
     assert wm_class
-    window = (ROOT / "furokuya" / "gui" / "app_window.py").read_text(encoding="utf-8")
-    tk_class = re.search(r'className="([^"]+)"', window)
-    assert tk_class
-    assert wm_class.group(1) == tk_class.group(1) == APP_NAME  # Qt's class is the name of the program
+    assert wm_class.group(1) == APP_NAME  # Qt's class is the name of the program
 
 
 # --- protontricks-launch: PATH, ~/.local/bin, Flatpak -------------------------
@@ -714,34 +711,3 @@ def test_wrapper_starts_luna_through_the_protontricks_flatpak(tmp_path):
     assert record.read_text(encoding="utf-8").strip() == (
         f"run --command=protontricks-launch com.github.Matoking.protontricks --appid 900001 {exe}"
     )
-
-
-def test_settings_names_the_protontricks_form_found(temp_config_dir, tmp_path, monkeypatch):
-    from tests._window import texts
-    from furokuya import FurokuyaApp, luna
-
-    exe = luna.luna_exe_path()
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    exe.write_bytes(b"MZ")
-    with patch.object(FurokuyaApp, "refresh_data"):
-        app = FurokuyaApp()
-    app.withdraw()
-    home = tmp_path / "home" / "user"
-    home.mkdir(parents=True)
-    path_dir = tmp_path / "pathbin"
-    path_dir.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("PATH", str(path_dir))
-    monkeypatch.setattr(luna, "FLATPAK_SYSTEM_DIRS", (tmp_path / "var-lib-flatpak",))
-    # Building the window may have stored a command found on the test host's
-    # PATH; this case is "nothing stored and nothing found".
-    luna.protontricks_store_path().unlink(missing_ok=True)
-    try:
-        app._open_settings("luna")
-        assert "did not find protontricks-launch" in " ".join(texts(app._settings_page._side))
-        _stub(path_dir / "flatpak", "#!/bin/sh\n")
-        _flatpak_app(home)
-        app._refresh_luna_settings()
-        assert "protontricks-launch (Flatpak)" in " ".join(texts(app._settings_page._side))
-    finally:
-        app.destroy()

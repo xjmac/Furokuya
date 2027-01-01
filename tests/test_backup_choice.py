@@ -6,18 +6,13 @@ from tests._games import (
     APP_ID, apply, cut_off_between_the_renames, game_record, leftovers, make_game, make_patch, make_steam_game,
     snapshot, steam_restore, without_backup, write_app_manifest,
 )
-from tests._window import body, footer, only_dialog, open_window, pump, setting
-from tests._window import make_game as listed_game
 from furokuya import backup_choice, install_folder, patch_execution
 from furokuya.backup_choice import ASK, NON_STEAM_KEY, STEAM_KEY
 from furokuya.backup_manager import BackupManager
 from furokuya.config_manager import ConfigManager
-from furokuya.controller_manager import ACTION_BACK, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT, ACTION_UP
-from furokuya.gui import dialogs, jobs
-from furokuya.gui.patch_run import PatchRun
 from furokuya.ipc_service import BACKUP_CHOICE_ERROR_CODE, FurokuyaService, IPCServer
 from furokuya.patch_execution import PatchExecutionEngine
-from furokuya.types import BACKUP_FULL, BACKUP_KINDS, BACKUP_LIGHT, BACKUP_NONE, PATCH_BACK_UP, PATCH_PUT_IN_PLACE, Progress
+from furokuya.types import BACKUP_FULL, BACKUP_KINDS, BACKUP_LIGHT, BACKUP_NONE, PATCH_BACK_UP, Progress
 
 PATCH = {"game.exe": b"PATCHED", "extra.xp3": b"NEW"}
 
@@ -197,85 +192,3 @@ def test_the_answer_reaches_the_service_over_the_socket():
     for value in ("none", "light", "full", "yes", True, ["full"], None):
         server._call_service("apply_patch", {"app_id": APP_ID, "backup": value}, print)
     assert calls == [{"backup": "none"}, {"backup": "light"}, {"backup": "full"}, {}, {}, {}, {}]
-
-
-# ------------------------------------------------------------ the steps on the page
-
-
-def test_a_run_without_a_backup_has_three_steps():
-    run = PatchRun(APP_ID, "Sample VN", saves_backup=False)
-    run.hear(Progress("x", PATCH_PUT_IN_PLACE))
-    assert run.step_text == "Step 3 of 3" and run.now == "Putting the game in place"
-    assert not any("backup" in text for _number, text in run.steps)
-    run.ended = True
-    assert run.step_text == "All 3 steps are done"
-
-
-# ------------------------------------------------------------ the window
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with open_window() as window:
-        yield window
-
-
-def start(app, tmp_path, non_steam=False):
-    game = {**listed_game(tmp_path), "is_non_steam": non_steam}
-    folder = tmp_path / f"game_{APP_ID}"
-    (folder / "game.exe").write_bytes(b"ORIGINAL")
-    if non_steam:
-        install_folder.remember_confirmed(app.config_manager, folder)
-    app.run_patch(game, make_patch(tmp_path, PATCH))
-    pump(app, lambda: dialogs.open_dialogs(app))
-    return folder
-
-
-def press(app, *actions):
-    for action in actions:
-        app._handle_controller_action(action)
-        app.update()
-
-
-def saved(key):
-    return ConfigManager().config[key]
-
-
-@pytest.mark.parametrize("non_steam, first", [(False, "No backup"), (True, "Light backup")])
-def test_the_window_asks_and_the_default_has_the_focus(app, tmp_path, non_steam, first):
-    folder = start(app, tmp_path, non_steam)
-    dialog = only_dialog(app)
-    assert body(dialog).startswith("Save a backup first? Light backup: only the original files the patch replaces.")
-    assert dialog.button_texts()[dialog.focus_index] == first
-    press(app, ACTION_SELECT)
-    pump(app, lambda: (folder / "extra.xp3").exists())
-    pump(app, lambda: not jobs.busy(app))
-    assert kind_of_backup(folder) == (BACKUP_LIGHT if non_steam else BACKUP_NONE)
-    assert (saved(STEAM_KEY), saved(NON_STEAM_KEY)) == (ASK, ASK)
-
-
-@pytest.mark.parametrize("non_steam, key, choice", [(False, STEAM_KEY, BACKUP_NONE), (True, NON_STEAM_KEY, BACKUP_LIGHT)])
-def test_dont_ask_again_is_remembered_for_this_kind_of_game(app, tmp_path, non_steam, key, choice):
-    folder = start(app, tmp_path, non_steam)
-    press(app, ACTION_UP, ACTION_SELECT, ACTION_DOWN, ACTION_SELECT)
-    pump(app, lambda: (folder / "extra.xp3").exists())
-    pump(app, lambda: not jobs.busy(app))
-    others = {STEAM_KEY, NON_STEAM_KEY} - {key}
-    assert saved(key) == choice and [saved(other) for other in others] == [ASK]
-
-
-def test_cancel_changes_nothing_and_remembers_nothing(app, tmp_path):
-    folder = start(app, tmp_path)
-    press(app, ACTION_UP, ACTION_SELECT, ACTION_BACK)
-    assert not dialogs.open_dialogs(app) and footer(app) == "Sample VN: nothing was changed."
-    assert not (folder / "extra.xp3").exists() and saved(STEAM_KEY) == ASK
-
-
-def test_settings_change_the_choice_for_each_kind_of_game(app):
-    app._open_settings("backups")
-    app.update()
-    press(app, ACTION_RIGHT, ACTION_SELECT, ACTION_DOWN, ACTION_RIGHT, ACTION_SELECT)
-    assert (saved(STEAM_KEY), saved(NON_STEAM_KEY)) == (BACKUP_NONE, BACKUP_LIGHT)
-    assert app._settings_page.focused().name == "Other games: Light backup"
-    setting(app, "Games from Steam: Ask every time").press()
-    assert saved(STEAM_KEY) == ASK

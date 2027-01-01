@@ -9,12 +9,10 @@ import time
 import pytest
 import vdf
 
-from tests._window import APP_ID, footer, make_game, open_window, pump, texts
+from tests._games import APP_ID
 from tests.test_steam_live import Debugger, steam as running_steam  # noqa: F401
 from furokuya import steam_compat, steam_guard, steam_live
 from furokuya.exceptions import SteamFileError, SteamLiveError, SteamRunningError
-from furokuya.gui import advanced_page, proton_choice
-from furokuya.gui.dialogs import open_overlays
 from furokuya.steam_compat import Setting
 
 OTHER = "900002"
@@ -227,130 +225,3 @@ def test_without_a_plain_yes_nothing_counts_as_changed(live, root, problem, monk
     with pytest.raises(SteamLiveError):
         steam_compat.tell_steam(root, APP_ID, "GE-Proton10-34")
     assert steam_compat.setting(root, APP_ID) == Setting("", None)
-
-
-# ------------------------------------------------------------ the page
-
-
-@pytest.fixture
-def app(steam_question_answered, root):
-    with open_window() as window:
-        window.steam_scanner.get_steam_root = lambda: root
-        yield window
-
-
-def open_page(app, tmp_path, root, **more):
-    game = {**make_game(tmp_path), "library_path": str(root), **more}
-    app._selected_app_id, app._selected_game, app._selected_status = APP_ID, game, game["status_info"]
-    app._mount_game_page()
-    page = app._game_page
-    pump(app, page.running_looked_up.is_set)
-    return open_choices(app)
-
-
-def open_choices(app):
-    """The way a person goes there."""
-    advanced_page.show(app, APP_ID, app._game_page.game_data)
-    page = open_overlays(app)[-1]
-    pump(app, lambda: page.found is not None)
-    page.items[0].press()
-    return choices(app)
-
-
-def choices(app):
-    page = open_overlays(app)[-1]
-    assert isinstance(page, proton_choice.ProtonPage)
-    pump(app, lambda: page.choice is not None)
-    return page
-
-
-def pick(app, page, name):
-    next(item for item in page.items if item.name == name.lower()).press()
-    pump(app, lambda: not app._scan_running and not proton_choice.jobs.busy(app))
-    app.update()
-
-
-def shows(app, text):
-    pump(app, app._game_page.running_looked_up.is_set)
-    return any(text in line for line in texts(app._game_page))
-
-
-def test_choose_and_undo_while_steam_is_closed(app, tmp_path, root):
-    page = open_page(app, tmp_path, root)
-    assert [item.name for item in page.items] == ["", "proton_experimental", "ge-proton10-34", "proton_9"]
-    assert proton_choice.AT_ONCE in texts(page.scrim) and [button.name for button in page.buttons] == ["cancel"]
-    pick(app, page, "GE-Proton10-34")
-    assert mapping(root)[APP_ID] == "GE-Proton10-34" and "starts with GE-Proton 10-34" in footer(app)
-    assert shows(app, "Runs with GE-Proton 10-34.")
-    page = open_choices(app)
-    assert page.focused().name == "ge-proton10-34" and "Set now" in texts(page.scrim) and "Set before" in texts(page.scrim)
-    page.buttons[-1].press()
-    pump(app, lambda: APP_ID not in mapping(root) and not proton_choice.jobs.busy(app))
-    assert "Steam chooses again" in footer(app)
-
-
-def test_the_one_that_is_set_changes_nothing(app, tmp_path, root):
-    before = (root / "config" / "config.vdf").read_text()
-    pick(app, open_page(app, tmp_path, root), "")
-    assert (root / "config" / "config.vdf").read_text() == before
-
-
-def test_cancel_leads_back_to_the_page_before(app, tmp_path, root):
-    page = open_page(app, tmp_path, root)
-    page.buttons[0].press()
-    (before,) = open_overlays(app)
-    assert isinstance(before, advanced_page.AdvancedPage) and APP_ID not in mapping(root)
-
-
-def test_a_version_that_is_gone_is_still_named(app, tmp_path, root):
-    (root / "config" / "config.vdf").write_text(config({APP_ID: "proton_8"}))
-    page = open_page(app, tmp_path, root)
-    assert "Set now, not installed" in texts(page.scrim) and "Proton 8.0" in texts(page.scrim)
-
-
-def test_game_mode_says_first_that_it_waits(app, tmp_path, root, monkeypatch):
-    monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: True)
-    monkeypatch.setattr(steam_guard, "is_game_mode", lambda: True)
-    monkeypatch.setattr(steam_live, "connect", lambda: None)
-    page = open_page(app, tmp_path, root)
-    assert proton_choice.ONCE_CLOSED in texts(page.scrim)
-    pick(app, page, "proton_9")
-    pump(app, lambda: steam_guard.pending_proton(APP_ID) == "proton_9")
-    app.update()
-    assert APP_ID not in mapping(root) and steam_guard.PENDING_LABEL in footer(app)
-    assert shows(app, "Proton 9.0 once Steam is closed.")
-    page = open_choices(app)
-    assert "Once Steam is closed" in texts(page.scrim)
-    pick(app, page, "")  # what is set now: the change is given up
-    assert steam_guard.pending_proton(APP_ID) is None and not shows(app, "once Steam is closed")
-
-
-def test_on_the_desktop_it_asks_to_exit_steam(app, tmp_path, root, monkeypatch):
-    monkeypatch.setattr(steam_guard, "is_steam_running", lambda **_kw: True)
-    monkeypatch.setattr(steam_live, "connect", lambda: None)
-    page = open_page(app, tmp_path, root)
-    assert proton_choice.AFTER_EXIT in texts(page.scrim)
-    pick(app, page, "proton_9")
-    pump(app, lambda: app._steam_gate_busy)
-    app._steam_gate_cancel()
-    assert APP_ID not in mapping(root)
-
-
-def test_a_running_steam_does_it_at_once(live, app, tmp_path, root):
-    page = open_page(app, tmp_path, root)
-    assert proton_choice.AT_ONCE in texts(page.scrim)
-    pick(app, page, "proton_9")
-    assert live.tools == {APP_ID: "proton_9"} and not steam_guard.load_pending()
-    assert shows(app, "Runs with Proton 9.0.")
-
-
-def test_a_shortcut_has_the_id_steam_gave_it(app, tmp_path, root):
-    page = open_page(app, tmp_path, root, is_non_steam=True, shortcut_app_id="2988863485")
-    pick(app, page, "proton_9")
-    assert mapping(root)["2988863485"] == "proton_9" and APP_ID not in mapping(root)
-
-
-def test_without_steam_nothing_opens(app, tmp_path):
-    app.steam_scanner.get_steam_root = lambda: None
-    proton_choice.change(app, APP_ID, make_game(tmp_path), lambda: None)
-    assert "does not know" in footer(app)

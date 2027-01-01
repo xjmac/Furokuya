@@ -6,7 +6,7 @@ With the package installed, `furokuya` opens the window. `python furokuya.py` do
 |---|---|
 | `--version`, `-V` | Print the version and exit |
 | `--debug`, `-d` | Enable verbose debug logging |
-| `--tk` | Open the old window, as it was up to 0.5.0. It stays until the new one has proven itself |
+| `--tk` | Open the old window, as it was up to 0.5.0. It is no longer supported |
 | `--list`, `-l` | List detected visual novels and patch statuses without opening the window. Exit code 3: the patch folder could not be read, or not all of it, so patches can be missing in the list |
 | `--daemon`, `--service` | Run the headless JSON-RPC daemon for the Quick Access plugin |
 | `--sync-vndb` | Fetch the newest list of visual novels now |

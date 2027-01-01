@@ -1,14 +1,11 @@
 """Which pictures are called animated, and that an animated one reaches Steam as it is."""
 
 import io
-import tkinter
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
 
-from tests._window import artwork_page, pump, searched
-from furokuya import FurokuyaApp
 from furokuya.cover_art_manager import CoverArtManager
 from furokuya.steamgriddb_client import SteamGridDBClient
 
@@ -71,43 +68,3 @@ def test_an_icon_stands_still(tmp_path):
     [icon] = grid.iterdir()
     with Image.open(icon) as picture:
         assert (icon.name, picture.size, getattr(picture, "n_frames", 1)) == (f"{APP_ID}_icon.png", (64, 64), 1)
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    tkinter._default_root = instance
-    yield instance
-    instance.destroy()
-
-
-@pytest.mark.parametrize(
-    "asset, thumb, animated, downloads",
-    [
-        ({"thumb": "https://art.invalid/1.png"}, _picture(), False, []),
-        ({"thumb": "https://art.invalid/1.png"}, _picture("WEBP", frames=3), True, ["full"]),
-        # A video cannot be shown. The card is there all the same, and moves once it has the focus.
-        ({"thumb": "https://art.invalid/1.webm", "is_animated": True}, b"video", True, ["full"]),
-    ],
-    ids=["still", "moving thumbnail", "video thumbnail"],
-)
-def test_the_browser_labels_what_moves(app, asset, thumb, animated, downloads):
-    client, asked = app.steamgriddb_client, []
-
-    def download(url, timeout=12):
-        asked.append(url)
-        return _picture("WEBP", frames=3) if url.endswith("full") else thumb
-
-    with patch.object(client, "get_fallback_assets", return_value=[{"url": "https://art.invalid/full", **asset}]), \
-         patch.object(client, "download_image_bytes", side_effect=download):
-        page = artwork_page(app)
-        searched(app, page)
-        if animated:
-            pump(app, lambda: page._moving and page._moving.frames)
-        assert ["moving" in item.widget.name for item in page.items] == [animated]
-        assert bool(page._moving) is animated
-        assert "https://art.invalid/1.webm" not in asked
-        assert [url.rsplit("/", 1)[1] for url in asked if url.endswith("full")] == downloads
-        page.close()

@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from furokuya import FurokuyaApp
 from furokuya.patch_titles import TitleIndex
 from furokuya.vndb_scanner import VNDBScanner
 
@@ -232,34 +231,6 @@ def test_a_game_goes_only_when_vndb_does_not_list_it_twice(make):
         scanner.cache[APP_ID]["cached_at"] -= 8 * DAY
         assert scanner.check_app_ids([APP_ID]) == {}
     assert scanner.cache[APP_ID]["is_vn"] is False
-
-
-@pytest.fixture
-def app(temp_config_dir):
-    with patch.object(FurokuyaApp, "refresh_data"):
-        instance = FurokuyaApp()
-    instance.withdraw()
-    yield instance
-    instance.destroy()
-
-
-def test_the_window_asks_about_old_records_but_not_about_shortcuts(app):
-    app._folder_missing = lambda: False
-    app.repo.refresh_patches = MagicMock()
-    games = {number: {"name": f"Sample {number}"} for number in ("900001", "900002", "900003")}
-    games["3000000000"] = {"name": "Sample shortcut", "is_non_steam": True}
-    app.steam_scanner.get_installed_games = MagicMock(return_value=games)
-    app.steam_scanner.get_owned_games = MagicMock(return_value={})
-    app.vndb_scanner.cache.update({"900001": _vn(), "900002": _vn(age=8 * DAY)})
-    app.vndb_scanner.sync_vndb_snapshot = MagicMock(return_value=False)
-    app.vndb_scanner.check_app_ids = MagicMock(return_value={})
-    app.cover_manager.download_cover = app.cover_manager.download_hero = MagicMock(return_value=False)
-    app.refresh_data()
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and (app._scan_running or not app.vndb_scanner.check_app_ids.called):
-        app.update()
-        time.sleep(0.01)
-    app.vndb_scanner.check_app_ids.assert_called_once_with(["900002", "900003"])
 
 
 @pytest.mark.parametrize("releases", [None, 5, [None, {"title": "Sample VN Adult Patch"}]], ids=str)
