@@ -5,6 +5,7 @@ import "../../shell"
 Item {
     objectName: "firstRunPage"
     visible: host.firstRun.shown
+    clip: true // the picture is a moment behind a window that gets smaller
 
     Rectangle {
         anchors.fill: parent
@@ -13,12 +14,11 @@ Item {
 
     Image {
         objectName: "firstRunPicture"
-        anchors.fill: parent
+        // One dot of the picture on each dot of the screen, also on a scaled desktop.
+        width: implicitWidth / host.firstRun.ratio
+        height: implicitHeight / host.firstRun.ratio
         visible: host.firstRun.url !== ""
         source: host.firstRun.url !== "" ? host.firstRun.url : ""
-        fillMode: Image.Pad
-        verticalAlignment: Image.AlignTop
-        horizontalAlignment: Image.AlignLeft
         asynchronous: false
         cache: false
         smooth: false

@@ -8,13 +8,15 @@ Item {
     id: cover
     property string address
     // In wide steps, so a window that is being resized does not make every picture again.
-    readonly property int steppedWidth: width <= 60 ? 60 : Math.ceil(width / 240) * 240
+    readonly property real dots: width * host.shell.pixelRatio
+    readonly property int steppedWidth: dots <= 60 ? 60 : Math.ceil(dots / 240) * 240
 
     onAddressChanged: show()
     Component.onCompleted: show()
 
     function show() {
         picture.asynchronous = address.startsWith("file:")
+        picture.share = picture.asynchronous ? 1 : Qt.binding(() => host.shell.pixelRatio)
         picture.source = address
     }
 
@@ -24,12 +26,15 @@ Item {
         fillMode: Image.PreserveAspectCrop
         retainWhileLoading: true
         mipmap: true
-        sourceSize.width: cover.steppedWidth
-        sourceSize.height: cover.steppedWidth * 1.5
+        // Qt counts the scale of the desktop itself when it asks Python, and not when it reads a file.
+        property real share: 1
+        sourceSize.width: cover.steppedWidth / share
+        sourceSize.height: cover.steppedWidth * 1.5 / share
         onStatusChanged: {
             if (status !== Image.Error || !source.toString().startsWith("file:"))
                 return
             asynchronous = false
+            share = Qt.binding(() => host.shell.pixelRatio)
             source = "image://covers/" + cover.address.split("&").pop()
         }
     }

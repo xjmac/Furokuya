@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- On a desktop that is scaled, for example to 125%, many pictures were drawn too small and then stretched: the loading screen with the name "Furokuya", the first page, the page of an empty list, the large picture above the library, the covers, the picture behind a question and the QR codes. Now they are as sharp as the screen, also after the window moves to another one. At 100%, as on the screen of a Steam Deck, they look as before.
+- The loading screen has a larger picture for windows beyond 1920 x 1200.
+
 ## 0.6.0 (2027-01-01)
 
 - Furokuya has a new window, made with Qt Quick instead of Tk. It looks and works as before, and it is much smoother: the graphics card draws it, lists and pages glide instead of jumping, and it hardly ever stands still while it reads covers or looks for games. With 1,000 games the library was complete three times as fast in our measurement. It takes a little longer until the window appears.

@@ -146,9 +146,8 @@ class ArtworkPage(ColumnPage):
 
     def _pixels(self, size: Tuple[float, float]) -> Tuple[int, int]:
         """As many as the screen has for this size."""
-        window = self.app._window
-        scale = float(window.devicePixelRatio()) if window is not None else 1.0
-        return round(size[0] * scale), round(size[1] * scale)
+        wide, high = self.app.shell.dots(*size)
+        return wide, high
 
     def _card(self, index: int, name: str, size: Tuple[int, int], mark: str) -> Dict[str, Any]:
         """Qt gets a picture only when its card comes near the part of the list that is in sight."""

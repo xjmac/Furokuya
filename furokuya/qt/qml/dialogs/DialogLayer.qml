@@ -26,7 +26,7 @@ Repeater {
         required property int buttonSize
         required property int titlePad
         required property string qrSource
-        required property int qrHeight
+        required property real qrHeight
         required property string extra
         required property int extraHeight
         required property var toggle

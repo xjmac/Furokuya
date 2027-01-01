@@ -581,9 +581,8 @@ class PathPicker(ColumnPage):
         return width, width * high // wide
 
     def _load_pictures(self, listing: Listing) -> None:
-        window, (wide, high) = self.app._window, self._picture_size()
-        scale = float(window.devicePixelRatio()) if window is not None else 1.0
-        size = (round(wide * scale), round(high * scale))
+        wide, high = self.app.shell.dots(*self._picture_size())
+        size = (wide, high)
         files = [Path(file.path) for file in listing.files]
 
         def show(result: Tuple[int, Any]) -> bool:

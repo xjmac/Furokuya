@@ -46,7 +46,7 @@ Item {
     component WholeImage: Image {
         anchors.centerIn: parent
         readonly property real share: Math.min(
-            1 / Screen.devicePixelRatio, parent.width / Math.max(implicitWidth, 1), parent.height / Math.max(implicitHeight, 1))
+            1 / host.shell.pixelRatio, parent.width / Math.max(implicitWidth, 1), parent.height / Math.max(implicitHeight, 1))
         width: Math.max(1, Math.round(implicitWidth * share))
         height: Math.max(1, Math.round(implicitHeight * share))
         cache: false

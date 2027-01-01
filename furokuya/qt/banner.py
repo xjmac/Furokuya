@@ -34,6 +34,7 @@ class Wanted(NamedTuple):
     size: Size  # of the screen, not of QML
     pose: str = ""
     behind: Size = (0, 0)  # the window, for the picture far behind a dialog
+    ratio: float = 1.0  # how many dots of the screen a pixel of QML is
 
 
 class Made(NamedTuple):
@@ -106,13 +107,13 @@ class BannerMaker(QObject):
 
     def _make(self, wanted: Wanted) -> Made:
         # Without art the picture is Furoko's own. She is not in it twice.
-        picture, own = self._across(wanted.app_id, wanted.size, not wanted.pose)
+        picture, own = self._across(wanted.app_id, wanted.size, not wanted.pose, wanted.ratio)
         her, edge = None, 0
         if wanted.pose and wanted.size[1] >= furoko.LEAST_HEIGHT:
             her, edge = furoko.in_front(wanted.pose, wanted.size[1])
         behind = None
         if own and wanted.behind[0] > 1:
-            behind = self._behind(wanted.app_id, wanted.behind)
+            behind = self._behind(wanted.app_id, wanted.behind, wanted.ratio)
         # Turned into Qt's pictures here as well, so the window only has to show them.
         return Made(
             wanted, as_qimage(picture), None if her is None else as_qimage(her), edge,
@@ -129,7 +130,7 @@ class BannerMaker(QObject):
         self._kept.move_to_end(key)
         return found
 
-    def _across(self, app_id: str, size: Size, with_her: bool) -> Tuple[Image.Image, bool]:
+    def _across(self, app_id: str, size: Size, with_her: bool, ratio: float) -> Tuple[Image.Image, bool]:
         """The picture, and whether it is wide art of the game itself."""
         manager = self._host.cover_manager
         stamp = _stamp(manager, app_id)
@@ -137,7 +138,9 @@ class BannerMaker(QObject):
             if not changed:
                 continue
             try:
-                picture = self._keep((path, changed, size), lambda p=path, c=changed: across(self._whole(p, c), size))
+                picture = self._keep(
+                    (path, changed, size, ratio), lambda p=path, c=changed: across(self._whole(p, c), size, ratio),
+                )
                 return picture, bool(stamp[0])
             except Exception as exc:
                 logger.warning("Could not use %s for the page of a game: %s", path, exc)
@@ -152,9 +155,11 @@ class BannerMaker(QObject):
         assert self._source[1] is not None
         return self._source[1]
 
-    def _behind(self, app_id: str, size: Size) -> Image.Image:
+    def _behind(self, app_id: str, size: Size, ratio: float) -> Image.Image:
         changed = _stamp(self._host.cover_manager, app_id)
-        return self._keep(("behind", app_id, size, changed), lambda: dimmed(self._across(app_id, size, True)[0], 0.72))
+        return self._keep(
+            ("behind", app_id, size, ratio, changed), lambda: dimmed(self._across(app_id, size, True, ratio)[0], 0.72),
+        )
 
 
 class Banner(QObject):
@@ -173,7 +178,7 @@ class Banner(QObject):
 
     def ask(self, app_id: str, size: Size, pose: str, window: Size, scale: float) -> None:
         real = (max(round(size[0] * scale), 1), max(round(size[1] * scale), 1))
-        wanted = Wanted(str(app_id), real, pose, window)
+        wanted = Wanted(str(app_id), real, pose, (round(window[0] * scale), round(window[1] * scale)), scale)
         if wanted == self._wanted:
             return
         before, self._wanted, self._scale = self._wanted, wanted, scale
@@ -199,8 +204,8 @@ class Banner(QObject):
 
     def behind_dialog(self, app_id: str, size: Size) -> str:
         """The picture of the open game, far away, when there is one for a window of this size."""
-        wanted = self._wanted
-        return self.behind[0] if wanted is not None and wanted.app_id == str(app_id) and self.behind[1] == size else ""
+        wanted, real = self._wanted, (round(size[0] * self._scale), round(size[1] * self._scale))
+        return self.behind[0] if wanted is not None and wanted.app_id == str(app_id) and self.behind[1] == real else ""
 
     def _forget(self) -> None:
         self.shown.update(url="", herUrl="")

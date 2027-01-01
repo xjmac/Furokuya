@@ -62,13 +62,15 @@ class Scene(NamedTuple):
     button: str
 
 
-def across(picture: Image.Image, size: Size) -> Image.Image:
-    """The wide picture for this place. An upright one is shown whole, in front of itself."""
+def across(picture: Image.Image, size: Size, ratio: float = 1.0) -> Image.Image:
+    """The wide picture for this place. An upright one is shown whole, in front of itself.
+
+    ``size`` is in dots of the screen, and ``ratio`` how many of them a pixel of QML is."""
     upright, shape = picture.width < picture.height, size[0] / max(size[1], 1)
     if shape < 1.3 and upright:
         fitted = ImageOps.fit(picture, size, method=Image.Resampling.BICUBIC, centering=(0.5, 0.3))
         return soft_below(fitted)
-    if upright or picture.width < size[0] * 0.55:
+    if upright or picture.width < size[0] / ratio * 0.55:
         return in_front_of_itself(picture, size)
     if shape < 2:
         centering = (fullest_part(picture, size), 0.4)
@@ -418,9 +420,14 @@ class Stage(QObject):
 
     # -- the picture
 
+    def _dots(self) -> Size:
+        """The size of the picture on the screen."""
+        wide, high = self._host.shell.dots(*self._picture_size)
+        return wide, high
+
     def _request(self) -> None:
         scene = self._scene
-        size = self._picture_size
+        size = self._dots()
         if scene is None or size[0] < 2 or size[1] < 2 or not self._shown:
             return
         key = (scene.app_id, size, self._listing)
@@ -442,8 +449,9 @@ class Stage(QObject):
 
     def _look_ahead(self) -> None:
         """The games beside this one, nearest first, so that their pictures are there when the selection moves on."""
+        size = self._dots()
         near = [
-            (app_id, self._picture_size, self._listing)
+            (app_id, size, self._listing)
             for app_id in self._host.library.beside(self._scene.app_id if self._scene else "")
         ]
         near = [key for key in near[: self._most_kept() - 1] if key not in self._cache]
@@ -456,7 +464,7 @@ class Stage(QObject):
             self._queue.put((gen, key, self._new_art.get(key[0], 0)))
 
     def _most_kept(self) -> int:
-        size = self._picture_size
+        size = self._dots()
         return max(_KEPT_AT_LEAST, min(_KEPT_PIXELS // max(size[0] * size[1], 1), 24))
 
     @Slot(object, object, str)
@@ -465,7 +473,7 @@ class Stage(QObject):
             art, key = made
             if art != self._new_art.get(key[0], 0):
                 return  # made before its new picture came
-            if not isinstance(image, QImage) or key[1:] != (self._picture_size, self._listing):
+            if not isinstance(image, QImage) or key[1:] != (self._dots(), self._listing):
                 return
             self._cache[key] = (image, ground)
             while len(self._cache) > self._most_kept():
@@ -606,7 +614,7 @@ class Stage(QObject):
                 try:
                     if path.is_file() and path.stat().st_size > 0:
                         with Image.open(path) as picture:
-                            return across(picture.convert("RGB"), size)
+                            return across(picture.convert("RGB"), size, self._host.shell.pixelRatio)
                 except Exception:
                     logger.debug("Could not use %s for the stage", path, exc_info=True)
         return backdrop(str(app_id), size, with_her=True)

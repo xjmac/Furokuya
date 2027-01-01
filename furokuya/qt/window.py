@@ -156,6 +156,7 @@ class Host(QObject, GameJobs, SteamChanges, SettingsJobs, LunaJobs):
     def attach(self, window: Any) -> None:
         self._window = window
         self._input.install(window)
+        self._shell.note_pixel_ratio(window.devicePixelRatio())
         self._opening.step(WINDOW_BUILT)
 
     # -- what QML reads

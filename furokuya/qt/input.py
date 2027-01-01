@@ -296,6 +296,8 @@ class Input(QObject):
             return False
         if kind == QEvent.Type.Wheel:
             return self._wheel(cast(QWheelEvent, event))
+        if kind == QEvent.Type.DevicePixelRatioChange:
+            self._host.shell.note_pixel_ratio(self._host._window.devicePixelRatio())
         return False
 
     def _for_us(self, watched: QObject) -> bool:
