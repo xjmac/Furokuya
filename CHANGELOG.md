@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- "Advanced settings" shows the .exe a game starts with. When you picked the wrong one for a game that is not from Steam, "Change" there picks another, and you don't have to remove the game and add it again: its artwork, Proton version, launch options and saves stay. With the Steam debugger on, Steam takes it while it runs. Otherwise Steam has to be closed for it, as for a new title. For games from Steam, Steam chooses the file.
+
 ## 0.6.0 (2027-01-01)
 
 - Furokuya has a new window, made with Qt Quick instead of Tk. It looks and works as before, and it is much smoother: the graphics card draws it, lists and pages glide instead of jumping, and it hardly ever stands still while it reads covers or looks for games. With 1,000 games the library was complete three times as fast in our measurement. It takes a little longer until the window appears.

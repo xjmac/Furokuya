@@ -16,7 +16,7 @@ from furokuya.gui.constants import SHOW_AGAIN
 from furokuya.gui.patch_question import ask_lines, scan_note
 from furokuya.ipc_service import FurokuyaService
 from furokuya.novel_parts import find_novels, fold_addons, includes, part_name, shared_title
-from furokuya.steam_addons import Addon, find_addons
+from furokuya.steam_addons import Addon, find_addons, starting_programs
 from furokuya.steam_scanner import SteamScanner
 
 from ._window import footer, make_game, open_window, show_library
@@ -46,11 +46,51 @@ def _record(app_id, names):
     return b"\0" + key("appinfo") + b"\2" + key("appid") + struct.pack("<i", int(app_id)) + b"\0" + key("common") + common + b"\x08\x08\x08"
 
 
-def _write_whole(root, magic):
+def _starts(names, *ways):
+    """A game with these ways to start it: file, type, system and beta."""
+    def key(name):
+        if names is None:
+            return name.encode() + b"\0"
+        if name not in names:
+            names.append(name)
+        return struct.pack("<I", names.index(name))
+
+    def text(name, value):
+        return b"\1" + key(name) + value.encode() + b"\0" if value else b""
+
+    launch = b""
+    for number, (file, kind, system, beta) in enumerate(ways):
+        more = b"\0" + key("config") + text("oslist", system) + text("betakey", beta) + b"\x08"
+        launch += b"\0" + key(str(number)) + text("executable", file) + text("type", kind) + more + b"\x08"
+    return b"\0" + key("appinfo") + b"\0" + key("config") + b"\0" + key("launch") + launch + b"\x08" * 4
+
+
+WAYS = [
+    ("tools\\config.exe", "config", "windows", ""), ("Second.exe", "option1", "windows", ""), ("bin\\Sample.exe", "default", "", ""),
+    ("old.exe", "none", "windows", "beta"), ("sample.sh", "none", "linux", ""),
+]
+
+
+@pytest.mark.parametrize("magic", [0x07564427, 0x07564429, None])
+def test_the_files_steam_starts_a_game_with(tmp_path, magic):
+    def record(app_id, names):
+        return _starts(names, *(WAYS if app_id == GAME else WAYS[:1]))
+
+    _write_shards(tmp_path, record) if magic is None else _write_whole(tmp_path, magic, record)
+    assert starting_programs(tmp_path, GAME, True) == ["Sample.exe", "Second.exe"]
+    assert starting_programs(tmp_path, GAME, False) == ["sample.sh"]
+    assert starting_programs(tmp_path, OTHER, True) == starting_programs(tmp_path, "900099", True) == []
+
+
+def test_without_steams_list_it_is_not_known(tmp_path):
+    assert starting_programs(tmp_path, GAME, True) == starting_programs(tmp_path, "3000000001", True) == []
+
+
+def _write_whole(root, magic, record=_record):
     names = [] if magic == 0x07564429 else None
     body = b""
     for app_id in APPS:
-        data = _record(app_id, names)
+        data = record(app_id, names)
         head = struct.pack("<IIQ20sI", 2, 0, 0, b"", 1)
         if magic != 0x07564427:
             head += hashlib.sha1(data).digest()
@@ -64,7 +104,7 @@ def _write_whole(root, magic):
     (root / "appcache" / "appinfo.vdf").write_bytes(start + body)
 
 
-def _write_shards(root):
+def _write_shards(root, record=_record):
     folder = root / "appcache" / "appinfo"
     folder.mkdir(parents=True)
     by_shard = {}
@@ -73,12 +113,12 @@ def _write_shards(root):
     for shard, app_ids in by_shard.items():
         names, index, data = [], b"", b""
         for app_id in app_ids:
-            record = _record(app_id, names)
+            data_of_app = record(app_id, names)
             kind, _title, game = APPS[app_id]
             rest = struct.pack("<IIQB20sII", 1, 0, 0, 0, b"", 32 if kind == "DLC" else 1, int(game or 0))
             rest += struct.pack("<BIiiiB", 0, 0, 0, 0, 0, 0) + b"\0"
-            index += struct.pack("<4I", int(app_id), len(data), 20 + len(record), len(rest)) + rest
-            data += hashlib.sha1(record).digest() + record
+            index += struct.pack("<4I", int(app_id), len(data), 20 + len(data_of_app), len(rest)) + rest
+            data += hashlib.sha1(data_of_app).digest() + data_of_app
         table = b"".join(name.encode() + b"\0" for name in names)
         head = struct.pack("<9I", 0x0756442A, 1, shard, 256, len(app_ids), len(index), len(names), len(table), len(data))
         (folder / f"appinfo_{shard:02x}.vdf").write_bytes(head + bytes(8) + index + table + data)

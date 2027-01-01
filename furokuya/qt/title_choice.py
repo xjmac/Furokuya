@@ -34,7 +34,11 @@ def _chosen(app: Any, app_id: str, game_data: LibraryGame, title: str) -> None:
     shortcut_id, manager = int(game_data.get("shortcut_app_id") or app_id), app.non_steam_manager
     # The novel may have been found by the old title, so it is kept with the game now.
     novel = usable(app.config_manager.chosen_novels().get(str(shortcut_id))) or usable(game_data.get("vndb"))
-    update = new_shortcut(Path(str(game_data.get("exe_path") or "")), title, novel)
+    try:
+        other = steam_guard.pending_exe(shortcut_id)  # by the time a title that waits too is set, this starts the game
+    except OSError:
+        other = None
+    update = new_shortcut(Path(other or str(game_data.get("exe_path") or "")), title, novel)
 
     def live() -> None:
         """Steam runs: it changes the title itself, and nothing has to be closed."""
