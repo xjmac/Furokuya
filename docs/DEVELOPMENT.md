@@ -58,6 +58,8 @@ Furokuya/
 │   ├── install_lock.py       # One action per game, across processes
 │   ├── steam_app_state.py    # Whether Steam is working on a game
 │   ├── save_paths.py         # Which files count as the player's saves
+│   ├── save_places.py        # Finds the folders a game saves into
+│   ├── saves.py              # Backups of saves, and the way back to one
 │   ├── running_game.py       # Programs that use a game folder right now
 │   ├── install_folder.py     # Shared or confirmed folders of non-Steam games
 │   ├── non_steam_manager.py  # shortcuts.vdf registration

@@ -532,6 +532,7 @@ if [ "${#KEPT[@]}" -gt 0 ]; then
     printf '  • %s\n' "${KEPT[@]}"
 fi
 echo "Any downloaded patches and saved backups remain in your configured folders."
+[ ! -d "$HOME/.local/share/furokuya-saves" ] || echo "The backups of your saves remain in ~/.local/share/furokuya-saves."
 echo ""
 if [ "${#PROBLEMS[@]}" -gt 0 ]; then
     echo "⚠️  Furokuya was uninstalled, but not everything worked:"

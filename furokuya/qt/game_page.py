@@ -24,7 +24,7 @@ from ..steam_play import steam_game_id
 from ..steamos_helper import SteamOSHelper
 from ..types import LibraryGame, LibraryStatusInfo, PatchQuestion
 from ..vndb_scanner import VNDBScanner
-from . import dialogs, furoko, hidden, how_it_runs, luna_state, patch_question, playing, vndb_details
+from . import dialogs, furoko, hidden, how_it_runs, luna_state, patch_question, playing, save_jobs, saves_page, vndb_details
 from .banner import Banner
 from .button_names import KEYS
 from .constants import APPLY, GET_PATCH, HIDE, MARK, MARK_NOT_PATCHED, MARK_PATCHED, PLAY, SHOW_AGAIN, STOP
@@ -60,6 +60,7 @@ STOP_NOW = "stop now"  # the answer, and not the button that asks
 STEAM_HIDING = "steam hiding"  # the button for both
 HIDE_IN_STEAM, SHOW_IN_STEAM = "Hide in Steam", "Show in Steam"
 LUNA_SWITCH = "luna option"
+SAVES = saves_page.TITLE
 AT_ONCE = (APPLY, PLAY, HIDE, SHOW_AGAIN, MARK, STEAM_HIDING)  # these do something without a question
 # So long they take no press where they came up under a finger, or right after the press that opened the page.
 PAUSE_S = 0.6
@@ -211,6 +212,7 @@ class GamePage(QObject):
         self._running = Running()
         self._luna = LunaState()
         self._left_copies: List[LeftCopies] = []
+        self._saves_backed_up = 0.0  # when the last backup of them was made
         self._left = STORY
         self._synopsis_open = False
         self._buttons: Dict[str, Button] = {}
@@ -345,6 +347,7 @@ class GamePage(QObject):
         if path:
             self._off_window("left copies", lambda: _copies_in(path), self._show_left_copies)
         self._off_window("luna", lambda: luna_state.read(host, app_id, game), self._show_luna)
+        self.note_saves(app_id)
         ask = getattr(host.non_steam_manager, "is_hidden_in_steam", None)
         if game.get("is_non_steam") and ask is not None:
             shortcut = _shortcut_id(app_id, game)
@@ -396,6 +399,17 @@ class GamePage(QObject):
     def _show_luna(self, state: LunaState) -> None:
         if state != self._luna:
             self._luna = state
+            self._changed(hold=False)
+
+    def note_saves(self, app_id: str) -> None:
+        """The saves of a game may have a new backup."""
+        if self.is_open and app_id == self.app_id and save_jobs.possible(app_id, self.game_data):
+            saved = save_jobs.SavedGame(self.host, app_id, self.game_data)
+            self._off_window("saves", lambda: saved.store().last(), self._show_saves)
+
+    def _show_saves(self, last: float) -> None:
+        if last != self._saves_backed_up:
+            self._saves_backed_up = last
             self._changed(hold=False)
 
     def show_steam_hiding(self, _hidden: bool) -> None:
@@ -908,12 +922,14 @@ class GamePage(QObject):
             found.append(Button(STEAM_HIDING, SHOW_IN_STEAM if is_hidden else HIDE_IN_STEAM,
                                 lambda: host.change_steam_hiding(app_id, game)))
             found.append(Button("Remove from Steam", "Remove from Steam", self._ask_remove))
+        if installed and save_jobs.possible(app_id, game):
+            found.append(Button(SAVES, SAVES, lambda: saves_page.show(host, app_id, game)))
         found.append(Button(DETAILS, "Hide details" if self._left == DETAILS else "Details", partial(self._switch_left, DETAILS)))
         return found
 
     def _action_rows(self) -> List[Dict[str, Any]]:
         fixes = self._running.fixes
-        notes = {FIX: f"{fixes} {'fix' if fixes == 1 else 'fixes'} on" if fixes else "", LUNA_SWITCH: self._luna.says}
+        notes = {FIX: f"{fixes} {'fix' if fixes == 1 else 'fixes'} on" if fixes else "", LUNA_SWITCH: self._luna.says, SAVES: saves_page.button_note(self._saves_backed_up)}
         return [
             {**self._row(button, Font(15, bold=True), 0, note=notes.get(button.name, "")),
              "switch": button.name == LUNA_SWITCH, "on": button.name == LUNA_SWITCH and self._luna.option_on}

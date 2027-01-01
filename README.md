@@ -49,6 +49,7 @@ It downloads about 100 MB, needs no root access, and runs on any Linux from abou
 | A game does not start or run right: black videos, garbled text, crashes, or it is slow | Open it, press **Doesn't run right?** and pick what goes wrong. Furokuya tries one fix at a time and undoes those that don't help |
 | You know which setting it needs | **Doesn't run right?**, then **Advanced settings**, has the Proton version, the Japanese language and the older graphics mode |
 | Nothing helps, and you want to ask someone | **Save error log** there makes a file with how the game is set and what Proton noted. Close the game before you save, so that the log is whole. Your names and folders are taken out, and nothing is sent |
+| You saved over something, or a patch spoiled your saves | Open the game and press **Saves**. Furokuya backs them up after you play, and **Restore** goes back to an earlier one |
 | A game is not listed | Furokuya lists every game in your Steam library that has a page on [VNDB](https://vndb.org). It fetches the list of them once a day, and that list is made once a day, so a page that is new can take a day or two. **Update now** is under **Settings > Advanced**. Add other games with **Add a game** |
 
 ## What else can you do?
@@ -58,6 +59,7 @@ It downloads about 100 MB, needs no root access, and runs on any Linux from abou
 - Unpack zip, rar, 7z and tar patches and many `setup.exe` installers (also when they are inside an archive), and run other Windows installers with the game's own Proton
 - Start your games with **Play**, patched or not, and end one that hangs with **Stop**
 - See which engine a game is made with and which Proton it runs with, and switch to another Proton
+- Back up your saves after you play, and [go back](docs/GUIDE.md#your-saves) to earlier ones
 - Look for a fix when a game doesn't run right: one change at a time, each with undo
 - Install Microsoft's video files for one game with [Protontricks](https://github.com/Matoking/protontricks), when no Proton version plays its videos
 - Start a game as on a Japanese computer, with the Japanese language and time

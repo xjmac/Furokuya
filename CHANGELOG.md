@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Furokuya backs up your saves. After you close a game it copies them if they changed, and keeps the newest 10 copies. What you played while Furokuya was closed is backed up at its next start. "Saves" on the page of a game shows the backups, makes one at any time and goes back to an earlier one. Your saves of now are always backed up before that. Furokuya finds the saves in the game's own folder, its Proton folder, Steam Cloud's folder or your home folder, and asks once when it isn't sure. Nothing is copied to another computer.
 - "Play" turns into "Stop" while a game runs, on its page and in the library. "Stop" ends the game after a question, because what you have not saved in it is lost. It does not matter where the game was started, and Furokuya also sees a game whose launcher has closed.
 - "Save error log" records until the game has ended. Before, it offered the log as soon as the game had started, and saving it then kept only the start and deleted the rest. While the game runs, "Save it so far" saves what there is and leaves the log alone.
 - "Doesn't run right?" also tries the older graphics mode for slow games. ExHibit and Flash Player games get it first, all others last, because it makes most games slower.

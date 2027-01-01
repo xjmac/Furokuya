@@ -223,12 +223,12 @@ def test_the_actions_stand_in_the_old_order(host, monkeypatch):
     page = show(host, ONE, has_clean_backup=True)
     assert [button.text for button in page.actions()] == [
         "Launch with LunaTranslator", "LunaTranslator in Steam", "Restore backup", "Restore via Steam", "Doesn't run right?",
-        "Artwork", "Open on VNDB", "Details",
+        "Artwork", "Open on VNDB", "Saves", "Details",
     ]
     page = show(host, SHORTCUT)
     assert [button.text for button in page.actions()] == [
         "Launch with LunaTranslator", "LunaTranslator in Steam", "Doesn't run right?", "Artwork", "Open on VNDB",
-        "Hide in Steam", "Remove from Steam", "Details",
+        "Hide in Steam", "Remove from Steam", "Saves", "Details",
     ]
     assert [row["text"] for row in page._models["picture"].rows] == [
         "Mark as patched", "Change title", "Change novel", "Hide from library"]
