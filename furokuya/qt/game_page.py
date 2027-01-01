@@ -185,6 +185,7 @@ class GamePage(QObject):
         self._models = {name: Rows(self) for name in ("picture", "parts", "strip", "lines", "steps", "actions", "covers", "panel")}
         self.banner = Banner(host)
         self.banner.changed.connect(self._show_banner)
+        host.shell.pixelRatioChanged.connect(self._other_ratio)
         self._found.connect(self._worker_done, Qt.ConnectionType.QueuedConnection)
         self.layout = page_layout(1280, 756)
         self.is_open = False
@@ -447,6 +448,11 @@ class GamePage(QObject):
                 self._render()
                 self._tell_focus()
 
+    @Slot()
+    def _other_ratio(self) -> None:
+        if self.is_open:
+            self._render()
+
     @Slot(float, float)
     def noteScroll(self, view: float, content: float) -> None:
         """What fits and how much there is. The hints name the stick when there is more to see."""
@@ -558,9 +564,8 @@ class GamePage(QObject):
 
     def _ask_for_picture(self, banner: int) -> None:
         window = self.host._window
-        scale = float(window.devicePixelRatio()) if window is not None else 1.0
         behind = (window.width(), window.height()) if window is not None else (0, 0)
-        self.banner.ask(self.app_id, (self.layout.width, banner), self.pose(), behind, scale)
+        self.banner.ask(self.app_id, (self.layout.width, banner), self.pose(), behind, self.host.shell.pixelRatio)
 
     @Slot()
     def _show_banner(self) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 from typing import Any, Callable, Dict, List, NamedTuple, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
@@ -131,11 +132,15 @@ def compose(
     her: Tuple[int, int, int],
     logo: Tuple[int, int, int],
     texts: Sequence[_Text],
+    ratio: float = 1.0,
 ) -> Image.Image:
-    """The lake, Furoko, the logo and the words. Her picture keeps its shape."""
+    """The lake, Furoko, the logo and the words. Her picture keeps its shape.
+
+    Everything is given in pixels of QML. The picture has ``ratio`` times as many dots."""
+    size = (math.ceil(size[0] * ratio - 0.001), math.ceil(size[1] * ratio - 0.001))
     with Image.open(LAKE) as lake:
         picture = ImageOps.fit(lake.convert("RGB"), size, Image.Resampling.BICUBIC, centering=(0.5, 1))
-    left, top, wide = her
+    left, top, wide = (round(part * ratio) for part in her)
     if wide > 0:
         with Image.open(HER) as opened:
             sprite = opened.convert("RGBa")
@@ -144,7 +149,7 @@ def compose(
         picture.paste(sprite.convert("RGBA"), (left, top), sprite.getchannel("a"))
 
     written = Image.new("RGBA", size, COLOR_TEXT_PRIMARY + "00")
-    mark_left, mark_top, mark_high = logo
+    mark_left, mark_top, mark_high = (round(part * ratio) for part in logo)
     with Image.open(LOGO) as opened:
         mark = opened.convert("RGBA")
         mark = mark.resize((max(1, round(mark.width * mark_high / mark.height)), mark_high), Image.Resampling.LANCZOS)
@@ -152,12 +157,12 @@ def compose(
     draw = ImageDraw.Draw(written)
     for text in texts:
         weight = "Bold" if text.bold else "Medium"
-        font = ImageFont.truetype(str(package_file("fonts", f"ZenKakuGothicNew-{weight}.ttf")), max(text.size, 8))
+        font = ImageFont.truetype(str(package_file("fonts", f"ZenKakuGothicNew-{weight}.ttf")), round(max(text.size, 8) * ratio))
         for number, line in enumerate(text.lines):
             middle = text.y + (number + 0.5) * text.step
-            draw.text((text.x, middle), line, COLOR_TEXT_PRIMARY, font, anchor="lm")
+            draw.text((text.x * ratio, middle * ratio), line, COLOR_TEXT_PRIMARY, font, anchor="lm")
     # A dark edge around the letters: the picture is light in places.
-    around = written.getchannel("A").filter(ImageFilter.GaussianBlur(5))
+    around = written.getchannel("A").filter(ImageFilter.GaussianBlur(5 * ratio))
     picture.paste(COLOR_HINT_BAR, (0, 0), around.point([min(230, round(value * 1.8)) for value in range(256)]))
     picture.paste(written, (0, 0), written)
     return picture
@@ -174,7 +179,8 @@ class FirstRun(QObject):
         self._shown = False
         self._url = ""
         self._size = (0, 0)
-        self._painted = (0, 0)
+        self._painted = (0, 0, 0.0)  # the size and the ratio
+        self._ratio = 1.0
         self._her = (0, 0, 0)
         self._logo = (0, 0, 0)
         self._texts: List[_Text] = []
@@ -184,6 +190,7 @@ class FirstRun(QObject):
         self._timer.setInterval(_DRAW_DELAY_MS)
         self._timer.timeout.connect(self._draw)
         self._painter = Painter(self, host.to_window, self._show_picture)
+        host.shell.pixelRatioChanged.connect(self._other_ratio)
 
     @Property(bool, notify=changed)
     def shown(self) -> bool:
@@ -193,12 +200,20 @@ class FirstRun(QObject):
     def url(self) -> str:
         return self._url
 
+    @Property(float, notify=changed)
+    def ratio(self) -> float:
+        """How many dots of the picture one pixel of QML is."""
+        return self._ratio
+
+    def _wanted(self) -> Tuple[int, int, float]:
+        return self._size[0], self._size[1], float(self._host.shell.pixelRatio)
+
     @Property(QObject, constant=True)
     def buttons(self) -> QObject:
         return self._buttons
 
     def is_drawn(self) -> bool:
-        return self._shown and self._painted == self._size and self._size != (0, 0) and not self._timer.isActive()
+        return self._shown and self._painted == self._wanted() and self._size != (0, 0) and not self._timer.isActive()
 
     def show(self) -> None:
         if self._shown:
@@ -228,6 +243,11 @@ class FirstRun(QObject):
         self._size = size
         if self._shown:
             self._lay_out()
+            self._schedule()
+
+    @Slot()
+    def _other_ratio(self) -> None:
+        if self._shown and min(self._size) > 1:
             self._schedule()
 
     def rows(self) -> List[List[Control]]:
@@ -289,21 +309,25 @@ class FirstRun(QObject):
         self.changed.emit()
 
     def _schedule(self) -> None:
-        self._painted = (0, 0)
+        self._painted = (0, 0, 0.0)
         self._timer.start(_DRAW_DELAY_MS)
 
     @Slot()
     def _draw(self) -> None:
         if self._shown and min(self._size) > 1:
-            self._painter.ask(self._size, functools.partial(compose, self._size, self._her, self._logo, self._texts))
+            wanted = self._wanted()
+            self._painter.ask(
+                wanted, functools.partial(compose, self._size, self._her, self._logo, self._texts, wanted[2]),
+            )
 
-    def _show_picture(self, size: Tuple[int, int], image: Any) -> None:
+    def _show_picture(self, wanted: Tuple[int, int, float], image: Any) -> None:
         pictures = getattr(self._host, "pictures", None)
         if not self._shown or pictures is None:
             return
         if image is not None:
             self._url = "image://picture/" + pictures.put("first-run", image)
-        self._painted = size
+            self._ratio = wanted[2]
+        self._painted = wanted
         self.changed.emit()
 
     def stop(self) -> None:

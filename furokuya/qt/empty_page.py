@@ -132,7 +132,7 @@ def _text_shade(size: Size) -> Image.Image:
 
 
 def picture(pose: str, size: Size, above: int) -> Image.Image:
-    """The workshop with her in it, as large as the library with its bar."""
+    """The workshop with her in it, as large as the library with its bar. All sizes are in dots of the screen."""
     with Image.open(PICTURES / "empty-room.jpg") as opened:
         opened.draft("RGB", size)
         shown = ImageOps.fit(opened.convert("RGB"), size, Image.Resampling.BICUBIC, centering=(0.5, 0.4))
@@ -237,7 +237,8 @@ class EmptyPage(QObject):
         self._page = (0, 0)
         self._above = 0
         self._size: Tuple[int, int, int] = (0, 0, 0)
-        self._painted: Tuple[str, Tuple[int, int, int]] = ("", (0, 0, 0))
+        self._painted: Tuple[str, Tuple[int, int, int], float] = ("", (0, 0, 0), 0.0)
+        self._ratio = 1.0
         self._words = _Words("", 0, 0, 0, 16, 16, "", 0, 0, 0, 16, 16, [])
         self._buttons = _Table(_ROLES, self)
         self._timer = QTimer(self)
@@ -245,6 +246,7 @@ class EmptyPage(QObject):
         self._timer.setInterval(_DRAW_DELAY_MS)
         self._timer.timeout.connect(self._draw)
         self._painter = Painter(self, host.to_window, self._show_picture)
+        host.shell.pixelRatioChanged.connect(self._other_ratio)
 
     @Property(bool, notify=changed)
     def shown(self) -> bool:
@@ -253,6 +255,11 @@ class EmptyPage(QObject):
     @Property(str, notify=changed)
     def url(self) -> str:
         return self._url
+
+    @Property(float, notify=changed)
+    def ratio(self) -> float:
+        """How many dots of the picture one pixel of QML is."""
+        return self._ratio
 
     @Property(int, notify=changed)
     def pictureHeight(self) -> int:
@@ -313,9 +320,9 @@ class EmptyPage(QObject):
     def is_drawn(self) -> bool:
         return bool(self.shown) and not self._timer.isActive() and self._painted == self._wanted() and self._size[0] > 1
 
-    def _wanted(self) -> Tuple[str, Tuple[int, int, int]]:
+    def _wanted(self) -> Tuple[str, Tuple[int, int, int], float]:
         pose = self.says.pose if self.says is not None else ""
-        return pose, self._size
+        return pose, self._size, self._host.shell.pixelRatio
 
     def show(self, says: Nothing) -> None:
         """Say this. The words are there when this returns. The picture follows as soon as it is drawn."""
@@ -335,7 +342,7 @@ class EmptyPage(QObject):
         self.says = None
         self._url = ""
         self._painter.forget()
-        self._painted = ("", (0, 0, 0))
+        self._painted = ("", (0, 0, 0), 0.0)
         self._timer.stop()
         self._buttons.set_rows([])
         self.changed.emit()
@@ -348,6 +355,11 @@ class EmptyPage(QObject):
             return
         self._place()
         self._timer.start(_DRAW_DELAY_MS)
+
+    @Slot()
+    def _other_ratio(self) -> None:
+        if self.says is not None and self._size[0] > 1:
+            self._timer.start(_DRAW_DELAY_MS)
 
     def controls(self) -> List[Control]:
         names = self.says.buttons if self.says is not None else ()
@@ -398,15 +410,16 @@ class EmptyPage(QObject):
         says = self.says
         if says is None or self._size[0] < 2:
             return
-        width, height, above = self._size
+        width, height, above = self._host.shell.dots(*self._size)
         self._painter.ask(self._wanted(), functools.partial(picture, says.pose, (width, height), above))
 
-    def _show_picture(self, wanted: Tuple[str, Tuple[int, int, int]], image: Any) -> None:
+    def _show_picture(self, wanted: Tuple[str, Tuple[int, int, int], float], image: Any) -> None:
         pictures = getattr(self._host, "pictures", None)
         if self.says is None or pictures is None:
             return
         if image is not None:
             self._url = "image://picture/" + pictures.put("empty", image)
+            self._ratio = wanted[2]
         self._painted = wanted
         self.changed.emit()
 

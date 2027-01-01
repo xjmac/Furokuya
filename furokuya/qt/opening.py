@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Callable, Optional, Sequence, Tuple
+from typing import Any, Callable, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
@@ -34,10 +34,11 @@ PICTURES = package_file("pictures", "furoko")
 
 
 def picture(size: Size) -> Image.Image:
-    """The workshop with the words, for a window of this size."""
-    small = size[0] <= _DRAWN_FOR[0] and size[1] <= _DRAWN_FOR[1]
+    """The workshop with the words, for a window of this size in dots of the screen."""
+    # The smallest that is not stretched, and the largest for a window beyond all of them.
+    lines = next((lines for lines in (800, 1200) if size[0] <= lines * 1.6 and size[1] <= lines), 1600)
     return _with_words(
-        f"opening-{800 if small else 1200}.jpg",
+        f"opening-{lines}.jpg",
         size,
         ((APP_NAME, "Bold", 66, 44, 110), (LINE, "Medium", 24, 47, 54)),
     )
@@ -77,12 +78,13 @@ class Opening(QObject):
 
     def __init__(self, host: QObject) -> None:
         super().__init__(host)
-        self._host = host
+        self._host: Any = host
         self._shown = True
         self._done = BEGUN
         self._cover = 1.0
         self._url = ""
-        self._size: Size = (0, 0)
+        self._size: Size = (0, 0)  # in dots of the screen
+        self._ratio = 1.0
         self._closing = False
         self._drawn: Callable[[], bool] = lambda: True
         self._was = False
@@ -118,6 +120,11 @@ class Opening(QObject):
     def url(self) -> str:
         return self._url
 
+    @Property(float, notify=changed)
+    def ratio(self) -> float:
+        """How many dots of the picture one pixel of QML is."""
+        return self._ratio
+
     def step(self, done: float) -> None:
         """Move the bar to one of the steps above. It never moves back."""
         if not self._shown:
@@ -129,10 +136,12 @@ class Opening(QObject):
         """The window has a size. A picture that is already rolling away is left as it is."""
         if not self._shown or self._cover < 1 or width < 2 or height < 2:
             return
-        size = (int(width), int(height))
+        shell = self._host.shell
+        wide, high = shell.dots(int(width), int(height))
+        size = (wide, high)
         if size == self._size and self._url:
             return
-        self._size = size
+        self._size, self._ratio = size, shell.pixelRatio
         try:
             image = picture(size)
         except OSError as exc:

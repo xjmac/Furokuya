@@ -7,6 +7,7 @@ pad and the keyboard to itself, and a second one stacks on the first.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from PySide6.QtCore import Property, QAbstractListModel, QModelIndex, QObject, Qt, Signal, Slot
@@ -248,7 +249,7 @@ class ButtonDialog(Overlay):
         self.button_height, self.title_size, self.body_size, self.button_size = 56, 26, 17, 18
         self.title_pad = 26
         self.qr_source = ""
-        self.qr_height = 0
+        self.qr_height = 0.0
         self.qr_block = 0
         self.extra = ""
         self.extra_block = 0
@@ -312,10 +313,10 @@ class ButtonDialog(Overlay):
             rows.append({"button": name, "action": action, "sign": SIGNS.get(name, "")})
         return rows
 
-    def set_qr(self, source: str, height: int) -> None:
+    def set_qr(self, source: str, height: float) -> None:
         self.qr_source = source
         self.qr_height = height
-        self.qr_block = height + 10 if height else 0
+        self.qr_block = math.ceil(height) + 10 if height else 0
         self.fit()
         self._refresh()
 

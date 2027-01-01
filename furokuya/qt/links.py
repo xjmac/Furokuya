@@ -47,7 +47,8 @@ def qr_image(url: str, pixels: int = QR_PIXELS) -> Optional[Image.Image]:
 def show_link_dialog(app: Any, url: str) -> dialogs.ButtonDialog:
     """In-window dialog with the address and its QR code (pad: A or B closes it)."""
     dialog = dialogs.notify(app, "Open this link", url, button_text="Close")
-    image = qr_image(url)
+    ratio = app.shell.pixelRatio if hasattr(app, "shell") else 1.0
+    image = qr_image(url, round(QR_PIXELS * ratio))
     if image is None:
         return dialog
     pictures = getattr(app, "pictures", None)
@@ -55,7 +56,7 @@ def show_link_dialog(app: Any, url: str) -> dialogs.ButtonDialog:
         return dialog
     try:
         key = pictures.put(f"qr-{id(dialog)}", image)
-        dialog.set_qr(f"image://picture/{key}", image.size[1])
+        dialog.set_qr(f"image://picture/{key}", image.size[1] / ratio)
     except Exception:
         logger.debug("Could not draw the QR code", exc_info=True)
     return dialog
