@@ -103,6 +103,11 @@ def why_text(fix: str, problem: str, now: Now) -> Tuple[str, ...]:
         return ("This game is made with FVP. Players of two such games report that they crash without this.", why[1])
     if problem == START and fix == LANGUAGE:
         return (why[0], 'One sign of that is a box that says "Syntax error" when the game starts.', why[1])
+    if problem == SLOW and fix == GRAPHICS:
+        if engine in ("ExHibit", "Flash Player"):
+            return (f"This game is made with {engine}. In our own tests this mode made slow games of that kind run well.",
+                    "It draws the game in an older way.")
+        return ("It draws the game in an older way. Most games get slower with it, but a few only run well like this.",)
     return why
 
 

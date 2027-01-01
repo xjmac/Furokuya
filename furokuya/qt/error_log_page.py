@@ -40,11 +40,16 @@ TITLE = "Save error log"
 NOT_SENT = "Nothing is sent. You get a file to share yourself."
 READ_IT = "A log can hold things nobody expects, so read the file before you share it."
 ASK_FOR_ONE = (
-    "Proton only writes a log when it is asked to. Furokuya can ask for it once: press \"Record a log\", play until it goes wrong, and come back "
-    "here. The game can be slower that time."
+    "Proton only writes a log when it is asked to. Furokuya can ask for it once: press \"Record a log\", play until it goes wrong, close the game "
+    "and come back here. The game can be slower that time."
 )
-RECORDING = "Play until it goes wrong, then come back here. Furokuya only records this one start."
-AFTER_STEAM = "Close Steam and open it again. Then play until it goes wrong, and come back here. Furokuya only records that one start."
+RECORDING = "Play until it goes wrong, close the game, then come back here. Furokuya only records this one start."
+AFTER_STEAM = "Close Steam and open it again. Then play until it goes wrong, close the game and come back here. Furokuya only records that one start."
+RUNNING = (
+    "The game is running, and Proton writes the log until it ends. Play until it goes wrong, then close the game. If it can't be closed, save what there "
+    "is so far."
+)
+NO_LOG = "The game has ended, and Proton wrote no log. Maybe this game does not use Proton."
 _FLATPAK = "The Flatpak version of Steam can't start Furokuya's helper, so the file is saved without Proton's log."
 _UNREAD = "Steam's launch options could not be read, so the file is saved without Proton's log."
 _LOOK_MS = 1500
@@ -62,6 +67,7 @@ class Found(NamedTuple):
     recording: bool
     state: Optional[State]  # None: the launch options could not be read
     possible: bool
+    running: bool = False  # the game is being recorded right now
 
 
 def show(app: Any, app_id: str, game_data: LibraryGame) -> None:
@@ -90,6 +96,8 @@ class ErrorLogPage(ColumnPage):
         self.found: Optional[Found] = None
         self.note = ""
         self.saving = False
+        self._ended = 0  # how often in a row the recorded game was not there any more
+        self._over = False  # it has just ended
         self.open()
         self._focus(STRIP, 0)
         self.look()
@@ -107,18 +115,23 @@ class ErrorLogPage(ColumnPage):
                 logger.warning("%s", exc)
             mine.results.put(Found(
                 error_log.recorded(place.app_id, non_steam), game_starter.recording(place.app_id), state, not unsupported_reason(place.steam_root),
+                game_starter.being_recorded(place.app_id),
             ))
 
         self._start(work, self._take)
 
     def _take(self, found: Found) -> bool:
         self.found = found
+        if self._over and found.log is None:
+            self.note = NO_LOG
+        self._over = False
         self._build()
         self._draw()
         self._focus(STRIP, 0)
         self._stop_work("log")
         self._forget("log")
-        if found.recording:
+        if found.recording or found.running:
+            self._ended = 0
             self._look_later()
         return False
 
@@ -126,14 +139,24 @@ class ErrorLogPage(ColumnPage):
         self._later("log", _LOOK_MS, self._look_for_log)
 
     def _look_for_log(self) -> None:
-        """The starter takes its file away when the game starts, and Proton's log is there a moment later."""
+        """The starter takes its file away when the game starts. From then on Proton writes, until the game has ended."""
         app_id, non_steam = self.place.app_id, self.non_steam
 
         def work(mine: Work) -> None:
-            mine.results.put(not game_starter.recording(app_id) and error_log.recorded(app_id, non_steam) is not None)
+            if game_starter.recording(app_id):
+                mine.results.put((False, False))
+            elif game_starter.being_recorded(app_id):
+                mine.results.put((True, error_log.recorded(app_id, non_steam) is not None))
+            else:
+                mine.results.put(None)
 
-        def take(there: bool) -> bool:
-            if there:
+        def take(now: Optional[Tuple[bool, bool]]) -> bool:
+            # Between two programs of a start there can be a moment without any, so the end has to be seen twice.
+            self._ended = self._ended + 1 if now is None else 0
+            found = self.found
+            new = self._ended > 1 if now is None else found is None or now != (found.running, found.running and found.log is not None)
+            if new and "work" not in self._work:  # a file that is being made comes first
+                self._over = now is None
                 self._say("")
                 self.look()
             else:
@@ -158,6 +181,10 @@ class ErrorLogPage(ColumnPage):
         if found is not None and found.recording:
             buttons = (StripButton("play", "Play", self._play), StripButton("stop", "Don't record", self._stop, OUTLINE),
                        StripButton("done", "Done", self.go_back, OUTLINE))
+        elif found is not None and found.running:
+            buttons = (StripButton("done", "Done", self.go_back),)
+            if found.log is not None:
+                buttons += (StripButton("save", "Save it so far", self.save, OUTLINE),)
         elif found is not None and (found.log is not None or not self._can_record()):
             buttons = (StripButton("save", "Save the file", self.save), StripButton("read", "Read it first", self.read, OUTLINE), cancel)
         elif found is not None:
@@ -178,10 +205,13 @@ class ErrorLogPage(ColumnPage):
         log = "Not recorded yet"
         if found.recording:
             log = "The next start of the game is recorded"
+        elif found.running:
+            log = "Being recorded until the game ends"
         elif found.log is not None:
             log = f"Recorded {day(found.log.when)}" if found.log.ours else f"From {day(found.log.when)}, turned on by you"
         gap = sized(16, 12)
         width = (self.width - gap) // 2
+        ready = found.log is not None and not found.recording and not found.running
         example = marked(((error_log.REMOVED, True), ("/movie/op.wmv", False)), width - 2 * sized(28, 18), sized(15, 14))
         lines = (
             ("The game", "Title, engine and patch"),
@@ -197,7 +227,7 @@ class ErrorLogPage(ColumnPage):
         row = self._line_height()
         head = sized(18, 10) + line_height(Font(sized(21, 18), True)) + sized(8, 2)
         high = head + max(len(lines) * row, len(taken) * row + example["height"] + sized(18, 10))
-        self._panel(RING_SPACE, width, high, head, "In the file", "check", lines, without=3 if found.log is None or found.recording else -1)
+        self._panel(RING_SPACE, width, high, head, "In the file", "check", lines, without=-1 if ready else 3)
         second = RING_SPACE + width + gap
         self._panel(second, width, high, head, "Taken out", "close", taken)
         self._put("marked", example["height"], lambda: example, x=second + sized(28, 18), y=RING_SPACE + head + len(taken) * row,
@@ -205,12 +235,14 @@ class ErrorLogPage(ColumnPage):
         self._next = RING_SPACE + high
         if found.recording:
             text = AFTER_STEAM if found.state is not None and found.state.waiting else RECORDING
+        elif found.running:
+            text = RUNNING
         elif found.log is not None:
             text = READ_IT
         else:
             text = ASK_FOR_ONE if self._can_record() else f"{_UNREAD if found.state is None else _FLATPAK} {READ_IT}"
         self._put_text(text, size=sized(16, 15), above=sized(20, 12), width=min(self.width - 20, 900), least=ONE_LINE)
-        if found.log is not None and not found.recording and self._can_record():
+        if ready and self._can_record():
             self._put_button("Record a new one", self.record, height=sized(48, 44), size=16, y=self._next + sized(12, 8))
         self._end()
         self.say(self.note)

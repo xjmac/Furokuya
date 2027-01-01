@@ -46,9 +46,9 @@ It downloads about 100 MB, needs no root access, and runs on any Linux from abou
 | The patch failed | The page says why. **Try again** once that is fixed |
 | The game does not work with the patch | Open the game and press **Restore backup**, or **Restore via Steam** if you saved none (Steam games only). Your saves stay |
 | The backup is missing or damaged | Press **Restore via Steam** to repair the game (Steam games only) |
-| A game does not start or run right: black videos, garbled text, crashes | Open it, press **Doesn't run right?** and pick what goes wrong. Furokuya tries one fix at a time and undoes those that don't help |
+| A game does not start or run right: black videos, garbled text, crashes, or it is slow | Open it, press **Doesn't run right?** and pick what goes wrong. Furokuya tries one fix at a time and undoes those that don't help |
 | You know which setting it needs | **Doesn't run right?**, then **Advanced settings**, has the Proton version, the Japanese language and the older graphics mode |
-| Nothing helps, and you want to ask someone | **Save error log** there makes a file with how the game is set and what Proton noted. Your names and folders are taken out, and nothing is sent |
+| Nothing helps, and you want to ask someone | **Save error log** there makes a file with how the game is set and what Proton noted. Close the game before you save, so that the log is whole. Your names and folders are taken out, and nothing is sent |
 | A game is not listed | Furokuya lists every game in your Steam library that has a page on [VNDB](https://vndb.org). It fetches the list of them once a day, and that list is made once a day, so a page that is new can take a day or two. **Update now** is under **Settings > Advanced**. Add other games with **Add a game** |
 
 ## What else can you do?

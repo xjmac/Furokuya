@@ -30,7 +30,7 @@ TITLE = "Advanced settings"
 PROTON = "Proton version"
 WHAT_FOR = {
     LANGUAGE: "For garbled text, or a game that only runs on a Japanese computer",
-    GRAPHICS: "For DirectX errors, flicker and crashes in menus. Can be slow",
+    GRAPHICS: "For DirectX errors, flicker and crashes, and a few slow games. Can be slow itself",
 }
 BY_USER = "Set by you in the launch options"
 ERROR_LOG = "Error log"
@@ -51,6 +51,7 @@ class Found(NamedTuple):
     clash: bool = False  # they are not for the Proton version it runs with
     records: bool = False  # Proton writes a log the next time the game starts
     recorded: bool = False  # and has written one since Furokuya asked for it
+    runs: bool = False  # and still writes it, because the game runs
 
 
 def show(app: Any, app_id: str, game_data: LibraryGame) -> None:
@@ -101,6 +102,7 @@ class AdvancedPage(ColumnPage):
                 not unsupported_reason(place.steam_root), proton_choice.when_it_counts(place.steam_root),
                 undo_fixes.how_many(place), video_files.status(place.compatdata), no_files(), game_fixes.files_clash(now),
                 game_starter.recording(place.app_id), log is not None and log.ours,
+                game_starter.being_recorded(place.app_id),
             ))
 
         self._start(work, self._take)
@@ -190,9 +192,11 @@ class AdvancedPage(ColumnPage):
         below = "For someone who may know what is wrong. Nothing is sent"
         if found.records:
             below = "The next start of the game is recorded"
+        elif found.runs:
+            below = "The game is being recorded. Close it, then save the log"
         elif found.recorded:
             below = "Recorded, and ready to save"
-        self._row("archive", ERROR_LOG, below, "Open" if found.records else "Save", self._save_log)
+        self._row("archive", ERROR_LOG, below, "Open" if found.records or found.runs else "Save", self._save_log)
 
     def _options(self, state: Optional[State]) -> None:
         if state is None or not state.options:
