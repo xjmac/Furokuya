@@ -49,6 +49,7 @@ It downloads about 100 MB, needs no root access, and runs on any Linux from abou
 | A game does not start or run right: black videos, garbled text, crashes, or it is slow | Open it, press **Doesn't run right?** and pick what goes wrong. Furokuya tries one fix at a time and undoes those that don't help |
 | You know which setting it needs | **Doesn't run right?**, then **Advanced settings**, has the Proton version, the Japanese language and the older graphics mode |
 | Nothing helps, and you want to ask someone | **Save error log** there makes a file with how the game is set and what Proton noted. Close the game before you save, so that the log is whole. Your names and folders are taken out, and nothing is sent |
+| You picked the wrong .exe when you added it | **Doesn't run right?**, then **Advanced settings**, then **Change** picks another. Artwork, Proton version and saves stay |
 | You saved over something, or a patch spoiled your saves | Open the game and press **Saves**. Furokuya backs them up after you play, and **Restore** goes back to an earlier one |
 | A game is not listed | Furokuya lists every game in your Steam library that has a page on [VNDB](https://vndb.org). It fetches the list of them once a day, and that list is made once a day, so a page that is new can take a day or two. **Update now** is under **Settings > Advanced**. Add other games with **Add a game** |
 

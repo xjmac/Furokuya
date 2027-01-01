@@ -77,7 +77,7 @@ Furokuya/
 │   ├── steam_launch_options.py  # Confirm-gated Steam LaunchOptions edits
 │   ├── launch_option_words.py   # Finds the wrappers in launch-option text
 │   ├── steam_scanner.py      # Steam library and game manifest detection
-│   ├── steam_addons.py       # Which DLC belongs to which game, from Steam's own files
+│   ├── steam_addons.py       # Which DLC belongs to which game, and what starts a game, from Steam's own files
 │   ├── novel_parts.py        # Which entries of the library share one cover
 │   ├── vndb_scanner.py       # VNDB database matching and metadata lookup
 │   ├── novel_search.py       # Searching VNDB, and the novel chosen for a non-Steam game
