@@ -95,6 +95,18 @@ def test_of_many_parts_those_around_this_one_are_shown(empty, monkeypatch, tmp_p
         page.back()
 
 
+def test_the_parts_leave_the_buttons_above_them_free(shelf, monkeypatch):
+    """Two lines below the strip leave little height for the picture."""
+    resize(shelf, 1000, 610)
+    page = page_of(shelf, TWO)
+    monkeypatch.setattr(page, "_line_rows", lambda: [page._line_row(key, "A sample note.", None) for key in ("one", "two")])
+    page._changed(hold=False)
+    part, hide = (find(shelf, name) for name in (f"game part {THREE}", "game Hide from library"))
+    wait_until(lambda: part.mapRectToScene(part.boundingRect()).top() >= hide.mapRectToScene(hide.boundingRect()).bottom())
+    strip = find(shelf, "gameBanner")
+    assert part.mapRectToScene(part.boundingRect()).bottom() <= strip.mapRectToScene(strip.boundingRect()).bottom()
+
+
 def test_the_list_says_how_many_games_a_row_stands_for(shelf):
     shelf.host.shell.switchView()
     wait_until(lambda: [row["title"] for row in shelf.host.library.shown._rows] == ["Sample VN (3 games)", "Zebra VN"])

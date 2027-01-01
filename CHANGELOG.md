@@ -13,6 +13,8 @@
 - When a game runs with GE-Proton 11 and only Microsoft's video files are left to try, Furokuya leads you to the choice of another Proton version instead of ending there.
 - Settings > Advanced and the guide credit ProtonDB, whose data is under the Open Database License.
 - "Advanced settings" shows the .exe a game starts with. When you picked the wrong one for a game that is not from Steam, "Change" there picks another, and you don't have to remove the game and add it again: its artwork, Proton version, launch options and saves stay. With the Steam debugger on, Steam takes it while it runs. Otherwise Steam has to be closed for it, as for a new title. For games from Steam, Steam chooses the file.
+- "Hide in Steam" works for games from Steam too, not only for those you added yourself. The button is now at the top of a game's page, beside "Hide from library".
+- On the page of a novel with several games, the buttons for its games no longer cover the ones at the top when the window is small.
 
 ## 0.6.0 (2027-01-01)
 

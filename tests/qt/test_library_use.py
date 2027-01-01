@@ -415,7 +415,7 @@ def hide(window, app_id: str) -> None:
 def test_a_hidden_game_leaves_the_library_and_its_counts(shelf):
     assert chips(shelf) == ["All 4", "Ready 1", "Patched 1", "Missing 1", "Backup 0"]
     select(shelf, READY)
-    press(shelf, ACTION_SELECT, ACTION_UP)  # from the first button of the page up to the ones on the picture
+    press(shelf, ACTION_SELECT, ACTION_UP, ACTION_RIGHT)  # from the first button of the page up to the ones on the picture
     page = shelf.host._game_page
     assert page.focused_name() == "Hide from library"
     press(shelf, ACTION_SELECT)
