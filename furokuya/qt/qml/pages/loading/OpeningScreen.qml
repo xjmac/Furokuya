@@ -26,13 +26,11 @@ Item {
 
     Image {
         objectName: "openingPicture"
-        width: shade.parent ? shade.parent.width : 0
-        height: shade.parent ? shade.parent.height : 0
+        // One dot of the picture on each dot of the screen, also on a scaled desktop.
+        width: implicitWidth / host.opening.ratio
+        height: implicitHeight / host.opening.ratio
         visible: host.opening.url !== ""
         source: host.opening.url
-        fillMode: Image.Pad
-        verticalAlignment: Image.AlignTop
-        horizontalAlignment: Image.AlignLeft
         asynchronous: false
         cache: false
         smooth: false

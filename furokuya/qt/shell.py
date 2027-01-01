@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from PySide6.QtCore import Property, QAbstractListModel, QModelIndex, QObject, Qt, Signal, Slot
+from PySide6.QtGui import QGuiApplication
 
 from ..controller_manager import XBOX
 from ..steamos_helper import SteamOSHelper
@@ -70,6 +72,7 @@ class Shell(QObject):
     changed = Signal()
     searchFocus = Signal()
     searchEnded = Signal()
+    pixelRatioChanged = Signal()
 
     def __init__(self, host: Any) -> None:
         super().__init__(host)
@@ -78,6 +81,8 @@ class Shell(QObject):
         self._hints = _Table(("button", "action", "sign"), self)
         self._sorts = _Table(("label", "chosen"), self)
         self._fitted = (0, 0)
+        screen = QGuiApplication.primaryScreen() if QGuiApplication.instance() is not None else None
+        self._pixel_ratio = float(screen.devicePixelRatio()) if screen is not None else 1.0  # until there is a window
         self.width = 0
         self.height = 0
         self._compact = False
@@ -113,6 +118,27 @@ class Shell(QObject):
         self.changed.connect(self._rows_above)
 
     # -- size
+
+    @Property(float, notify=pixelRatioChanged)
+    def pixelRatio(self) -> float:
+        """How many dots of the screen one pixel of QML is. 1.25 on a desktop scaled to 125%.
+
+        QML's own ``Screen.devicePixelRatio`` is a whole number on Wayland, also when the window has another."""
+        return self._pixel_ratio
+
+    def dots(self, *sizes: float) -> Tuple[int, ...]:
+        """These sizes of QML in dots of the screen. A picture with fewer is stretched, and looks soft."""
+        return tuple(math.ceil(size * self._pixel_ratio - 0.001) for size in sizes)  # no bare line at the edge
+
+    def note_pixel_ratio(self, ratio: float) -> None:
+        """The window tells it, once it is there and when it comes to another screen. Every picture is made again."""
+        if ratio <= 0 or ratio == self._pixel_ratio:
+            return
+        self._pixel_ratio = float(ratio)
+        self.pixelRatioChanged.emit()
+        if self._fitted != (0, 0):
+            self._fitted = (0, 0)
+            self.noteSize(self.width, self.height)
 
     @Slot()
     def _rows_above(self) -> None:

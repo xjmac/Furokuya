@@ -40,9 +40,8 @@ class CoverPage(ColumnPage):
 
     def _pixels(self, size: Size) -> Size:
         """As many as the screen has for this size."""
-        window = self.app._window
-        scale = float(window.devicePixelRatio()) if window is not None else 1.0
-        return round(size[0] * scale), round(size[1] * scale)
+        wide, high = self.app.shell.dots(*size)
+        return wide, high
 
     def address(self, name: str, picture: Image.Image) -> str:
         """Where QML finds this picture."""

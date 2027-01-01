@@ -76,13 +76,11 @@ ApplicationWindow {
         // The empty library, behind the header, the way the stage picture is.
         Image {
             objectName: "emptyPicture"
-            width: root.width
-            height: host.emptyPage.pictureHeight
+            // One dot of the picture on each dot of the screen, also on a scaled desktop.
+            width: implicitWidth / host.emptyPage.ratio
+            height: implicitHeight / host.emptyPage.ratio
             visible: host.emptyPage.shown && host.emptyPage.url !== ""
             source: host.emptyPage.url
-            fillMode: Image.Pad
-            verticalAlignment: Image.AlignTop
-            horizontalAlignment: Image.AlignLeft
             asynchronous: false
             cache: false
             smooth: false
