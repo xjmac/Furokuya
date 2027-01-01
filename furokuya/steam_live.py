@@ -31,14 +31,14 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Collection, List, Optional, Tuple
+from typing import Any, Callable, Collection, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
 from . import steam_guard
 from .exceptions import SteamLiveError
 from .grid_art import slot_files
 from .pictures import open_picture
-from .shortcuts_vdf import ShortcutsVdfError, field, find_entry_by_exe, load_shortcuts_vdf, shortcuts_key, stored_appid
+from .shortcuts_vdf import ShortcutsVdfError, field, find_entry_by_exe, load_shortcuts_vdf, normalize_exe, quote_path, shortcuts_key, stored_appid
 
 logger = logging.getLogger(__name__)
 
@@ -284,6 +284,50 @@ def rename(connection: Connection, app_id: int, title: str, exe: Path, shortcuts
         logger.warning("Steam did not rename the shortcut %s: %s", app_id, exc)
         return False
     return _wait_for_entry(shortcuts_file, exe, CHANGED_SECONDS, title) is not None
+
+
+def set_exe(connection: Connection, app_id: int, exe: str, folder: str, shortcuts_file: Path) -> bool:
+    """Have the shortcut start ``exe`` in ``folder``. It keeps its id. True once Steam wrote both down as they should be.
+
+    The authors of romm-tender changed the program of 826 shortcuts this way, and every id stayed (the document above).
+    """
+    def program_is_right(stored: str) -> bool:
+        # Without the quotes, Steam takes what comes after a space for an argument.
+        return stored == quote_path(exe) or (stored == exe and " " not in exe)
+
+    def folder_is_right(stored: str) -> bool:
+        return normalize_exe(stored).rstrip("/") == folder.rstrip("/")
+
+    return (
+        _set_path(connection, app_id, "SetShortcutExe", "Exe", exe, program_is_right, shortcuts_file)
+        and _set_path(connection, app_id, "SetShortcutStartDir", "StartDir", folder, folder_is_right, shortcuts_file)
+    )
+
+
+def _set_path(
+    connection: Connection, app_id: int, call: str, name: str, path: str, is_right: Callable[[str], bool], shortcuts_file: Path
+) -> bool:
+    """Hand Steam a path in quotes, as its own shortcuts have it. A Steam that adds quotes itself gets it without them."""
+    for text in (quote_path(path), path):
+        try:
+            connection.run(f"await SteamClient.Apps.{call}({int(app_id)}, {json.dumps(text)}); return true;")
+        except (OSError, ValueError) as exc:
+            logger.warning("Steam did not take the %s of %s: %s", name, app_id, exc)
+            return False
+        end = time.monotonic() + CHANGED_SECONDS
+        while True:
+            with contextlib.suppress(ShortcutsVdfError, OSError):  # Steam may be writing it right now
+                data = load_shortcuts_vdf(shortcuts_file)
+                if any(
+                    stored_appid(entry) == app_id and is_right(str(field(entry, name) or ""))
+                    for entry in data[shortcuts_key(data)].values()
+                ):
+                    return True
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.25)
+    logger.warning("Steam did not write down the %s of %s", name, app_id)
+    return False
 
 
 def set_icon(connection: Connection, app_id: int, icon: Path, shortcuts_file: Path) -> bool:

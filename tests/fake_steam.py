@@ -124,6 +124,7 @@ class Debugger(socketserver.ThreadingUnixStreamServer):
         self.steam = steam
         self.hidden = set()  # the ids in the list "Hidden" of Steam's library
         self.hides = True  # whether it takes a change of that
+        self.stores = {"Exe": str, "StartDir": str}  # how it writes down a path it is given
         self.icons = []  # the colour in the middle of each icon Steam was given
 
     def run(self, code):
@@ -135,6 +136,13 @@ class Debugger(socketserver.ThreadingUnixStreamServer):
             for entry in data["shortcuts"].values():
                 if entry["appid"] % 2**32 == int(number):
                     entry["AppName"] = json.loads(title)
+            write_shortcuts_vdf(self.steam.shortcuts, data)
+        if (given := re.search(r"SetShortcut(Exe|StartDir)\((\d+), (\".*\")\)", code)) is not None:
+            name, number, path = given.groups()
+            data = load_shortcuts_vdf(self.steam.shortcuts)
+            for entry in data["shortcuts"].values():
+                if entry["appid"] % 2**32 == int(number):
+                    entry[name] = self.stores[name](json.loads(path))
             write_shortcuts_vdf(self.steam.shortcuts, data)
         if "RemoveShortcut(" in code:
             number = int(re.search(r"RemoveShortcut\((\d+)\)", code).group(1))

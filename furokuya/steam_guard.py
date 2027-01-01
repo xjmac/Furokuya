@@ -56,7 +56,8 @@ KIND_REMOVE_SHORTCUT = "remove_shortcut"
 KIND_PROTON = "proton_version"
 KIND_STARTER = "starter_option"
 KIND_ICON = "shortcut_icon"
-CHANGE_KINDS: Tuple[str, ...] = (KIND_LUNA_OPTION, KIND_CLEAR_LUNA, KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_PROTON, KIND_STARTER, KIND_ICON)
+KIND_EXE = "shortcut_exe"
+CHANGE_KINDS: Tuple[str, ...] = (KIND_LUNA_OPTION, KIND_CLEAR_LUNA, KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_PROTON, KIND_STARTER, KIND_ICON, KIND_EXE)
 _OPTIONS = (KIND_LUNA_OPTION, KIND_STARTER)  # a wrapper in the launch options of one game
 
 STEAM_RUNNING_MESSAGE = (
@@ -505,7 +506,7 @@ def dismiss_failures(ids: Sequence[str], share_dir: Optional[Path] = None) -> in
 def needs_account(change: Mapping[str, Any]) -> bool:
     """True for a change to one account's profile. Removing LunaTranslator's option covers every profile."""
     kind = change.get("kind")
-    return kind in (KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_ICON) or (
+    return kind in (KIND_ADD_SHORTCUT, KIND_REMOVE_SHORTCUT, KIND_ICON, KIND_EXE) or (
         kind in _OPTIONS and bool(change.get("enabled"))
     )
 
@@ -580,6 +581,15 @@ def _validate_fields(change: Mapping[str, Any]) -> Change:
         if not _is_number(app_id):
             raise ValueError("shortcut_icon needs a numeric appid_32")
         return {"kind": kind, "appid_32": int(app_id), "app_name": _required_text(change, "app_name")}
+    if kind == KIND_EXE:
+        app_id = str(change.get("appid_32") or "")
+        if not _is_number(app_id):
+            raise ValueError("shortcut_exe needs a numeric appid_32")
+        return {
+            "kind": kind, "appid_32": int(app_id), "app_name": _required_text(change, "app_name"),
+            "exe_path": _required_text(change, "exe_path"),  # that the shortcut starts until then
+            "new_exe": _required_text(change, "new_exe"),
+        }
     raise ValueError(f"unknown Steam change kind: {kind!r}")
 
 
@@ -618,7 +628,7 @@ def _replaces(new: Change, old: Change) -> bool:
         return new["game_path"] == old["game_path"]
     if new["kind"] == KIND_PROTON:
         return new["app_id"] == old["app_id"]
-    if new["kind"] == KIND_ICON:
+    if new["kind"] in (KIND_ICON, KIND_EXE):
         return new["appid_32"] == old["appid_32"]
     # remove_shortcut: the same stable key, never the name alone
     return (new["appid_32"], new["exe_path"]) == (old["appid_32"], old["exe_path"])
@@ -779,6 +789,17 @@ def pending_starter(app_id: str, share_dir: Optional[Path] = None) -> Optional[b
     return waiting[-1] if waiting else None
 
 
+def drop_pending_exe(app_id: int, share_dir: Optional[Path] = None) -> int:
+    """Forget that this shortcut was to start another program."""
+    return _drop_where(lambda item: item["kind"] == KIND_EXE and item["appid_32"] == app_id, share_dir)
+
+
+def pending_exe(app_id: int, share_dir: Optional[Path] = None) -> Optional[str]:
+    """The program this shortcut starts once Steam is closed, or None when nothing waits."""
+    waiting = [item["new_exe"] for item in load_pending(share_dir) if item["kind"] == KIND_EXE and item["appid_32"] == app_id]
+    return waiting[-1] if waiting else None
+
+
 def withdraw_change(change_id: str, share_dir: Optional[Path] = None) -> bool:
     """Take back a queued change whose action did not go ahead."""
     return _drop_where(lambda item: item.get("id") == change_id, share_dir) > 0
@@ -895,6 +916,9 @@ def default_handlers(
     def _icon(change: Change) -> Tuple[bool, str]:
         return _manager().write_icon(change["appid_32"])
 
+    def _exe(change: Change) -> Tuple[bool, str]:
+        return _manager().change_exe(change["appid_32"], Path(change["new_exe"]), change["exe_path"])
+
     def _proton(change: Change) -> Tuple[bool, str]:
         from . import steam_compat
 
@@ -921,6 +945,7 @@ def default_handlers(
         KIND_PROTON: _proton,
         KIND_STARTER: _starter,
         KIND_ICON: _icon,
+        KIND_EXE: _exe,
     }
 
 
@@ -937,6 +962,8 @@ def describe_change(change: Mapping[str, Any]) -> str:
         return f"Remove the non-Steam shortcut '{change.get('app_name')}'"
     if kind == KIND_ICON:
         return f"Change the icon of '{change.get('app_name')}'"
+    if kind == KIND_EXE:
+        return f"Start '{change.get('app_name')}' with {Path(str(change.get('new_exe'))).name}"
     if kind == KIND_PROTON:
         from .proton_builds import shown_name
 

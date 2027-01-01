@@ -1,19 +1,20 @@
-"""How one game is started: its Proton version, the Japanese language, and the launch options Steam has for it."""
+"""How one game is started: its file, its Proton version, the Japanese language, and the launch options Steam has for it."""
 
 from __future__ import annotations
 
 import functools
 import logging
+from pathlib import PurePath
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from .. import error_log, game_fixes, game_starter, launch_parts, steam_compat, steam_guard, video_files
+from .. import error_log, game_fixes, game_starter, launch_parts, steam_addons, steam_compat, steam_guard, video_files
 from ..game_fixes import Now
 from ..game_starter import GRAPHICS, LANGUAGE, State
 from ..proton_builds import ProtonUse, shown_name, used_by
 from ..steam_compat import Place
 from ..steam_launch_options import unsupported_reason
 from ..types import LibraryGame
-from . import connection_question, error_log_page, proton_choice, undo_fixes
+from . import connection_question, error_log_page, exe_choice, proton_choice, undo_fixes
 from .action_state import game_action_blocked
 from .column_page import ITEMS, OUTLINE, ColumnPage, Hint, Item, StripButton, Work
 from .fix_words import VIDEO_FILES
@@ -27,6 +28,7 @@ from .theme import COLOR_ERROR, COLOR_TEXT_SECONDARY, STRIP_PATCHED
 logger = logging.getLogger(__name__)
 
 TITLE = "Advanced settings"
+EXE, OTHER_FILE = "The .exe it starts with", "The file it starts with"
 PROTON = "Proton version"
 WHAT_FOR = {
     LANGUAGE: "For garbled text, or a game that only runs on a Japanese computer",
@@ -52,6 +54,8 @@ class Found(NamedTuple):
     records: bool = False  # Proton writes a log the next time the game starts
     recorded: bool = False  # and has written one since Furokuya asked for it
     runs: bool = False  # and still writes it, because the game runs
+    starts: Tuple[str, ...] = ()  # the names of the files Steam starts a game of its own with
+    waiting_exe: Optional[str] = None  # the program another game starts with once Steam is closed
 
 
 def show(app: Any, app_id: str, game_data: LibraryGame) -> None:
@@ -103,6 +107,8 @@ class AdvancedPage(ColumnPage):
                 undo_fixes.how_many(place), video_files.status(place.compatdata), no_files(), game_fixes.files_clash(now),
                 game_starter.recording(place.app_id), log is not None and log.ours,
                 game_starter.being_recorded(place.app_id),
+                () if non_steam else tuple(steam_addons.starting_programs(place.steam_root, place.app_id, proton is not None)),
+                steam_guard.pending_exe(int(place.app_id)) if non_steam else None,
             ))
 
         self._start(work, self._take)
@@ -136,6 +142,10 @@ class AdvancedPage(ColumnPage):
             self._put_text(
                 "Looking at the settings…", size=self.layout.sized(16, 15), color=COLOR_TEXT_SECONDARY, above=6, width=self.width - 20)
         else:
+            head = functools.partial(self._put_text, size=self.layout.sized(18, 16), bold=True, below=6)
+            head("This game", above=2)
+            self._program(found)
+            head("If it doesn't run right", above=self.layout.sized(20, 14))
             runs = proton_text(found.proton) if found.proton else STEAMS_CHOICE
             if found.waiting_proton is not None:
                 runs = f"{shown_name(found.waiting_proton) or STEAMS_CHOICE} once Steam is closed"
@@ -155,6 +165,17 @@ class AdvancedPage(ColumnPage):
         ), key=f"row {name}")
         if press is not None:
             self.items.append(Item(key, name, press, does))
+
+    def _program(self, found: Found) -> None:
+        """The file that starts the game. Only Steam decides that for its own games."""
+        if not self.non_steam:
+            names = ", ".join(found.starts)
+            self._row("play", EXE if not names or names.lower().endswith(".exe") else OTHER_FILE, (
+                f"{names}. Steam chooses it" if len(found.starts) == 1 else f"Steam has several: {names}" if names else STEAMS_CHOICE))
+            return
+        now = PurePath(str(self.game_data.get("exe_path") or "")).name
+        below = now if found.waiting_exe is None else f"{PurePath(found.waiting_exe).name} once Steam is closed"
+        self._row("play", EXE if now.lower().endswith(".exe") else OTHER_FILE, below, "Change", self._change_file)
 
     def _setting(self, what: str, found: Found) -> None:
         """A switch for one of ``game_starter.SETS``."""
@@ -212,6 +233,9 @@ class AdvancedPage(ColumnPage):
 
     def _again(self) -> None:
         show(self.app, self.app_id, self.game_data)
+
+    def _change_file(self) -> None:
+        exe_choice.change(self, self.app_id, self.game_data)
 
     def _proton(self) -> None:
         if not self.closed:

@@ -7,14 +7,17 @@ the folder of its game. Two places say so, and both are read without the network
   format of November 2026 a folder of 256 files. Its layout is described in
   https://github.com/ValveResourceFormat/SteamAppInfo.
 - The manifest of an installed game, for the add-ons that are installed with it.
+
+The database also says which file Steam starts a game with (``starting_programs``).
 """
 
 import logging
 import mmap
+import re
 import struct
 import threading
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple, TypeVar
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +26,11 @@ _WITH_BINARY_HASH = 0x07564428
 _WITH_STRING_TABLE = 0x07564429
 _SHARDED = 0x0756442A
 _TYPE_DLC = 32  # the flag in the index of a shard
+
+# The types of the ways to start an app that are the game itself: "", "none", "default", "option1"
+_USUAL = re.compile(r"(?:none|default|option\d+)?")
+
+T = TypeVar("T")
 
 
 class Addon(NamedTuple):
@@ -101,9 +109,11 @@ def _table(data: Any, at: int, count: int) -> List[str]:
     return names
 
 
-def _read_whole(data: Any, magic: int, wanted: Set[int]) -> Dict[int, Optional[Addon]]:
-    """The wanted apps in ``appinfo.vdf``."""
-    found: Dict[int, Optional[Addon]] = {}
+def _read_whole(
+    data: Any, magic: int, wanted: Set[int], read: Callable[[bytes, Optional[List[str]]], Optional[T]]
+) -> Dict[int, Optional[T]]:
+    """What ``read`` makes of the wanted apps in ``appinfo.vdf``."""
+    found: Dict[int, Optional[T]] = {}
     names: Optional[List[str]] = None
     at = 8
     if magic == _WITH_STRING_TABLE:
@@ -120,13 +130,15 @@ def _read_whole(data: Any, magic: int, wanted: Set[int]) -> Dict[int, Optional[A
         start = at + 8
         at = start + size
         if app_id in wanted:
-            found[app_id] = _addon_in(bytes(data[start + skipped:at]), names)
+            found[app_id] = read(bytes(data[start + skipped:at]), names)
     return found
 
 
-def _read_shard(data: Any, wanted: Set[int]) -> Dict[int, Optional[Addon]]:
-    """The wanted apps in one file of the folder. Its index says what is an add-on."""
-    found: Dict[int, Optional[Addon]] = {}
+def _read_shard(
+    data: Any, wanted: Set[int], read: Callable[[bytes, Optional[List[str]]], Optional[T]], only: Optional[int] = None
+) -> Dict[int, Optional[T]]:
+    """The same for one file of the folder. Its index says what kind each app is, so that others than ``only`` are not read."""
+    found: Dict[int, Optional[T]] = {}
     _magic, _universe, _shard, _shards, apps, index_size, strings, table_size = struct.unpack_from("<8I", data, 0)
     at = 44
     table = at + index_size
@@ -139,11 +151,11 @@ def _read_shard(data: Any, wanted: Set[int]) -> Dict[int, Optional[Addon]]:
         if app_id not in wanted:
             continue
         found[app_id] = None
-        if kind == _TYPE_DLC:
+        if only is None or kind == only:
             if names is None:
                 names = _table(data, table, strings)
             start = table + table_size + offset
-            found[app_id] = _addon_in(bytes(data[start + 20:start + size]), names)
+            found[app_id] = read(bytes(data[start + 20:start + size]), names)
     return found
 
 
@@ -154,6 +166,19 @@ def _shard_of(app_id: int) -> int:
     value ^= value >> 13
     value = value * 0xC2B2AE35 & 0xFFFFFFFF
     return (value ^ value >> 16) & 0xFF
+
+
+def _read(
+    path: Path, wanted: Set[int], read: Callable[[bytes, Optional[List[str]]], Optional[T]], only: Optional[int] = None
+) -> Dict[int, Optional[T]]:
+    with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        magic = struct.unpack_from("<I", data, 0)[0]
+        if magic == _SHARDED:
+            return _read_shard(data, wanted, read, only)
+        if magic in (_WITHOUT_BINARY_HASH, _WITH_BINARY_HASH, _WITH_STRING_TABLE):
+            return _read_whole(data, magic, wanted, read)
+        logger.warning("%s has a format Furokuya does not know: %#x", path, magic)
+        return {}
 
 
 def _look_up(path: Path, wanted: Set[int]) -> Dict[int, Optional[Addon]]:
@@ -170,14 +195,7 @@ def _look_up(path: Path, wanted: Set[int]) -> Dict[int, Optional[Addon]]:
     if missing:
         found: Dict[int, Optional[Addon]] = {}
         try:
-            with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
-                magic = struct.unpack_from("<I", data, 0)[0]
-                if magic == _SHARDED:
-                    found = _read_shard(data, missing)
-                elif magic in (_WITHOUT_BINARY_HASH, _WITH_BINARY_HASH, _WITH_STRING_TABLE):
-                    found = _read_whole(data, magic, missing)
-                else:
-                    logger.warning("%s has a format Furokuya does not know: %#x", path, magic)
+            found = _read(path, missing, _addon_in, _TYPE_DLC)
         except (OSError, ValueError, IndexError, struct.error) as exc:
             # Steam may be writing it. The add-ons are games of their own in the list then, as they were before.
             logger.warning("Could not read which apps are add-ons from %s: %s", path, exc)
@@ -189,6 +207,47 @@ def _look_up(path: Path, wanted: Set[int]) -> Dict[int, Optional[Addon]]:
     return known
 
 
+def _file_of(steam_root: Path, app_id: int) -> Path:
+    cache = steam_root / "appcache"
+    whole = cache / "appinfo.vdf"
+    if whole.exists():  # Steam deletes it when it has written the folder
+        return whole
+    return cache / "appinfo" / f"appinfo_{_shard_of(app_id):02x}.vdf"
+
+
+def starting_programs(steam_root: Path, app_id: str, windows: bool) -> List[str]:
+    """The names of the files Steam can start this game of its own with, the usual one first. Empty when that is not known.
+
+    ``windows`` is for a game that runs with Proton. Without it the files for Linux count, if there are any.
+    """
+    def entries(data: bytes, names: Optional[List[str]]) -> List[Dict[str, Any]]:
+        info = _fields(data, names)
+        config = info.get("appinfo", info).get("config")
+        launch = config.get("launch") if isinstance(config, dict) else None
+        return [entry for entry in launch.values() if isinstance(entry, dict)] if isinstance(launch, dict) else []
+
+    def files(system: str) -> List[str]:
+        found = []
+        for entry in known:
+            more = entry.get("config")
+            more = more if isinstance(more, dict) else {}
+            systems = str(more.get("oslist") or "windows").lower()
+            # A beta has files of its own, and the other types are tools such as an editor or the settings.
+            if system in systems and not more.get("betakey") and _USUAL.fullmatch(str(entry.get("type") or "").lower()):
+                found.append((entry.get("type") != "default", str(entry.get("executable") or "").replace("\\", "/").rsplit("/", 1)[-1]))
+        return list(dict.fromkeys(name for _later, name in sorted(found, key=lambda each: each[0]) if name))
+
+    ids = _steam_ids([app_id])
+    if not ids:
+        return []
+    try:
+        known = _read(_file_of(steam_root, int(app_id)), ids, entries).get(int(app_id)) or []
+    except (OSError, ValueError, IndexError, struct.error) as exc:
+        logger.warning("Could not read how Steam starts %s: %s", app_id, exc)
+        return []
+    return ([] if windows else files("linux")) or files("windows")
+
+
 def find_addons(steam_root: Any, games: Mapping[str, Mapping[str, Any]]) -> Dict[str, Addon]:
     """The add-ons among ``games``, the records of ``SteamScanner``, by their app id."""
     installed_with = {
@@ -198,15 +257,9 @@ def find_addons(steam_root: Any, games: Mapping[str, Mapping[str, Any]]) -> Dict
     ids = _steam_ids([*games, *addons])
     if not isinstance(steam_root, (str, Path)) or not ids:
         return addons
-    cache = Path(steam_root) / "appcache"
     by_file: Dict[Path, Set[int]] = {}
-    shards = cache / "appinfo"
-    whole = cache / "appinfo.vdf"
-    if whole.exists():  # Steam deletes it when it has written the folder
-        by_file[whole] = ids
-    else:
-        for app_id in ids:
-            by_file.setdefault(shards / f"appinfo_{_shard_of(app_id):02x}.vdf", set()).add(app_id)
+    for app_id in ids:
+        by_file.setdefault(_file_of(Path(steam_root), app_id), set()).add(app_id)
     for path, wanted in by_file.items():
         known = _look_up(path, wanted)
         for app_id in wanted:

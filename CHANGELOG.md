@@ -12,6 +12,7 @@
 - "Doesn't run right?" has a better order for videos, counted from 434 player reports on ProtonDB. KiriKiri games get GE-Proton 11 and then Microsoft's video files, without GE-Proton 10 in between, which mostly crashes them. CatSystem2 games get GE-Proton 10 only, and then Furokuya tells you how to turn the videos off in the game. ISM games get Microsoft's video files first, and the older graphics mode when they don't start.
 - When a game runs with GE-Proton 11 and only Microsoft's video files are left to try, Furokuya leads you to the choice of another Proton version instead of ending there.
 - Settings > Advanced and the guide credit ProtonDB, whose data is under the Open Database License.
+- "Advanced settings" shows the .exe a game starts with. When you picked the wrong one for a game that is not from Steam, "Change" there picks another, and you don't have to remove the game and add it again: its artwork, Proton version, launch options and saves stay. With the Steam debugger on, Steam takes it while it runs. Otherwise Steam has to be closed for it, as for a new title. For games from Steam, Steam chooses the file.
 
 ## 0.6.0 (2027-01-01)
 

@@ -35,6 +35,7 @@ from .shortcuts_vdf import (
     quote_path,
     renumber_shortcuts,
     same_exe,
+    shortcut_appid,
     shortcut_ref,
     shortcuts_key,
     signed_appid,
@@ -1105,6 +1106,95 @@ class NonSteamManager:
         finally:
             connection.close()
         self._note_added(appid_32, title)
+
+    def _shortcut_for_exe(self, shortcuts: dict, appid_32: int, exe: Path, before: str) -> Optional[dict[str, Any]]:
+        """The shortcut that is to start ``exe`` instead of ``before``, or None when it is gone. SteamFileError says what is in the way."""
+        found = self._entries_to_remove(shortcuts, appid_32, before)
+        if len(found) > 1:
+            raise SteamFileError("Several shortcuts in Steam could be this game, so nothing was changed.")
+        other = find_entry_by_exe(shortcuts, str(exe))
+        if other is not None and found and other != found[0]:
+            raise SteamFileError(f"'{field(shortcuts[other], 'AppName')}' in Steam starts with {exe.name} already, so nothing was changed.")
+        return shortcuts[found[0]] if found else None
+
+    def change_exe(self, appid_32: int, exe: Path, before: str) -> tuple[bool, str]:
+        """While Steam is closed: have a shortcut start another program, in the folder of that one.
+
+        ``before`` is the program it starts now. The id stays, and with it the Proton prefix, the Proton version and the
+        art, also where Steam had only the id that is made from the old program. One that is gone needs nothing.
+        """
+        user_dir, reason = self._active_user_dir()
+        if user_dir is None:
+            return False, reason
+        entry: Optional[dict[str, Any]] = None
+
+        def _change(data: dict[str, Any]) -> bool:
+            nonlocal entry
+            entry = self._shortcut_for_exe(data[shortcuts_key(data)], appid_32, exe, before)
+            if entry is None:
+                return False
+            app_id = shortcut_appid(entry) or appid_32
+            values = {"appid": signed_appid(app_id), "Exe": quote_path(str(exe)), "StartDir": quote_path(f"{exe.parent}/")}
+            for name, value in values.items():
+                entry[own_key(entry, name) or name] = value
+            return True
+
+        try:
+            edit_shortcuts(user_dir / "config" / "shortcuts.vdf", _change, steam_root=self.steam_root)
+        except (SteamRunningError, SteamFileError, OSError) as exc:
+            return False, str(exc)
+        if entry is not None and self._renew_icon(entry, user_dir / "config" / "grid", exe, before):
+            self.write_icon(shortcut_appid(entry) or appid_32)
+        return True, f"The game starts with {exe.name} now."
+
+    def change_exe_in_running_steam(self, appid_32: int, exe: Path, before: str) -> None:
+        """``change_exe`` for a Steam that runs. Raises SteamLiveError when it has to be closed for that. Not for the window's thread."""
+        user_dir, reason = self._active_user_dir()
+        if user_dir is None:
+            raise SteamLiveError(reason)
+        shortcuts_file = user_dir / "config" / "shortcuts.vdf"
+        try:
+            data = load_shortcuts_vdf(shortcuts_file)
+        except (ShortcutsVdfError, OSError) as exc:
+            raise SteamLiveError(f"Steam's list of games could not be read. {exc}") from exc
+        shortcuts = data[shortcuts_key(data)]
+        entry = self._shortcut_for_exe(shortcuts, appid_32, exe, before)
+        if entry is None:
+            raise SteamFileError("Steam does not have this game any more.")
+        if stored_appid(entry) != appid_32 or len(find_entries_by_appid(shortcuts, appid_32)) != 1:  # Steam is told only the id
+            raise SteamLiveError("The id does not say which shortcut is meant.")
+        connection = self._connection()
+        if connection is None:
+            raise SteamLiveError(self.NO_CONNECTION)
+        try:
+            if not steam_live.set_exe(connection, appid_32, str(exe), f"{exe.parent}/", shortcuts_file):
+                old, folder = normalize_exe(field(entry, "Exe")), normalize_exe(field(entry, "StartDir"))
+                steam_live.set_exe(connection, appid_32, old, folder, shortcuts_file)
+                raise SteamLiveError("Steam did not take the other file.")
+            grid_dir = user_dir / "config" / "grid"
+            if self._renew_icon(entry, grid_dir, exe, before):
+                steam_live.set_icon(connection, appid_32, self._icon_file(grid_dir, appid_32), shortcuts_file)
+        finally:
+            connection.close()
+
+    def _renew_icon(self, entry: Mapping[str, Any], grid_dir: Path, exe: Path, before: str) -> bool:
+        """Put the icon of the new program in the slot when it is empty or has the one of the old program. True when it did."""
+        appid_32 = shortcut_appid(entry)
+        if appid_32 is None or not self._icon_is_ours(entry, grid_dir, appid_32):
+            return False
+        try:
+            icon = self._icon_file(grid_dir, appid_32)
+            if icon.is_file() and icon.read_bytes() != icon_png(Path(before)):
+                return False  # the user's own
+            data = icon_png(exe)
+            if data is None:
+                return False
+            grid_dir.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(icon, data, follow_symlinks=False)
+        except OSError as exc:
+            logger.warning("Could not save the icon of %s: %s", exe, exc)
+            return False
+        return True
 
     def _forget_removed(self, dropped: dict[str, Any], ids_left: set[int], grid_dir: Path) -> None:
         """What Furokuya kept about a shortcut that is gone, and its art."""
