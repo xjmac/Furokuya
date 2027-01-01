@@ -73,7 +73,9 @@ class SavedGame:
     def store(self) -> Store:
         if self.non_steam:
             adopt(self.number, self.path, self._in_library)
-        return Store(self.number)
+        store = Store(self.number)
+        store.is_in(self.path)
+        return store
 
     def look(self, roots: Roots) -> Looked:
         return look(roots, self.name, "" if self.non_steam else self.number)
@@ -97,11 +99,10 @@ class SavedGame:
         places, _clear = places_now(store, lambda: self.look(roots))
         if not places:
             raise Unclear("Furokuya isn't sure where this game keeps its saves.")
-        backup = store.back_up(roots, places, why, seconds)
         about = store.about()
         if (about.name, about.path) != (self.name, self.path):
             store.note(name=self.name, path=self.path)
-        return backup
+        return store.back_up(roots, places, why, seconds)
 
     def restore(self, name: str) -> Optional[Backup]:
         store, roots = self.store(), self.roots()
@@ -298,7 +299,7 @@ def look_for_played(app: Any) -> None:
         played = []
         for game in games:
             try:
-                if Store(game.number).was_cut_off() or game_ended(game) > last:
+                if game.store().was_cut_off() or game_ended(game) > last:
                     played.append(game)
             except Exception as exc:
                 logger.warning("Could not see when %s was played: %s", game.name, exc)
