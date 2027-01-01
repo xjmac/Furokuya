@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2027-01-01)
 
 - Furokuya has a new window, made with Qt Quick instead of Tk. It looks and works as before, and it is much smoother: the graphics card draws it, lists and pages glide instead of jumping, and it hardly ever stands still while it reads covers or looks for games. With 1,000 games the library was complete three times as fast in our measurement. It takes a little longer until the window appears.
 - `furokuya --tk` opens the old window, for the case that something does not work in the new one yet. It will go in a later version.
@@ -9,6 +9,7 @@
 - Furokuya needs a Linux with glibc 2.34 or newer now, such as a current SteamOS, Ubuntu 22.04 or Debian 12. The installer and the window say which part of the system is missing, and the installer changes nothing then.
 - Patches that come as a .7z made on Windows can be applied. Furokuya took the folders in such an archive for files that were missing, and stopped with "7z did not unpack every file". A file that is really missing still stops the patch.
 - Many patches are packed as one folder whose contents belong into the game. Furokuya copied that folder itself into the game, said that the patch was applied, and the game did not change. Now it leaves the folder out when what is in it fits the game, and tells you when a patch may be in the wrong place. For a game that was patched this way, press "Re-apply patch": the files move to the right place and the extra folder goes.
+- The list of visual novels now comes from Furokuya's repository on GitHub, which makes it anew once a day from VNDB's public API. Before, every Furokuya asked a VNDB page that is meant for people only. A game that is new on VNDB can take a day or two to appear. Settings > Advanced credits VNDB, and the notice about its data is installed with Furokuya.
 
 ## 0.5.0 (2026-12-30)
 
