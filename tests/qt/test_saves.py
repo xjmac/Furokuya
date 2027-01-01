@@ -245,25 +245,86 @@ def test_a_backup_waits_for_a_patch_and_closing_waits_for_the_backup(game, monke
     assert made() == [PLAYED]
 
 
+@pytest.mark.parametrize("problem, says", [
+    (None, ""), (saves.NothingThere("none"), ""), (OSError(28, "No space left on device"), "were not backed up: No space left on device."),
+    (save_jobs.Unclear("?"), "isn't sure where Sample D clean keeps its saves"),
+])
+def test_what_is_said_when_nothing_was_backed_up_after_playing(game, monkeypatch, problem, says):
+    said = []
+    monkeypatch.setattr(save_jobs, "_say", lambda _app, _game, text, _color: said.append(text))
+    monkeypatch.setattr(save_jobs.SavedGame, "back_up", lambda *_args: fail(problem) if problem else None)
+    look(game)
+    game.runs(CLEAN)
+    game.runs()
+    wait_until(lambda: not game.host._played_since and not jobs.running(game.host))
+    assert made() == [] and [says in text for text in said] == ([True] if says else [])
+
+
+def fail(problem):
+    raise problem
+
+
+@pytest.mark.parametrize("problem, says", [
+    (save_jobs.Unclear("Nobody knows."), "Nobody knows."), (OSError(28, "No space left on device"), "No space left on device."),
+    (RuntimeError("Something else went wrong."), "Something else went wrong."),
+])
+def test_a_backup_or_restore_that_fails_says_why(game, monkeypatch, problem, says):
+    page = open_saves(game)
+    tap(page, saves_page.NOW)
+    still(game)
+    monkeypatch.setattr(save_jobs.SavedGame, "back_up", lambda *_args: fail(problem))
+    monkeypatch.setattr(save_jobs.SavedGame, "restore", lambda *_args: fail(problem))
+    tap(page, saves_page.NOW)
+    wait_until(lambda: open_dialogs(game.host))
+    assert says in open_dialogs(game.host)[-1].body and made() == [BY_USER]
+    open_dialogs(game.host)[-1].close()
+    still(game)
+    tap(page, page.items[-1].name)
+    still(game)
+    tap(top(game), "Restore")
+    wait_until(lambda: open_dialogs(game.host))
+    assert says in open_dialogs(game.host)[-1].body and (game.live / "one").read_text() == "1"
+
+
+def test_programs_that_stay_open_keep_a_cut_off_restore_waiting(game, monkeypatch):
+    page = open_saves(game)
+    tap(page, saves_page.NOW)
+    still(game)
+    monkeypatch.setattr(save_jobs, "_WINE_ENDS_S", 0.3)
+    left = save_jobs.wine_processes.Process(1, "updater.exe", 1, {})
+    monkeypatch.setattr(save_jobs.wine_processes, "others_in_prefix", lambda _folder: [left])
+    (Store(CLEAN).folder / saves._RESTORING).write_text(f'{{"to": "{Store(CLEAN).backups()[0].name}", "before": ""}}')
+    put(game.live, "one", "later", 1_700_000_100)
+    saved = save_jobs.SavedGame(game.host, CLEAN, game.host._all_supported_games[CLEAN])
+    with pytest.raises(saves.SavesError, match="updater.exe"):
+        saved.require_closed()
+    assert not saved.read().finished and Store(CLEAN).was_cut_off() and (game.live / "one").read_text() == "later"
+
+
+def look_for_played(window):
+    """Until the look is over: one that ends late notes its time over the one the test sets."""
+    save_jobs.look_for_played(window.host)
+    wait_until(lambda: not any(thread.name == "FurokuyaSavesLook" for thread in threading.enumerate()))
+
+
 def test_what_was_played_while_furokuya_was_closed(game):
     registry = game.place.compatdata / "pfx" / "user.reg"
     registry.write_text("")
     look(game)
     noted = saves_dir() / "looked-at"
-    save_jobs.look_for_played(game.host)
-    wait_until(noted.exists)
+    look_for_played(game)
     still(game)
     assert made() == []  # the first time there is nothing to compare with
-    save_jobs.look_for_played(game.host)
+    look_for_played(game)
     still(game)
     os.utime(noted, (time.time() - 60,) * 2)
-    save_jobs.look_for_played(game.host)
+    look_for_played(game)
     wait_until(lambda: made() == [PLAYED])
     wait_until(lambda: noted.stat().st_mtime > time.time() - 50)
     registry.unlink()
     (game.place.compatdata.parent.parent / f"appmanifest_{CLEAN}.acf").write_text(f'"AppState"\n{{\n\t"LastPlayed"\t\t"{int(time.time()) + 9}"\n}}')
     put(game.live, "one", "native", 1_700_000_100)
-    save_jobs.look_for_played(game.host)
+    look_for_played(game)
     wait_until(lambda: made() == [PLAYED, PLAYED])
 
 
