@@ -5,6 +5,8 @@
 - The old window (`furokuya --tk`) is still there, but it is no longer supported.
 - On a desktop that is scaled, for example to 125%, many pictures were drawn too small and then stretched: the loading screen with the name "Furokuya", the first page, the page of an empty list, the large picture above the library, the covers, the picture behind a question and the QR codes. Now they are as sharp as the screen, also after the window moves to another one. At 100%, as on the screen of a Steam Deck, they look as before.
 - The loading screen has a larger picture for windows beyond 1920 x 1200.
+- "Save error log" records until the game has ended. Before, it offered the log as soon as the game had started, and saving it then kept only the start and deleted the rest. While the game runs, "Save it so far" saves what there is and leaves the log alone.
+- "Doesn't run right?" also tries the older graphics mode for slow games. ExHibit and Flash Player games get it first, all others last, because it makes most games slower.
 
 ## 0.6.0 (2027-01-01)
 

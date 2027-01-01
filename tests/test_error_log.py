@@ -1,6 +1,8 @@
 """The error log of a game: what is recorded, and what is taken out."""
 
 import os
+import signal
+import time
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,26 @@ def test_only_the_next_start_is_recorded(tmp_path):
     assert start(tmp_path, *game, SteamAppId=APP_ID).stdout == f"1|{game_starter.log_folder(APP_ID, tmp_path)}|Asia/Tokyo"
     assert not game_starter.recording(APP_ID, tmp_path)
     assert start(tmp_path, *game, SteamAppId=APP_ID).stdout == "||Asia/Tokyo"
+
+
+def test_a_recording_lasts_until_the_last_program_of_the_start_has_ended(tmp_path):
+    """A launcher can end while the game it opened goes on."""
+    game_starter.record(APP_ID, True, tmp_path)
+    assert not game_starter.being_recorded(APP_ID, tmp_path)
+    pid = int(start(tmp_path, "sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!", SteamAppId=APP_ID).stdout)
+    log = game_starter.log_folder(APP_ID, tmp_path) / f"steam-{APP_ID}.log"
+    log.write_text("x")
+    try:
+        assert game_starter.being_recorded(APP_ID, tmp_path) and not game_starter.being_recorded("900002", tmp_path)
+        error_log.forget(APP_ID, tmp_path)
+        assert log.exists()
+    finally:
+        os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + 10
+    while game_starter.being_recorded(APP_ID, tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    error_log.forget(APP_ID, tmp_path)
+    assert not log.exists()
 
 
 def test_the_starter_is_needed_while_it_has_something_to_do(tmp_path):

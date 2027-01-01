@@ -156,7 +156,9 @@ def recorded(app_id: str, non_steam: bool, share_dir: Optional[Path] = None) -> 
 
 
 def forget(app_id: str, share_dir: Optional[Path] = None) -> None:
-    """Delete the logs Furokuya asked for. They can be large."""
+    """Delete the logs Furokuya asked for, which can be large. One that Proton still writes stays."""
+    if game_starter.being_recorded(app_id, share_dir):
+        return
     for path in game_starter.log_folder(app_id, share_dir).glob("steam-*.log"):
         try:
             path.unlink()
@@ -263,6 +265,8 @@ def write(game: Game, place: Place) -> str:
     ]
     if log is not None:
         name, text = f"Proton's log, written {_time(log.when)}", clean(_read(log.path))
+        if log.ours and game_starter.being_recorded(place.app_id):
+            name += ", while the game still ran"
     else:
         name, text = "Proton's log", "None was recorded."
     return "\n".join((

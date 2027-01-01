@@ -66,6 +66,10 @@ def fix(problem, tries=(), **how):
     (SLOW, {}, (GE_11, "GE-Proton11-3")),
     (SLOW, {"on": (GRAPHICS,)}, (NO_GRAPHICS, "")),
     (SLOW, {"tool": "GE-Proton11-3"}, (VALVE, "proton_9")),
+    (SLOW, {"tool": "GE-Proton11-3", "tools": (GE11,)}, (GRAPHICS, "")),
+    (SLOW, {"engine": "ExHibit"}, (GRAPHICS, "")),
+    (SLOW, {"engine": "Flash Player"}, (GRAPHICS, "")),
+    (SLOW, {"engine": "ExHibit", "on": (GRAPHICS,)}, (NO_GRAPHICS, "")),
 ])
 def test_the_likeliest_fix_that_is_not_on_yet(problem, how, first):
     assert fix(problem, **how) == first
@@ -78,6 +82,16 @@ def test_unreadable_launch_options_leave_the_proton_version():
 def test_what_did_not_help_is_not_tried_again_for_the_same_problem():
     tries = [Try(VIDEO, GE_11, NO), Try(VIDEO, GE_10, SKIPPED)]
     assert fix(VIDEO, tries) is None and fix(PICTURE, [*tries, Try(PICTURE, GRAPHICS, NO)]) == (GE_11, "GE-Proton11-3")
+
+
+def test_the_older_graphics_mode_is_tried_first_or_last_for_slow_games():
+    no = [Try(SLOW, GRAPHICS, NO)]
+    assert fix(SLOW, no, engine="ExHibit") == (GE_11, "GE-Proton11-3")
+    assert fix(SLOW, [Try(SLOW, GE_11, NO), Try(SLOW, VALVE, NO)]) == (GRAPHICS, "")
+    assert fix(SLOW, [Try(SLOW, GE_11, NO), Try(SLOW, VALVE, NO), *no]) is None
+    # A game that got quicker without it, or with it, is not asked to go back.
+    assert fix(SLOW, [Try(SLOW, GE_11, NO), Try(SLOW, VALVE, NO), Try(SLOW, NO_GRAPHICS, YES)]) is None
+    assert fix(SLOW, [Try(SLOW, GRAPHICS, PARTLY)], engine="ExHibit", on=(GRAPHICS,)) == (GE_11, "GE-Proton11-3")
 
 
 def test_microsofts_files_are_the_last_resort_for_videos():

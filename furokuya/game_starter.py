@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Mapping, NamedTuple, Optional
 
-from . import steam_guard, steam_live
+from . import steam_guard, steam_live, wine_processes
 from .exceptions import LunaError, ShortcutsVdfError, SteamFileError, SteamLiveError
 from .launch_option_words import COMMAND_TOKEN, names_wrapper, split_words, strip_wrapper
 from .safe_write import atomic_write_text
@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 NAME = "furokuya-launch"
 JAPANESE = {"HOST_LC_ALL": "ja_JP.UTF-8", "TZ": "Asia/Tokyo"}
 LANGUAGE, GRAPHICS = "language", "graphics"
+_LOG_DIR = "PROTON_LOG_DIR"
 _ONCE = ".once"  # the end of the name of the file for one start
 # What can be turned on for a game. The second has Proton draw with WineD3D in place of DXVK.
 SETS: Dict[str, Dict[str, str]] = {LANGUAGE: JAPANESE, GRAPHICS: {"PROTON_USE_WINED3D": "1"}}
@@ -138,12 +139,20 @@ def record(app_id: str, on: bool, share_dir: Optional[Path] = None) -> None:
         return
     for path_ in (folder, target.parent):
         path_.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(target, f"PROTON_LOG=1\nPROTON_LOG_DIR={folder}\n", mode=0o600)
+    atomic_write_text(target, f"PROTON_LOG=1\n{_LOG_DIR}={folder}\n", mode=0o600)
 
 
 def recording(app_id: str, share_dir: Optional[Path] = None) -> bool:
     """Whether the next start is the one that gets a log."""
     return _once(app_id, share_dir).is_file()
+
+
+def being_recorded(app_id: str, share_dir: Optional[Path] = None) -> bool:
+    """Whether the start that gets the log still runs, so that Proton writes on. Reads all processes, so not for the main thread.
+
+    Every program of that start inherits where the log goes, also a game whose launcher has ended.
+    """
+    return bool(wine_processes.with_variable(_LOG_DIR, str(log_folder(app_id, share_dir))))
 
 
 def needed(app_id: str, share_dir: Optional[Path] = None) -> bool:

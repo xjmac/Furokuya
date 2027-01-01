@@ -38,11 +38,14 @@ _USUAL: Dict[str, Tuple[str, ...]] = {
     START: (LANGUAGE, GRAPHICS, GE_11),
     PICTURE: (GRAPHICS, GE_11),
     CRASH: (GRAPHICS, LANGUAGE, GE_11),
-    SLOW: (NO_GRAPHICS, GE_11, VALVE),
+    SLOW: (NO_GRAPHICS, GE_11, VALVE, GRAPHICS),
 }
 _BY_ENGINE: Dict[Tuple[str, str], Tuple[str, ...]] = {
     ("CatSystem2", VIDEO): (GE_10, GE_11, FILES),
     ("FVP", CRASH): (LANGUAGE, GRAPHICS, GE_11),
+    # In our own tests the older graphics mode made slow games of these two quick. Most other games get slower with it.
+    ("ExHibit", SLOW): (NO_GRAPHICS, GRAPHICS, GE_11, VALVE),
+    ("Flash Player", SLOW): (NO_GRAPHICS, GRAPHICS, GE_11, VALVE),
 }
 
 NOTES_FILE = "fixes.json"
