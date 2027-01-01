@@ -215,3 +215,8 @@ def test_installer_without_an_active_account_writes_nothing(furokuya_isolation, 
 def test_without_an_account_no_shortcut_is_found(tmp_path):
     (tmp_path / "Steam" / "userdata").mkdir(parents=True)
     assert _manager(tmp_path / "Steam").find_same_name_shortcuts(_game(tmp_path), "Sample VN") == []
+
+
+def test_without_a_steam_folder_nothing_is_removed():
+    ok, message = _manager(None).remove_non_steam_game("Sample VN", appid_32=5)
+    assert not ok and message == "Steam installation directory not found"

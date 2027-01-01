@@ -118,6 +118,9 @@ def test_found_protontricks_is_stored_and_used_by_the_wrapper(luna_share, tmp_pa
     assert found == ("PATH", [str(tool)])
     assert luna.protontricks_store_path().read_text(encoding="utf-8") == f"{tool}\n"
     assert luna.stored_protontricks_command() == [str(tool)]
+    written = luna.protontricks_store_path().stat().st_mtime_ns, luna.protontricks_store_path().stat().st_ino
+    assert luna.remember_protontricks_command() == found  # the same again is not written again
+    assert (luna.protontricks_store_path().stat().st_mtime_ns, luna.protontricks_store_path().stat().st_ino) == written
 
     # Steam starts the wrapper with a PATH that lacks the custom folder.
     result = _run_wrapper(tmp_path, home, luna_share)
