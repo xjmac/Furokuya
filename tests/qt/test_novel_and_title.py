@@ -409,6 +409,18 @@ def closed_steam(monkeypatch):
     monkeypatch.setattr(title_choice, "write_in_order", lambda _app, _change, write: write())
 
 
+@pytest.mark.parametrize("steam_runs", [True, False])
+def test_an_unexpected_problem_with_the_title_is_told(app, tmp_path, monkeypatch, steam_runs):
+    closed_steam(monkeypatch)
+    monkeypatch.setattr(title_choice, "steam_can_change", lambda *_a: steam_runs)
+    monkeypatch.setattr(steam_guard, "pending_exe", MagicMock(side_effect=OSError("unreadable")))  # the title does not need it
+    way = "rename_in_running_steam" if steam_runs else "register_non_steam_game"
+    monkeypatch.setattr(app.non_steam_manager, way, MagicMock(side_effect=RuntimeError("Something else went wrong.")))
+    pick(app, tmp_path, "Honeydew Sample")
+    wait_until(lambda: app.dialogs.top() is not None and not jobs.busy(app))
+    assert "Something else went wrong." in app.dialogs.top().body and not app.refresh_data.called
+
+
 def test_with_steam_closed_the_title_is_written(app, tmp_path, monkeypatch):
     closed_steam(monkeypatch)
     finished = []
