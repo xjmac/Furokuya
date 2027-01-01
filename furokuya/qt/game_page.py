@@ -78,6 +78,8 @@ STEAM_CLOSED_NOTE = (
     "(in Game Mode the change waits until Steam is closed)."
 )
 _PART_WIDTH, _PART_GAP = 170, 8  # the least width of a button for a part of the novel
+_BESIDE_BACK = 24 + 100 + 12  # where the room beside the way back begins
+_TWO_ROWS = 14 + MIN_TOUCH_TARGET + 8 + MIN_TOUCH_TARGET + 14  # the least height of a picture with two rows of buttons
 _STORY_END = 12  # the least room below the story
 _INSET = 6  # the ring around a button in the story sticks out of it that much to the left
 
@@ -345,9 +347,9 @@ class GamePage(QObject):
             self._off_window("left copies", lambda: _copies_in(path), self._show_left_copies)
         self._off_window("luna", lambda: luna_state.read(host, app_id, game), self._show_luna)
         ask = getattr(host.non_steam_manager, "is_hidden_in_steam", None)
-        if game.get("is_non_steam") and ask is not None:
-            shortcut = _shortcut_id(app_id, game)
-            self._off_window("hidden in Steam", lambda: ask(shortcut), lambda _hidden: self._changed(hold=False))
+        if ask is not None:
+            steam_id = _steam_id(app_id, game)
+            self._off_window("hidden in Steam", lambda: ask(steam_id), lambda _hidden: self._changed(hold=False))
 
     def _look_for_picture(self) -> None:
         """Search the pictures Steam has. The answer is kept, so this is done once for a game."""
@@ -499,6 +501,8 @@ class GamePage(QObject):
         below = 0 if choosing or panel is not None else sum(row["height"] for row in lines) + max(len(lines) - 1, 0)
         rows = -(-len(actions) // layout.columns) if layout.columns > 1 else 4
         banner = layout.banner(below, choosing, rows)
+        if picture and not choosing and self._part_ids():
+            banner = max(banner, _TWO_ROWS)  # the parts would cover the buttons in the row above
         gap = layout.gap - (4 if below else 0)
         parts = self._part_rows(banner)
         more = self._show_left_side(layout.height - banner - layout.strip - below - gap)
@@ -597,6 +601,8 @@ class GamePage(QObject):
         change = hidden.show_again if is_hidden else hidden.hide
         buttons = [Button(SHOW_AGAIN if is_hidden else HIDE, SHOW_AGAIN if is_hidden else HIDE,
                           lambda: change(host, app_id, game), BARE)]
+        in_steam = SHOW_IN_STEAM if host.config_manager.hidden_in_steam(_steam_id(app_id, game)) else HIDE_IN_STEAM
+        buttons.insert(0, Button(STEAM_HIDING, in_steam, lambda: host.change_steam_hiding(app_id, game), BARE))
         if game.get("is_non_steam"):  # Steam's own id says which novel the others are
             novel = CHANGE_NOVEL if self.novel().get("vn_id") else FIND_NOVEL
             buttons.insert(0, Button(novel, novel, lambda: host.change_novel(app_id, game), BARE))
@@ -605,8 +611,13 @@ class GamePage(QObject):
             if marked or status_word(self.status_info) != "Patched":
                 buttons.insert(0, Button(MARK, MARK_NOT_PATCHED if marked else MARK_PATCHED,
                                          lambda: host.mark_patched(app_id, game, not marked), BARE))
-        font = Font(self.layout.sized(17, 15), bold=True)  # four have to fit beside the way back
-        return [self._row(button, font, 32) for button in buttons]
+        # Up to five have to fit beside the way back. In a narrow window they get closer to their texts, then smaller.
+        room = self.layout.width - _BESIDE_BACK - 24
+        for size, padding in ((self.layout.sized(17, 15), 32), (15, 20), (14, 12)):
+            rows = [self._row(button, Font(size, bold=True), padding) for button in buttons]
+            if sum(row["width"] + _PART_GAP for row in rows) - _PART_GAP <= room:
+                break
+        return rows
 
     def _part_ids(self) -> List[str]:
         novel = self.host.library.novel_of(self.app_id)
@@ -622,7 +633,7 @@ class GamePage(QObject):
         novel, shown = library.novel_of(self.app_id), parts_with_room(ids, self.app_id, layout)
         left, top = layout.margin, banner - MIN_TOUCH_TARGET - 14
         if top < 14 + MIN_TOUCH_TARGET + 8:  # a low picture: beside the way back
-            left, top = 24 + 100 + 12, 14
+            left, top = _BESIDE_BACK, 14
         self._put(partsLeft=left, partsTop=top)
         width = min((layout.width - layout.margin - left + _PART_GAP) // len(shown) - _PART_GAP, 300)
         font = Font(layout.sized(16, 15), bold=True)
@@ -899,9 +910,6 @@ class GamePage(QObject):
             if question["answer"] is not None:
                 found.append(Button(f"question {question['patch']}", "Change patch's game", partial(self._ask_patch, question)))
         if non_steam:
-            is_hidden = host.config_manager.hidden_in_steam(_shortcut_id(app_id, game)) is True
-            found.append(Button(STEAM_HIDING, SHOW_IN_STEAM if is_hidden else HIDE_IN_STEAM,
-                                lambda: host.change_steam_hiding(app_id, game)))
             found.append(Button("Remove from Steam", "Remove from Steam", self._ask_remove))
         found.append(Button(DETAILS, "Hide details" if self._left == DETAILS else "Details", partial(self._switch_left, DETAILS)))
         return found
@@ -1213,7 +1221,8 @@ def _height(font: Font, text: str, width: int) -> int:
     return _line_count(font, text, width) * line_height(font)
 
 
-def _shortcut_id(app_id: str, game: LibraryGame) -> int:
+def _steam_id(app_id: str, game: LibraryGame) -> int:
+    """The id Steam knows the game by: that of its shortcut, when it is not from Steam."""
     return int(game.get("shortcut_app_id") or app_id)
 
 

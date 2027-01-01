@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- "Hide in Steam" works for games from Steam too, not only for those you added yourself. The button is now at the top of a game's page, beside "Hide from library".
+- On the page of a novel with several games, the buttons for its games no longer cover the ones at the top when the window is small.
+
 ## 0.6.0 (2027-01-01)
 
 - Furokuya has a new window, made with Qt Quick instead of Tk. It looks and works as before, and it is much smoother: the graphics card draws it, lists and pages glide instead of jumping, and it hardly ever stands still while it reads covers or looks for games. With 1,000 games the library was complete three times as fast in our measurement. It takes a little longer until the window appears.

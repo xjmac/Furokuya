@@ -40,7 +40,7 @@ CHOSEN_NOVELS_KEY = "chosen_novels"
 # The non-Steam games the user marked as patched, or as a version that needs no patch: the app ids of their shortcuts.
 NO_PATCH_NEEDED_KEY = "no_patch_needed"
 
-# The non-Steam games that are hidden in Steam itself, by the app id of the shortcut. HIDE and SHOW wait for a Steam that can be told.
+# The games that are hidden in Steam itself, by their app id, or that of the shortcut. HIDE and SHOW wait for a Steam that can be told.
 STEAM_HIDING_KEY = "steam_hiding"
 HIDDEN, HIDE, SHOW = "hidden", "hide", "show"
 

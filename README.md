@@ -65,7 +65,7 @@ It downloads about 100 MB, needs no root access, and runs on any Linux from abou
 - Change how any of your visual novels looks in Steam, with pictures from SteamGridDB
 - Find visual novels that are not from Steam in your own folders, and add them to your Steam library. Save the folders you use often to have them at hand
 - Mark a game from another shop as needing no patch, when it is the full version already
-- Keep a game from another shop out of your Steam library, and still play it from Furokuya
+- Hide any of your visual novels in your Steam library, and still play it from Furokuya
 - Add, rename, hide and remove those games and change artwork while Steam runs, if you [allow it](docs/GUIDE.md#changing-steam-while-it-runs)
 - Download [LunaTranslator](https://github.com/HIllya51/LunaTranslator) if you want it, and start it together with a game
 
