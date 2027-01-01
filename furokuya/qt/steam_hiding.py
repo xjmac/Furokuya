@@ -1,4 +1,4 @@
-"""Hides a game that is not from Steam in Steam's own library, and shows it there again, from the page of that game.
+"""Hides a game in Steam's own library, and shows it there again, from the page of that game.
 
 Not to be confused with ``hidden_games``, which is about Furokuya's library. Steam can be told only over its debugging
 connection, so that is offered first. Without a Steam that answers, the wish waits (``NonSteamManager.settle_hiding``).
@@ -26,14 +26,15 @@ _QUESTION = (
 )
 
 
-def shortcut_id(app_id: str, game_data: LibraryGame) -> int:
+def steam_id(app_id: str, game_data: LibraryGame) -> int:
+    """The id Steam knows the game by: that of its shortcut, when it is not from Steam."""
     return int(game_data.get("shortcut_app_id") or app_id)
 
 
 def is_hidden(app: Any, app_id: str, game_data: LibraryGame) -> bool:
     """As far as Furokuya knows without asking Steam."""
     manager = getattr(app, "config_manager", None)
-    return manager is not None and manager.hidden_in_steam(shortcut_id(app_id, game_data)) is True
+    return manager is not None and manager.hidden_in_steam(steam_id(app_id, game_data)) is True
 
 
 def with_debugger(app: Any, go: Callable[[], None]) -> None:
@@ -78,7 +79,7 @@ def _change(app: Any, app_id: str, game_data: LibraryGame, hide: bool) -> None:
         return
     app._hiding_in_steam = True
     name, manager = str(game_data.get("name") or app_id), app.non_steam_manager
-    game = shortcut_id(app_id, game_data)
+    game = steam_id(app_id, game_data)
     app.lbl_status.configure(text=f"{'Hiding' if hide else 'Showing'} {name} in Steam…", text_color=COLOR_TEXT_MUTED)
 
     def done(text: str, color: str) -> None:

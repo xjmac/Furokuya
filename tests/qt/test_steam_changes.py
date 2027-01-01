@@ -578,11 +578,23 @@ def answers(host, monkeypatch, answer):
 def press(host, text):
     page = host.game_page
     page._ready_at.clear()
-    next(button for button in page.actions() if button.text == text).press()
+    page._press(next(row["key"] for row in page._models["picture"].rows if row["text"] == text))
 
 
-def side(host):
-    return [row["text"] for row in host.game_page._models["actions"].rows]  # what is on the screen
+def on_picture(host):
+    return [row["text"] for row in host.game_page._models["picture"].rows]  # what is on the screen
+
+
+def test_a_game_from_steam_is_hidden_there_too(host, steam, monkeypatch):
+    (steam.root / steam_connection.SWITCH).touch()
+    answers(host, monkeypatch, True)
+    shown(host, ONE, "Sample Lantern")
+    press(host, "Hide in Steam")
+    wait_until(lambda: "Show in Steam" in on_picture(host) and not host._hiding_in_steam)
+    assert host.config_manager.steam_hiding() == {ONE: "hidden"}
+    press(host, "Show in Steam")
+    wait_until(lambda: "Hide in Steam" in on_picture(host) and not host._hiding_in_steam)
+    assert host.config_manager.steam_hiding() == {}
 
 
 def test_hide_in_steam_and_show_again(host, steam, monkeypatch):
@@ -590,10 +602,10 @@ def test_hide_in_steam_and_show_again(host, steam, monkeypatch):
     answers(host, monkeypatch, True)
     shown(host)
     press(host, "Hide in Steam")
-    wait_until(lambda: "Show in Steam" in side(host) and not host._hiding_in_steam)
+    wait_until(lambda: "Show in Steam" in on_picture(host) and not host._hiding_in_steam)
     assert footer(host) == "Sample Driftwood is hidden in Steam."
     press(host, "Show in Steam")
-    wait_until(lambda: "Hide in Steam" in side(host) and not host._hiding_in_steam)
+    wait_until(lambda: "Hide in Steam" in on_picture(host) and not host._hiding_in_steam)
     assert footer(host) == "Sample Driftwood is back in your Steam library."
 
 
@@ -607,7 +619,7 @@ def test_hiding_that_waits_or_fails_says_so(host, steam, monkeypatch, answer, li
     shown(host)
     press(host, "Hide in Steam")
     wait_until(lambda: footer(host) == line)
-    assert button in side(host)
+    assert button in on_picture(host)
 
 
 def test_hiding_offers_the_debugger_first(host, steam, monkeypatch):
@@ -619,7 +631,7 @@ def test_hiding_offers_the_debugger_first(host, steam, monkeypatch):
     assert not steam_connection.is_on(steam.root) and host.config_manager.steam_hiding() == {}
     press(host, "Hide in Steam")
     top(host).press("Turn on")
-    wait_until(lambda: "Show in Steam" in side(host))
+    wait_until(lambda: "Show in Steam" in on_picture(host))
     assert steam_connection.is_on(steam.root)
 
 

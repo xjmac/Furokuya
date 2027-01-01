@@ -228,10 +228,11 @@ def test_the_actions_stand_in_the_old_order(host, monkeypatch):
     page = show(host, SHORTCUT)
     assert [button.text for button in page.actions()] == [
         "Launch with LunaTranslator", "LunaTranslator in Steam", "Doesn't run right?", "Artwork", "Open on VNDB",
-        "Hide in Steam", "Remove from Steam", "Saves", "Details",
+        "Remove from Steam", "Saves", "Details",
     ]
     assert [row["text"] for row in page._models["picture"].rows] == [
-        "Mark as patched", "Change title", "Change novel", "Hide from library"]
+        "Mark as patched", "Change title", "Change novel", "Hide in Steam", "Hide from library"]
+    assert [row["text"] for row in show(host, ONE)._models["picture"].rows] == ["Hide in Steam", "Hide from library"]
     monkeypatch.setattr(host.repo, "questions", [question(answer=ONE)])
     assert "Change patch's game" in [button.text for button in show(host, ONE).actions()]
 
@@ -638,16 +639,17 @@ def test_a_game_that_needs_no_patch_is_not_asked_about(host, monkeypatch):
     assert page.view.value("word") == "Patched" and names(page) == ["Play"]
 
 
-@pytest.mark.parametrize("size", [(1280, 800), (1000, 610), (800, 520)])
+@pytest.mark.parametrize("size", [(1280, 800), (1000, 610), (800, 520), (760, 500)])
 @pytest.mark.parametrize("marked", [True, False])
 def test_the_buttons_on_the_picture_fit(host, size, marked):
     resize(host.box, *size)
+    host.config_manager.note_steam_hiding(int(SHORTCUT), "hidden")
     page = show(host, SHORTCUT)
     change(host, SHORTCUT, status("Patched" if marked else "Clean", no_patch_needed=marked),
            is_non_steam=True, shortcut_app_id=int(SHORTCUT))
     wait_until(lambda: page.layout.width == host.box.window.width())
     keys = [row["key"] for row in page._models["picture"].rows]
-    assert len(keys) == 4
+    assert len(keys) == 5
     settle(find(host.box, f"game {keys[-1]}"))
     places = [item.mapRectToScene(item.boundingRect()) for item in (find(host.box, name) for name in ("gameBack", *(f"game {key}" for key in keys)))]
     assert all(left.right() <= right.left() for left, right in zip(places, places[1:]))
