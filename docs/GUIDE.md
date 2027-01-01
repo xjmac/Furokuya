@@ -218,7 +218,7 @@ There is no rule for where a visual novel keeps its saves, so Furokuya looks in 
 - in Steam's list of the files it keeps in its cloud for the game,
 - for games made for Linux, in the folders of Ren'Py, Unity and Godot in your home folder and in folders with the game's name.
 
-When one place is clear, Furokuya uses it without a question. Ren'Py writes every save into two folders, and both are backed up and restored together. When several are possible, or none is clearly the one, "Saves" asks once. "All of these" is the safest choice when you are not sure. "Save folder" shows the folder in use and changes it. The backups you have stay, and each goes back to where it came from.
+When one place is clear, Furokuya uses it without a question. Ren'Py writes every save into two folders, and both are backed up and restored together. When several are possible, or none is clearly the one, "Saves" asks once. "All of these" is the safest choice when you are not sure. "Save folder" shows the folder in use and changes it. The backups you have stay, and each goes back to where it came from, also after the game was moved or starts with another .exe.
 
 - You can choose any folder that has only saves in it. Furokuya refuses one with programs, with Windows itself, with other games or with your own things, because a restore takes out what is not in the backup.
 - In the game's own folder itself, only the files that are named like saves count. Everything else there is left alone.

@@ -152,6 +152,25 @@ def test_the_user_says_which_folder_it_is(game, monkeypatch):
     assert saves_page.places_text(top(game).found.places) == "savedata, in the game's own folder"
 
 
+def test_the_saves_stay_when_the_game_starts_with_another_exe(game):
+    put(game.live.parent / "bin" / "save", "inner", "1")
+    shutil.rmtree(game.live)
+    page = open_saves(game)
+    tap(page, saves_page.NOW)
+    still(game)
+    press(game, ACTION_BACK)
+    data = game.host._all_supported_games[CLEAN]
+    data["path"] = os.path.join(data["path"], "bin")
+    page = open_saves(game)
+    put(Path(data["path"]) / "save", "inner", "2", 1_700_000_100)
+    tap(page, page.items[-1].name)
+    still(game)
+    assert top(game).now.files == 1
+    tap(top(game), "Restore")
+    still(game)
+    assert (Path(data["path"]) / "save" / "inner").read_text() == "1" and not (Path(data["path"]) / "bin").exists()
+
+
 def test_no_saves_yet(game):
     shutil.rmtree(game.live)
     page = open_saves(game)
