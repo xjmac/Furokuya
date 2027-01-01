@@ -1,6 +1,9 @@
 """What is tried when a game does not run right, and in which order."""
 
+import csv
+import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -49,6 +52,14 @@ def fix(problem, tries=(), **how):
 @pytest.mark.parametrize("problem, how, first", [
     (VIDEO, {}, (GE_11, "GE-Proton11-3")),
     (VIDEO, {"engine": "CatSystem2"}, (GE_10, "GE-Proton10-34")),
+    (VIDEO, {"engine": "CatSystem2", "tools": (GE11, P9)}, (GE_10, "missing")),
+    (VIDEO, {"engine": "CatSystem2", "tool": "GE-Proton10-34", "files": Files(False, True, True)}, None),
+    (VIDEO, {"engine": "KiriKiri", "files": Files(False, True, True)}, (GE_11, "GE-Proton11-3")),
+    (VIDEO, {"engine": "KiriKiri", "tool": "GE-Proton11-3"}, None),
+    (VIDEO, {"engine": "ISM", "files": Files(False, True, True)}, (FILES, "")),
+    (VIDEO, {"engine": "ISM"}, (GE_11, "GE-Proton11-3")),  # the files cannot be used
+    (START, {"engine": "ISM"}, (GRAPHICS, "")),
+    (CRASH, {"engine": "ISM", "on": (GRAPHICS,), "files": Files(False, True, True)}, (FILES, "")),
     (VIDEO, {"tool": "GE-Proton11-3"}, (GE_10, "GE-Proton10-34")),
     (VIDEO, {"ran": ProtonUse("GE-Proton 11-3", False)}, (GE_10, "GE-Proton10-34")),
     (VIDEO, {"tools": (P9,)}, (GE_11, "missing")),
@@ -103,6 +114,31 @@ def test_microsofts_files_are_the_last_resort_for_videos():
     # The two would be in each other's way.
     helped = [Try(CRASH, GRAPHICS, NO), Try(CRASH, LANGUAGE, NO)]
     assert fix(CRASH, helped, files=Files(True, True, True)) is None
+
+
+def test_kirikiri_games_get_microsofts_files_after_ge_proton_11():
+    files = Files(False, True, True)
+    assert fix(VIDEO, [Try(VIDEO, GE_11, NO)], engine="KiriKiri", files=files) == (FILES, "")
+    assert fix(VIDEO, [Try(VIDEO, GE_11, NO), Try(VIDEO, FILES, NO)], engine="KiriKiri", files=files) is None
+
+
+def test_another_version_comes_first_when_ge_proton_11_is_in_the_way_of_the_files():
+    def first(problem=VIDEO, tries=(), engine="KiriKiri", tool="GE-Proton11-3", files=Files(False, True, True)):  # noqa: B008
+        return game_fixes.other_proton_first(problem, now(engine, tool, files=files), tries)
+
+    assert first() and first(engine="ISM") and first(CRASH, engine="ISM") and first(engine="")
+    assert not first(CRASH) and not first(engine="CatSystem2") and not first(tool="proton_9") and not first(files=Files())
+    assert not first(tries=[Try(VIDEO, FILES, SKIPPED)])
+    helped = Try(CRASH, GE_11, YES, "GE-Proton11-3")
+    assert not first(tries=[helped]) and first(tries=[helped._replace(tool="GE-Proton11-2")])
+
+
+def test_the_guide_has_the_counts_the_order_came_from():
+    text = (Path(__file__).parent.parent / "docs" / "video-fixes.csv").read_text(encoding="utf-8")
+    plays = {(row["engine"], row["proton"], row["extra"]): int(row["games"]) for row in csv.DictReader(io.StringIO(text)) if row["result"] == "plays"}
+    assert plays["KiriKiri", "GE-Proton 11", ""] == 11  # as fix_words says
+    assert plays["KiriKiri", "GE-Proton 11", ""] > plays["KiriKiri", "GE-Proton 10", ""] < plays["KiriKiri", "Valve's Proton", "video files"]
+    assert plays["CatSystem2", "GE-Proton 10", ""] and ("CatSystem2", "GE-Proton 11", "") not in plays
 
 
 def test_a_fix_that_helped_is_never_taken_back_by_the_next():

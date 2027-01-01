@@ -68,7 +68,7 @@ def test_a_fix_that_helps_is_kept_and_shown(host, tmp_path, steam):  # noqa: F81
     begin(host)
     assert word(host) == "What goes wrong?" and all(problem.name in shown(host) for problem in fix_words.PROBLEMS.values())
     answer(host, VIDEO, "Try GE-Proton 11-3")
-    assert "It is the likeliest fix for this." in shown(host) and "only one was a failure" in shown(host) and proton_choice.MADE_FOR_LINUX in shown(host) and APP_ID not in mapping(steam)
+    assert "It is the likeliest fix for this." in shown(host) and "only one crashed" in shown(host) and proton_choice.MADE_FOR_LINUX in shown(host) and APP_ID not in mapping(steam)
     answer(host, "yes", "Ready to try")
     assert mapping(steam)[APP_ID] == "GE-Proton11-3"
     idle(host)
@@ -92,7 +92,7 @@ def test_a_fix_that_helps_is_kept_and_shown(host, tmp_path, steam):  # noqa: F81
 
 def test_one_that_does_not_help_is_undone_and_the_next_one_comes(host, tmp_path, steam):  # noqa: F811
     user_sets(steam, {APP_ID: "proton_9"})
-    open_game(host, tmp_path, steam)
+    open_game(host, tmp_path, steam, "Unity")
     begin(host)
     go(host, (VIDEO, "Try GE-Proton 11"), ("yes", "Ready"))
     idle(host)
@@ -132,7 +132,7 @@ def test_undo_before_playing_leaves_no_trace(host, tmp_path, steam):  # noqa: F8
 
 
 def test_a_version_the_user_chose_meanwhile_is_not_undone(host, tmp_path, steam):  # noqa: F811
-    open_game(host, tmp_path, steam)
+    open_game(host, tmp_path, steam, "Unity")
     game_fixes.note(APP_ID, Try(VIDEO, GE_11, TRYING, "GE-Proton11-3", "proton_9", "GE-Proton 11-3"))
     user_sets(steam, {APP_ID: "proton_experimental"})
     begin(host)
@@ -221,7 +221,7 @@ def test_a_missing_version_leads_to_protonplus(host, tmp_path, steam, monkeypatc
     monkeypatch.setattr(fix_flow, "open_link", lambda _app, address: opened.append(address))
     for part in sorted((steam / "compatibilitytools.d" / "GE-Proton11-3").iterdir()):
         part.unlink()
-    open_game(host, tmp_path, steam)
+    open_game(host, tmp_path, steam, "Unity")
     begin(host)
     go(host, (VIDEO, "GE-Proton 11 is missing"), ("get", "GE-Proton 11 is missing"))
     assert opened == [fix_flow.PROTONPLUS]
@@ -240,6 +240,14 @@ def test_nothing_left_leads_to_other_players(host, tmp_path, steam, monkeypatch,
     assert "another font" in shown(host) and "Flatpak" in shown(host) and "Start over" not in shown(host)
     answer(host, "db", "No fix left")
     assert opened == [f"https://www.protondb.com/{address}"]
+
+
+def test_catsystem2_games_end_with_how_to_turn_the_videos_off(host, tmp_path, steam):  # noqa: F811
+    user_sets(steam, {APP_ID: "proton_9"})
+    open_game(host, tmp_path, steam, "CatSystem2")
+    begin(host)
+    go(host, (VIDEO, "Try GE-Proton 10-34"), ("skip", "No fix left"))
+    assert fix_words.MOVIES_OFF in shown(host) and fix_words.IN_THE_WAY not in shown(host)
 
 
 def test_in_game_mode_it_waits_for_steam_and_can_be_called_off(host, tmp_path, steam, game_mode):  # noqa: F811

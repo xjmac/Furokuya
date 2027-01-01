@@ -58,7 +58,7 @@ It downloads about 100 MB, needs no root access, and runs on any Linux from abou
 - Unpack zip, rar, 7z and tar patches and many `setup.exe` installers (also when they are inside an archive), and run other Windows installers with the game's own Proton
 - Start your games with **Play**, patched or not
 - See which engine a game is made with and which Proton it runs with, and switch to another Proton
-- Look for a fix when a game doesn't run right: one change at a time, each with undo
+- Look for a fix when a game doesn't run right: one change at a time, each with undo. For videos, the order follows what players report on [ProtonDB](https://www.protondb.com) about games with the same engine
 - Install Microsoft's video files for one game with [Protontricks](https://github.com/Matoking/protontricks), when no Proton version plays its videos
 - Start a game as on a Japanese computer, with the Japanese language and time
 - Work with a controller, in Game Mode and on the desktop

@@ -1,0 +1,182 @@
+engine,proton,extra,result,games,reports
+ADV Player HD,GE-Proton 10,,fails,3,3
+ADV Player HD,GE-Proton 10,launch option or game setting,plays,1,1
+ADV Player HD,GE-Proton 10,video files,fails,1,1
+ADV Player HD,GE-Proton 7,,plays,2,4
+ADV Player HD,GE-Proton 7,,plays without proper sound,2,2
+ADV Player HD,GE-Proton 7,video files,plays,1,5
+ADV Player HD,GE-Proton 7,video files,plays without proper sound,1,1
+ADV Player HD,Valve's Proton,,fails,1,1
+ADV Player HD,Valve's Proton,,partly,1,1
+ADV Player HD,Valve's Proton,,plays,1,1
+ADV Player HD,Valve's Proton,video files,plays,1,2
+AGES Mk2,GE-Proton 9,,plays,1,1
+AGES Mk2,GE-Proton 9,,plays without proper sound,1,1
+AGES Mk2,Valve's Proton,,plays,3,3
+AQUAPLUS Engine,Valve's Proton,,plays,2,4
+ARCGameEngine,Valve's Proton,,plays,1,1
+AliceSoft System4.X,CachyOS Proton,,plays,1,1
+AliceSoft System4.X,GE-Proton 10,,plays,2,3
+AliceSoft System4.X,Valve's Proton,,fails,3,3
+Artemis Engine,GE-Proton 10,,plays,4,5
+Artemis Engine,GE-Proton 11,,plays,2,2
+Artemis Engine,GE-Proton 8,,plays,2,2
+Artemis Engine,GE-Proton 9,,fails,2,3
+Artemis Engine,GE-Proton 9,,partly,1,1
+Artemis Engine,GE-Proton 9,,plays,3,4
+Artemis Engine,GE-Proton 9,,plays without proper sound,3,5
+Artemis Engine,Valve's Proton,,fails,9,10
+Artemis Engine,Valve's Proton,,partly,2,4
+Artemis Engine,Valve's Proton,,plays,2,3
+Artemis Engine,Valve's Proton,video files,fails,1,1
+BGI/Ethornell,GE-Proton 10,,fails,1,1
+BGI/Ethornell,GE-Proton 10,,plays,4,5
+BGI/Ethornell,GE-Proton 10,video files,plays,1,1
+BGI/Ethornell,GE-Proton 11,,plays,2,2
+BGI/Ethornell,GE-Proton 7,video files,plays,8,11
+BGI/Ethornell,GE-Proton 8,video files,plays,2,2
+BGI/Ethornell,GE-Proton 9,video files,partly,1,1
+BGI/Ethornell,GE-Proton 9,video files,plays,2,2
+BGI/Ethornell,Valve's Proton,,fails,7,7
+BGI/Ethornell,Valve's Proton,,plays,1,1
+BGI/Ethornell,Valve's Proton,video files,plays,4,5
+CMVS,GE-Proton 11,,plays,1,1
+CMVS,Valve's Proton,,plays,1,1
+CatSystem2,GE-Proton 10,,plays,2,4
+CatSystem2,GE-Proton 11,,fails,3,4
+CatSystem2,GE-Proton 8,,plays,1,1
+CatSystem2,GE-Proton 9,,fails,3,4
+CatSystem2,GE-Proton 9,,plays,7,10
+CatSystem2,Valve's Proton,,fails,5,8
+CatSystem2,Valve's Proton,,partly,1,1
+CatSystem2,Valve's Proton,,plays,1,1
+CatSystem2,Valve's Proton,video files,plays,2,2
+Diesel Engine,GE-Proton 10,,plays without proper sound,1,3
+Diesel Engine,GE-Proton 10,launch option or game setting,plays,1,1
+Diesel Engine,GE-Proton 7,,fails,1,1
+Diesel Engine,GE-Proton 7,,plays,1,1
+Diesel Engine,GE-Proton 7,,plays without proper sound,1,2
+Diesel Engine,GE-Proton 8,,plays,2,2
+Diesel Engine,GE-Proton 9,,fails,2,2
+Diesel Engine,GE-Proton 9,,plays,1,1
+Diesel Engine,Valve's Proton,,fails,2,2
+Diesel Engine,Valve's Proton,video files,plays,1,1
+ExHibit,GE-Proton 10,,plays,2,2
+ExHibit,GE-Proton 11,,plays,1,1
+ExHibit,GE-Proton 7,video files,partly,1,1
+ExHibit,GE-Proton 7,video files,plays,4,4
+ExHibit,GE-Proton 8,video files,partly,1,2
+ExHibit,GE-Proton 8,video files,plays,1,1
+ExHibit,GE-Proton 9,,plays,1,1
+ExHibit,Valve's Proton,,fails,2,2
+ExHibit,Valve's Proton,video files,partly,1,1
+ExHibit,Valve's Proton,video files,plays,2,2
+ExHibit,Valve's Proton,video files,plays without proper sound,2,2
+FVP,GE-Proton 10,,plays,1,1
+FVP,GE-Proton 11,,fails,1,1
+FVP,GE-Proton 11,video files,plays,1,1
+FVP,GE-Proton 8,video files,plays,1,1
+FVP,GE-Proton 9,,fails,1,1
+FVP,Valve's Proton,,fails,1,1
+FVP,Valve's Proton,,plays,1,1
+FVP,Valve's Proton,video files,plays,1,1
+GameMaker,GE-Proton 10,,plays,1,3
+GameMaker,GE-Proton 11,,plays,1,2
+GameMaker,GE-Proton 9,,plays,1,1
+GameMaker,Valve's Proton,,fails,2,6
+HuneX,GE-Proton 10,,fails,1,2
+HuneX,GE-Proton 10,,plays,1,1
+HuneX,GE-Proton 10,launch option or game setting,plays,1,1
+HuneX,GE-Proton 11,,plays,1,1
+HuneX,Valve's Proton,,fails,1,10
+HuneX,Valve's Proton,,plays,1,1
+HuneX,Valve's Proton,video files,plays,1,2
+ISM,GE-Proton 9,,fails,1,1
+ISM,Valve's Proton,video files,plays,1,2
+KiriKiri,CachyOS Proton,,plays,4,4
+KiriKiri,GE-Proton 10,,fails,21,32
+KiriKiri,GE-Proton 10,,partly,2,3
+KiriKiri,GE-Proton 10,,plays,4,4
+KiriKiri,GE-Proton 10,launch option or game setting,plays,1,2
+KiriKiri,GE-Proton 10,video files,fails,3,3
+KiriKiri,GE-Proton 10,video files,partly,2,2
+KiriKiri,GE-Proton 10,video files,plays,16,20
+KiriKiri,GE-Proton 11,,fails,1,1
+KiriKiri,GE-Proton 11,,partly,3,3
+KiriKiri,GE-Proton 11,,plays,11,19
+KiriKiri,GE-Proton 11,video files,plays,2,2
+KiriKiri,GE-Proton 8,video files,plays,1,2
+KiriKiri,GE-Proton 9,,fails,5,5
+KiriKiri,GE-Proton 9,,partly,4,4
+KiriKiri,GE-Proton 9,,plays,18,22
+KiriKiri,GE-Proton 9,,plays without proper sound,1,1
+KiriKiri,GE-Proton 9,video files,fails,1,1
+KiriKiri,GE-Proton 9,video files,partly,1,1
+KiriKiri,GE-Proton 9,video files,plays,16,19
+KiriKiri,Valve's Proton,,fails,28,33
+KiriKiri,Valve's Proton,,partly,3,3
+KiriKiri,Valve's Proton,,plays,2,2
+KiriKiri,Valve's Proton,video files,fails,2,2
+KiriKiri,Valve's Proton,video files,partly,1,1
+KiriKiri,Valve's Proton,video files,plays,21,31
+KiriKiri,Valve's Proton,video files,plays without proper sound,1,1
+Luca System,Valve's Proton,,plays,1,1
+MAGES. Engine,GE-Proton 10,,plays,1,1
+MAGES. Engine,Valve's Proton,,fails,1,1
+MAGES. Engine,Valve's Proton,,plays,2,2
+Malie,GE-Proton 8,video files,plays,1,1
+Musica,GE-Proton 8,,fails,1,1
+Musica,GE-Proton 8,,plays,1,1
+Musica,Valve's Proton,,fails,1,1
+Musica,Valve's Proton,,partly,1,1
+Musica,Valve's Proton,,plays,1,1
+NVLMaker,GE-Proton 8,video files,partly,1,1
+NVLMaker,Valve's Proton,video files,plays,1,1
+NeXAS,CachyOS Proton,,plays,1,2
+NeXAS,GE-Proton 10,,fails,1,1
+NeXAS,GE-Proton 10,video files,plays,1,1
+NeXAS,GE-Proton 11,,fails,2,3
+NeXAS,GE-Proton 11,video files,plays,1,1
+NeXAS,GE-Proton 8,,plays,1,1
+NeXAS,GE-Proton 8,video files,fails,1,1
+NeXAS,GE-Proton 8,video files,plays,1,1
+NeXAS,GE-Proton 9,,partly,2,2
+NeXAS,GE-Proton 9,,plays,2,4
+NeXAS,Valve's Proton,,fails,1,2
+NeXAS,Valve's Proton,,partly,1,1
+NeXAS,Valve's Proton,video files,partly,1,1
+NeXAS,Valve's Proton,video files,plays,1,1
+QLIE,Valve's Proton,,plays,1,1
+RealLive,Valve's Proton,,fails,1,1
+Shiina Rio,Valve's Proton,,fails,1,2
+SiglusEngine,Valve's Proton,,plays,1,1
+Silky Engine,GE-Proton 7,video files,plays,1,1
+Silky Engine,GE-Proton 8,video files,plays,1,1
+Silky Engine,Valve's Proton,,plays,1,1
+Softpal ADV System,GE-Proton 8,video files,plays,1,1
+System-NNN,GE-Proton 9,video files,plays,1,1
+System-NNN,Valve's Proton,,fails,1,1
+Unity,GE-Proton 10,,plays,9,11
+Unity,GE-Proton 11,,fails,1,1
+Unity,GE-Proton 11,,plays,3,3
+Unity,GE-Proton 8,,plays,1,1
+Unity,GE-Proton 9,,plays,5,5
+Unity,GE-Proton 9,,plays without proper sound,1,1
+Unity,Valve's Proton,,fails,11,20
+Unity,Valve's Proton,,partly,1,1
+Unity,Valve's Proton,,plays,9,11
+Unity,Valve's Proton,video files,plays,1,1
+YU-RIS,GE-Proton 9,,fails,1,1
+YU-RIS,GE-Proton 9,,plays,1,1
+YU-RIS,GE-Proton 9,video files,fails,1,1
+YU-RIS,Valve's Proton,,fails,1,1
+YU-RIS,Valve's Proton,,partly,2,2
+Yeti/Regista Engine,GE-Proton 8,,plays,1,1
+Yeti/Regista Engine,Valve's Proton,,fails,2,4
+Yeti/Regista Engine,Valve's Proton,,partly,1,1
+Yeti/Regista Engine,Valve's Proton,,plays,1,1
+Yox ADV+++,Valve's Proton,,fails,1,1
+Yuka System,Valve's Proton,,plays,1,2
+adv32,GE-Proton 8,,plays,1,1
+adv32,GE-Proton 8,video files,plays,1,1
+adv32,Valve's Proton,,fails,1,1
