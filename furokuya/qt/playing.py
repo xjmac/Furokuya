@@ -12,7 +12,7 @@ from typing import Any, FrozenSet, List, NamedTuple, Tuple
 from .. import started_games
 from ..steam_play import steam_game_id
 from ..types import LibraryGame
-from . import dialogs, jobs
+from . import dialogs, jobs, save_jobs
 from .theme import COLOR_ERROR, COLOR_SUCCESS, COLOR_TEXT_MUTED, STRIP_READY
 
 logger = logging.getLogger(__name__)
@@ -83,6 +83,7 @@ def look(app: Any) -> None:
     def _looked(found: FrozenSet[str]) -> None:
         app._looking_for_games = False
         _now(app, app.playing._replace(games=found))
+        app._games_looked_at = True
 
     threading.Thread(target=_look, name="FurokuyaPlaying", daemon=True).start()
 
@@ -90,7 +91,8 @@ def look(app: Any) -> None:
 def _now(app: Any, playing: Playing) -> None:
     if playing == app.playing:
         return
-    app.playing = playing
+    before, app.playing = app.playing.games, playing
+    save_jobs.note_playing(app, before, playing.games)
     app.library.note_playing()
     if app._game_page is not None:
         app._game_page.note_playing()

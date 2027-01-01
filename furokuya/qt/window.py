@@ -16,7 +16,7 @@ from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 from ..controller_manager import ACTION_BACK
 from ..scan_status import ScanStatus
 from ..types import LibraryGame, Progress
-from . import closing, jobs, novel_choice, playing, title_choice
+from . import closing, jobs, novel_choice, playing, save_jobs, title_choice
 from .action_state import game_action_blocked
 from .add_page import add_game
 from .artwork_page import ArtworkPage
@@ -87,7 +87,8 @@ class Host(QObject, GameJobs, SteamChanges, SettingsJobs, LunaJobs):
         self._job_text = ""
         self._game_starting = False
         self.playing = playing.Playing()
-        self._follows_games = self._looking_for_games = False
+        self._follows_games = self._looking_for_games = self._games_looked_at = False
+        self._played_since: dict = {}  # when each game that runs was started, for the backup of its saves
         self._mutation_in_flight = False
         self._side_jobs: list = []
         self._rescan_pending = False
@@ -507,6 +508,7 @@ class Host(QObject, GameJobs, SteamChanges, SettingsJobs, LunaJobs):
         self.after(800, self._apply_pending_steam_changes)
         outside.start(self)
         playing.start(self)
+        save_jobs.start(self)
         self.updates.start()
         self.remember_protontricks()
 

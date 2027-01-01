@@ -7,6 +7,7 @@ All the details of Furokuya. The [readme](../README.md) has the short version.
 - [The library](#the-library)
 - [Patches](#patches)
 - [Restore and backups](#restore-and-backups)
+- [Your saves](#your-saves)
 - [Covers and descriptions](#covers-and-descriptions)
 - [Games that are not from Steam](#games-that-are-not-from-steam)
 - [Changes to Steam](#changes-to-steam)
@@ -77,6 +78,7 @@ Left in place on purpose, and listed at the end:
 - Furokuya's settings and cover art cache, and LunaTranslator's `userconfig` and `cache` under `~/.local/share/furokuya/lunatranslator/`. To delete these too, answer yes when asked, or pass `--purge` (`... | bash -s -- --purge`).
 - Your Furokuya files, if `~/.local/share/furokuya` is a link to another folder: the script names that folder and only empties it when you agree in a terminal.
 - `~/.local/bin/furokuya`, if it does not start this install.
+- The [backups of your saves](#your-saves) in `~/.local/share/furokuya-saves`, also with `--purge`.
 
 ## The library
 
@@ -186,6 +188,42 @@ Left in place on purpose, and listed at the end:
 - After a Proton installer, or when it takes too long, Furokuya stops what is left of it. It stops the whole prefix only when no other program uses it. Without a `wineserver` next to Proton, only the installer and the programs it started are stopped, and this is logged.
 - An installer that finishes without changing a file in the game folder counts as applied, because it may have changed only the registry. Furokuya says so; check in the game whether the patch works.
 - Proton patch installers run against the game's real Proton prefix (no throwaway prefix). The game files are staged and protected, but an installer can still change the prefix (registry, fonts, runtimes). Back up `compatdata/<app id>` for that game first if that worries you.
+
+## Your saves
+
+"Saves" on the page of an installed game shows the backups of its saves, makes one, and goes back to one. This is about what you saved in the game, not about the backup of the game's own files before a patch. Only the new window has it.
+
+### Backups
+
+- After you close a game, Furokuya backs up its saves when one has changed. This works wherever you started the game, as long as Furokuya's window is open. What you played while it was closed is backed up about ten seconds after its next start: Proton writes its registry when a game ends, and Steam notes when it last started one. The first start with this function leaves out what you played before. "Back up after playing" turns it off for one game.
+- "Back up now" makes one at any time. If the game writes while Furokuya copies, it starts again, and says so when the game does not stop writing.
+- Of the backups after playing the newest 10 stay. So do the newest 10 that were made before a restore. Those you made yourself are never deleted.
+- They are in `~/.local/share/furokuya-saves/<number of the game>/`, a folder of their own beside Furokuya's. Updating or uninstalling Furokuya, or removing the game, leaves them alone. Each has the plain files in `files` and a list with their checksums in `backup.json`, so you can also copy them back by hand. A file that did not change takes no room a second time. When you no longer want them, delete them in a file manager.
+- A game that is not from Steam and that you removed and added again keeps its backups, if it is in the same folder.
+- They are on the same computer as your saves. Furokuya copies them nowhere else, so they don't help when the drive breaks.
+
+### Going back
+
+- "Restore" says first what is there now and what will be there afterwards. Then the saves are exactly those of the backup: saves that are not in it leave the game. All that was there is backed up before, so you can come back to it with the newest backup of the list.
+- Furokuya checks the whole backup and copies it beside your saves before it changes the first one. It replaces or deletes a save only while the same file is in one of the two backups. When anything fails, it puts back what was there. When the computer goes off halfway, the restore is finished when you open "Saves" again or at Furokuya's next start, unless you played since.
+- The game has to be closed, and Furokuya waits some seconds until Proton is gone too.
+- Steam Cloud can have other saves than the ones you went back to. Steam may then ask which to keep when you start the game: choose the files on this computer.
+
+### Where the saves are
+
+There is no rule for where a visual novel keeps its saves, so Furokuya looks in these places:
+
+- in the game's own folder, going by the names of folders and files ([the same ones](#good-to-know) a patch leaves alone),
+- in the Windows user's folders and `ProgramData` of the game's Proton folder. That belongs to one game, so what programs like Windows, Proton or Unity's reports don't put there is the game's,
+- in Steam's list of the files it keeps in its cloud for the game,
+- for games made for Linux, in the folders of Ren'Py, Unity and Godot in your home folder and in folders with the game's name.
+
+When one place is clear, Furokuya uses it without a question. Ren'Py writes every save into two folders, and both are backed up and restored together. When several are possible, or none is clearly the one, "Saves" asks once. "All of these" is the safest choice when you are not sure. "Save folder" shows the folder in use and changes it. The backups you have stay, and each goes back to where it came from.
+
+- You can choose any folder that has only saves in it. Furokuya refuses one with programs, with Windows itself, with other games or with your own things, because a restore takes out what is not in the backup.
+- In the game's own folder itself, only the files that are named like saves count. Everything else there is left alone.
+- Some games made with Unity keep their progress in the Windows registry. Furokuya does not back that up.
+- A game made for Linux that is not from Steam is only backed up after playing while Furokuya is open: nothing tells later that it was played.
 
 ## Covers and descriptions
 
