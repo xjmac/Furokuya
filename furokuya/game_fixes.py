@@ -5,7 +5,8 @@ a game can need several together, and one that did not is taken back. What was t
 ``fixes.json``.
 
 The order comes from player reports on ProtonDB, matched with the engines VNDB names, and from Proton's own
-documents. An engine without a rule gets the usual order.
+documents. An engine without a rule gets the usual order. What the reports say about videos is counted in
+``docs/video-fixes.csv``.
 """
 
 from __future__ import annotations
@@ -41,8 +42,15 @@ _USUAL: Dict[str, Tuple[str, ...]] = {
     SLOW: (NO_GRAPHICS, GE_11, VALVE, GRAPHICS),
 }
 _BY_ENGINE: Dict[Tuple[str, str], Tuple[str, ...]] = {
-    ("CatSystem2", VIDEO): (GE_10, GE_11, FILES),
+    # GE-Proton 11 shows a black picture with sound. What is left is to turn the videos off in the game.
+    ("CatSystem2", VIDEO): (GE_10,),
     ("FVP", CRASH): (LANGUAGE, GRAPHICS, GE_11),
+    # These games find no DirectX without the older graphics mode, and can crash at a video without the files.
+    ("ISM", START): (GRAPHICS, LANGUAGE, GE_11),
+    ("ISM", CRASH): (GRAPHICS, FILES, LANGUAGE, GE_11),
+    ("ISM", VIDEO): (FILES, GE_11),
+    # Most of them crash at a video with GE-Proton 10 alone.
+    ("KiriKiri", VIDEO): (GE_11, FILES),
     # In our own tests the older graphics mode made slow games of these two quick. Most other games get slower with it.
     ("ExHibit", SLOW): (NO_GRAPHICS, GRAPHICS, GE_11, VALVE),
     ("Flash Player", SLOW): (NO_GRAPHICS, GRAPHICS, GE_11, VALVE),
@@ -183,6 +191,15 @@ def next_fix(problem: str, now: Now, tries: Sequence[Try]) -> Optional[Next]:
         if fix == fixes[0]:  # the likeliest one is worth getting
             return Next(fix, missing=True)
     return None
+
+
+def other_proton_first(problem: str, now: Now, tries: Sequence[Try]) -> bool:
+    """Whether the files can be tried once the game runs with another version than GE-Proton 11. For when ``next_fix``
+    has nothing. A game that this version helped with something keeps it."""
+    if FILES not in order(problem, now.engine, now.japanese) or not in_the_way(now):
+        return False
+    done = any(one.problem == problem and one.fix == FILES and one.said in (NO, SKIPPED) for one in tries)
+    return not done and not any(is_proton(one.fix) for one in kept(tries, now))
 
 
 # ---------------------------------------------------------------- what was tried

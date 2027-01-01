@@ -602,6 +602,10 @@ class SettingsPage(ColumnPage):
             "The list, and what the pages of your games say about them, comes from VNDB, the visual novel database at vndb.org. "
             "VNDB's data is available under the Open Database License. Furokuya is not part of VNDB."
         )
+        self._text(
+            "Which fix \"Doesn't run right?\" tries first contains information from ProtonDB, the player reports at protondb.com, "
+            "which is available under the same license. Furokuya is not part of ProtonDB either."
+        )
 
     # -- leaving, and what shows the buttons of the pad
 

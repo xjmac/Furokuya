@@ -18,6 +18,10 @@ HOW_FILES = (
     "Furokuya copies the game's Proton folder first, so you can still undo it. That takes a few minutes and some space.",
 )
 WHILE_INSTALLING = "Don't start the game before this is done. You can look around the library in the meantime."
+MOVIES_OFF = (
+    "Some CatSystem2 games can leave out their videos, and the story goes on. In the game's settings, look for \"Movie Skip\" "
+    "under Sound, or for \"Launch System Config\" and then \"Don't play movies\"."
+)
 IN_THE_WAY = "That version has a video system of its own, and Microsoft's video files can stop a game that runs with it."
 
 
@@ -77,7 +81,7 @@ FIXES: Dict[str, Words] = {
         ("This game uses the older graphics mode, and that is often slow.",), "Turn off the older graphics mode", "",
     ),
     FILES: Words(
-        VIDEO_FILES, "Try video files", "Install them", HOW_FILES, f"Install {VIDEO_FILES}", "For when no Proton version is enough",
+        VIDEO_FILES, "Try video files", "Install them", HOW_FILES, f"Install {VIDEO_FILES}", "That takes a few minutes",
     ),
 }
 
@@ -87,7 +91,7 @@ def why_text(fix: str, problem: str, now: Now) -> Tuple[str, ...]:
     why, engine = FIXES[fix].why, now.engine
     if problem == VIDEO and fix == GE_11:
         if engine == "KiriKiri":
-            first = "This game is made with KiriKiri. Of 35 player reports on KiriKiri games with GE-Proton 11, only one was a failure."
+            first = "This game is made with KiriKiri. Players tried GE-Proton 11 with 14 such games: the videos played in 11, and only one crashed."
         elif engine in ("BGI/Ethornell", "Artemis Engine", "HuneX"):
             first = f"This game is made with {engine}. Players of such games report that GE-Proton 11 plays the videos."
         else:
@@ -97,6 +101,13 @@ def why_text(fix: str, problem: str, now: Now) -> Tuple[str, ...]:
         if engine == "CatSystem2":
             return ("This game is made with CatSystem2. Players of such games had black videos with GE-Proton 11, and GE-Proton 10-34 worked.", *why)
         return ("It plays videos in another way than GE-Proton 11.", *why)
+    if fix == FILES and engine == "KiriKiri":
+        return ("This game is made with KiriKiri. Players got the videos of more than 40 such games to play with Microsoft's files.", *why)
+    if fix == FILES and engine == "ISM":
+        return ("This game is made with ISM. In our own test with such a game it crashed at its first video until it had these files. "
+                "It ran with Proton 9.0 and the older graphics mode.", *why)
+    if problem == START and fix == GRAPHICS and engine == "ISM":
+        return ("This game is made with ISM. Such a game said that it found no DirectX, until this mode was on.", why[1])
     if fix == GE_11:
         return ("Some games only run with another version of Proton. GE-Proton has fixes for single games in it.",)
     if problem == CRASH and fix == LANGUAGE and engine == "FVP":
