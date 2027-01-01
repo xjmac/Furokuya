@@ -34,6 +34,7 @@ MARK_NOT_PATCHED = "Mark as not patched"
 APPLY = "Apply patch"
 GET_PATCH = "Get the patch"
 PLAY = "Play"
+STOP = "Stop"  # in its place while the game runs
 OPEN = "Open"  # its page
 
 SORT_ORDER = ["A-Z", "Z-A", "Rating", "Ready first"]  # the first one until another is chosen
@@ -72,6 +73,7 @@ __all__ = [
     "APPLY",
     "GET_PATCH",
     "PLAY",
+    "STOP",
     "OPEN",
     "DEFAULT_GEOMETRY",
     "STEAM_DECK_GEOMETRY",

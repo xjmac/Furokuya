@@ -56,7 +56,7 @@ It downloads about 100 MB, needs no root access, and runs on any Linux from abou
 ![Furoko: What else can I do? Let me think…](docs/pictures/scene-more.jpg)
 
 - Unpack zip, rar, 7z and tar patches and many `setup.exe` installers (also when they are inside an archive), and run other Windows installers with the game's own Proton
-- Start your games with **Play**, patched or not
+- Start your games with **Play**, patched or not, and end one that hangs with **Stop**
 - See which engine a game is made with and which Proton it runs with, and switch to another Proton
 - Look for a fix when a game doesn't run right: one change at a time, each with undo
 - Install Microsoft's video files for one game with [Protontricks](https://github.com/Matoking/protontricks), when no Proton version plays its videos

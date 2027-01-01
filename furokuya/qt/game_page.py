@@ -24,10 +24,10 @@ from ..steam_play import steam_game_id
 from ..steamos_helper import SteamOSHelper
 from ..types import LibraryGame, LibraryStatusInfo, PatchQuestion
 from ..vndb_scanner import VNDBScanner
-from . import dialogs, furoko, hidden, how_it_runs, luna_state, patch_question, vndb_details
+from . import dialogs, furoko, hidden, how_it_runs, luna_state, patch_question, playing, vndb_details
 from .banner import Banner
 from .button_names import KEYS
-from .constants import APPLY, GET_PATCH, HIDE, MARK, MARK_NOT_PATCHED, MARK_PATCHED, PLAY, SHOW_AGAIN
+from .constants import APPLY, GET_PATCH, HIDE, MARK, MARK_NOT_PATCHED, MARK_PATCHED, PLAY, SHOW_AGAIN, STOP
 from .covers import cover_url
 from .fix_panel import FixPanel, Panel
 from .fix_words import question as ask_about
@@ -56,6 +56,7 @@ logger = logging.getLogger(__name__)
 BACK = "Back to library"
 CHANGE_NOVEL, FIND_NOVEL, CHANGE_TITLE = "Change novel", "Find on VNDB", "Change title"
 FIX = "Doesn't run right?"
+STOP_NOW = "stop now"  # the answer, and not the button that asks
 STEAM_HIDING = "steam hiding"  # the button for both
 HIDE_IN_STEAM, SHOW_IN_STEAM = "Hide in Steam", "Show in Steam"
 LUNA_SWITCH = "luna option"
@@ -672,6 +673,10 @@ class GamePage(QObject):
             return asked.colors, asked.word if asked.run is None else asked.run.word, asked.lines, list(asked.buttons)
         if self.run is not None:
             return STRIP_READY, self.run.word, (), []
+        if playing.runs(self.host, self.app_id, self.game_data):
+            word, lines = playing.says(self.host, self.app_id, self.game_data)
+            stops = playing.stops(self.host, self.app_id, self.game_data)
+            return playing.COLORS, word, lines, [Button(STOP, STOP, self.ask_to_stop, DARK, enabled=not stops)]
         if self.result is not None:
             return self._says_result(self.result)
         question = self.open_question()
@@ -937,6 +942,35 @@ class GamePage(QObject):
         url = vndb_url(self.status_info)
         if url:
             open_link(self.host, url)
+
+    def ask_to_stop(self) -> None:
+        """In the strip. The game ends at once, as when its window is closed the hard way."""
+        if not playing.runs(self.host, self.app_id, self.game_data) or playing.stops(self.host, self.app_id, self.game_data):
+            return
+        host, app_id, game = self.host, self.app_id, self.game_data
+        self._ask_on_page(PageQuestion(
+            "Stop the game?", ("What you have not saved in the game is lost.",),
+            [Button("no", "Keep playing", lambda: self.answer(None), OUTLINE), Button(STOP_NOW, STOP, lambda: self.answer(True), DANGER)],
+            "no", lambda yes: playing.stop(host, app_id, game) if yes else None,
+        ))
+        self._ready_at[STOP_NOW] = time.monotonic() + PAUSE_S  # it comes up where "Stop" was
+
+    def note_playing(self) -> None:
+        """A game started or ended. "Play" and "Stop" stand in the same place, so the focus goes from one to the other."""
+        if not self.is_open:
+            return
+        was, had = self.focused_name(), set(self._names())
+        if STOP_NOW in self._buttons and not playing.runs(self.host, self.app_id, self.game_data):
+            was = STOP
+            self.answer(None)  # it has ended by itself
+        if self.confirming:
+            self._after_answer.append(self.note_playing)
+            return
+        self._changed(new_buttons=had)
+        now = {PLAY: STOP, STOP: PLAY}.get(was)
+        if now in self._names() and was not in self._names():
+            self.focus_index = self._names().index(now)
+            self._tell_focus()
 
     def _ask_restore(self) -> None:
         self._confirm(
