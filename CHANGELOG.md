@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 (2027-01-02)
 
 - The old window (`furokuya --tk`) is still there, but it is no longer supported.
 - On a desktop that is scaled, for example to 125%, many pictures were drawn too small and then stretched: the loading screen with the name "Furokuya", the first page, the page of an empty list, the large picture above the library, the covers, the picture behind a question and the QR codes. Now they are as sharp as the screen, also after the window moves to another one. At 100%, as on the screen of a Steam Deck, they look as before.
